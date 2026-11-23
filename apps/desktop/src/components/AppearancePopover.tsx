@@ -5,6 +5,7 @@ import { THEME_PRESETS, buildEffectiveFontFamily } from "../themes";
 import { isLightColor } from "../utils";
 import { isTauriRuntime, startNativeResize } from "../storage";
 import { ColorPicker } from "./ColorPicker";
+import { DONE_STAMP_COLORS, DONE_STAMP_STYLES, DoneStamp, DoneStampFilterDefs } from "./DoneStamp";
 import { CloseIcon, ImageIcon } from "./Icons";
 
 interface AppearancePopoverProps {
@@ -168,6 +169,62 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               </button>
             )}
             <input ref={bgFileRef} type="file" accept="image/*" className="hidden" onChange={handleBgUpload} />
+          </div>
+        </div>
+
+        {/* 1.5 Chinese Calligraphy & Painting Completion Seal Selector (C / D / F × 3 ink colors) */}
+        <div className="space-y-2 pt-2 border-t border-white/10">
+          <DoneStampFilterDefs />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-white/55 font-medium">完成印章（书画金石风）</span>
+            <div className="flex items-center gap-1.5">
+              {DONE_STAMP_COLORS.map((c) => {
+                const active = settings.doneStampColor === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => onUpdate({ doneStampColor: c.id })}
+                    title={`印泥色：${c.label}`}
+                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] cursor-pointer transition-colors ${
+                      active
+                        ? "border-white/65 bg-white/18 text-white font-medium"
+                        : "border-white/12 bg-white/5 text-white/60 hover:bg-white/10"
+                    }`}
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.dark }} />
+                    <span>{c.label.slice(0, 2)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {DONE_STAMP_STYLES.map((st) => {
+              const active = settings.doneStampStyle === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => onUpdate({ doneStampStyle: st.id })}
+                  className={`flex flex-col items-center justify-center gap-1.5 py-2 px-1.5 rounded-lg border cursor-pointer transition-colors ${
+                    active
+                      ? "border-[#63c76a] bg-white/14"
+                      : "border-white/10 bg-white/5 hover:bg-white/10"
+                  }`}
+                >
+                  <div className="h-5 flex items-center justify-center">
+                    <DoneStamp
+                      styleType={st.id}
+                      colorKey={settings.doneStampColor}
+                      bgIsLight={false}
+                      animate={false}
+                    />
+                  </div>
+                  <div className="text-[10.5px] leading-none text-white/80">{st.label}</div>
+                </button>
+              );
+            })}
           </div>
         </div>
 

@@ -79,6 +79,7 @@ import { CalendarPopover } from "./components/CalendarPopover";
 import { AppearancePopover } from "./components/AppearancePopover";
 import { ExportModal } from "./components/ExportModal";
 import { EditableLine } from "./components/EditableLine";
+import { DoneStamp, DoneStampFilterDefs } from "./components/DoneStamp";
 
 export default function App() {
   const todayYMD = useMemo(() => getTodayYMD(), []);
@@ -1050,8 +1051,15 @@ export default function App() {
                 onPasteImage={insertImageFile}
               />
 
-              {(canAddSubtask || (stat && stat.total > 0)) && (
-                <div className="shrink-0 flex items-center gap-1 pt-[2px] font-ui select-none">
+              {(line.type === "todo" && line.done || canAddSubtask || (stat && stat.total > 0)) && (
+                <div className="shrink-0 flex items-center gap-1 pt-[1.5px] font-ui select-none">
+                  {line.type === "todo" && line.done && (
+                    <DoneStamp
+                      styleType={settings.doneStampStyle}
+                      colorKey={settings.doneStampColor}
+                      bgIsLight={bgIsLight}
+                    />
+                  )}
                   {stat && stat.total > 0 && (
                     <button
                       type="button"
@@ -1121,6 +1129,7 @@ export default function App() {
         boxShadow: "inset 0 1px 0 rgba(255,255,255,0.12)"
       }}
     >
+      <DoneStampFilterDefs />
       {/* Background Image + Readability Overlay */}
       {settings.bgImage && (
         <>

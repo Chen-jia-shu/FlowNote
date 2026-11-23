@@ -1,6 +1,8 @@
 export type LineType = "bullet" | "todo" | "plain" | "image";
 export type WeekMode = "rolling" | "natural";
 export type DockedSide = "left" | "right" | "top" | null;
+export type DoneStampStyle = "seal-rect" | "seal-oval" | "seal-check";
+export type DoneStampColor = "jade" | "pine" | "cinnabar";
 
 export const MAX_INDENT = 9; // 10 levels total: 0 (Level 1) .. 9 (Level 10)
 
@@ -48,6 +50,8 @@ export interface AppSettings {
   bgColor: string;
   /** Custom text color hex, or null to auto-adapt to background luminance */
   textColor: string | null;
+  doneStampStyle: DoneStampStyle;
+  doneStampColor: DoneStampColor;
   bgOpacity: number;
   bgImage: string | null;
   pinned: boolean;

@@ -21,6 +21,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   headerColor: "#63c76a",
   bgColor: "#1d1f21",
   textColor: null,
+  doneStampStyle: "seal-rect",
+  doneStampColor: "jade",
   bgOpacity: 93,
   bgImage: null,
   pinned: true,
