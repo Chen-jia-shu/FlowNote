@@ -5,6 +5,14 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag to upload built assets to (e.g. v1.2.2)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -15,11 +23,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Build & test Codex MCP server
         run: npm run test:mcp
@@ -27,11 +40,55 @@ jobs:
       - name: Build FlowNote Windows installer (NSIS + MSI)
         run: npm run tauri:build
 
+      - name: Package Portable ZIP with Codex MCP server
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } elseif ("${{ inputs.release_tag }}") { "${{ inputs.release_tag }}" } else {
+            $conf = Get-Content "apps/desktop/src-tauri/tauri.conf.json" | ConvertFrom-Json
+            "v$($conf.version)"
+          }
+          echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+
+          $stage = "release-stage"
+          $portable = "$stage/portable"
+          New-Item -ItemType Directory -Force -Path $portable | Out-Null
+
+          Copy-Item "apps/desktop/src-tauri/target/release/flownote-desktop.exe" "$portable/FlowNote.exe"
+          $wv2 = Get-ChildItem "apps/desktop/src-tauri/target/release" -Recurse -Filter "WebView2Loader.dll" | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          if ($wv2) {
+            Copy-Item $wv2.FullName "$portable/WebView2Loader.dll"
+          }
+
+          npx --yes esbuild packages/mcp-server/src/index.ts --bundle --platform=node --format=esm --target=node20 --outfile="$portable/flownote-mcp.mjs"
+          Copy-Item "setup-codex-mcp.ps1" "$portable/setup-codex-mcp.ps1"
+
+          $portableZip = "$stage/FlowNote-Portable-win-x64-$tag.zip"
+          Compress-Archive -Path "$portable/*" -DestinationPath $portableZip -Force
+
+          New-Item -ItemType Directory -Force -Path "$stage/assets" | Out-Null
+          Copy-Item $portableZip "$stage/assets/"
+          Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue | Copy-Item -Destination "$stage/assets/"
+          Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | Copy-Item -Destination "$stage/assets/"
+
+          Get-ChildItem "$stage/assets"
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: FlowNote-Windows-x64
-          path: |
-            apps/desktop/src-tauri/target/release/flownote-desktop.exe
-            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
-            apps/desktop/src-tauri/target/release/bundle/msi/*.msi
+          name: FlowNote-Windows-x64-${{ env.RELEASE_TAG }}
+          path: release-stage/assets/*
+
+      - name: Publish assets to GitHub Release
+        if: github.ref_type == 'tag' || inputs.release_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $files = Get-ChildItem "release-stage/assets" | ForEach-Object { $_.FullName }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag @files --title "FlowNote $tag" --generate-notes
+          } else {
+            gh release upload $tag @files --clobber
+          }
