@@ -1,17 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MAX_INDENT, type AppSettings, type DockedSide, type FontProfile, type LineType, type NoteLine } from "./types";
-import { BUILTIN_FONTS, buildEffectiveFontFamily } from "./themes";
+import { BUILTIN_FONTS, TEXT_SWATCHES, buildEffectiveFontFamily } from "./themes";
 import {
   DEFAULT_SETTINGS,
   dockWindowToEdge,
+  emitSelectionState,
+  emitSettingsSync,
   getFlowNoteDir,
   hideWindowToTray,
   isTauriRuntime,
+  listenAppearanceReady,
+  listenApplySelectionColor,
+  listenClearSelection,
   listenDockStateChanges,
   listenExternalNoteChanges,
+  listenSettingsPatch,
   loadAllNotes,
   loadSettings,
   loadUserCustomFonts,
+  openAppearanceWindow,
   openDataFolder,
   peekDockedWindow,
   saveDayNote,
@@ -20,9 +27,15 @@ import {
   setEdgeAutoFoldEnabled,
   setWindowAlwaysOnTop,
   startNativeResize,
+  toggleAppearanceWindow,
   undockWindow,
   unpeekDockedWindow
 } from "./storage";
+import {
+  applyColorToElementRange,
+  getSelectionInElement,
+  type SavedTextSelection
+} from "./inlineFormat";
 import {
   WEEKDAYS_SHORT,
   computeArchivedWeeks,
@@ -90,12 +103,18 @@ export default function App() {
     dockedSide: null,
     peeking: false
   });
+  const [savedSelection, setSavedSelection] = useState<SavedTextSelection | null>(null);
+  const [showQuickColorBar, setShowQuickColorBar] = useState(false);
+  const [lastInlineColor, setLastInlineColor] = useState("#b84336");
 
   const saveTimersRef = useRef<Record<string, number>>({});
   const unpeekTimerRef = useRef<number | null>(null);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const imageInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const savedSelectionRef = useRef<SavedTextSelection | null>(null);
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  settingsRef.current = settings;
 
   const allFonts = useMemo(() => [...userFonts, ...BUILTIN_FONTS], [userFonts]);
 
@@ -123,6 +142,8 @@ export default function App() {
       ]);
       setNotes(loadedNotes);
       setSettings(loadedSettings);
+      settingsRef.current = loadedSettings;
+      emitSettingsSync(loadedSettings);
       setFlowNoteDir(dir);
       setUserFonts(customFonts);
       await setWindowAlwaysOnTop(loadedSettings.pinned);
@@ -162,6 +183,7 @@ export default function App() {
       }
       if (e.key === "Escape") {
         setPopover(null);
+        setShowQuickColorBar(false);
         setShowSearch(false);
         setShowExport(false);
       }
@@ -173,7 +195,9 @@ export default function App() {
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
+      settingsRef.current = next;
       saveSettings(next);
+      emitSettingsSync(next);
       if (patch.pinned !== undefined) {
         setWindowAlwaysOnTop(patch.pinned);
       }
@@ -298,6 +322,105 @@ export default function App() {
     },
     [mutateDay]
   );
+
+  const clearSavedSelection = useCallback(() => {
+    savedSelectionRef.current = null;
+    setSavedSelection(null);
+    emitSelectionState({ active: false, preview: "", currentColor: null });
+  }, []);
+
+  const applyColorToSavedSelection = useCallback(
+    (hex: string | null): boolean => {
+      const saved = savedSelectionRef.current;
+      if (!saved) return false;
+      const el = document.querySelector<HTMLDivElement>(`[data-line-id="${saved.lineId}"]`);
+      if (!el) return false;
+
+      const nextHtml = applyColorToElementRange(el, saved.start, saved.end, hex);
+      handleCommitHtml(saved.ymd, saved.lineId, nextHtml);
+
+      const updated: SavedTextSelection = { ...saved, currentColor: hex };
+      savedSelectionRef.current = updated;
+      setSavedSelection(updated);
+      if (hex) setLastInlineColor(hex);
+      emitSelectionState({ active: true, preview: updated.preview, currentColor: hex });
+      return true;
+    },
+    [handleCommitHtml]
+  );
+
+  // Track mouse text selection inside EditableLine so partial coloring works seamlessly across windows
+  useEffect(() => {
+    const syncSelection = () => {
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+        const anchor = sel.anchorNode;
+        const anchorEl = anchor
+          ? anchor.nodeType === Node.ELEMENT_NODE
+            ? (anchor as HTMLElement)
+            : anchor.parentElement
+          : null;
+        const lineEl = anchorEl?.closest<HTMLDivElement>("[data-line-id]");
+        const ymd = lineEl?.dataset.ymd;
+        const lineId = lineEl?.dataset.lineId;
+        if (lineEl && ymd && lineId) {
+          const info = getSelectionInElement(lineEl);
+          if (info) {
+            const next: SavedTextSelection = {
+              active: true,
+              ymd,
+              lineId,
+              start: info.start,
+              end: info.end,
+              preview: info.preview,
+              currentColor: info.currentColor
+            };
+            savedSelectionRef.current = next;
+            setSavedSelection(next);
+            emitSelectionState({
+              active: true,
+              preview: next.preview,
+              currentColor: next.currentColor
+            });
+            return;
+          }
+        }
+      }
+
+      // Only clear saved selection when main window actually has focus and user isn't interacting with inline color controls
+      if (!document.hasFocus()) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl?.closest("[data-inline-color-control]")) return;
+      if (savedSelectionRef.current) {
+        clearSavedSelection();
+      }
+    };
+
+    document.addEventListener("selectionchange", syncSelection);
+    return () => document.removeEventListener("selectionchange", syncSelection);
+  }, [clearSavedSelection]);
+
+  // Listen to commands emitted from the independent floating Appearance window
+  useEffect(() => {
+    const cleanups: Array<() => void> = [];
+    listenSettingsPatch((patch) => updateSettings(patch)).then((u) => u && cleanups.push(u));
+    listenApplySelectionColor(({ color }) => {
+      applyColorToSavedSelection(color);
+    }).then((u) => u && cleanups.push(u));
+    listenClearSelection(() => clearSavedSelection()).then((u) => u && cleanups.push(u));
+    listenAppearanceReady(() => {
+      emitSettingsSync(settingsRef.current);
+      const s = savedSelectionRef.current;
+      emitSelectionState(
+        s
+          ? { active: true, preview: s.preview, currentColor: s.currentColor }
+          : { active: false, preview: "", currentColor: null }
+      );
+    }).then((u) => u && cleanups.push(u));
+    return () => {
+      cleanups.forEach((fn) => fn());
+    };
+  }, [updateSettings, applyColorToSavedSelection, clearSavedSelection]);
 
   const handleConvertPrefix = useCallback(
     (ymd: string, lineId: string, newType: "todo" | "bullet", cleanedHtml: string) => {
@@ -1100,8 +1223,16 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => setPopover((p) => (p === "appearance" ? null : "appearance"))}
-            title="外观 · 书法字体 · 主题与调色盘"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (isTauriRuntime()) {
+                setPopover(null);
+                toggleAppearanceWindow();
+              } else {
+                setPopover((p) => (p === "appearance" ? null : "appearance"));
+              }
+            }}
+            title="外观 · 书法字体 · 主题与独立调色窗口"
             className="icon-btn w-7 h-7"
           >
             <PaletteIcon size={14} />
@@ -1225,7 +1356,18 @@ export default function App() {
           settings={settings}
           allFonts={allFonts}
           flowNoteDir={flowNoteDir}
+          selectionState={
+            savedSelection
+              ? {
+                  active: true,
+                  preview: savedSelection.preview,
+                  currentColor: savedSelection.currentColor
+                }
+              : { active: false, preview: "", currentColor: null }
+          }
           onUpdate={updateSettings}
+          onApplySelectionColor={(hex) => applyColorToSavedSelection(hex)}
+          onClearSelection={clearSavedSelection}
           onOpenFolder={() => openDataFolder()}
           onTestNotification={() => {
             sendDesktopNotification(
@@ -1524,6 +1666,89 @@ export default function App() {
           >
             S
           </button>
+          <div className="relative" data-inline-color-control="true">
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setShowQuickColorBar((v) => !v);
+              }}
+              title={
+                savedSelection
+                  ? `为选中文字「${savedSelection.preview}」调色`
+                  : "局部字体颜色（先用鼠标选中文字）"
+              }
+              className="icon-btn w-7 h-7 flex flex-col items-center justify-center leading-none"
+            >
+              <span className="text-[11px] font-semibold">A</span>
+              <span
+                className="w-3.5 h-[2.5px] rounded-full mt-[1px]"
+                style={{ backgroundColor: savedSelection?.currentColor || lastInlineColor }}
+              />
+            </button>
+
+            {showQuickColorBar && (
+              <div
+                data-inline-color-control="true"
+                onMouseDown={(e) => e.preventDefault()}
+                className="glass-popover absolute bottom-9 left-0 z-40 rounded-lg px-2.5 py-2 flex items-center gap-1.5 shadow-xl whitespace-nowrap"
+              >
+                {TEXT_SWATCHES.map((sw) => (
+                  <button
+                    key={sw}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      const ok = applyColorToSavedSelection(sw);
+                      if (!ok) {
+                        setStatusText("请先用鼠标选中要改色的文字");
+                        window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+                      } else {
+                        setShowQuickColorBar(false);
+                      }
+                    }}
+                    title={`设为 ${sw}`}
+                    className="w-4 h-4 rounded-full border border-white/30 cursor-pointer transition-transform hover:scale-115"
+                    style={{ backgroundColor: sw }}
+                  />
+                ))}
+                <span className="w-px h-3.5 bg-white/15 mx-0.5" />
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    const ok = applyColorToSavedSelection(null);
+                    if (!ok) {
+                      setStatusText("请先用鼠标选中要还原颜色的文字");
+                      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+                    } else {
+                      setShowQuickColorBar(false);
+                    }
+                  }}
+                  title="还原为默认字色"
+                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] text-white/85 cursor-pointer"
+                >
+                  还原
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setShowQuickColorBar(false);
+                    if (isTauriRuntime()) {
+                      openAppearanceWindow("text");
+                    } else {
+                      setPopover("appearance");
+                    }
+                  }}
+                  title="打开可自由移动的 2D 调色盘窗口"
+                  className="px-1.5 py-0.5 rounded bg-[#63c76a]/25 hover:bg-[#63c76a]/40 text-[10px] text-[#b4f0b9] cursor-pointer"
+                >
+                  调色盘…
+                </button>
+              </div>
+            )}
+          </div>
           <span className="w-px h-3.5 bg-current opacity-15 mx-1" />
           <button
             type="button"

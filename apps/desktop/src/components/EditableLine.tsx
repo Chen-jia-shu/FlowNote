@@ -121,6 +121,7 @@ export const EditableLine: React.FC<EditableLineProps> = ({
       ref={elRef}
       contentEditable
       suppressContentEditableWarning
+      data-ymd={ymd}
       data-line-id={line.id}
       data-placeholder={placeholder || ((line.indent ?? 0) > 0 ? "写一条子待办…" : "随手记点什么…")}
       onFocus={() => onFocusLine(ymd, line.id)}

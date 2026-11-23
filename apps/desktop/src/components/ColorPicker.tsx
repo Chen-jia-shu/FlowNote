@@ -1,14 +1,19 @@
 import React, { useEffect, useRef, useState } from "react";
 import { BG_SWATCHES, HEADER_SWATCHES, TEXT_SWATCHES } from "../themes";
+import type { TextSelectionState } from "../inlineFormat";
 
 interface ColorPickerProps {
   headerColor: string;
   bgColor: string;
   textColor: string | null;
   autoTextColor: string;
+  selectionState?: TextSelectionState;
+  focusTabSignal?: { tab: "header" | "bg" | "text"; seq: number } | null;
   onChangeHeaderColor: (hex: string) => void;
   onChangeBgColor: (hex: string) => void;
   onChangeTextColor: (hex: string | null) => void;
+  onApplySelectionColor?: (hex: string | null) => void;
+  onClearSelection?: () => void;
 }
 
 function hexToHsv(hex: string): { h: number; s: number; v: number } {
@@ -48,13 +53,44 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({
   bgColor,
   textColor,
   autoTextColor,
+  selectionState,
+  focusTabSignal,
   onChangeHeaderColor,
   onChangeBgColor,
-  onChangeTextColor
+  onChangeTextColor,
+  onApplySelectionColor,
+  onClearSelection
 }) => {
-  const [target, setTarget] = useState<"header" | "bg" | "text">("header");
+  const hasSelection = Boolean(selectionState?.active && onApplySelectionColor);
+  const [target, setTarget] = useState<"header" | "bg" | "text">(() =>
+    hasSelection ? "text" : "header"
+  );
+  const prevSelectionActiveRef = useRef(hasSelection);
+
+  // Auto-switch to "字体色" whenever the user newly selects text in the note
+  useEffect(() => {
+    if (hasSelection && !prevSelectionActiveRef.current) {
+      setTarget("text");
+    }
+    prevSelectionActiveRef.current = hasSelection;
+  }, [hasSelection]);
+
+  // Explicit tab focus request (e.g. clicking "更多调色…" from bottom bar)
+  useEffect(() => {
+    if (focusTabSignal?.tab) {
+      setTarget(focusTabSignal.tab);
+    }
+  }, [focusTabSignal]);
+
   const activeHex =
-    target === "header" ? headerColor : target === "bg" ? bgColor : (textColor || autoTextColor);
+    target === "header"
+      ? headerColor
+      : target === "bg"
+        ? bgColor
+        : hasSelection
+          ? selectionState?.currentColor || textColor || autoTextColor
+          : textColor || autoTextColor;
+
   const [hsv, setHsv] = useState(() => hexToHsv(activeHex));
   const [hexDraft, setHexDraft] = useState(activeHex);
   const draggingRef = useRef(false);
@@ -68,9 +104,15 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({
   }, [activeHex, target]);
 
   const emitColor = (hex: string) => {
-    if (target === "header") onChangeHeaderColor(hex);
-    else if (target === "bg") onChangeBgColor(hex);
-    else onChangeTextColor(hex);
+    if (target === "header") {
+      onChangeHeaderColor(hex);
+    } else if (target === "bg") {
+      onChangeBgColor(hex);
+    } else if (hasSelection && onApplySelectionColor) {
+      onApplySelectionColor(hex);
+    } else {
+      onChangeTextColor(hex);
+    }
   };
 
   const handleSvPointer = (clientX: number, clientY: number) => {
@@ -129,14 +171,40 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({
           <button
             type="button"
             onClick={() => setTarget("text")}
-            className={`px-1.5 py-0.5 rounded cursor-pointer ${
+            className={`px-1.5 py-0.5 rounded cursor-pointer flex items-center gap-1 ${
               target === "text" ? "bg-white/20 text-white font-semibold" : "text-white/60 hover:text-white"
             }`}
           >
-            字体色
+            <span>字体色</span>
+            {hasSelection && <span className="w-1.5 h-1.5 rounded-full bg-[#63c76a]" />}
           </button>
         </div>
       </div>
+
+      {/* Scope indicator for text color: Selected partial text vs Global default */}
+      {target === "text" && (
+        hasSelection ? (
+          <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-md bg-[#63c76a]/15 border border-[#63c76a]/35 text-[11px]">
+            <span className="text-[#a8e6ad] truncate" title={`仅修改选中文字：${selectionState?.preview}`}>
+              局部改色：“{selectionState?.preview}”
+            </span>
+            {onClearSelection && (
+              <button
+                type="button"
+                onClick={onClearSelection}
+                className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white/80 shrink-0 cursor-pointer"
+                title="取消局部选区，改为调整全局默认字色"
+              >
+                改全局
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="text-[10px] text-white/45 leading-snug">
+            当前作用于全局默认字色；用鼠标选中便签内任意文字后再调色，即可只改选中部分。
+          </div>
+        )
+      )}
 
       {/* 2D Saturation / Brightness Pad */}
       <div
@@ -192,7 +260,16 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({
           }}
           className="flex-1 px-2 py-1 rounded-md bg-white/8 border border-white/12 font-mono-code text-xs text-white outline-none focus:border-[#63c76a]"
         />
-        {target === "text" && textColor ? (
+        {target === "text" && hasSelection && onApplySelectionColor ? (
+          <button
+            type="button"
+            onClick={() => onApplySelectionColor(null)}
+            title="清除选中文字的局部颜色，恢复默认字色"
+            className="px-1.5 py-0.5 rounded bg-white/12 hover:bg-white/20 text-[11px] text-white/85 cursor-pointer shrink-0"
+          >
+            还原
+          </button>
+        ) : target === "text" && textColor ? (
           <button
             type="button"
             onClick={() => onChangeTextColor(null)}

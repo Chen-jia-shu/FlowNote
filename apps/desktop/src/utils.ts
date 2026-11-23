@@ -1,4 +1,5 @@
 import type { ArchivedWeekGroup, NoteLine, WeekMode } from "./types";
+import { htmlToInlineMarkdown, inlineMarkdownToHtml } from "./inlineFormat";
 
 export const WEEKDAYS_SHORT = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 export const WEEKDAYS_FULL = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
@@ -96,7 +97,7 @@ export function linesToMarkdown(lines: NoteLine[]): string {
         return `![${l.name || "image"}](${l.src || ""})`;
       }
       const prefix = "  ".repeat(Math.max(0, Math.min(9, l.indent ?? 0)));
-      const text = stripHtml(l.html);
+      const text = htmlToInlineMarkdown(l.html);
       if (l.type === "todo") return `${prefix}- [${l.done ? "x" : " "}] ${text}`;
       if (l.type === "bullet") return `${prefix}- ${text}`;
       return `${prefix}${text}`;
@@ -135,7 +136,7 @@ export function markdownToLines(md: string): NoteLine[] {
           id: uid(),
           type: "todo",
           done: todoMatch[1].toLowerCase() === "x",
-          html: escapeHtml(todoMatch[2]),
+          html: inlineMarkdownToHtml(todoMatch[2]),
           indent
         };
       }
@@ -145,11 +146,11 @@ export function markdownToLines(md: string): NoteLine[] {
           id: uid(),
           type: "bullet",
           done: false,
-          html: escapeHtml(bulletMatch[1]),
+          html: inlineMarkdownToHtml(bulletMatch[1]),
           indent
         };
       }
-      return { id: uid(), type: "plain", done: false, html: escapeHtml(trimmed), indent };
+      return { id: uid(), type: "plain", done: false, html: inlineMarkdownToHtml(trimmed), indent };
     });
   return normalizeLineIndents(rawLines);
 }

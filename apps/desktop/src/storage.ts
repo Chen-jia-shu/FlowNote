@@ -1,7 +1,8 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppSettings, DockedSide, FontProfile, NoteLine } from "./types";
+import type { TextSelectionState } from "./inlineFormat";
 import { linesToMarkdown, markdownToLines, getTodayYMD, uid } from "./utils";
 
 const WEB_NOTES_KEY = "flownote_desktop_web_notes_v1";
@@ -238,5 +239,88 @@ export async function sendDesktopNotification(title: string, body: string): Prom
     new Notification(title, { body });
   }
 }
+
+export async function openAppearanceWindow(focusTab?: "header" | "bg" | "text"): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("open_appearance_window", { focusTab: focusTab ?? null });
+  }
+}
+
+export async function toggleAppearanceWindow(): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return invoke<boolean>("toggle_appearance_window");
+  }
+  return false;
+}
+
+export async function closeAppearanceWindow(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("close_appearance_window");
+  }
+}
+
+export async function emitSettingsSync(settings: AppSettings): Promise<void> {
+  if (isTauriRuntime()) await emit("flownote://settings-sync", settings);
+}
+
+export async function listenSettingsSync(handler: (settings: AppSettings) => void): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<AppSettings>("flownote://settings-sync", (ev) => handler(ev.payload));
+}
+
+export async function emitSettingsPatch(patch: Partial<AppSettings>): Promise<void> {
+  if (isTauriRuntime()) await emit("flownote://settings-patch", patch);
+}
+
+export async function listenSettingsPatch(handler: (patch: Partial<AppSettings>) => void): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<Partial<AppSettings>>("flownote://settings-patch", (ev) => handler(ev.payload));
+}
+
+export async function emitSelectionState(state: TextSelectionState): Promise<void> {
+  if (isTauriRuntime()) await emit("flownote://selection-state", state);
+}
+
+export async function listenSelectionState(handler: (state: TextSelectionState) => void): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<TextSelectionState>("flownote://selection-state", (ev) => handler(ev.payload));
+}
+
+export async function emitApplySelectionColor(color: string | null): Promise<void> {
+  if (isTauriRuntime()) await emit("flownote://apply-selection-color", { color });
+}
+
+export async function listenApplySelectionColor(
+  handler: (payload: { color: string | null }) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<{ color: string | null }>("flownote://apply-selection-color", (ev) => handler(ev.payload));
+}
+
+export async function emitClearSelection(): Promise<void> {
+  if (isTauriRuntime()) await emit("flownote://clear-selection", {});
+}
+
+export async function listenClearSelection(handler: () => void): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen("flownote://clear-selection", () => handler());
+}
+
+export async function emitAppearanceReady(): Promise<void> {
+  if (isTauriRuntime()) await emit("flownote://appearance-ready", {});
+}
+
+export async function listenAppearanceReady(handler: () => void): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen("flownote://appearance-ready", () => handler());
+}
+
+export async function listenAppearanceFocusTab(
+  handler: (tab: "header" | "bg" | "text") => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<"header" | "bg" | "text">("flownote://appearance-focus-tab", (ev) => handler(ev.payload));
+}
+
 
 

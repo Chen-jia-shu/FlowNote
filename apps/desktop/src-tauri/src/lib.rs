@@ -8,7 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 #[cfg(target_os = "windows")]
@@ -378,6 +381,11 @@ fn unpeek_docked_window(app: AppHandle, state: State<'_, AppState>) -> Result<()
     if is_left_mouse_down() {
         return Ok(());
     }
+    if let Some(app_win) = app.get_webview_window("appearance") {
+        if app_win.is_visible().unwrap_or(false) {
+            return Ok(());
+        }
+    }
     let side = {
         let dock = state.dock.lock().map_err(|_| "lock poisoned")?;
         if !dock.peeking {
@@ -428,8 +436,124 @@ fn undock_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), Strin
     Ok(())
 }
 
+fn ensure_appearance_window(app: &AppHandle) -> Result<(tauri::WebviewWindow, bool), String> {
+    if let Some(existing) = app.get_webview_window("appearance") {
+        return Ok((existing, false));
+    }
+
+    let win = WebviewWindowBuilder::new(
+        app,
+        "appearance",
+        WebviewUrl::App("index.html?window=appearance".into()),
+    )
+    .title("FlowNote 外观与调色")
+    .inner_size(328.0, 560.0)
+    .min_inner_size(292.0, 380.0)
+    .resizable(true)
+    .maximizable(false)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .shadow(true)
+    .skip_taskbar(true)
+    .visible(false)
+    .build()
+    .map_err(|e| e.to_string())?;
+
+    // Position neatly beside the main sticky window so it never covers the text
+    if let Some(main_win) = app.get_webview_window("main") {
+        if let (Ok(main_pos), Ok(main_size), Ok(Some(monitor))) = (
+            main_win.outer_position(),
+            main_win.outer_size(),
+            main_win.current_monitor(),
+        ) {
+            let scale = monitor.scale_factor().max(1.0);
+            let area = monitor.work_area();
+            let wa_x = area.position.x;
+            let wa_y = area.position.y;
+            let wa_w = area.size.width as i32;
+            let wa_h = area.size.height as i32;
+            let app_w = (328.0 * scale) as i32;
+            let app_h = (560.0 * scale) as i32;
+            let gap = (12.0 * scale) as i32;
+
+            let right_x = main_pos.x + main_size.width as i32 + gap;
+            let left_x = main_pos.x - app_w - gap;
+            let target_x = if right_x + app_w <= wa_x + wa_w {
+                right_x
+            } else if left_x >= wa_x {
+                left_x
+            } else {
+                (wa_x + wa_w - app_w - gap).max(wa_x + gap)
+            };
+            let max_y = (wa_y + wa_h - app_h - gap).max(wa_y + gap);
+            let target_y = main_pos.y.clamp(wa_y + gap, max_y);
+            let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
+        }
+    }
+
+    let app_handle = app.clone();
+    win.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            if let Some(w) = app_handle.get_webview_window("appearance") {
+                let _ = w.hide();
+            }
+            let _ = app_handle.emit("flownote://appearance-visibility", false);
+        }
+        WindowEvent::Resized(_) => {
+            if let Some(w) = app_handle.get_webview_window("appearance") {
+                if w.is_maximized().unwrap_or(false) {
+                    let _ = w.unmaximize();
+                }
+            }
+        }
+        _ => {}
+    });
+
+    Ok((win, true))
+}
+
+#[tauri::command]
+fn open_appearance_window(app: AppHandle, focus_tab: Option<String>) -> Result<(), String> {
+    let (win, _created) = ensure_appearance_window(&app)?;
+    let _ = win.show();
+    let _ = win.unminimize();
+    let _ = win.set_focus();
+    let _ = app.emit("flownote://appearance-visibility", true);
+    if let Some(tab) = focus_tab {
+        let _ = app.emit("flownote://appearance-focus-tab", tab);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn toggle_appearance_window(app: AppHandle) -> Result<bool, String> {
+    if let Some(existing) = app.get_webview_window("appearance") {
+        if existing.is_visible().unwrap_or(false) {
+            let _ = existing.hide();
+            let _ = app.emit("flownote://appearance-visibility", false);
+            return Ok(false);
+        }
+    }
+    open_appearance_window(app, None)?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn close_appearance_window(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("appearance") {
+        let _ = win.hide();
+    }
+    let _ = app.emit("flownote://appearance-visibility", false);
+    Ok(())
+}
+
 #[tauri::command]
 fn hide_to_tray(app: AppHandle) -> Result<(), String> {
+    if let Some(app_win) = app.get_webview_window("appearance") {
+        let _ = app_win.hide();
+    }
     if let Some(win) = app.get_webview_window("main") {
         win.hide().map_err(|e| e.to_string())?;
     }
@@ -666,6 +790,9 @@ pub fn run() {
                         let app = tray.app_handle();
                         if let Some(w) = app.get_webview_window("main") {
                             if w.is_visible().unwrap_or(false) {
+                                if let Some(aw) = app.get_webview_window("appearance") {
+                                    let _ = aw.hide();
+                                }
                                 let _ = w.hide();
                             } else {
                                 let _ = w.show();
@@ -682,6 +809,9 @@ pub fn run() {
                 if event.state() == ShortcutState::Pressed {
                     if let Some(w) = app.get_webview_window("main") {
                         if w.is_visible().unwrap_or(false) {
+                            if let Some(aw) = app.get_webview_window("appearance") {
+                                let _ = aw.hide();
+                            }
                             let _ = w.hide();
                         } else {
                             let _ = w.show();
@@ -742,6 +872,9 @@ pub fn run() {
             peek_docked_window,
             unpeek_docked_window,
             undock_window,
+            open_appearance_window,
+            toggle_appearance_window,
+            close_appearance_window,
             hide_to_tray,
             send_windows_notification
         ])

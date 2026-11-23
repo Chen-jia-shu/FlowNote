@@ -1,0 +1,102 @@
+import React, { useEffect, useMemo, useState } from "react";
+import type { AppSettings, FontProfile } from "../types";
+import type { TextSelectionState } from "../inlineFormat";
+import { BUILTIN_FONTS } from "../themes";
+import {
+  DEFAULT_SETTINGS,
+  closeAppearanceWindow,
+  emitAppearanceReady,
+  emitApplySelectionColor,
+  emitClearSelection,
+  emitSettingsPatch,
+  getFlowNoteDir,
+  listenAppearanceFocusTab,
+  listenSelectionState,
+  listenSettingsSync,
+  loadSettings,
+  loadUserCustomFonts,
+  openDataFolder,
+  sendDesktopNotification
+} from "../storage";
+import { AppearancePopover } from "./AppearancePopover";
+
+export const AppearanceWindowApp: React.FC = () => {
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [customFonts, setCustomFonts] = useState<FontProfile[]>([]);
+  const [flowNoteDir, setFlowNoteDir] = useState<string>("~/FlowNote");
+  const [selectionState, setSelectionState] = useState<TextSelectionState>({
+    active: false,
+    preview: "",
+    currentColor: null
+  });
+  const [focusTabSignal, setFocusTabSignal] = useState<{
+    tab: "header" | "bg" | "text";
+    seq: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [loadedSettings, dir, userFonts] = await Promise.all([
+        loadSettings(),
+        getFlowNoteDir(),
+        loadUserCustomFonts()
+      ]);
+      if (!active) return;
+      setSettings(loadedSettings);
+      setFlowNoteDir(dir);
+      setCustomFonts(userFonts);
+      emitAppearanceReady();
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const cleanups: Array<() => void> = [];
+    listenSettingsSync((next) => setSettings(next)).then((u) => u && cleanups.push(u));
+    listenSelectionState((next) => setSelectionState(next)).then((u) => u && cleanups.push(u));
+    listenAppearanceFocusTab((tab) => {
+      setFocusTabSignal((prev) => ({ tab, seq: (prev?.seq ?? 0) + 1 }));
+    }).then((u) => u && cleanups.push(u));
+    return () => {
+      cleanups.forEach((fn) => fn());
+    };
+  }, []);
+
+  const allFonts = useMemo(() => [...BUILTIN_FONTS, ...customFonts], [customFonts]);
+
+  const handleUpdate = (patch: Partial<AppSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+    emitSettingsPatch(patch);
+  };
+
+  return (
+    <AppearancePopover
+      standalone
+      settings={settings}
+      allFonts={allFonts}
+      flowNoteDir={flowNoteDir}
+      selectionState={selectionState}
+      focusTabSignal={focusTabSignal}
+      onUpdate={handleUpdate}
+      onApplySelectionColor={(hex) => {
+        setSelectionState((prev) => (prev.active ? { ...prev, currentColor: hex } : prev));
+        emitApplySelectionColor(hex);
+      }}
+      onClearSelection={() => {
+        setSelectionState({ active: false, preview: "", currentColor: null });
+        emitClearSelection();
+      }}
+      onOpenFolder={() => openDataFolder()}
+      onTestNotification={() =>
+        sendDesktopNotification(
+          "FlowNote 会议提醒测试",
+          "如果你看到了这条通知，说明 Windows 原生桌面提醒已正常工作！"
+        )
+      }
+      onClose={() => closeAppearanceWindow()}
+    />
+  );
+};
