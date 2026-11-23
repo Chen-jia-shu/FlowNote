@@ -436,29 +436,35 @@ fn undock_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), Strin
     Ok(())
 }
 
-fn ensure_appearance_window(app: &AppHandle) -> Result<(tauri::WebviewWindow, bool), String> {
+fn ensure_appearance_window(
+    app: &AppHandle,
+    initial_tab: Option<&str>,
+) -> Result<(tauri::WebviewWindow, bool), String> {
     if let Some(existing) = app.get_webview_window("appearance") {
         return Ok((existing, false));
     }
 
-    let win = WebviewWindowBuilder::new(
-        app,
-        "appearance",
-        WebviewUrl::App("index.html?window=appearance".into()),
-    )
-    .title("FlowNote 外观与调色")
-    .inner_size(328.0, 560.0)
-    .min_inner_size(292.0, 380.0)
-    .resizable(true)
-    .maximizable(false)
-    .decorations(false)
-    .transparent(true)
-    .always_on_top(true)
-    .shadow(true)
-    .skip_taskbar(true)
-    .visible(false)
-    .build()
-    .map_err(|e| e.to_string())?;
+    let url = match initial_tab {
+        Some(tab) if matches!(tab, "header" | "bg" | "text") => {
+            format!("index.html?window=appearance&tab={}", tab)
+        }
+        _ => "index.html?window=appearance".to_string(),
+    };
+
+    let win = WebviewWindowBuilder::new(app, "appearance", WebviewUrl::App(url.into()))
+        .title("FlowNote 外观与调色")
+        .inner_size(328.0, 560.0)
+        .min_inner_size(292.0, 380.0)
+        .resizable(true)
+        .maximizable(false)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .shadow(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
 
     // Position neatly beside the main sticky window so it never covers the text
     if let Some(main_win) = app.get_webview_window("main") {
@@ -514,9 +520,10 @@ fn ensure_appearance_window(app: &AppHandle) -> Result<(tauri::WebviewWindow, bo
     Ok((win, true))
 }
 
+/// MUST be async on Windows: creating a WebView2 window inside a sync command deadlocks the UI thread.
 #[tauri::command]
-fn open_appearance_window(app: AppHandle, focus_tab: Option<String>) -> Result<(), String> {
-    let (win, _created) = ensure_appearance_window(&app)?;
+async fn open_appearance_window(app: AppHandle, focus_tab: Option<String>) -> Result<(), String> {
+    let (win, _created) = ensure_appearance_window(&app, focus_tab.as_deref())?;
     let _ = win.show();
     let _ = win.unminimize();
     let _ = win.set_focus();
@@ -527,8 +534,9 @@ fn open_appearance_window(app: AppHandle, focus_tab: Option<String>) -> Result<(
     Ok(())
 }
 
+/// MUST be async on Windows to avoid WebView2 window creation deadlock.
 #[tauri::command]
-fn toggle_appearance_window(app: AppHandle) -> Result<bool, String> {
+async fn toggle_appearance_window(app: AppHandle) -> Result<bool, String> {
     if let Some(existing) = app.get_webview_window("appearance") {
         if existing.is_visible().unwrap_or(false) {
             let _ = existing.hide();
@@ -536,12 +544,12 @@ fn toggle_appearance_window(app: AppHandle) -> Result<bool, String> {
             return Ok(false);
         }
     }
-    open_appearance_window(app, None)?;
+    open_appearance_window(app, None).await?;
     Ok(true)
 }
 
 #[tauri::command]
-fn close_appearance_window(app: AppHandle) -> Result<(), String> {
+async fn close_appearance_window(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("appearance") {
         let _ = win.hide();
     }

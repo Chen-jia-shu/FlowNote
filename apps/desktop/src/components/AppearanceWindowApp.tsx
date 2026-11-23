@@ -32,7 +32,13 @@ export const AppearanceWindowApp: React.FC = () => {
   const [focusTabSignal, setFocusTabSignal] = useState<{
     tab: "header" | "bg" | "text";
     seq: number;
-  } | null>(null);
+  } | null>(() => {
+    const raw = new URLSearchParams(window.location.search).get("tab");
+    if (raw === "header" || raw === "bg" || raw === "text") {
+      return { tab: raw, seq: 1 };
+    }
+    return null;
+  });
 
   useEffect(() => {
     let active = true;

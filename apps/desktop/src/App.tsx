@@ -1815,9 +1815,12 @@ export default function App() {
           />
         </div>
 
-        <div className="flex items-center gap-1.5 text-[11px] opacity-72 pr-2.5">
-          <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: settings.headerColor }} />
-          <span>{statusText}</span>
+        <div
+          className="flex items-center gap-1.5 text-[11px] opacity-72 pr-1.5 min-w-0 whitespace-nowrap"
+          title={statusText}
+        >
+          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: settings.headerColor }} />
+          <span className="truncate">{statusText === "已保存 · Codex MCP 就绪" ? "已保存 · MCP" : statusText}</span>
         </div>
       </footer>
 
