@@ -1,0 +1,196 @@
+import type { ArchivedWeekGroup, NoteLine, WeekMode } from "./types";
+
+export const WEEKDAYS_SHORT = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+export const WEEKDAYS_FULL = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+
+export function uid(): string {
+  return "l_" + Math.random().toString(36).slice(2, 10);
+}
+
+export function formatYMD(dt: Date): string {
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
+export function getTodayYMD(): string {
+  return formatYMD(new Date());
+}
+
+export function parseYMD(str: string): Date {
+  const [y, m, d] = str.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+export function shortMD(ymd: string): string {
+  return ymd.slice(5).replace("-", ".");
+}
+
+export function getWeekRange(anchorToday: string, mode: WeekMode, weekOffset: number): string[] {
+  const base = parseYMD(anchorToday);
+  const start = new Date(base);
+  if (mode === "rolling") {
+    start.setDate(start.getDate() + weekOffset * 7);
+  } else {
+    const dow = base.getDay();
+    const diffToMon = dow === 0 ? -6 : 1 - dow;
+    start.setDate(start.getDate() + diffToMon + weekOffset * 7);
+  }
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    return formatYMD(d);
+  });
+}
+
+export function isLightColor(hex: string): boolean {
+  const c = (hex || "#1d1f21").replace("#", "");
+  const r = parseInt(c.slice(0, 2), 16) || 0;
+  const g = parseInt(c.slice(2, 4), 16) || 0;
+  const b = parseInt(c.slice(4, 6), 16) || 0;
+  return 0.299 * r + 0.587 * g + 0.114 * b > 152;
+}
+
+export function hexToRgba(hex: string, alpha01: number): string {
+  const c = (hex || "#1d1f21").replace("#", "");
+  const r = parseInt(c.slice(0, 2), 16) || 0;
+  const g = parseInt(c.slice(2, 4), 16) || 0;
+  const b = parseInt(c.slice(4, 6), 16) || 0;
+  return `rgba(${r}, ${g}, ${b}, ${alpha01})`;
+}
+
+export function stripHtml(html: string): string {
+  const div = document.createElement("div");
+  div.innerHTML = html || "";
+  return (div.textContent || div.innerText || "").trim();
+}
+
+export function escapeHtml(str: string): string {
+  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+export function dayHasContent(lines?: NoteLine[]): boolean {
+  if (!lines) return false;
+  return lines.some((l) => l.type === "image" || stripHtml(l.html) !== "");
+}
+
+/** Enforce valid tree hierarchy up to 10 levels (0..9) with max +1 depth jump per line */
+export function normalizeLineIndents(lines: NoteLine[]): NoteLine[] {
+  let prevTextIndent = -1;
+  return lines.map((line) => {
+    if (line.type === "image") {
+      return (line.indent ?? 0) === 0 ? line : { ...line, indent: 0 };
+    }
+    const raw = Math.floor(line.indent ?? 0);
+    const desired =
+      prevTextIndent < 0 ? 0 : Math.max(0, Math.min(9, prevTextIndent + 1, raw));
+    prevTextIndent = desired;
+    return (line.indent ?? 0) === desired ? line : { ...line, indent: desired };
+  });
+}
+
+/** Serialize NoteLine[] into clean standard Markdown compatible with Codex MCP (2 spaces per level, up to 10 levels) */
+export function linesToMarkdown(lines: NoteLine[]): string {
+  const valid = normalizeLineIndents(lines.filter((l) => l.type === "image" || stripHtml(l.html) !== ""));
+  return valid
+    .map((l) => {
+      if (l.type === "image") {
+        return `![${l.name || "image"}](${l.src || ""})`;
+      }
+      const prefix = "  ".repeat(Math.max(0, Math.min(9, l.indent ?? 0)));
+      const text = stripHtml(l.html);
+      if (l.type === "todo") return `${prefix}- [${l.done ? "x" : " "}] ${text}`;
+      if (l.type === "bullet") return `${prefix}- ${text}`;
+      return `${prefix}${text}`;
+    })
+    .join("\n");
+}
+
+/** Parse standard Markdown lines (e.g. written by user or Codex MCP) into up-to-10-level NoteLine[] */
+export function markdownToLines(md: string): NoteLine[] {
+  if (!md || !md.trim()) return [];
+  const rawLines = md
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .filter((raw) => raw.trim().length > 0)
+    .map((raw): NoteLine => {
+      const leadMatch = raw.match(/^([ \t]*)/);
+      const leadStr = leadMatch ? leadMatch[1].replace(/\t/g, "  ") : "";
+      const indent = Math.min(9, Math.floor(leadStr.length / 2));
+      const trimmed = raw.trimStart();
+
+      const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+      if (imgMatch) {
+        return {
+          id: uid(),
+          type: "image",
+          done: false,
+          html: "",
+          indent: 0,
+          name: imgMatch[1] || "image.png",
+          src: imgMatch[2]
+        };
+      }
+      const todoMatch = trimmed.match(/^-\s*\[([ xX])\]\s*(.*)$/);
+      if (todoMatch) {
+        return {
+          id: uid(),
+          type: "todo",
+          done: todoMatch[1].toLowerCase() === "x",
+          html: escapeHtml(todoMatch[2]),
+          indent
+        };
+      }
+      const bulletMatch = trimmed.match(/^[-*•]\s+(.*)$/);
+      if (bulletMatch) {
+        return {
+          id: uid(),
+          type: "bullet",
+          done: false,
+          html: escapeHtml(bulletMatch[1]),
+          indent
+        };
+      }
+      return { id: uid(), type: "plain", done: false, html: escapeHtml(trimmed), indent };
+    });
+  return normalizeLineIndents(rawLines);
+}
+
+export function computeArchivedWeeks(
+  notes: Record<string, NoteLine[]>,
+  todayYMD: string,
+  mode: WeekMode
+): ArchivedWeekGroup[] {
+  const currentStart = getWeekRange(todayYMD, mode, 0)[0];
+  const buckets = new Map<string, ArchivedWeekGroup>();
+
+  Object.keys(notes).forEach((ymd) => {
+    if (ymd < currentStart && dayHasContent(notes[ymd])) {
+      const diffDays = Math.floor((parseYMD(ymd).getTime() - parseYMD(currentStart).getTime()) / 86400000);
+      const weekIdx = Math.floor(diffDays / 7);
+      const wDates = getWeekRange(todayYMD, mode, weekIdx);
+      const key = `${wDates[0]}_${wDates[6]}`;
+      let group = buckets.get(key);
+      if (!group) {
+        group = {
+          key,
+          start: wDates[0],
+          end: wDates[6],
+          label: `${shortMD(wDates[0])} - ${shortMD(wDates[6])} 一周零碎记录`,
+          days: [],
+          itemCount: 0,
+          openTodos: 0
+        };
+        buckets.set(key, group);
+      }
+      const valid = (notes[ymd] || []).filter((l) => l.type === "image" || stripHtml(l.html) !== "");
+      if (valid.length > 0) {
+        group.days.push(ymd);
+        group.itemCount += valid.length;
+        group.openTodos += valid.filter((l) => l.type === "todo" && !l.done).length;
+      }
+    }
+  });
+
+  return Array.from(buckets.values())
+    .sort((a, b) => b.start.localeCompare(a.start))
+    .map((g) => ({ ...g, days: [...g.days].sort() }));
+}

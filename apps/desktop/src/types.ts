@@ -1,0 +1,69 @@
+export type LineType = "bullet" | "todo" | "plain" | "image";
+export type WeekMode = "rolling" | "natural";
+export type DockedSide = "left" | "right" | "top" | null;
+
+export const MAX_INDENT = 9; // 10 levels total: 0 (Level 1) .. 9 (Level 10)
+
+export interface NoteLine {
+  id: string;
+  type: LineType;
+  done: boolean;
+  html: string;
+  /** Nesting level 0..9 (up to 10 levels: 0 = top-level, 1..9 = nested subtasks) */
+  indent?: number;
+  src?: string;
+  name?: string;
+  /** Incremented ONLY on external/programmatic updates so React never resets caret or kills IME composition */
+  syncVersion?: number;
+}
+
+export interface FontProfile {
+  id: string;
+  label: string;
+  sample: string;
+  category: "calligraphy" | "classic";
+  /** CJK font family list (Latin & digits automatically prefer Times New Roman when latinTimesNewRoman is enabled) */
+  cjkStack: string;
+  /** Optional custom font URL loaded from ~/FlowNote/fonts/ */
+  customUrl?: string;
+}
+
+export interface ThemePreset {
+  id: string;
+  name: string;
+  tag: string;
+  headerColor: string;
+  bgColor: string;
+  bgOpacity: number;
+  recommendedFont?: string;
+}
+
+export interface AppSettings {
+  weekMode: WeekMode;
+  fontId: string;
+  latinTimesNewRoman: boolean;
+  fontSize: number;
+  lineHeight: number;
+  headerColor: string;
+  bgColor: string;
+  /** Custom text color hex, or null to auto-adapt to background luminance */
+  textColor: string | null;
+  bgOpacity: number;
+  bgImage: string | null;
+  pinned: boolean;
+  compactEmpty: boolean;
+  edgeAutoFold: boolean;
+  reminderLeadMinutes: number;
+  showUpcomingBar: boolean;
+  expandedArchives: Record<string, boolean>;
+}
+
+export interface ArchivedWeekGroup {
+  key: string;
+  start: string;
+  end: string;
+  label: string;
+  days: string[];
+  itemCount: number;
+  openTodos: number;
+}

@@ -1,0 +1,1611 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MAX_INDENT, type AppSettings, type DockedSide, type FontProfile, type LineType, type NoteLine } from "./types";
+import { BUILTIN_FONTS, buildEffectiveFontFamily } from "./themes";
+import {
+  DEFAULT_SETTINGS,
+  dockWindowToEdge,
+  getFlowNoteDir,
+  hideWindowToTray,
+  isTauriRuntime,
+  listenDockStateChanges,
+  listenExternalNoteChanges,
+  loadAllNotes,
+  loadSettings,
+  loadUserCustomFonts,
+  openDataFolder,
+  peekDockedWindow,
+  saveDayNote,
+  saveSettings,
+  sendDesktopNotification,
+  setEdgeAutoFoldEnabled,
+  setWindowAlwaysOnTop,
+  startNativeResize,
+  undockWindow,
+  unpeekDockedWindow
+} from "./storage";
+import {
+  WEEKDAYS_SHORT,
+  computeArchivedWeeks,
+  dayHasContent,
+  getTodayYMD,
+  getWeekRange,
+  hexToRgba,
+  isLightColor,
+  markdownToLines,
+  normalizeLineIndents,
+  parseYMD,
+  shortMD,
+  stripHtml,
+  uid
+} from "./utils";
+import {
+  collectUpcomingEvents,
+  formatMoveBadgeLabel,
+  parseLineSchedule,
+  type UpcomingEvent
+} from "./dateParser";
+import {
+  ArchiveIcon,
+  CalendarIcon,
+  CheckSquareIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  DockRightIcon,
+  DownloadIcon,
+  ImageIcon,
+  IndentDecreaseIcon,
+  IndentIncreaseIcon,
+  ListIcon,
+  PaletteIcon,
+  PinIcon,
+  PlusIcon,
+  SearchIcon
+} from "./components/Icons";
+import { CalendarPopover } from "./components/CalendarPopover";
+import { AppearancePopover } from "./components/AppearancePopover";
+import { ExportModal } from "./components/ExportModal";
+import { EditableLine } from "./components/EditableLine";
+
+export default function App() {
+  const todayYMD = useMemo(() => getTodayYMD(), []);
+  const [notes, setNotes] = useState<Record<string, NoteLine[]>>({});
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [userFonts, setUserFonts] = useState<FontProfile[]>([]);
+  const [flowNoteDir, setFlowNoteDir] = useState("~/FlowNote");
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [activeDay, setActiveDay] = useState(todayYMD);
+  const [activeLineId, setActiveLineId] = useState<string | null>(null);
+  const [popover, setPopover] = useState<"calendar" | "appearance" | null>(null);
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showExport, setShowExport] = useState(false);
+  const [statusText, setStatusText] = useState("已保存 · Codex MCP 就绪");
+  const [flashedDay, setFlashedDay] = useState<string | null>(null);
+  const [upcomingCollapsed, setUpcomingCollapsed] = useState(false);
+  const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
+  const [clockTick, setClockTick] = useState(() => Date.now());
+  const [activeReminder, setActiveReminder] = useState<UpcomingEvent | null>(null);
+  const [dockState, setDockState] = useState<{ dockedSide: DockedSide; peeking: boolean }>({
+    dockedSide: null,
+    peeking: false
+  });
+
+  const saveTimersRef = useRef<Record<string, number>>({});
+  const unpeekTimerRef = useRef<number | null>(null);
+  const notifiedIdsRef = useRef<Set<string>>(new Set());
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const allFonts = useMemo(() => [...userFonts, ...BUILTIN_FONTS], [userFonts]);
+
+  const activeFont = useMemo(
+    () => allFonts.find((f) => f.id === settings.fontId) || BUILTIN_FONTS[6],
+    [allFonts, settings.fontId]
+  );
+
+  const effectiveFontFamily = useMemo(
+    () => buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman),
+    [activeFont, settings.latinTimesNewRoman]
+  );
+
+  // Initial load & Tauri listeners
+  useEffect(() => {
+    let unlistenNotes: (() => void) | null = null;
+    let unlistenDock: (() => void) | null = null;
+
+    (async () => {
+      const [loadedNotes, loadedSettings, dir, customFonts] = await Promise.all([
+        loadAllNotes(),
+        loadSettings(),
+        getFlowNoteDir(),
+        loadUserCustomFonts()
+      ]);
+      setNotes(loadedNotes);
+      setSettings(loadedSettings);
+      setFlowNoteDir(dir);
+      setUserFonts(customFonts);
+      await setWindowAlwaysOnTop(loadedSettings.pinned);
+      await setEdgeAutoFoldEnabled(loadedSettings.edgeAutoFold);
+
+      unlistenNotes = await listenExternalNoteChanges(({ date, content }) => {
+        const externalVersion = Date.now();
+        const parsed = markdownToLines(content).map((l) => ({ ...l, syncVersion: externalVersion }));
+        setNotes((prev) => ({ ...prev, [date]: parsed }));
+        setFlashedDay(date);
+        setStatusText("Codex 已更新");
+        window.setTimeout(() => {
+          setFlashedDay(null);
+          setStatusText("已保存 · Codex MCP 就绪");
+        }, 1500);
+      });
+
+      unlistenDock = await listenDockStateChanges((payload) => {
+        setDockState(payload);
+      });
+    })();
+
+    return () => {
+      unlistenNotes?.();
+      unlistenDock?.();
+      if (unpeekTimerRef.current) window.clearTimeout(unpeekTimerRef.current);
+    };
+  }, []);
+
+  // Global keyboard shortcuts (Ctrl+F search, Esc close overlays)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setShowSearch(true);
+        window.setTimeout(() => searchInputRef.current?.focus(), 20);
+      }
+      if (e.key === "Escape") {
+        setPopover(null);
+        setShowSearch(false);
+        setShowExport(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveSettings(next);
+      if (patch.pinned !== undefined) {
+        setWindowAlwaysOnTop(patch.pinned);
+      }
+      if (patch.edgeAutoFold !== undefined) {
+        setEdgeAutoFoldEnabled(patch.edgeAutoFold);
+      }
+      return next;
+    });
+  }, []);
+
+  const scheduleDaySave = useCallback((ymd: string, lines: NoteLine[]) => {
+    setStatusText("保存中…");
+    if (saveTimersRef.current[ymd]) {
+      window.clearTimeout(saveTimersRef.current[ymd]);
+    }
+    saveTimersRef.current[ymd] = window.setTimeout(async () => {
+      await saveDayNote(ymd, lines);
+      setStatusText("已保存 · Codex MCP 就绪");
+    }, 240);
+  }, []);
+
+  const mutateDay = useCallback(
+    (ymd: string, updater: (prevLines: NoteLine[]) => NoteLine[]) => {
+      setNotes((prev) => {
+        const nextLines = normalizeLineIndents(updater(prev[ymd] || []));
+        scheduleDaySave(ymd, nextLines);
+        return { ...prev, [ymd]: nextLines };
+      });
+    },
+    [scheduleDaySave]
+  );
+
+  const currentWeekDates = useMemo(
+    () => getWeekRange(todayYMD, settings.weekMode, weekOffset),
+    [todayYMD, settings.weekMode, weekOffset]
+  );
+
+  const archivedWeeks = useMemo(
+    () => computeArchivedWeeks(notes, todayYMD, settings.weekMode),
+    [notes, todayYMD, settings.weekMode]
+  );
+
+  const focusLineEl = useCallback((lineId: string, position: "end" | "start" = "end") => {
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-line-id="${lineId}"]`);
+      if (!el) return;
+      el.focus();
+      const range = document.createRange();
+      const sel = window.getSelection();
+      range.selectNodeContents(el);
+      range.collapse(position === "start");
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }, 15);
+  }, []);
+
+  const activateDay = (ymd: string) => {
+    setActiveDay(ymd);
+    const existing = notes[ymd] || [];
+    if (existing.length === 0) {
+      const newLine: NoteLine = { id: uid(), type: "bullet", done: false, html: "", syncVersion: 1 };
+      mutateDay(ymd, () => [newLine]);
+      setActiveLineId(newLine.id);
+      focusLineEl(newLine.id, "end");
+    } else {
+      const last = existing[existing.length - 1];
+      setActiveLineId(last.id);
+      focusLineEl(last.id, "end");
+    }
+  };
+
+  const addQuickLineToToday = () => {
+    setWeekOffset(0);
+    setActiveDay(todayYMD);
+    const existing = notes[todayYMD] || [];
+    const last = existing[existing.length - 1];
+    if (!last || last.type === "image" || stripHtml(last.html) !== "") {
+      const newLine: NoteLine = { id: uid(), type: "bullet", done: false, html: "", syncVersion: 1 };
+      mutateDay(todayYMD, (prev) => [...prev, newLine]);
+      setActiveLineId(newLine.id);
+      focusLineEl(newLine.id, "end");
+    } else {
+      setActiveLineId(last.id);
+      focusLineEl(last.id, "end");
+    }
+  };
+
+  const jumpToDate = (ymd: string) => {
+    const target = parseYMD(ymd);
+    const base = parseYMD(todayYMD);
+    let offset = 0;
+    if (settings.weekMode === "rolling") {
+      offset = Math.floor((target.getTime() - base.getTime()) / (7 * 86400000));
+    } else {
+      const getMon = (dt: Date) => {
+        const c = new Date(dt);
+        const dow = c.getDay();
+        c.setDate(c.getDate() + (dow === 0 ? -6 : 1 - dow));
+        return c;
+      };
+      offset = Math.round((getMon(target).getTime() - getMon(base).getTime()) / (7 * 86400000));
+    }
+    setWeekOffset(offset);
+    setActiveDay(ymd);
+    setPopover(null);
+    setFlashedDay(ymd);
+    window.setTimeout(() => {
+      document.getElementById(`day-block-${ymd}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, 30);
+    window.setTimeout(() => setFlashedDay(null), 1400);
+  };
+
+  // --- IME-Safe Line Callbacks ---
+  const handleFocusLine = useCallback((ymd: string, lineId: string) => {
+    setActiveDay(ymd);
+    setActiveLineId(lineId);
+  }, []);
+
+  const handleCommitHtml = useCallback(
+    (ymd: string, lineId: string, html: string) => {
+      mutateDay(ymd, (prev) => prev.map((l) => (l.id === lineId ? { ...l, html } : l)));
+    },
+    [mutateDay]
+  );
+
+  const handleConvertPrefix = useCallback(
+    (ymd: string, lineId: string, newType: "todo" | "bullet", cleanedHtml: string) => {
+      mutateDay(ymd, (prev) =>
+        prev.map((l) =>
+          l.id === lineId
+            ? { ...l, type: newType, done: false, html: cleanedHtml, syncVersion: (l.syncVersion ?? 0) + 1 }
+            : l
+        )
+      );
+      focusLineEl(lineId, "end");
+    },
+    [mutateDay, focusLineEl]
+  );
+
+  const getSubtreeEnd = (list: NoteLine[], rootIdx: number): number => {
+    const rootIndent = list[rootIdx]?.indent ?? 0;
+    let end = rootIdx + 1;
+    while (end < list.length && list[end].type !== "image" && (list[end].indent ?? 0) > rootIndent) {
+      end++;
+    }
+    return end;
+  };
+
+  const handleIndentChange = useCallback(
+    (ymd: string, lineId: string, delta: 1 | -1) => {
+      const list = notes[ymd] || [];
+      const idx = list.findIndex((l) => l.id === lineId);
+      if (idx === -1) return;
+      const cur = list[idx];
+      if (cur.type === "image") return;
+      const curIndent = Math.max(0, Math.min(MAX_INDENT, cur.indent ?? 0));
+
+      if (delta === 1) {
+        let prevText: NoteLine | null = null;
+        for (let p = idx - 1; p >= 0; p--) {
+          if (list[p].type !== "image") {
+            prevText = list[p];
+            break;
+          }
+        }
+        if (!prevText) return;
+        const prevIndent = Math.max(0, Math.min(MAX_INDENT, prevText.indent ?? 0));
+        const maxAllowed = Math.min(MAX_INDENT, prevIndent + 1);
+        if (curIndent >= maxAllowed) return;
+
+        // Uncollapse the new parent (indent === curIndent) so this line stays visible
+        for (let p = idx - 1; p >= 0; p--) {
+          if (list[p].type !== "image" && (list[p].indent ?? 0) === curIndent) {
+            const collapseKey = `${ymd}:${list[p].id}`;
+            setCollapsedParents((prev) => (prev[collapseKey] ? { ...prev, [collapseKey]: false } : prev));
+            break;
+          }
+        }
+
+        mutateDay(ymd, (prev) => {
+          const i = prev.findIndex((l) => l.id === lineId);
+          if (i === -1) return prev;
+          const subEnd = getSubtreeEnd(prev, i);
+          return prev.map((l, k) =>
+            k >= i && k < subEnd ? { ...l, indent: Math.min(MAX_INDENT, (l.indent ?? 0) + 1) } : l
+          );
+        });
+      } else {
+        if (curIndent <= 0) return;
+        mutateDay(ymd, (prev) => {
+          const i = prev.findIndex((l) => l.id === lineId);
+          if (i === -1) return prev;
+          const subEnd = getSubtreeEnd(prev, i);
+          return prev.map((l, k) =>
+            k >= i && k < subEnd ? { ...l, indent: Math.max(0, (l.indent ?? 0) - 1) } : l
+          );
+        });
+      }
+    },
+    [notes, mutateDay]
+  );
+
+  const addSubtaskUnder = useCallback(
+    (ymd: string, parentLineId: string) => {
+      const list = notes[ymd] || [];
+      const pCheck = list.find((l) => l.id === parentLineId);
+      if (!pCheck || pCheck.type === "image" || (pCheck.indent ?? 0) >= MAX_INDENT) return;
+
+      const collapseKey = `${ymd}:${parentLineId}`;
+      setCollapsedParents((prev) => (prev[collapseKey] ? { ...prev, [collapseKey]: false } : prev));
+
+      const newLineId = uid();
+      mutateDay(ymd, (prev) => {
+        const parentIdx = prev.findIndex((l) => l.id === parentLineId);
+        if (parentIdx === -1) return prev;
+        const parent = prev[parentIdx];
+        const parentIndent = Math.max(0, Math.min(MAX_INDENT, parent.indent ?? 0));
+        if (parentIndent >= MAX_INDENT) return prev;
+        const insertAt = getSubtreeEnd(prev, parentIdx);
+        const childLine: NoteLine = {
+          id: newLineId,
+          type: parent.type === "todo" ? "todo" : "bullet",
+          done: false,
+          html: "",
+          indent: parentIndent + 1,
+          syncVersion: 1
+        };
+        const copy = [...prev];
+        copy.splice(insertAt, 0, childLine);
+        return copy;
+      });
+      setActiveDay(ymd);
+      setActiveLineId(newLineId);
+      focusLineEl(newLineId, "end");
+    },
+    [notes, mutateDay, focusLineEl]
+  );
+
+  const handleSplitEnter = useCallback(
+    (ymd: string, lineId: string, beforeHtml: string, afterHtml: string) => {
+      const newLineId = uid();
+      mutateDay(ymd, (prev) => {
+        const idx = prev.findIndex((l) => l.id === lineId);
+        if (idx === -1) return prev;
+        const cur = prev[idx];
+        const nextType: LineType = cur.type === "todo" || cur.type === "bullet" ? cur.type : "bullet";
+        const curIndent = Math.max(0, Math.min(MAX_INDENT, cur.indent ?? 0));
+        const newLine: NoteLine = {
+          id: newLineId,
+          type: nextType,
+          done: false,
+          html: afterHtml,
+          indent: curIndent,
+          syncVersion: 1
+        };
+        const copy = prev.map((l) =>
+          l.id === lineId ? { ...l, html: beforeHtml, syncVersion: (l.syncVersion ?? 0) + 1 } : l
+        );
+        let insertAt = idx + 1;
+        // When pressing Enter at the end of a parent that already has subtasks,
+        // place the new sibling line after its entire subtree so children stay attached.
+        if (stripHtml(afterHtml) === "" && copy[insertAt] && copy[insertAt].type !== "image" && (copy[insertAt].indent ?? 0) > curIndent) {
+          insertAt = getSubtreeEnd(copy, idx);
+        }
+        copy.splice(insertAt, 0, newLine);
+        return copy;
+      });
+      setActiveLineId(newLineId);
+      focusLineEl(newLineId, "start");
+    },
+    [mutateDay, focusLineEl]
+  );
+
+  const handleBackspaceEmptyOrStart = useCallback(
+    (ymd: string, lineId: string, isEmpty: boolean, remainingHtml: string) => {
+      const list = notes[ymd] || [];
+      const idx = list.findIndex((l) => l.id === lineId);
+      if (idx === -1) return;
+      const cur = list[idx];
+      const curIndent = Math.max(0, Math.min(MAX_INDENT, cur.indent ?? 0));
+
+      // 0. If this is an indented subtask (level 2..10), Backspace first steps back 1 level cleanly
+      if (curIndent > 0) {
+        mutateDay(ymd, (prev) => {
+          const i = prev.findIndex((l) => l.id === lineId);
+          if (i === -1) return prev;
+          const subEnd = getSubtreeEnd(prev, i);
+          return prev.map((l, k) =>
+            k >= i && k < subEnd ? { ...l, indent: Math.max(0, (l.indent ?? 0) - 1) } : l
+          );
+        });
+        focusLineEl(lineId, "start");
+        return;
+      }
+
+      // 1. If top-level line is empty:
+      if (isEmpty) {
+        if (list.length > 1) {
+          const prevLine = idx > 0 ? list[idx - 1] : list[idx + 1];
+          mutateDay(ymd, (prev) => {
+            const pIdx = prev.findIndex((l) => l.id === lineId);
+            if (pIdx === -1) return prev;
+            // Promote entire subtree by 1 level so children don't silently attach to an unrelated parent above
+            const subEnd = getSubtreeEnd(prev, pIdx);
+            const promoted = prev.map((l, k) =>
+              k > pIdx && k < subEnd ? { ...l, indent: Math.max(0, (l.indent ?? 0) - 1) } : l
+            );
+            promoted.splice(pIdx, 1);
+            return promoted;
+          });
+          if (prevLine && prevLine.type !== "image") {
+            setActiveLineId(prevLine.id);
+            focusLineEl(prevLine.id, "end");
+          }
+        } else if (cur.type !== "plain") {
+          mutateDay(ymd, (prev) => prev.map((l) => (l.id === lineId ? { ...l, type: "plain" } : l)));
+          focusLineEl(lineId, "start");
+        }
+        return;
+      }
+
+      // 2. If caret is at offset 0 of a non-empty top-level line:
+      // First downgrade bullet/todo -> plain; or if plain and there's a previous text line, merge upward cleanly!
+      if (cur.type !== "plain") {
+        mutateDay(ymd, (prev) => prev.map((l) => (l.id === lineId ? { ...l, type: "plain" } : l)));
+        focusLineEl(lineId, "start");
+      } else if (idx > 0 && list[idx - 1].type !== "image") {
+        const prevLine = list[idx - 1];
+        const mergedHtml = (prevLine.html || "") + (remainingHtml || "");
+        mutateDay(ymd, (prev) =>
+          prev
+            .filter((l) => l.id !== lineId)
+            .map((l) =>
+              l.id === prevLine.id
+                ? { ...l, html: mergedHtml, syncVersion: (l.syncVersion ?? 0) + 1 }
+                : l
+            )
+        );
+        setActiveLineId(prevLine.id);
+        focusLineEl(prevLine.id, "end");
+      }
+    },
+    [notes, mutateDay, focusLineEl]
+  );
+
+  const handleNavigateArrow = useCallback(
+    (ymd: string, lineId: string, dir: "up" | "down") => {
+      const raw = notes[ymd] || [];
+      const visible: NoteLine[] = [];
+      const stack: Array<{ id: string; indent: number; collapsed: boolean }> = [];
+      for (const l of raw) {
+        if (l.type === "image") continue;
+        const depth = Math.max(0, Math.min(MAX_INDENT, l.indent ?? 0));
+        while (stack.length > 0 && stack[stack.length - 1].indent >= depth) {
+          stack.pop();
+        }
+        const hiddenByAncestor = stack.some((anc) => anc.collapsed);
+        if (!hiddenByAncestor) {
+          visible.push(l);
+        }
+        stack.push({ id: l.id, indent: depth, collapsed: Boolean(collapsedParents[`${ymd}:${l.id}`]) });
+      }
+      const idx = visible.findIndex((l) => l.id === lineId);
+      if (idx === -1) return;
+      const target = dir === "up" ? visible[idx - 1] : visible[idx + 1];
+      if (target) {
+        setActiveLineId(target.id);
+        focusLineEl(target.id, dir === "up" ? "end" : "start");
+      }
+    },
+    [notes, collapsedParents, focusLineEl]
+  );
+
+  const insertImageFile = useCallback(
+    (ymd: string, file: File) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const imgLine: NoteLine = {
+          id: uid(),
+          type: "image",
+          done: false,
+          html: "",
+          indent: 0,
+          src: String(reader.result || ""),
+          name: file.name || "pasted.png"
+        };
+        mutateDay(ymd, (prev) => [...prev, imgLine]);
+      };
+      reader.readAsDataURL(file);
+    },
+    [mutateDay]
+  );
+
+  const execInlineFormat = (cmd: string) => {
+    document.execCommand(cmd, false, undefined);
+    if (activeDay && activeLineId) {
+      const el = document.querySelector<HTMLDivElement>(`[data-line-id="${activeLineId}"]`);
+      if (el) handleCommitHtml(activeDay, activeLineId, el.innerHTML);
+    }
+  };
+
+  const toggleActiveLineType = (targetType: "bullet" | "todo") => {
+    const ymd = activeDay || todayYMD;
+    const list = notes[ymd] || [];
+    const target = list.find((l) => l.id === activeLineId) || list[list.length - 1];
+    if (!target || target.type === "image") {
+      const newLine: NoteLine = { id: uid(), type: targetType, done: false, html: "", indent: 0, syncVersion: 1 };
+      mutateDay(ymd, (prev) => [...prev, newLine]);
+      setActiveLineId(newLine.id);
+      focusLineEl(newLine.id, "end");
+    } else {
+      mutateDay(ymd, (prev) =>
+        prev.map((l) =>
+          l.id === target.id ? { ...l, type: l.type === targetType ? "plain" : targetType } : l
+        )
+      );
+      focusLineEl(target.id, "end");
+    }
+  };
+
+  const indentActiveLine = (delta: 1 | -1) => {
+    const ymd = activeDay || todayYMD;
+    const list = notes[ymd] || [];
+    const target = list.find((l) => l.id === activeLineId) || list[list.length - 1];
+    if (!target || target.type === "image") return;
+    handleIndentChange(ymd, target.id, delta);
+  };
+
+  const carryOverArchiveTodos = (archiveKey: string) => {
+    const g = archivedWeeks.find((x) => x.key === archiveKey);
+    if (!g) return;
+    const toMove: NoteLine[] = [];
+    const existingTodayTexts = new Set((notes[todayYMD] || []).map((l) => stripHtml(l.html)));
+
+    g.days.forEach((d) => {
+      const list = notes[d] || [];
+      let changed = false;
+      const nextDayList = list.map((l) => {
+        if (l.type === "todo" && !l.done && stripHtml(l.html)) {
+          const txt = stripHtml(l.html);
+          if (!existingTodayTexts.has(txt)) {
+            toMove.push({ id: uid(), type: "todo", done: false, html: l.html, indent: 0, syncVersion: 1 });
+            existingTodayTexts.add(txt);
+          }
+          changed = true;
+          return { ...l, done: true };
+        }
+        return l;
+      });
+      if (changed) {
+        mutateDay(d, () => nextDayList);
+      }
+    });
+
+    if (toMove.length > 0) {
+      mutateDay(todayYMD, (prev) => [...prev, ...toMove]);
+      setFlashedDay(todayYMD);
+      window.setTimeout(() => setFlashedDay(null), 1400);
+    }
+  };
+
+  const searchHits = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const hits: Array<{ ymd: string; txt: string }> = [];
+    Object.entries(notes)
+      .sort(([a], [b]) => b.localeCompare(a))
+      .forEach(([ymd, lines]) => {
+        lines.forEach((l) => {
+          const txt = stripHtml(l.html);
+          if (txt.toLowerCase().includes(q)) hits.push({ ymd, txt });
+        });
+      });
+    return hits;
+  }, [notes, searchQuery]);
+
+  // 20-second ticker for meeting reminders & upcoming strip freshness
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockTick(Date.now()), 20_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const upcomingEvents = useMemo(
+    () => collectUpcomingEvents(notes, todayYMD, clockTick),
+    [notes, todayYMD, clockTick]
+  );
+
+  // Automatic pre-meeting Windows Toast Notification
+  useEffect(() => {
+    const leadMin = settings.reminderLeadMinutes;
+    if (!leadMin || leadMin <= 0) return;
+    const now = Date.now();
+    const leadMs = leadMin * 60 * 1000;
+
+    for (const ev of upcomingEvents) {
+      const diff = ev.timestampMs - now;
+      if (diff <= leadMs && diff >= -60_000 && !notifiedIdsRef.current.has(ev.id)) {
+        notifiedIdsRef.current.add(ev.id);
+        const minsLeft = Math.max(0, Math.round(diff / 60_000));
+        const whenText = minsLeft <= 1 ? "即将开始" : `${minsLeft} 分钟后开始`;
+        const body = `${ev.timeHHMM}（${whenText}）· ${ev.summary}`;
+        setActiveReminder(ev);
+        sendDesktopNotification("FlowNote 会议提醒", body);
+      }
+    }
+  }, [upcomingEvents, settings.reminderLeadMinutes, clockTick]);
+
+  // One-click move a line (and its entire subtree if it has children) from sourceYmd to its mentioned target date
+  const moveLineToDate = useCallback(
+    (sourceYmd: string, lineId: string, targetYmd: string) => {
+      if (sourceYmd === targetYmd) return;
+      const sourceList = notes[sourceYmd] || [];
+      const itemIdx = sourceList.findIndex((l) => l.id === lineId);
+      if (itemIdx === -1) return;
+
+      const rootIndent = Math.max(0, Math.min(MAX_INDENT, sourceList[itemIdx].indent ?? 0));
+      const subEnd = getSubtreeEnd(sourceList, itemIdx);
+      const group = sourceList.slice(itemIdx, subEnd);
+      const groupIds = new Set(group.map((g) => g.id));
+      const movedLines: NoteLine[] = group.map((g) => ({
+        ...g,
+        indent: Math.max(0, Math.min(MAX_INDENT, (g.indent ?? 0) - rootIndent)),
+        syncVersion: (g.syncVersion ?? 0) + 1
+      }));
+
+      setNotes((prev) => {
+        const nextSource = normalizeLineIndents((prev[sourceYmd] || []).filter((l) => !groupIds.has(l.id)));
+        const nextTarget = normalizeLineIndents([...(prev[targetYmd] || []), ...movedLines]);
+        scheduleDaySave(sourceYmd, nextSource);
+        scheduleDaySave(targetYmd, nextTarget);
+        return {
+          ...prev,
+          [sourceYmd]: nextSource,
+          [targetYmd]: nextTarget
+        };
+      });
+
+      const subCount = movedLines.length - 1;
+      setStatusText(
+        subCount > 0
+          ? `已连同 ${subCount} 条子项移至 ${targetYmd.replace(/-/g, ".")} ✓`
+          : `已移至 ${targetYmd.replace(/-/g, ".")} ✓`
+      );
+      setFlashedDay(targetYmd);
+      window.setTimeout(() => {
+        document.getElementById(`day-block-${targetYmd}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 30);
+      window.setTimeout(() => {
+        setFlashedDay(null);
+        setStatusText("已保存 · Codex MCP 就绪");
+      }, 1500);
+    },
+    [notes, scheduleDaySave]
+  );
+
+  // Debounced hover-leave for edge-docked peeking window (prevents flicker!)
+  const handleWindowMouseEnter = () => {
+    if (unpeekTimerRef.current) {
+      window.clearTimeout(unpeekTimerRef.current);
+      unpeekTimerRef.current = null;
+    }
+  };
+
+  const handleWindowMouseLeave = () => {
+    if (!dockState.dockedSide || !dockState.peeking) return;
+    if (popover || showSearch || showExport) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (active && (active.isContentEditable || active.tagName === "INPUT")) return;
+
+    if (unpeekTimerRef.current) window.clearTimeout(unpeekTimerRef.current);
+    unpeekTimerRef.current = window.setTimeout(() => {
+      const curActive = document.activeElement as HTMLElement | null;
+      if (curActive && (curActive.isContentEditable || curActive.tagName === "INPUT")) return;
+      unpeekDockedWindow();
+    }, 360);
+  };
+
+  const bgIsLight = isLightColor(settings.bgColor);
+  const headerIsLight = isLightColor(settings.headerColor);
+  const effectiveTextColor = settings.textColor || (bgIsLight ? "#1e2022" : "#eceef0");
+
+  // Collapsed edge-dock handle (Windows native slim strip: horizontal for top, vertical for left/right)
+  if (dockState.dockedSide && !dockState.peeking) {
+    const isTop = dockState.dockedSide === "top";
+    const borderRadius = isTop
+      ? "0 0 11px 11px"
+      : dockState.dockedSide === "left"
+        ? "0 11px 11px 0"
+        : "11px 0 0 11px";
+
+    return (
+      <div
+        onMouseEnter={() => peekDockedWindow()}
+        onClick={() => undockWindow()}
+        title="鼠标移入滑出 · 单击取消贴边并居中"
+        className={`w-full h-full flex items-center justify-center gap-2 cursor-pointer select-none ${
+          isTop ? "flex-row px-3" : "flex-col"
+        }`}
+        style={{
+          backgroundColor: bgIsLight ? "rgba(248, 247, 242, 0.94)" : "rgba(26, 28, 32, 0.94)",
+          color: effectiveTextColor,
+          border: bgIsLight ? "1px solid rgba(0,0,0,0.16)" : "1px solid rgba(255,255,255,0.18)",
+          borderTop: isTop ? "none" : undefined,
+          borderLeft: dockState.dockedSide === "left" ? "none" : undefined,
+          borderRight: dockState.dockedSide === "right" ? "none" : undefined,
+          borderRadius
+        }}
+      >
+        <span
+          className={isTop ? "h-1.5 w-8 rounded-full" : "w-1.5 h-8 rounded-full"}
+          style={{ backgroundColor: settings.headerColor }}
+        />
+        <span className={`${isTop ? "tracking-wider" : "vertical-label"} text-[11px] font-semibold font-ui`}>
+          FlowNote
+        </span>
+      </div>
+    );
+  }
+
+  const renderDayLines = (ymd: string, lines: NoteLine[]) => {
+    const parentStats = new Map<string, { total: number; todoTotal: number; todoDone: number }>();
+    const hiddenIndices = new Set<number>();
+    const ancestorStack: Array<{ id: string; indent: number; collapsed: boolean }> = [];
+
+    lines.forEach((line, idx) => {
+      if (line.type === "image") return;
+      const depth = Math.max(0, Math.min(MAX_INDENT, line.indent ?? 0));
+      while (ancestorStack.length > 0 && ancestorStack[ancestorStack.length - 1].indent >= depth) {
+        ancestorStack.pop();
+      }
+      if (ancestorStack.some((anc) => anc.collapsed)) {
+        hiddenIndices.add(idx);
+      }
+      // Credit this line toward every ancestor's subtree progress stats
+      for (const anc of ancestorStack) {
+        const stat = parentStats.get(anc.id) || { total: 0, todoTotal: 0, todoDone: 0 };
+        stat.total += 1;
+        if (line.type === "todo") {
+          stat.todoTotal += 1;
+          if (line.done) stat.todoDone += 1;
+        }
+        parentStats.set(anc.id, stat);
+      }
+      ancestorStack.push({
+        id: line.id,
+        indent: depth,
+        collapsed: Boolean(collapsedParents[`${ymd}:${line.id}`])
+      });
+    });
+
+    return lines.map((line, idx) => {
+      if (line.type === "image") {
+        return (
+          <div key={line.id} className="relative group inline-block max-w-full my-1">
+            <img src={line.src} alt={line.name || "便签图片"} className="max-h-40 rounded-lg border border-current/15 shadow-sm" />
+            <button
+              type="button"
+              onClick={() => mutateDay(ymd, (prev) => prev.filter((l) => l.id !== line.id))}
+              className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 bg-black/75 text-white text-[11px] w-5 h-5 rounded-full cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        );
+      }
+
+      if (hiddenIndices.has(idx)) {
+        return null;
+      }
+
+      const depth = Math.max(0, Math.min(MAX_INDENT, line.indent ?? 0));
+      const isChild = depth > 0;
+      const canAddSubtask = depth < MAX_INDENT;
+      const stat = parentStats.get(line.id);
+      const collapseKey = `${ymd}:${line.id}`;
+      const isCollapsed = Boolean(collapsedParents[collapseKey]);
+      const parsed = !line.done ? parseLineSchedule(line.html, ymd) : null;
+      const canMoveDate = Boolean(parsed?.explicitDate && parsed.explicitDate !== ymd);
+
+      return (
+        <div
+          key={line.id}
+          style={
+            isChild
+              ? {
+                  marginLeft: `${depth * 14}px`,
+                  fontSize: depth === 1 ? "0.94em" : "0.90em"
+                }
+              : undefined
+          }
+          className={`flex items-start gap-2 group/line ${
+            isChild ? "pl-2.5 border-l border-current/15" : ""
+          }`}
+        >
+          {line.type === "todo" ? (
+            <button
+              type="button"
+              onClick={() =>
+                mutateDay(ymd, (prev) => prev.map((l) => (l.id === line.id ? { ...l, done: !l.done } : l)))
+              }
+              className={`${
+                isChild ? "mt-[4.5px] w-[13.5px] h-[13.5px] rounded-[3.5px]" : "mt-[4px] w-[15px] h-[15px] rounded-[4px]"
+              } border flex items-center justify-center shrink-0 cursor-pointer transition-all`}
+              style={
+                line.done
+                  ? {
+                      backgroundColor: settings.headerColor,
+                      borderColor: settings.headerColor,
+                      color: headerIsLight ? "#151916" : "#ffffff"
+                    }
+                  : { borderColor: "currentColor", opacity: 0.48 }
+              }
+            >
+              {line.done && (
+                <svg
+                  width={isChild ? "9" : "10"}
+                  height={isChild ? "9" : "10"}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              )}
+            </button>
+          ) : line.type === "bullet" ? (
+            <span
+              className={`${
+                isChild ? "mt-[0.62em] w-[4px] h-[4px] opacity-40" : "mt-[0.58em] w-[5px] h-[5px] opacity-50"
+              } rounded-full bg-current shrink-0 select-none mx-[4px]`}
+            />
+          ) : (
+            <span className="w-[4px] shrink-0" />
+          )}
+
+          <div className="flex-1 min-w-0">
+            <div className="flex items-start gap-1.5">
+              <EditableLine
+                ymd={ymd}
+                line={line}
+                onFocusLine={handleFocusLine}
+                onCommitHtml={handleCommitHtml}
+                onConvertPrefix={handleConvertPrefix}
+                onIndentChange={handleIndentChange}
+                onSplitEnter={handleSplitEnter}
+                onBackspaceEmptyOrStart={handleBackspaceEmptyOrStart}
+                onNavigateArrow={handleNavigateArrow}
+                onPasteImage={insertImageFile}
+              />
+
+              {(canAddSubtask || (stat && stat.total > 0)) && (
+                <div className="shrink-0 flex items-center gap-1 pt-[2px] font-ui select-none">
+                  {stat && stat.total > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedParents((prev) => ({ ...prev, [collapseKey]: !prev[collapseKey] }))
+                      }
+                      title={isCollapsed ? "展开子待办" : "折叠子待办"}
+                      className="inline-flex items-center gap-0.5 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border border-current/15 opacity-60 hover:opacity-100 tabular-nums cursor-pointer transition-opacity"
+                    >
+                      <span>{isCollapsed ? "▸" : "▾"}</span>
+                      <span>
+                        {stat.todoTotal > 0 ? `${stat.todoDone}/${stat.todoTotal}` : `${stat.total}项`}
+                      </span>
+                    </button>
+                  )}
+                  {canAddSubtask && (
+                    <button
+                      type="button"
+                      onClick={() => addSubtaskUnder(ymd, line.id)}
+                      title={`添加第 ${depth + 2} 级子待办（最高支持 10 级，也可用 Tab 缩进）`}
+                      className="opacity-0 group-hover/line:opacity-65 hover:!opacity-100 text-[10.5px] leading-none px-1.5 py-0.5 rounded-md hover:bg-current/10 cursor-pointer transition-opacity"
+                    >
+                      +子项
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {canMoveDate && parsed?.explicitDate && (
+              <div className="mt-1 flex items-center gap-1.5 font-ui select-none">
+                <button
+                  type="button"
+                  onClick={() => moveLineToDate(ymd, line.id, parsed.explicitDate!)}
+                  title={
+                    stat && stat.total > 0
+                      ? `将这条通知及 ${stat.total} 条子项一起挪到 ${parsed.explicitDate} 当天`
+                      : `将这条通知直接挪到 ${parsed.explicitDate} 当天`
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] leading-tight transition-opacity opacity-75 hover:opacity-100 cursor-pointer border"
+                  style={{
+                    backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.2),
+                    borderColor: hexToRgba(settings.headerColor, bgIsLight ? 0.35 : 0.4),
+                    color: bgIsLight ? "#3a2e16" : "#e8f5e9"
+                  }}
+                >
+                  <span>↪ 移至 {formatMoveBadgeLabel(parsed.explicitDate)}</span>
+                  {parsed.timeHHMM && <span className="opacity-75 tabular-nums">{parsed.timeHHMM}</span>}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    });
+  };
+
+  return (
+    <div
+      onMouseEnter={handleWindowMouseEnter}
+      onMouseLeave={handleWindowMouseLeave}
+      className="relative w-full h-full flex flex-col rounded-xl overflow-hidden select-text"
+      style={{
+        color: effectiveTextColor,
+        backgroundColor: settings.bgImage ? "transparent" : hexToRgba(settings.bgColor, settings.bgOpacity / 100),
+        border: bgIsLight ? "1px solid rgba(0,0,0,0.12)" : "1px solid rgba(255,255,255,0.13)",
+        boxShadow: "inset 0 1px 0 rgba(255,255,255,0.12)"
+      }}
+    >
+      {/* Background Image + Readability Overlay */}
+      {settings.bgImage && (
+        <>
+          <div
+            className="absolute inset-0 bg-cover bg-center pointer-events-none"
+            style={{ backgroundImage: `url("${settings.bgImage}")`, zIndex: 0 }}
+          />
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{ backgroundColor: hexToRgba(settings.bgColor, settings.bgOpacity / 100), zIndex: 1 }}
+          />
+        </>
+      )}
+
+      {/* Explicit Frameless Native Resize Handles (Windows smooth edge & corner resize) */}
+      {isTauriRuntime() && (
+        <>
+          <div
+            onMouseDown={() => startNativeResize("West")}
+            className="absolute top-10 bottom-3 left-0 w-1.5 z-40 cursor-ew-resize"
+          />
+          <div
+            onMouseDown={() => startNativeResize("East")}
+            className="absolute top-10 bottom-3 right-0 w-1.5 z-40 cursor-ew-resize"
+          />
+          <div
+            onMouseDown={() => startNativeResize("South")}
+            className="absolute left-3 right-3 bottom-0 h-1.5 z-40 cursor-ns-resize"
+          />
+          <div
+            onMouseDown={() => startNativeResize("SouthWest")}
+            className="absolute left-0 bottom-0 w-3 h-3 z-40 cursor-nesw-resize"
+          />
+          <div
+            onMouseDown={() => startNativeResize("SouthEast")}
+            className="absolute right-0 bottom-0 w-3.5 h-3.5 z-40 cursor-nwse-resize flex items-end justify-end p-0.5"
+            title="拖拽调节窗口大小"
+          >
+            <svg width="8" height="8" viewBox="0 0 10 10" className="opacity-35 pointer-events-none">
+              <path d="M9 1.5L1.5 9M9 5.5L5.5 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+          </div>
+        </>
+      )}
+
+      {/* 1. Frameless Draggable Header Bar */}
+      <header
+        data-tauri-drag-region
+        className="relative z-10 flex items-center justify-between px-2.5 h-10 select-none shrink-0 border-b border-black/10 font-ui"
+        style={{
+          background: `linear-gradient(180deg, ${settings.headerColor}, ${hexToRgba(settings.headerColor, 0.92)})`,
+          color: headerIsLight ? "#151916" : "#f4f6f8"
+        }}
+      >
+        <div className="flex items-center gap-0.5">
+          <button type="button" onClick={addQuickLineToToday} title="在今天快速新增一行" className="icon-btn w-7 h-7">
+            <PlusIcon size={15} />
+          </button>
+          <button type="button" onClick={() => setWeekOffset((w) => w - 1)} title="上一周" className="icon-btn w-6 h-7">
+            <ChevronLeftIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setPopover((p) => (p === "calendar" ? null : "calendar"))}
+            title="打开迷你月历"
+            className="icon-btn px-2 h-7 gap-1.5 text-xs font-semibold tabular-nums"
+          >
+            <CalendarIcon size={13} />
+            <span>
+              {shortMD(currentWeekDates[0])} – {shortMD(currentWeekDates[6])}
+            </span>
+          </button>
+          <button type="button" onClick={() => setWeekOffset((w) => w + 1)} title="下一周" className="icon-btn w-6 h-7">
+            <ChevronRightIcon size={14} />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setWeekOffset(0);
+              setActiveDay(todayYMD);
+            }}
+            title="回到本周今天"
+            className="icon-btn px-2 h-7 text-[11px] font-semibold"
+          >
+            今
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowSearch((s) => !s);
+              window.setTimeout(() => searchInputRef.current?.focus(), 20);
+            }}
+            title="搜索所有便签与归档 (Ctrl+F)"
+            className="icon-btn w-7 h-7"
+          >
+            <SearchIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setPopover((p) => (p === "appearance" ? null : "appearance"))}
+            title="外观 · 书法字体 · 主题与调色盘"
+            className="icon-btn w-7 h-7"
+          >
+            <PaletteIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => updateSettings({ pinned: !settings.pinned })}
+            title={settings.pinned ? "当前：始终置顶" : "当前：未置顶"}
+            className="icon-btn w-7 h-7"
+            style={{
+              opacity: settings.pinned ? 1 : 0.45,
+              backgroundColor: settings.pinned ? "rgba(0,0,0,0.14)" : "transparent"
+            }}
+          >
+            <PinIcon size={14} />
+          </button>
+          {isTauriRuntime() && (
+            <button
+              type="button"
+              onClick={() => (dockState.dockedSide ? undockWindow() : dockWindowToEdge("right"))}
+              title={dockState.dockedSide ? "取消贴边并居中" : "手动贴右边缘折叠"}
+              className="icon-btn w-7 h-7"
+              style={dockState.dockedSide ? { backgroundColor: "rgba(0,0,0,0.18)" } : undefined}
+            >
+              <DockRightIcon size={13} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setPopover(null);
+              setShowExport(true);
+            }}
+            title="选择部分或全部导出 Markdown"
+            className="icon-btn w-7 h-7"
+          >
+            <DownloadIcon size={14} />
+          </button>
+          {isTauriRuntime() && (
+            <button
+              type="button"
+              onClick={() => hideWindowToTray()}
+              title="隐藏到右下角托盘 (Alt+Shift+N 随时唤起)"
+              className="icon-btn w-7 h-7"
+            >
+              <CloseIcon size={13} />
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Inline Search Drawer */}
+      {showSearch && (
+        <div className="relative z-10 px-3.5 py-2 border-b border-current/10 bg-black/15 shrink-0 font-ui">
+          <div className="flex items-center gap-2">
+            <SearchIcon size={13} className="opacity-55 shrink-0" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜索本周与往周归档内容…"
+              className="flex-1 bg-transparent text-xs outline-none placeholder:opacity-50"
+            />
+            {searchQuery && <span className="text-[11px] opacity-60 tabular-nums">{searchHits.length} 条</span>}
+            <button
+              type="button"
+              onClick={() => {
+                setShowSearch(false);
+                setSearchQuery("");
+              }}
+              className="icon-btn w-5 h-5 opacity-70"
+            >
+              <CloseIcon size={11} />
+            </button>
+          </div>
+          {searchQuery && (
+            <div className="mt-2 pt-2 border-t border-current/10 max-h-36 overflow-y-auto fine-scroll space-y-1">
+              {searchHits.length === 0 ? (
+                <div className="text-xs opacity-55 py-1">未找到匹配内容</div>
+              ) : (
+                searchHits.map((h, i) => (
+                  <button
+                    key={`${h.ymd}-${i}`}
+                    type="button"
+                    onClick={() => {
+                      jumpToDate(h.ymd);
+                      setShowSearch(false);
+                      setSearchQuery("");
+                    }}
+                    className="w-full text-left px-2 py-1 rounded-md icon-btn text-xs block"
+                  >
+                    <div className="opacity-55 font-mono-code text-[11px]">{h.ymd}</div>
+                    <div className="truncate">{h.txt}</div>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Floating Popovers */}
+      {popover === "calendar" && (
+        <CalendarPopover
+          todayYMD={todayYMD}
+          activeDay={activeDay}
+          accentColor={settings.headerColor}
+          notes={notes}
+          onSelectDate={jumpToDate}
+          onJumpToday={() => {
+            setWeekOffset(0);
+            setActiveDay(todayYMD);
+            setPopover(null);
+          }}
+        />
+      )}
+
+      {popover === "appearance" && (
+        <AppearancePopover
+          settings={settings}
+          allFonts={allFonts}
+          flowNoteDir={flowNoteDir}
+          onUpdate={updateSettings}
+          onOpenFolder={() => openDataFolder()}
+          onTestNotification={() => {
+            sendDesktopNotification(
+              "FlowNote 会议提醒测试",
+              `提前 ${settings.reminderLeadMinutes || 15} 分钟自动提醒已就绪，贴边折叠时也会准时弹出！`
+            );
+            setStatusText("已发送测试通知 ✓");
+            window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+          }}
+          onClose={() => setPopover(null)}
+        />
+      )}
+
+      {/* Active In-App Pre-Meeting Alert Banner */}
+      {activeReminder && (
+        <div
+          className="relative z-10 px-3.5 py-2 border-b border-current/12 flex items-center justify-between gap-2 text-xs font-ui shrink-0"
+          style={{
+            backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.22 : 0.28)
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              jumpToDate(activeReminder.sourceDate);
+              setActiveReminder(null);
+            }}
+            className="flex-1 text-left truncate cursor-pointer font-medium"
+          >
+            ⏰ 即将开始 · {activeReminder.timeHHMM} {activeReminder.summary}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveReminder(null)}
+            className="icon-btn w-5 h-5 shrink-0 opacity-75"
+          >
+            <CloseIcon size={11} />
+          </button>
+        </div>
+      )}
+
+      {/* Minimal Top Upcoming Meetings Strip (Next 3 Days Timed Uncompleted Items) */}
+      {settings.showUpcomingBar && upcomingEvents.length > 0 && (
+        <div
+          className="relative z-10 px-3.5 py-1.5 border-b border-current/10 shrink-0 font-ui select-none"
+          style={{
+            backgroundColor: bgIsLight ? "rgba(0,0,0,0.03)" : "rgba(255,255,255,0.035)"
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setUpcomingCollapsed((c) => !c)}
+              className="flex items-center gap-1.5 text-[11px] opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              <svg
+                width="11"
+                height="11"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="12 6 12 12 16 14" />
+              </svg>
+              <span className="font-medium">近期日程 ({upcomingEvents.length})</span>
+              <span className="opacity-65">{upcomingCollapsed ? "▸" : "▾"}</span>
+            </button>
+            {settings.reminderLeadMinutes > 0 && (
+              <span className="text-[10px] opacity-50 tabular-nums">
+                会前 {settings.reminderLeadMinutes} 分钟提醒
+              </span>
+            )}
+          </div>
+
+          {!upcomingCollapsed && (
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {upcomingEvents.slice(0, 4).map((ev) => (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => jumpToDate(ev.sourceDate)}
+                  title={`点击定位到 ${ev.sourceDate} 原记录`}
+                  className="inline-flex items-center gap-1.5 max-w-full px-2 py-0.5 rounded-md text-[11px] border border-current/12 hover:border-current/30 transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.12 : 0.16)
+                  }}
+                >
+                  <span className="font-semibold tabular-nums shrink-0">
+                    {ev.relativeDayLabel} {ev.timeHHMM}
+                  </span>
+                  <span className="truncate opacity-85">{ev.summary}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 2. Weekly 7-Day Expanded Editing Stream + Auto-Archived Past Weeks */}
+      <main
+        onClick={() => setPopover(null)}
+        className="relative z-10 flex-1 overflow-y-auto fine-scroll px-4 py-3.5 space-y-3.5"
+        style={{
+          fontFamily: effectiveFontFamily,
+          fontSize: `${settings.fontSize}px`,
+          lineHeight: settings.lineHeight
+        }}
+      >
+        {currentWeekDates.map((ymd) => {
+          const wd = WEEKDAYS_SHORT[parseYMD(ymd).getDay()];
+          const isToday = ymd === todayYMD;
+          const lines = notes[ymd] || [];
+          const hasContent = dayHasContent(lines);
+          const showEditor = hasContent || isToday || ymd === activeDay || !settings.compactEmpty;
+          const isFlashed = flashedDay === ymd;
+
+          return (
+            <section
+              key={ymd}
+              id={`day-block-${ymd}`}
+              className={`pb-3 border-b border-current/8 last:border-b-0 ${isFlashed ? "codex-flash" : ""}`}
+            >
+              <div onClick={() => activateDay(ymd)} className="flex items-center justify-between cursor-pointer group py-0.5">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`tabular-nums text-[0.94em] tracking-tight ${
+                      isToday ? "font-semibold" : hasContent ? "font-medium opacity-85" : "opacity-42 group-hover:opacity-80"
+                    }`}
+                  >
+                    {ymd.replace(/-/g, ".")}
+                  </span>
+                  <span className={`text-[0.82em] ${isToday ? "opacity-80 font-medium" : "opacity-45"}`}>{wd}</span>
+                  {isToday && (
+                    <span
+                      className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold leading-none font-ui"
+                      style={{
+                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.18 : 0.25),
+                        color: bgIsLight ? "#1c4f21" : "#8ef096"
+                      }}
+                    >
+                      今天
+                    </span>
+                  )}
+                </div>
+                {!showEditor && (
+                  <span className="text-[11px] opacity-0 group-hover:opacity-55 transition-opacity font-ui">＋ 记录</span>
+                )}
+              </div>
+
+              {showEditor && (
+                <div className="mt-2 space-y-1.5">
+                  {renderDayLines(ymd, lines)}
+                  {lines.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => activateDay(ymd)}
+                      className="text-left w-full text-[0.9em] opacity-40 hover:opacity-70 py-0.5 cursor-text"
+                    >
+                      • 点击此处随手记录…
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })}
+
+        {/* Auto-Archived Past Weeks Section */}
+        {weekOffset === 0 && archivedWeeks.length > 0 && (
+          <div className="pt-3.5 mt-2 border-t border-dashed border-current/15 space-y-2 font-ui">
+            <div className="flex items-center justify-between text-[11px] opacity-55">
+              <span className="flex items-center gap-1.5 font-medium">
+                <ArchiveIcon size={12} />
+                <span>往周自动折叠归档</span>
+              </span>
+              <span>点击展开翻看</span>
+            </div>
+
+            {archivedWeeks.map((g) => {
+              const isOpen = Boolean(settings.expandedArchives[g.key]);
+              return (
+                <div
+                  key={g.key}
+                  className="rounded-xl border border-current/10 overflow-hidden"
+                  style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.03)" : "rgba(255,255,255,0.035)" }}
+                >
+                  <div className="flex items-center justify-between px-3 py-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSettings({
+                          expandedArchives: { ...settings.expandedArchives, [g.key]: !isOpen }
+                        })
+                      }
+                      className="flex-1 flex items-center gap-2 text-left cursor-pointer opacity-85 hover:opacity-100"
+                    >
+                      <ChevronRightIcon size={12} className={`transition-transform ${isOpen ? "rotate-90" : ""}`} />
+                      <span className="font-medium tabular-nums">{g.label}</span>
+                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {g.openTodos > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => carryOverArchiveTodos(g.key)}
+                          title="将这周未完成的待办搬运到今天"
+                          className="text-[10px] px-1.5 py-0.5 rounded-md border border-current/15 hover:bg-black/10 cursor-pointer opacity-80 hover:opacity-100"
+                        >
+                          {g.openTodos} 未完 · 搬至今日
+                        </button>
+                      )}
+                      <span className="text-[11px] opacity-50 tabular-nums">{g.itemCount} 条</span>
+                    </div>
+                  </div>
+
+                  {isOpen && (
+                    <div
+                      className="px-3.5 pb-3 pt-1.5 space-y-2.5 border-t border-current/8"
+                      style={{
+                        fontFamily: effectiveFontFamily,
+                        fontSize: `${Math.max(12, settings.fontSize - 1)}px`,
+                        lineHeight: settings.lineHeight
+                      }}
+                    >
+                      {g.days.map((d) => {
+                        const wd = WEEKDAYS_SHORT[parseYMD(d).getDay()];
+                        const dLines = (notes[d] || []).filter((l) => l.type === "image" || stripHtml(l.html) !== "");
+                        return (
+                          <div key={d} className="space-y-1">
+                            <div className="text-[11px] opacity-55 font-medium tabular-nums">
+                              {d.replace(/-/g, ".")} {wd}
+                            </div>
+                            {renderDayLines(d, dLines)}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </main>
+
+      {/* 3. Minimal Formatting & Sync Status Footer */}
+      <footer
+        className="relative z-10 flex items-center justify-between px-2.5 h-9 shrink-0 select-none border-t border-current/10 font-ui"
+        style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.035)" : "rgba(0,0,0,0.22)" }}
+      >
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              execInlineFormat("bold");
+            }}
+            title="加粗 (Ctrl+B)"
+            className="icon-btn w-7 h-7 font-bold text-xs"
+          >
+            B
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              execInlineFormat("italic");
+            }}
+            title="斜体 (Ctrl+I)"
+            className="icon-btn w-7 h-7 italic font-serif text-xs"
+          >
+            I
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              execInlineFormat("underline");
+            }}
+            title="下划线 (Ctrl+U)"
+            className="icon-btn w-7 h-7 underline text-xs"
+          >
+            U
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              execInlineFormat("strikeThrough");
+            }}
+            title="删除线"
+            className="icon-btn w-7 h-7 line-through text-xs"
+          >
+            S
+          </button>
+          <span className="w-px h-3.5 bg-current opacity-15 mx-1" />
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              toggleActiveLineType("bullet");
+            }}
+            title="切换圆点列表"
+            className="icon-btn w-7 h-7"
+          >
+            <ListIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              toggleActiveLineType("todo");
+            }}
+            title="切换待办勾选框"
+            className="icon-btn w-7 h-7"
+          >
+            <CheckSquareIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              indentActiveLine(1);
+            }}
+            title="向右缩进一级（最高 10 级，Tab）"
+            className="icon-btn w-7 h-7"
+          >
+            <IndentIncreaseIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              indentActiveLine(-1);
+            }}
+            title="向左升级一级 (Shift+Tab)"
+            className="icon-btn w-7 h-7"
+          >
+            <IndentDecreaseIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => imageInputRef.current?.click()}
+            title="插入图片（也支持 Ctrl+V 贴截图）"
+            className="icon-btn w-7 h-7"
+          >
+            <ImageIcon size={14} />
+          </button>
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) insertImageFile(activeDay || todayYMD, f);
+              e.target.value = "";
+            }}
+          />
+        </div>
+
+        <div className="flex items-center gap-1.5 text-[11px] opacity-72 pr-2.5">
+          <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: settings.headerColor }} />
+          <span>{statusText}</span>
+        </div>
+      </footer>
+
+      {/* Selective / Full Export Modal */}
+      {showExport && (
+        <ExportModal
+          todayYMD={todayYMD}
+          currentWeekDates={currentWeekDates}
+          archivedWeeks={archivedWeeks}
+          notes={notes}
+          onClose={() => setShowExport(false)}
+        />
+      )}
+    </div>
+  );
+}

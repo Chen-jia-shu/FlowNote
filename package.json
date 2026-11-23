@@ -1,0 +1,16 @@
+{
+  "name": "flownote-monorepo",
+  "private": true,
+  "workspaces": [
+    "apps/desktop",
+    "packages/mcp-server"
+  ],
+  "scripts": {
+    "dev:web": "npm --workspace apps/desktop run dev",
+    "build:web": "npm --workspace apps/desktop run build",
+    "build:mcp": "npm --workspace packages/mcp-server run build",
+    "test:mcp": "npm --workspace packages/mcp-server run test",
+    "tauri:dev": "npm --workspace apps/desktop run tauri dev",
+    "tauri:build": "npm --workspace apps/desktop run tauri build"
+  }
+}

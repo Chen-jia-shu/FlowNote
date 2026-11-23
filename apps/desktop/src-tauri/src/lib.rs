@@ -1,0 +1,750 @@
+use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+#[cfg(target_os = "windows")]
+#[link(name = "user32")]
+extern "system" {
+    fn GetAsyncKeyState(v_key: i32) -> i16;
+}
+
+/// Returns true while the primary mouse button is physically held down (Windows).
+/// Prevents edge-dock collapse from fighting Windows' active drag loop.
+fn is_left_mouse_down() -> bool {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DockStatePayload {
+    docked_side: Option<String>,
+    peeking: bool,
+}
+
+#[derive(Clone, Serialize)]
+struct FileChangedPayload {
+    date: String,
+    content: String,
+}
+
+#[derive(Clone, Serialize)]
+struct CustomFontFile {
+    name: String,
+    path: String,
+}
+
+struct DockRuntime {
+    auto_fold: bool,
+    docked_side: Option<String>,
+    peeking: bool,
+    saved_width: u32,
+    saved_height: u32,
+    saved_x: i32,
+    saved_y: i32,
+    internal_move_until: Option<Instant>,
+    peeking_since: Option<Instant>,
+    pending_move_pos: Option<PhysicalPosition<i32>>,
+    pending_move_at: Option<Instant>,
+}
+
+impl Default for DockRuntime {
+    fn default() -> Self {
+        Self {
+            auto_fold: true,
+            docked_side: None,
+            peeking: false,
+            saved_width: 420,
+            saved_height: 620,
+            saved_x: 320,
+            saved_y: 80,
+            internal_move_until: None,
+            peeking_since: None,
+            pending_move_pos: None,
+            pending_move_at: None,
+        }
+    }
+}
+
+struct AppState {
+    base_dir: PathBuf,
+    recent_self_writes: Arc<Mutex<HashMap<String, Instant>>>,
+    dock: Arc<Mutex<DockRuntime>>,
+}
+
+fn resolve_flownote_dir() -> PathBuf {
+    if let Ok(env_dir) = std::env::var("FLOWNOTE_DIR") {
+        if !env_dir.trim().is_empty() {
+            return PathBuf::from(env_dir.trim());
+        }
+    }
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    home.join("FlowNote")
+}
+
+fn ensure_layout(base_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(base_dir.join("daily")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(base_dir.join("assets")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(base_dir.join("fonts")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(base_dir.join(".flownote")).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn is_valid_date_name(date: &str) -> bool {
+    let bytes = date.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes.iter().enumerate().all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+}
+
+fn atomic_write_file(target: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = target.with_extension("md.tmp");
+    fs::write(&tmp, content).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, target).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_flownote_dir(state: State<'_, AppState>) -> String {
+    state.base_dir.to_string_lossy().to_string()
+}
+
+#[tauri::command]
+fn load_all_notes(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
+    ensure_layout(&state.base_dir)?;
+    let daily_dir = state.base_dir.join("daily");
+    let mut map = HashMap::new();
+    let entries = fs::read_dir(&daily_dir).map_err(|e| e.to_string())?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) == Some("md") {
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                if is_valid_date_name(stem) {
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        if !content.trim().is_empty() {
+                            map.insert(stem.to_string(), content);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(map)
+}
+
+#[tauri::command]
+fn save_day_note(state: State<'_, AppState>, date: String, content: String) -> Result<(), String> {
+    if !is_valid_date_name(&date) {
+        return Err(format!("Invalid date: {}", date));
+    }
+    ensure_layout(&state.base_dir)?;
+    let target = state.base_dir.join("daily").join(format!("{}.md", date));
+
+    if let Ok(mut writes) = state.recent_self_writes.lock() {
+        writes.insert(date.clone(), Instant::now());
+    }
+
+    if content.trim().is_empty() {
+        if target.exists() {
+            let _ = fs::remove_file(&target);
+        }
+        return Ok(());
+    }
+
+    let normalized = format!("{}\n", content.trim_end());
+    atomic_write_file(&target, &normalized)
+}
+
+#[tauri::command]
+fn load_settings(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    ensure_layout(&state.base_dir)?;
+    let path = state.base_dir.join(".flownote").join("settings.json");
+    if !path.exists() {
+        return Ok(None);
+    }
+    fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_settings(state: State<'_, AppState>, content: String) -> Result<(), String> {
+    ensure_layout(&state.base_dir)?;
+    let path = state.base_dir.join(".flownote").join("settings.json");
+    atomic_write_file(&path, &content)
+}
+
+#[tauri::command]
+fn list_custom_fonts(state: State<'_, AppState>) -> Result<Vec<CustomFontFile>, String> {
+    ensure_layout(&state.base_dir)?;
+    let fonts_dir = state.base_dir.join("fonts");
+    let mut list = Vec::new();
+    for entry in fs::read_dir(fonts_dir).map_err(|e| e.to_string())?.flatten() {
+        let path = entry.path();
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if matches!(ext.as_str(), "ttf" | "otf" | "woff2") {
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                list.push(CustomFontFile {
+                    name: stem.to_string(),
+                    path: path.to_string_lossy().to_string(),
+                });
+            }
+        }
+    }
+    list.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(list)
+}
+
+#[tauri::command]
+fn open_flownote_dir(state: State<'_, AppState>) -> Result<(), String> {
+    ensure_layout(&state.base_dir)?;
+    let dir = &state.base_dir;
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer").arg(dir).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(dir).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open").arg(dir).spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_always_on_top(app: AppHandle, pinned: bool) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        win.set_always_on_top(pinned).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_edge_auto_fold(state: State<'_, AppState>, enabled: bool) {
+    if let Ok(mut dock) = state.dock.lock() {
+        dock.auto_fold = enabled;
+    }
+}
+
+fn emit_dock_state(app: &AppHandle, docked_side: Option<String>, peeking: bool) {
+    let _ = app.emit("flownote://dock-state", DockStatePayload { docked_side, peeking });
+}
+
+fn apply_dock_collapse(app: &AppHandle, dock_arc: &Arc<Mutex<DockRuntime>>, side: &str) -> Result<(), String> {
+    let win = app.get_webview_window("main").ok_or("main window missing")?;
+    if win.is_maximized().unwrap_or(false) {
+        let _ = win.unmaximize();
+    }
+    let monitor = win.current_monitor().map_err(|e| e.to_string())?.ok_or("no monitor")?;
+    let scale = monitor.scale_factor().max(1.0);
+    let area = monitor.work_area();
+    let wa_x = area.position.x;
+    let wa_y = area.position.y;
+    let wa_w = area.size.width as i32;
+    let wa_h = area.size.height as i32;
+
+    let cur_size = win.outer_size().map_err(|e| e.to_string())?;
+    let cur_pos = win.outer_position().map_err(|e| e.to_string())?;
+
+    let min_normal_w = (200.0 * scale) as u32;
+    let min_normal_h = (200.0 * scale) as u32;
+
+    let mut dock = dock_arc.lock().map_err(|_| "lock poisoned")?;
+    if dock.docked_side.is_none() || dock.peeking {
+        if cur_size.width >= min_normal_w && cur_size.height >= min_normal_h {
+            dock.saved_width = cur_size.width;
+            dock.saved_height = cur_size.height;
+        }
+        dock.saved_x = cur_pos.x;
+        dock.saved_y = cur_pos.y;
+    }
+    dock.docked_side = Some(side.to_string());
+    dock.peeking = false;
+    dock.peeking_since = None;
+    dock.pending_move_pos = None;
+    dock.pending_move_at = None;
+    dock.internal_move_until = Some(Instant::now() + Duration::from_millis(600));
+
+    let (strip_w, strip_h, target_x, target_y) = if side == "top" {
+        let sw = (164.0 * scale).round() as u32;
+        let sh = (28.0 * scale).round() as u32;
+        let center_x = dock.saved_x + (dock.saved_width as i32) / 2 - (sw as i32) / 2;
+        let pad_x = (20.0 * scale) as i32;
+        let max_x = (wa_x + wa_w - (sw as i32) - pad_x).max(wa_x + pad_x);
+        (sw, sh, center_x.clamp(wa_x + pad_x, max_x), wa_y)
+    } else {
+        let sw = (30.0 * scale).round() as u32;
+        let sh = (156.0 * scale).round() as u32;
+        let tx = if side == "left" {
+            wa_x
+        } else {
+            wa_x + wa_w - (sw as i32)
+        };
+        let pad_y = (20.0 * scale) as i32;
+        let max_y = (wa_y + wa_h - (sh as i32) - pad_y).max(wa_y + pad_y);
+        (sw, sh, tx, dock.saved_y.clamp(wa_y + pad_y, max_y))
+    };
+
+    drop(dock);
+    emit_dock_state(app, Some(side.to_string()), false);
+
+    win.set_size(PhysicalSize::new(strip_w, strip_h)).map_err(|e| e.to_string())?;
+    win.set_position(PhysicalPosition::new(target_x, target_y)).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn dock_window_edge(app: AppHandle, state: State<'_, AppState>, side: String) -> Result<(), String> {
+    apply_dock_collapse(&app, &state.dock, &side)
+}
+
+#[tauri::command]
+fn peek_docked_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let win = app.get_webview_window("main").ok_or("main window missing")?;
+    let monitor = win.current_monitor().map_err(|e| e.to_string())?.ok_or("no monitor")?;
+    let scale = monitor.scale_factor().max(1.0);
+    let area = monitor.work_area();
+    let wa_x = area.position.x;
+    let wa_y = area.position.y;
+    let wa_w = area.size.width as i32;
+    let wa_h = area.size.height as i32;
+
+    let mut dock = state.dock.lock().map_err(|_| "lock poisoned")?;
+    let Some(side) = dock.docked_side.clone() else {
+        return Ok(());
+    };
+    if dock.peeking {
+        return Ok(());
+    }
+
+    let w = dock.saved_width.max((360.0 * scale) as u32).min((wa_w as u32).saturating_sub(24));
+    let h = dock.saved_height.max((420.0 * scale) as u32).min((wa_h as u32).saturating_sub(24));
+
+    dock.peeking = true;
+    dock.peeking_since = Some(Instant::now());
+    dock.pending_move_pos = None;
+    dock.pending_move_at = None;
+    dock.internal_move_until = Some(Instant::now() + Duration::from_millis(650));
+
+    let pad = (4.0 * scale) as i32;
+    let (target_x, target_y) = if side == "top" {
+        let max_x = (wa_x + wa_w - (w as i32) - pad).max(wa_x + pad);
+        (dock.saved_x.clamp(wa_x + pad, max_x), wa_y + pad)
+    } else {
+        let tx = if side == "left" {
+            wa_x + pad
+        } else {
+            wa_x + wa_w - (w as i32) - pad
+        };
+        let max_y = (wa_y + wa_h - (h as i32) - pad).max(wa_y + pad);
+        (tx, dock.saved_y.clamp(wa_y + pad, max_y))
+    };
+
+    drop(dock);
+    emit_dock_state(&app, Some(side), true);
+
+    win.set_size(PhysicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    win.set_position(PhysicalPosition::new(target_x, target_y)).map_err(|e| e.to_string())?;
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+fn unpeek_docked_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if is_left_mouse_down() {
+        return Ok(());
+    }
+    let side = {
+        let dock = state.dock.lock().map_err(|_| "lock poisoned")?;
+        if !dock.peeking {
+            return Ok(());
+        }
+        if let Some(since) = dock.peeking_since {
+            if since.elapsed() < Duration::from_millis(480) {
+                return Ok(());
+            }
+        }
+        dock.docked_side.clone()
+    };
+    if let Some(s) = side {
+        apply_dock_collapse(&app, &state.dock, &s)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn undock_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let win = app.get_webview_window("main").ok_or("main window missing")?;
+    let monitor = win.current_monitor().map_err(|e| e.to_string())?.ok_or("no monitor")?;
+    let scale = monitor.scale_factor().max(1.0);
+    let area = monitor.work_area();
+    let wa_x = area.position.x;
+    let wa_y = area.position.y;
+    let wa_w = area.size.width as i32;
+    let wa_h = area.size.height as i32;
+
+    let mut dock = state.dock.lock().map_err(|_| "lock poisoned")?;
+    let w = dock.saved_width.max((380.0 * scale) as u32).min((wa_w as u32).saturating_sub(40));
+    let h = dock.saved_height.max((460.0 * scale) as u32).min((wa_h as u32).saturating_sub(40));
+    dock.docked_side = None;
+    dock.peeking = false;
+    dock.peeking_since = None;
+    dock.pending_move_pos = None;
+    dock.pending_move_at = None;
+    dock.internal_move_until = Some(Instant::now() + Duration::from_millis(650));
+
+    let target_x = wa_x + (wa_w - (w as i32)) / 2;
+    let target_y = wa_y + (wa_h - (h as i32)) / 2;
+    drop(dock);
+
+    emit_dock_state(&app, None, false);
+    win.set_size(PhysicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    win.set_position(PhysicalPosition::new(target_x, target_y)).map_err(|e| e.to_string())?;
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+fn hide_to_tray(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        win.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn send_windows_notification(title: String, body: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let escape_xml = |s: &str| {
+            s.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+                .replace('"', "&quot;")
+                .replace('\'', "&apos;")
+        };
+        let t = escape_xml(&title);
+        let b = escape_xml(&body);
+        let ps_script = format!(
+            "$ErrorActionPreference='SilentlyContinue'; \
+             [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
+             [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; \
+             $xml = New-Object Windows.Data.Xml.Dom.XmlDocument; \
+             $xml.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>{t}</text><text>{b}</text></binding></visual></toast>'); \
+             $toast = New-Object Windows.UI.Notifications.ToastNotification $xml; \
+             $appId = '{{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}}\\WindowsPowerShell\\v1.0\\powershell.exe'; \
+             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast);"
+        );
+        Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (title, body);
+    }
+    Ok(())
+}
+
+/// Settles edge-dock detection ONLY AFTER the user finishes dragging and releases the mouse button.
+/// Supports LEFT, RIGHT, and TOP screen-edge docking.
+fn spawn_edge_dock_settler(app: AppHandle, dock_arc: Arc<Mutex<DockRuntime>>) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(90));
+
+        let candidate = {
+            let Ok(mut dock) = dock_arc.lock() else { continue };
+            let Some(moved_at) = dock.pending_move_at else { continue };
+            if moved_at.elapsed() < Duration::from_millis(160) || is_left_mouse_down() {
+                continue;
+            }
+            if dock
+                .internal_move_until
+                .map(|t| Instant::now() < t)
+                .unwrap_or(false)
+            {
+                dock.pending_move_at = None;
+                dock.pending_move_pos = None;
+                continue;
+            }
+            let pos = dock.pending_move_pos.take();
+            dock.pending_move_at = None;
+            (pos, dock.auto_fold, dock.docked_side.clone(), dock.peeking)
+        };
+
+        let (Some(pos), auto_fold, docked_side, peeking) = candidate else {
+            continue;
+        };
+
+        let Some(win) = app.get_webview_window("main") else {
+            continue;
+        };
+        if win.is_maximized().unwrap_or(false) {
+            let _ = win.unmaximize();
+        }
+        let (Ok(Some(monitor)), Ok(size)) = (win.current_monitor(), win.outer_size()) else {
+            continue;
+        };
+
+        let scale = monitor.scale_factor().max(1.0);
+        let area = monitor.work_area();
+        let wa_x = area.position.x;
+        let wa_y = area.position.y;
+        let wa_w = area.size.width as i32;
+        let left_dist = pos.x - wa_x;
+        let right_dist = (wa_x + wa_w) - (pos.x + size.width as i32);
+        let top_dist = pos.y - wa_y;
+
+        let snap_threshold = (18.0 * scale) as i32;
+        let undock_threshold = (56.0 * scale) as i32;
+
+        if peeking {
+            let moved_away = match docked_side.as_deref() {
+                Some("left") => left_dist > undock_threshold,
+                Some("right") => right_dist > undock_threshold,
+                Some("top") => top_dist > undock_threshold,
+                _ => false,
+            };
+            if moved_away {
+                if let Ok(mut d) = dock_arc.lock() {
+                    d.docked_side = None;
+                    d.peeking = false;
+                    d.peeking_since = None;
+                    d.saved_width = size.width;
+                    d.saved_height = size.height;
+                    d.saved_x = pos.x;
+                    d.saved_y = pos.y;
+                }
+                emit_dock_state(&app, None, false);
+            }
+        } else if docked_side.is_none() && auto_fold {
+            if top_dist <= snap_threshold {
+                let _ = apply_dock_collapse(&app, &dock_arc, "top");
+            } else if left_dist <= snap_threshold {
+                let _ = apply_dock_collapse(&app, &dock_arc, "left");
+            } else if right_dist <= snap_threshold {
+                let _ = apply_dock_collapse(&app, &dock_arc, "right");
+            }
+        }
+    });
+}
+
+fn spawn_daily_file_watcher(app: AppHandle, base_dir: PathBuf, recent_writes: Arc<Mutex<HashMap<String, Instant>>>) {
+    let daily_dir = base_dir.join("daily");
+    std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let Ok(mut watcher) = RecommendedWatcher::new(tx, Config::default()) else {
+            return;
+        };
+        if watcher.watch(&daily_dir, RecursiveMode::NonRecursive).is_err() {
+            return;
+        }
+        for res in rx {
+            if let Ok(Event { kind, paths, .. }) = res {
+                if !matches!(kind, EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)) {
+                    continue;
+                }
+                for path in paths {
+                    if path.extension().and_then(|s| s.to_str()) != Some("md") {
+                        continue;
+                    }
+                    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                        continue;
+                    };
+                    if !is_valid_date_name(stem) {
+                        continue;
+                    }
+                    let is_self = recent_writes
+                        .lock()
+                        .ok()
+                        .and_then(|m| m.get(stem).copied())
+                        .map(|t| t.elapsed() < Duration::from_millis(850))
+                        .unwrap_or(false);
+                    if is_self {
+                        continue;
+                    }
+                    let content = fs::read_to_string(&path).unwrap_or_default();
+                    let _ = app.emit(
+                        "flownote://file-changed",
+                        FileChangedPayload {
+                            date: stem.to_string(),
+                            content,
+                        },
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let base_dir = resolve_flownote_dir();
+    let _ = ensure_layout(&base_dir);
+
+    let recent_self_writes = Arc::new(Mutex::new(HashMap::new()));
+    let dock = Arc::new(Mutex::new(DockRuntime::default()));
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(AppState {
+            base_dir: base_dir.clone(),
+            recent_self_writes: recent_self_writes.clone(),
+            dock: dock.clone(),
+        })
+        .setup(move |app| {
+            let handle = app.handle().clone();
+
+            // 1. Start watching ~/FlowNote/daily/*.md for Codex MCP updates
+            spawn_daily_file_watcher(handle.clone(), base_dir.clone(), recent_self_writes.clone());
+
+            // 2. Start edge-dock post-drag settler thread (left / right / top)
+            spawn_edge_dock_settler(handle.clone(), dock.clone());
+
+            // 3. Register System Tray icon
+            let show_item = MenuItem::with_id(app, "show", "显示 / 聚焦 FlowNote", true, None::<&str>)?;
+            let undock_item = MenuItem::with_id(app, "undock", "取消贴边并居中", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "退出 FlowNote", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &undock_item, &quit_item])?;
+
+            let _tray = TrayIconBuilder::new()
+                .icon(app.default_window_icon().unwrap().clone())
+                .menu(&menu)
+                .tooltip("FlowNote - 置顶周便签 (Alt+Shift+N)")
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "undock" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let state = app.state::<AppState>();
+                            let _ = undock_window(app.clone(), state);
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(w) = app.get_webview_window("main") {
+                            if w.is_visible().unwrap_or(false) {
+                                let _ = w.hide();
+                            } else {
+                                let _ = w.show();
+                                let _ = w.set_focus();
+                            }
+                        }
+                    }
+                })
+                .build(app)?;
+
+            // 4. Global shortcut Alt+Shift+N to toggle window visibility
+            let shortcut = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyN);
+            let _ = app.global_shortcut().on_shortcut(shortcut, move |app, _sc, event| {
+                if event.state() == ShortcutState::Pressed {
+                    if let Some(w) = app.get_webview_window("main") {
+                        if w.is_visible().unwrap_or(false) {
+                            let _ = w.hide();
+                        } else {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                }
+            });
+
+            // 5. Passively record window moves & guard against accidental OS maximize
+            if let Some(main_win) = app.get_webview_window("main") {
+                let dock_arc = dock.clone();
+                let win_handle = handle.clone();
+                main_win.on_window_event(move |event| match event {
+                    WindowEvent::Moved(pos) => {
+                        if let Ok(mut d) = dock_arc.lock() {
+                            if d.internal_move_until
+                                .map(|t| Instant::now() < t)
+                                .unwrap_or(false)
+                            {
+                                return;
+                            }
+                            d.pending_move_pos = Some(*pos);
+                            d.pending_move_at = Some(Instant::now());
+                        }
+                    }
+                    WindowEvent::Resized(size) => {
+                        if let Some(w) = win_handle.get_webview_window("main") {
+                            if w.is_maximized().unwrap_or(false) {
+                                let _ = w.unmaximize();
+                                return;
+                            }
+                        }
+                        if let Ok(mut d) = dock_arc.lock() {
+                            if d.docked_side.is_none() && size.width > 240 && size.height > 240 {
+                                d.saved_width = size.width;
+                                d.saved_height = size.height;
+                            }
+                        }
+                    }
+                    _ => {}
+                });
+            }
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_flownote_dir,
+            load_all_notes,
+            save_day_note,
+            load_settings,
+            save_settings,
+            list_custom_fonts,
+            open_flownote_dir,
+            set_always_on_top,
+            set_edge_auto_fold,
+            dock_window_edge,
+            peek_docked_window,
+            unpeek_docked_window,
+            undock_window,
+            hide_to_tray,
+            send_windows_notification
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running FlowNote");
+}

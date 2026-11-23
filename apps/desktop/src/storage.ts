@@ -1,0 +1,242 @@
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { AppSettings, DockedSide, FontProfile, NoteLine } from "./types";
+import { linesToMarkdown, markdownToLines, getTodayYMD, uid } from "./utils";
+
+const WEB_NOTES_KEY = "flownote_desktop_web_notes_v1";
+const WEB_SETTINGS_KEY = "flownote_desktop_web_settings_v1";
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  weekMode: "rolling",
+  fontId: "std-system",
+  latinTimesNewRoman: true,
+  fontSize: 14,
+  lineHeight: 1.65,
+  headerColor: "#63c76a",
+  bgColor: "#1d1f21",
+  textColor: null,
+  bgOpacity: 93,
+  bgImage: null,
+  pinned: true,
+  compactEmpty: true,
+  edgeAutoFold: true,
+  reminderLeadMinutes: 15,
+  showUpcomingBar: true,
+  expandedArchives: {}
+};
+
+function createStarterNotes(): Record<string, NoteLine[]> {
+  const today = getTodayYMD();
+  return {
+    [today]: [
+      { id: uid(), type: "todo", done: false, html: "欢迎使用 FlowNote！点击顶栏调色盘可切换黄庭坚、毛体、欧阳询等书法字体与 10 套主题" },
+      { id: uid(), type: "bullet", done: false, html: "英文与数字如 2026.11.22 / P191 默认以 Times New Roman（新罗马字体）渲染" },
+      { id: uid(), type: "bullet", done: false, html: "拖动顶栏贴近屏幕左右边缘会自动折叠收起，鼠标移上去即可滑出" }
+    ]
+  };
+}
+
+export async function loadAllNotes(): Promise<Record<string, NoteLine[]>> {
+  if (isTauriRuntime()) {
+    const rawMap = await invoke<Record<string, string>>("load_all_notes");
+    const parsed: Record<string, NoteLine[]> = {};
+    for (const [date, md] of Object.entries(rawMap)) {
+      parsed[date] = markdownToLines(md);
+    }
+    return parsed;
+  }
+  try {
+    const raw = localStorage.getItem(WEB_NOTES_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore storage errors
+  }
+  return createStarterNotes();
+}
+
+export async function saveDayNote(date: string, lines: NoteLine[]): Promise<void> {
+  if (isTauriRuntime()) {
+    const md = linesToMarkdown(lines);
+    await invoke("save_day_note", { date, content: md });
+    return;
+  }
+  try {
+    const raw = localStorage.getItem(WEB_NOTES_KEY);
+    const map: Record<string, NoteLine[]> = raw ? JSON.parse(raw) : {};
+    map[date] = lines;
+    localStorage.setItem(WEB_NOTES_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export async function loadSettings(): Promise<AppSettings> {
+  if (isTauriRuntime()) {
+    try {
+      const raw = await invoke<string | null>("load_settings");
+      if (raw) {
+        return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      }
+    } catch {
+      // fall through
+    }
+    return DEFAULT_SETTINGS;
+  }
+  try {
+    const raw = localStorage.getItem(WEB_SETTINGS_KEY);
+    if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    // ignore
+  }
+  return DEFAULT_SETTINGS;
+}
+
+export async function saveSettings(settings: AppSettings): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("save_settings", { content: JSON.stringify(settings, null, 2) });
+    return;
+  }
+  try {
+    localStorage.setItem(WEB_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore
+  }
+}
+
+export async function getFlowNoteDir(): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("get_flownote_dir");
+  }
+  return "~/FlowNote (Web 预览模式)";
+}
+
+/**
+ * Discovers user-installed custom .ttf/.otf fonts dropped into ~/FlowNote/fonts/
+ * (for example, genuine local 黄庭坚.ttf / 毛体.ttf / 欧阳询.ttf files).
+ */
+export async function loadUserCustomFonts(): Promise<FontProfile[]> {
+  if (!isTauriRuntime()) return [];
+  try {
+    const files = await invoke<Array<{ name: string; path: string }>>("list_custom_fonts");
+    const profiles: FontProfile[] = [];
+    for (const f of files) {
+      const familyName = `UserFont_${f.name.replace(/[^a-zA-Z0-9_\u4e00-\u9fff]/g, "_")}`;
+      const url = convertFileSrc(f.path);
+      const face = new FontFace(familyName, `url("${url}")`, {
+        unicodeRange: "U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF"
+      });
+      await face.load();
+      document.fonts.add(face);
+      profiles.push({
+        id: `user-${familyName}`,
+        label: f.name,
+        sample: "本地导入字体",
+        category: "calligraphy",
+        cjkStack: `"${familyName}", serif`,
+        customUrl: url
+      });
+    }
+    return profiles;
+  } catch {
+    return [];
+  }
+}
+
+export async function setWindowAlwaysOnTop(pinned: boolean): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("set_always_on_top", { pinned });
+  }
+}
+
+export async function setEdgeAutoFoldEnabled(enabled: boolean): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("set_edge_auto_fold", { enabled });
+  }
+}
+
+export async function dockWindowToEdge(side: "left" | "right" | "top"): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("dock_window_edge", { side });
+  }
+}
+
+export async function peekDockedWindow(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("peek_docked_window");
+  }
+}
+
+export async function unpeekDockedWindow(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("unpeek_docked_window");
+  }
+}
+
+export async function undockWindow(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("undock_window");
+  }
+}
+
+export async function hideWindowToTray(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("hide_to_tray");
+  }
+}
+
+export async function openDataFolder(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("open_flownote_dir");
+  }
+}
+
+export async function listenExternalNoteChanges(
+  handler: (payload: { date: string; content: string }) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<{ date: string; content: string }>("flownote://file-changed", (ev) => {
+    handler(ev.payload);
+  });
+}
+
+export async function listenDockStateChanges(
+  handler: (payload: { dockedSide: DockedSide; peeking: boolean }) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<{ dockedSide: DockedSide; peeking: boolean }>("flownote://dock-state", (ev) => {
+    handler(ev.payload);
+  });
+}
+
+export type NativeResizeDir =
+  | "East"
+  | "North"
+  | "NorthEast"
+  | "NorthWest"
+  | "South"
+  | "SouthEast"
+  | "SouthWest"
+  | "West";
+
+export async function startNativeResize(direction: NativeResizeDir): Promise<void> {
+  if (isTauriRuntime()) {
+    await getCurrentWindow().startResizeDragging(direction);
+  }
+}
+
+export async function sendDesktopNotification(title: string, body: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("send_windows_notification", { title, body });
+    return;
+  }
+  if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+    new Notification(title, { body });
+  }
+}
+
+
