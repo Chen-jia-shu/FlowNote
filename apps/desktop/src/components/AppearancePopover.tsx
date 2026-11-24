@@ -6,6 +6,7 @@ import { isLightColor } from "../utils";
 import { isTauriRuntime, startNativeResize } from "../storage";
 import { ColorPicker } from "./ColorPicker";
 import { DONE_STAMP_COLORS, DONE_STAMP_STYLES, DoneStamp, DoneStampFilterDefs } from "./DoneStamp";
+import { ORIGIN_STAMP_STYLES, OriginStamp } from "./OriginStamp";
 import { CloseIcon, ImageIcon } from "./Icons";
 
 interface AppearancePopoverProps {
@@ -225,6 +226,37 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 </button>
               );
             })}
+          </div>
+
+          <div className="pt-1.5 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-white/55 font-medium">来源时间印戳（跨日/预拟）</span>
+              <span className="text-[10px] text-white/40">2 款可选</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {ORIGIN_STAMP_STYLES.map((st) => {
+                const active = settings.originStampStyle === st.id;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => onUpdate({ originStampStyle: st.id })}
+                    className={`flex flex-col items-center justify-center gap-1.5 py-2 px-1.5 rounded-lg border cursor-pointer transition-colors ${
+                      active
+                        ? "border-[#63c76a] bg-white/14"
+                        : "border-white/10 bg-white/5 hover:bg-white/10"
+                    }`}
+                  >
+                    <OriginStamp
+                      styleType={st.id}
+                      origin="2026-11-23 14:30"
+                      bgIsLight={false}
+                    />
+                    <div className="text-[10px] leading-none text-white/70">{st.label}</div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 

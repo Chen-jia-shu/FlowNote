@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   textColor: null,
   doneStampStyle: "seal-rect",
   doneStampColor: "jade",
+  originStampStyle: "stamp-seal",
   bgOpacity: 93,
   bgImage: null,
   pinned: true,

@@ -52,10 +52,9 @@ import {
   uid
 } from "./utils";
 import {
-  appendOriginTagToHtml,
   collectUpcomingEvents,
   formatMoveBadgeLabel,
-  formatMoveOriginTag,
+  formatOriginValue,
   parseLineSchedule,
   stripOriginTag,
   type UpcomingEvent
@@ -83,6 +82,7 @@ import { AppearancePopover } from "./components/AppearancePopover";
 import { ExportModal } from "./components/ExportModal";
 import { EditableLine } from "./components/EditableLine";
 import { DoneStamp, DoneStampFilterDefs } from "./components/DoneStamp";
+import { OriginStamp } from "./components/OriginStamp";
 
 export default function App() {
   const todayYMD = useMemo(() => getTodayYMD(), []);
@@ -322,9 +322,17 @@ export default function App() {
 
   const handleCommitHtml = useCallback(
     (ymd: string, lineId: string, html: string) => {
-      mutateDay(ymd, (prev) => prev.map((l) => (l.id === lineId ? { ...l, html } : l)));
+      mutateDay(ymd, (prev) =>
+        prev.map((l) => {
+          if (l.id !== lineId) return l;
+          if (!l.origin && ymd !== todayYMD && stripHtml(l.html) === "" && stripHtml(html) !== "") {
+            return { ...l, html, origin: formatOriginValue(todayYMD) };
+          }
+          return { ...l, html };
+        })
+      );
     },
-    [mutateDay]
+    [mutateDay, todayYMD]
   );
 
   const clearSavedSelection = useCallback(() => {
@@ -741,7 +749,7 @@ export default function App() {
     g.days.forEach((d) => {
       const list = notes[d] || [];
       let changed = false;
-      const originTag = formatMoveOriginTag(d, todayYMD, now);
+      const originVal = formatOriginValue(d, now);
       const nextDayList = list.map((l) => {
         if (l.type === "todo" && !l.done && stripHtml(l.html)) {
           const txt = stripOriginTag(stripHtml(l.html));
@@ -750,8 +758,9 @@ export default function App() {
               id: uid(),
               type: "todo",
               done: false,
-              html: appendOriginTagToHtml(l.html, originTag),
+              html: l.html,
               indent: 0,
+              origin: l.origin || originVal,
               syncVersion: 1
             });
             existingTodayTexts.add(txt);
@@ -831,10 +840,10 @@ export default function App() {
       const subEnd = getSubtreeEnd(sourceList, itemIdx);
       const group = sourceList.slice(itemIdx, subEnd);
       const groupIds = new Set(group.map((g) => g.id));
-      const originTag = formatMoveOriginTag(sourceYmd, targetYmd);
+      const originVal = formatOriginValue(sourceYmd);
       const movedLines: NoteLine[] = group.map((g, idx) => ({
         ...g,
-        html: idx === 0 && g.type !== "image" ? appendOriginTagToHtml(g.html, originTag) : g.html,
+        origin: idx === 0 && g.type !== "image" ? g.origin || originVal : g.origin,
         indent: Math.max(0, Math.min(MAX_INDENT, (g.indent ?? 0) - rootIndent)),
         syncVersion: (g.syncVersion ?? 0) + 1
       }));
@@ -1105,26 +1114,41 @@ export default function App() {
               )}
             </div>
 
-            {canMoveDate && parsed?.explicitDate && (
-              <div className="mt-1 flex items-center gap-1.5 font-ui select-none">
-                <button
-                  type="button"
-                  onClick={() => moveLineToDate(ymd, line.id, parsed.explicitDate!)}
-                  title={
-                    stat && stat.total > 0
-                      ? `将这条通知及 ${stat.total} 条子项一起挪到 ${parsed.explicitDate} 当天`
-                      : `将这条通知直接挪到 ${parsed.explicitDate} 当天`
-                  }
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] leading-tight transition-opacity opacity-75 hover:opacity-100 cursor-pointer border"
-                  style={{
-                    backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.2),
-                    borderColor: hexToRgba(settings.headerColor, bgIsLight ? 0.35 : 0.4),
-                    color: bgIsLight ? "#3a2e16" : "#e8f5e9"
-                  }}
-                >
-                  <span>↪ 移至 {formatMoveBadgeLabel(parsed.explicitDate)}</span>
-                  {parsed.timeHHMM && <span className="opacity-75 tabular-nums">{parsed.timeHHMM}</span>}
-                </button>
+            {(line.origin || (canMoveDate && parsed?.explicitDate)) && (
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 select-none">
+                {line.origin && (
+                  <OriginStamp
+                    styleType={settings.originStampStyle}
+                    origin={line.origin}
+                    targetYmd={ymd}
+                    bgIsLight={bgIsLight}
+                    onDismiss={() =>
+                      mutateDay(ymd, (prev) =>
+                        prev.map((l) => (l.id === line.id ? { ...l, origin: undefined } : l))
+                      )
+                    }
+                  />
+                )}
+                {canMoveDate && parsed?.explicitDate && (
+                  <button
+                    type="button"
+                    onClick={() => moveLineToDate(ymd, line.id, parsed.explicitDate!)}
+                    title={
+                      stat && stat.total > 0
+                        ? `将这条通知及 ${stat.total} 条子项一起挪到 ${parsed.explicitDate} 当天`
+                        : `将这条通知直接挪到 ${parsed.explicitDate} 当天`
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] leading-tight font-ui transition-opacity opacity-75 hover:opacity-100 cursor-pointer border"
+                    style={{
+                      backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.2),
+                      borderColor: hexToRgba(settings.headerColor, bgIsLight ? 0.35 : 0.4),
+                      color: bgIsLight ? "#3a2e16" : "#e8f5e9"
+                    }}
+                  >
+                    <span>↪ 移至 {formatMoveBadgeLabel(parsed.explicitDate)}</span>
+                    {parsed.timeHHMM && <span className="opacity-75 tabular-nums">{parsed.timeHHMM}</span>}
+                  </button>
+                )}
               </div>
             )}
           </div>

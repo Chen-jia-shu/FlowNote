@@ -199,30 +199,16 @@ export function parseClockTime(text: string): string | null {
 
 const ORIGIN_TAG_RE = /\s*[（(]来自[^）)]+[）)]/g;
 
-/** Remove auto-appended move origin suffix like "（来自周一 14:30）" before parsing schedule dates/times */
+/** Remove any legacy bracket origin suffix before parsing schedule dates/times */
 export function stripOriginTag(text: string): string {
   return (text || "").replace(ORIGIN_TAG_RE, "").trim();
 }
 
-/** Format origin suffix when moving a todo across days, e.g. "（来自周一 14:30）" or "（来自11.16 周一 14:30）" */
-export function formatMoveOriginTag(sourceYmd: string, targetYmd: string, now: Date = new Date()): string {
-  const wd = WEEKDAYS_SHORT[parseYMD(sourceYmd).getDay()];
+/** Build structured origin timestamp "YYYY-MM-DD HH:mm" for visual origin stamps */
+export function formatOriginValue(sourceYmd: string, now: Date = new Date()): string {
   const hh = String(now.getHours()).padStart(2, "0");
   const mm = String(now.getMinutes()).padStart(2, "0");
-  const diffDays = Math.abs(
-    Math.round((parseYMD(targetYmd).getTime() - parseYMD(sourceYmd).getTime()) / 86400000)
-  );
-  if (diffDays >= 7) {
-    return `（来自${shortMD(sourceYmd)} ${wd} ${hh}:${mm}）`;
-  }
-  return `（来自${wd} ${hh}:${mm}）`;
-}
-
-/** Append (or replace existing) origin suffix cleanly at the end of a line's HTML */
-export function appendOriginTagToHtml(html: string, originTag: string): string {
-  const cleaned = (html || "").replace(/\s*[（(]来自[^）)<]+[）)]\s*$/g, "").trimEnd();
-  if (!cleaned) return originTag;
-  return `${cleaned} ${originTag}`;
+  return `${sourceYmd} ${hh}:${mm}`;
 }
 
 function buildReadableSummary(text: string): string {

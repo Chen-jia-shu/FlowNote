@@ -88,6 +88,8 @@ export function normalizeLineIndents(lines: NoteLine[]): NoteLine[] {
   });
 }
 
+const ORIGIN_COMMENT_RE = /\s*<!--\s*origin:(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s*-->\s*$/;
+
 /** Serialize NoteLine[] into clean standard Markdown compatible with Codex MCP (2 spaces per level, up to 10 levels) */
 export function linesToMarkdown(lines: NoteLine[]): string {
   const valid = normalizeLineIndents(lines.filter((l) => l.type === "image" || stripHtml(l.html) !== ""));
@@ -98,9 +100,10 @@ export function linesToMarkdown(lines: NoteLine[]): string {
       }
       const prefix = "  ".repeat(Math.max(0, Math.min(9, l.indent ?? 0)));
       const text = htmlToInlineMarkdown(l.html);
-      if (l.type === "todo") return `${prefix}- [${l.done ? "x" : " "}] ${text}`;
-      if (l.type === "bullet") return `${prefix}- ${text}`;
-      return `${prefix}${text}`;
+      const originMeta = l.origin ? ` <!-- origin:${l.origin} -->` : "";
+      if (l.type === "todo") return `${prefix}- [${l.done ? "x" : " "}] ${text}${originMeta}`;
+      if (l.type === "bullet") return `${prefix}- ${text}${originMeta}`;
+      return `${prefix}${text}${originMeta}`;
     })
     .join("\n");
 }
@@ -116,7 +119,14 @@ export function markdownToLines(md: string): NoteLine[] {
       const leadMatch = raw.match(/^([ \t]*)/);
       const leadStr = leadMatch ? leadMatch[1].replace(/\t/g, "  ") : "";
       const indent = Math.min(9, Math.floor(leadStr.length / 2));
-      const trimmed = raw.trimStart();
+      let trimmed = raw.trimStart();
+
+      let origin: string | undefined;
+      const originMatch = trimmed.match(ORIGIN_COMMENT_RE);
+      if (originMatch) {
+        origin = originMatch[1].trim();
+        trimmed = trimmed.slice(0, originMatch.index).trimEnd();
+      }
 
       const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
       if (imgMatch) {
@@ -137,7 +147,8 @@ export function markdownToLines(md: string): NoteLine[] {
           type: "todo",
           done: todoMatch[1].toLowerCase() === "x",
           html: inlineMarkdownToHtml(todoMatch[2]),
-          indent
+          indent,
+          origin
         };
       }
       const bulletMatch = trimmed.match(/^[-*•]\s+(.*)$/);
@@ -147,10 +158,11 @@ export function markdownToLines(md: string): NoteLine[] {
           type: "bullet",
           done: false,
           html: inlineMarkdownToHtml(bulletMatch[1]),
-          indent
+          indent,
+          origin
         };
       }
-      return { id: uid(), type: "plain", done: false, html: inlineMarkdownToHtml(trimmed), indent };
+      return { id: uid(), type: "plain", done: false, html: inlineMarkdownToHtml(trimmed), indent, origin };
     });
   return normalizeLineIndents(rawLines);
 }
