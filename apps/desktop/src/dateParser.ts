@@ -197,20 +197,49 @@ export function parseClockTime(text: string): string | null {
   return null;
 }
 
+const ORIGIN_TAG_RE = /\s*[（(]来自[^）)]+[）)]/g;
+
+/** Remove auto-appended move origin suffix like "（来自周一 14:30）" before parsing schedule dates/times */
+export function stripOriginTag(text: string): string {
+  return (text || "").replace(ORIGIN_TAG_RE, "").trim();
+}
+
+/** Format origin suffix when moving a todo across days, e.g. "（来自周一 14:30）" or "（来自11.16 周一 14:30）" */
+export function formatMoveOriginTag(sourceYmd: string, targetYmd: string, now: Date = new Date()): string {
+  const wd = WEEKDAYS_SHORT[parseYMD(sourceYmd).getDay()];
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const diffDays = Math.abs(
+    Math.round((parseYMD(targetYmd).getTime() - parseYMD(sourceYmd).getTime()) / 86400000)
+  );
+  if (diffDays >= 7) {
+    return `（来自${shortMD(sourceYmd)} ${wd} ${hh}:${mm}）`;
+  }
+  return `（来自${wd} ${hh}:${mm}）`;
+}
+
+/** Append (or replace existing) origin suffix cleanly at the end of a line's HTML */
+export function appendOriginTagToHtml(html: string, originTag: string): string {
+  const cleaned = (html || "").replace(/\s*[（(]来自[^）)<]+[）)]\s*$/g, "").trimEnd();
+  if (!cleaned) return originTag;
+  return `${cleaned} ${originTag}`;
+}
+
 function buildReadableSummary(text: string): string {
-  const cleaned = text
+  const cleaned = stripOriginTag(text)
     .replace(/^现将于\s*/, "")
     .replace(/(20\d{2}[.\-/年])?\d{1,2}[.\-/月]\d{1,2}[日号]?/g, "")
     .replace(/[（(]?(本|这|下)?(周|星期)[一二三四五六日天][）)]?/g, "")
     .replace(/(上午|早上|中午|下午|晚上|晚间)?\s*\d{1,2}\s*[:：]\s*\d{2}/g, "")
     .replace(/^[，,、。\-\s:：在]+/, "")
     .trim();
-  const display = cleaned || text.trim();
+  const display = cleaned || stripOriginTag(text);
   return display.length > 26 ? display.slice(0, 26) + "…" : display;
 }
 
 export function parseLineSchedule(html: string, sourceYmd: string): ParsedSchedule {
-  const text = stripHtml(html);
+  const rawText = stripHtml(html);
+  const text = stripOriginTag(rawText);
   if (!text) {
     return { explicitDate: null, effectiveDate: null, timeHHMM: null, timestampMs: null, summary: "" };
   }

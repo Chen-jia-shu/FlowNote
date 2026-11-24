@@ -52,9 +52,12 @@ import {
   uid
 } from "./utils";
 import {
+  appendOriginTagToHtml,
   collectUpcomingEvents,
   formatMoveBadgeLabel,
+  formatMoveOriginTag,
   parseLineSchedule,
+  stripOriginTag,
   type UpcomingEvent
 } from "./dateParser";
 import {
@@ -729,17 +732,28 @@ export default function App() {
   const carryOverArchiveTodos = (archiveKey: string) => {
     const g = archivedWeeks.find((x) => x.key === archiveKey);
     if (!g) return;
+    const now = new Date();
     const toMove: NoteLine[] = [];
-    const existingTodayTexts = new Set((notes[todayYMD] || []).map((l) => stripHtml(l.html)));
+    const existingTodayTexts = new Set(
+      (notes[todayYMD] || []).map((l) => stripOriginTag(stripHtml(l.html)))
+    );
 
     g.days.forEach((d) => {
       const list = notes[d] || [];
       let changed = false;
+      const originTag = formatMoveOriginTag(d, todayYMD, now);
       const nextDayList = list.map((l) => {
         if (l.type === "todo" && !l.done && stripHtml(l.html)) {
-          const txt = stripHtml(l.html);
+          const txt = stripOriginTag(stripHtml(l.html));
           if (!existingTodayTexts.has(txt)) {
-            toMove.push({ id: uid(), type: "todo", done: false, html: l.html, indent: 0, syncVersion: 1 });
+            toMove.push({
+              id: uid(),
+              type: "todo",
+              done: false,
+              html: appendOriginTagToHtml(l.html, originTag),
+              indent: 0,
+              syncVersion: 1
+            });
             existingTodayTexts.add(txt);
           }
           changed = true;
@@ -817,8 +831,10 @@ export default function App() {
       const subEnd = getSubtreeEnd(sourceList, itemIdx);
       const group = sourceList.slice(itemIdx, subEnd);
       const groupIds = new Set(group.map((g) => g.id));
-      const movedLines: NoteLine[] = group.map((g) => ({
+      const originTag = formatMoveOriginTag(sourceYmd, targetYmd);
+      const movedLines: NoteLine[] = group.map((g, idx) => ({
         ...g,
+        html: idx === 0 && g.type !== "image" ? appendOriginTagToHtml(g.html, originTag) : g.html,
         indent: Math.max(0, Math.min(MAX_INDENT, (g.indent ?? 0) - rootIndent)),
         syncVersion: (g.syncVersion ?? 0) + 1
       }));
