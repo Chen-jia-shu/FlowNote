@@ -9,6 +9,64 @@ export interface DailyNote {
   weekday: string;
   lines: string[];
   exists: boolean;
+  dailyNote?: string;
+  lastModified?: string;
+}
+
+export interface ChangedFileEntry {
+  kind: "daily" | "project";
+  id: string;
+  title?: string;
+  lastModified: string;
+  outlineLines?: string[];
+  dailyNote?: string;
+  content?: string;
+}
+
+const DAY_NOTE_ANCHOR = "<!-- flownote:day-note -->";
+const DAY_NOTE_HEADER = "## 当日随记";
+
+function splitDailyRaw(raw: string): { lines: string[]; dailyNote: string } {
+  const norm = (raw || "").replace(/\r\n/g, "\n");
+  if (!norm.trim()) return { lines: [], dailyNote: "" };
+
+  let outlinePart = norm;
+  let dailyNote = "";
+
+  const anchorIdx = norm.indexOf(DAY_NOTE_ANCHOR);
+  if (anchorIdx >= 0) {
+    outlinePart = norm.slice(0, anchorIdx);
+    let after = norm.slice(anchorIdx + DAY_NOTE_ANCHOR.length).replace(/^\n+/, "");
+    if (after.startsWith(DAY_NOTE_HEADER)) {
+      after = after.slice(DAY_NOTE_HEADER.length).replace(/^\n+/, "");
+    }
+    dailyNote = after.trimEnd();
+  } else {
+    const hdrToken = `\n${DAY_NOTE_HEADER}\n`;
+    const hdrIdx = norm.indexOf(hdrToken);
+    if (hdrIdx >= 0) {
+      outlinePart = norm.slice(0, hdrIdx);
+      dailyNote = norm.slice(hdrIdx + hdrToken.length).replace(/^\n+/, "").trimEnd();
+    }
+  }
+
+  const lines = outlinePart.trim() === "" ? [] : outlinePart.split("\n");
+  while (lines.length > 0 && lines[lines.length - 1] === "") {
+    lines.pop();
+  }
+  return { lines, dailyNote };
+}
+
+function joinDailyRaw(lines: string[], dailyNote: string): string {
+  const outlineStr = lines.join("\n").trimEnd();
+  const noteStr = (dailyNote || "").replace(/\r\n/g, "\n").trimEnd();
+  if (!noteStr) {
+    return outlineStr ? `${outlineStr}\n` : "";
+  }
+  if (!outlineStr) {
+    return `${DAY_NOTE_ANCHOR}\n${DAY_NOTE_HEADER}\n\n${noteStr}\n`;
+  }
+  return `${outlineStr}\n\n${DAY_NOTE_ANCHOR}\n${DAY_NOTE_HEADER}\n\n${noteStr}\n`;
 }
 
 export interface SearchHit {
@@ -143,18 +201,19 @@ export class FlowNoteStore {
     fs.renameSync(tmpPath, filePath);
   }
 
-  public listNoteDates(monthPrefix?: string): Array<{ date: string; lineCount: number }> {
+  public listNoteDates(monthPrefix?: string): Array<{ date: string; lineCount: number; hasDailyNote: boolean }> {
     this.ensureDirs();
     const files = fs.readdirSync(this.dailyDir).filter(f => f.endsWith(".md"));
-    const results: Array<{ date: string; lineCount: number }> = [];
+    const results: Array<{ date: string; lineCount: number; hasDailyNote: boolean }> = [];
     for (const f of files) {
       const date = f.slice(0, -3);
       if (!DATE_RE.test(date)) continue;
       if (monthPrefix && !date.startsWith(monthPrefix)) continue;
       const raw = fs.readFileSync(path.join(this.dailyDir, f), "utf8");
-      const lines = raw.split(/\r?\n/).filter(l => l.trim().length > 0);
-      if (lines.length > 0) {
-        results.push({ date, lineCount: lines.length });
+      const { lines, dailyNote } = splitDailyRaw(raw);
+      const nonEmpty = lines.filter(l => l.trim().length > 0);
+      if (nonEmpty.length > 0 || dailyNote.trim().length > 0) {
+        results.push({ date, lineCount: nonEmpty.length, hasDailyNote: dailyNote.trim().length > 0 });
       }
     }
     return results.sort((a, b) => a.date.localeCompare(b.date));
@@ -163,14 +222,85 @@ export class FlowNoteStore {
   public getNoteByDate(date: string): DailyNote {
     const filePath = this.notePath(date);
     if (!fs.existsSync(filePath)) {
-      return { date, weekday: getWeekdayCN(date), lines: [], exists: false };
+      return { date, weekday: getWeekdayCN(date), lines: [], exists: false, dailyNote: "" };
     }
     const raw = fs.readFileSync(filePath, "utf8");
-    const lines = raw === "" ? [] : raw.replace(/\r\n/g, "\n").split("\n");
-    while (lines.length > 0 && lines[lines.length - 1] === "") {
-      lines.pop();
+    const stat = fs.statSync(filePath);
+    const { lines, dailyNote } = splitDailyRaw(raw);
+    return {
+      date,
+      weekday: getWeekdayCN(date),
+      lines,
+      exists: true,
+      dailyNote,
+      lastModified: stat.mtime.toISOString()
+    };
+  }
+
+  public getDayFull(date: string): DailyNote {
+    return this.getNoteByDate(date);
+  }
+
+  public appendDailyNote(date: string, markdown: string): { date: string; appended: string; dailyNote: string } {
+    const filePath = this.notePath(date);
+    const body = markdown.replace(/\r\n/g, "\n").trim();
+    if (!body) {
+      throw new Error("Daily note markdown content cannot be empty.");
     }
-    return { date, weekday: getWeekdayCN(date), lines, exists: true };
+    const prevRaw = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
+    const { lines, dailyNote } = splitDailyRaw(prevRaw);
+    const nextDailyNote = dailyNote ? `${dailyNote}\n\n${body}` : body;
+    const nextRaw = joinDailyRaw(lines, nextDailyNote);
+    this.recordHistory("append_daily_note", date, prevRaw, nextRaw);
+    this.atomicWrite(filePath, nextRaw);
+    return { date, appended: body, dailyNote: nextDailyNote };
+  }
+
+  public getChangesSince(sinceIso: string): ChangedFileEntry[] {
+    this.ensureDirs();
+    const sinceMs = Date.parse(sinceIso);
+    if (!Number.isFinite(sinceMs)) {
+      throw new Error(`Invalid ISO timestamp "${sinceIso}". Expected e.g. "2026-11-25T00:00:00+08:00".`);
+    }
+    const entries: ChangedFileEntry[] = [];
+
+    for (const f of fs.readdirSync(this.dailyDir).filter((name) => name.endsWith(".md"))) {
+      const date = f.slice(0, -3);
+      if (!DATE_RE.test(date)) continue;
+      const fullPath = path.join(this.dailyDir, f);
+      const stat = fs.statSync(fullPath);
+      if (stat.mtimeMs >= sinceMs) {
+        const raw = fs.readFileSync(fullPath, "utf8");
+        const { lines, dailyNote } = splitDailyRaw(raw);
+        entries.push({
+          kind: "daily",
+          id: date,
+          lastModified: stat.mtime.toISOString(),
+          outlineLines: lines,
+          dailyNote
+        });
+      }
+    }
+
+    for (const f of fs.readdirSync(this.projectsDir).filter((name) => name.endsWith(".md"))) {
+      const id = f.slice(0, -3);
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) continue;
+      const fullPath = path.join(this.projectsDir, f);
+      const stat = fs.statSync(fullPath);
+      if (stat.mtimeMs >= sinceMs) {
+        const raw = fs.readFileSync(fullPath, "utf8");
+        const titleMatch = raw.match(/^#\s+(.+)$/m);
+        entries.push({
+          kind: "project",
+          id,
+          title: titleMatch ? titleMatch[1].trim() : id,
+          lastModified: stat.mtime.toISOString(),
+          content: raw
+        });
+      }
+    }
+
+    return entries.sort((a, b) => b.lastModified.localeCompare(a.lastModified));
   }
 
   public getWeekNotes(anchorDate: string = formatYMD(new Date()), mode: WeekMode = "rolling", weekOffset = 0): DailyNote[] {
@@ -226,6 +356,13 @@ export class FlowNoteStore {
           hits.push({ date: d.date, lineNumber: idx + 1, text: line });
         }
       });
+      if (note.dailyNote) {
+        note.dailyNote.split("\n").forEach((ln, idx) => {
+          if (ln.toLowerCase().includes(q)) {
+            hits.push({ date: d.date, lineNumber: note.lines.length + idx + 1, text: `[随记] ${ln.trim()}` });
+          }
+        });
+      }
       if (hits.length >= limit) break;
     }
     return hits.slice(0, limit);
@@ -234,7 +371,7 @@ export class FlowNoteStore {
   public appendNote(date: string, content: string, asTodo = false): DailyNote {
     const filePath = this.notePath(date);
     const prevRaw = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
-    const note = this.getNoteByDate(date);
+    const { lines, dailyNote } = splitDailyRaw(prevRaw);
     const cleaned = content.trim();
     if (!cleaned) {
       throw new Error("Content cannot be empty.");
@@ -245,8 +382,8 @@ export class FlowNoteStore {
     } else if (!/^\s*-\s/.test(cleaned)) {
       formattedLine = `- ${cleaned}`;
     }
-    const nextLines = [...note.lines, formattedLine];
-    const nextRaw = nextLines.join("\n") + "\n";
+    const nextLines = [...lines, formattedLine];
+    const nextRaw = joinDailyRaw(nextLines, dailyNote);
     this.recordHistory("append_note", date, prevRaw, nextRaw);
     this.atomicWrite(filePath, nextRaw);
     return this.getNoteByDate(date);
@@ -255,8 +392,8 @@ export class FlowNoteStore {
   public toggleTodo(date: string, opts: { lineNumber?: number; keyword?: string; done?: boolean }): { note: DailyNote; updatedLine: number; lineText: string } {
     const filePath = this.notePath(date);
     const prevRaw = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
-    const note = this.getNoteByDate(date);
-    if (note.lines.length === 0) {
+    const { lines, dailyNote } = splitDailyRaw(prevRaw);
+    if (lines.length === 0) {
       throw new Error(`No entries found for date ${date}.`);
     }
 
@@ -265,14 +402,14 @@ export class FlowNoteStore {
       targetIdx = opts.lineNumber - 1;
     } else if (opts.keyword) {
       const kw = opts.keyword.toLowerCase();
-      targetIdx = note.lines.findIndex(l => l.toLowerCase().includes(kw));
+      targetIdx = lines.findIndex(l => l.toLowerCase().includes(kw));
     }
 
-    if (targetIdx < 0 || targetIdx >= note.lines.length) {
+    if (targetIdx < 0 || targetIdx >= lines.length) {
       throw new Error(`Matching line not found on ${date}.`);
     }
 
-    const original = note.lines[targetIdx];
+    const original = lines[targetIdx];
     const indentLevel = this.getLineIndent(original);
     const leadingIndent = "  ".repeat(indentLevel);
     const isChecked = /^\s*-\s*\[[xX]\]/.test(original);
@@ -287,9 +424,9 @@ export class FlowNoteStore {
       : "";
     const updated = `${leadingIndent}- [${desiredDone ? "x" : " "}] ${stripped}${doneStamp}`;
 
-    const nextLines = [...note.lines];
+    const nextLines = [...lines];
     nextLines[targetIdx] = updated;
-    const nextRaw = nextLines.join("\n") + "\n";
+    const nextRaw = joinDailyRaw(nextLines, dailyNote);
     this.recordHistory("toggle_todo", date, prevRaw, nextRaw);
     this.atomicWrite(filePath, nextRaw);
 
@@ -312,8 +449,8 @@ export class FlowNoteStore {
   ): { note: DailyNote; insertedLine: number; lineText: string } {
     const filePath = this.notePath(date);
     const prevRaw = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
-    const note = this.getNoteByDate(date);
-    if (note.lines.length === 0) {
+    const { lines, dailyNote } = splitDailyRaw(prevRaw);
+    if (lines.length === 0) {
       throw new Error(`No entries found for date ${date}.`);
     }
 
@@ -327,21 +464,21 @@ export class FlowNoteStore {
       parentIdx = opts.parentLineNumber - 1;
     } else if (opts.parentKeyword) {
       const kw = opts.parentKeyword.toLowerCase();
-      parentIdx = note.lines.findIndex(l => l.toLowerCase().includes(kw));
+      parentIdx = lines.findIndex(l => l.toLowerCase().includes(kw));
     }
 
-    if (parentIdx < 0 || parentIdx >= note.lines.length) {
+    if (parentIdx < 0 || parentIdx >= lines.length) {
       throw new Error(`Matching parent line not found on ${date}.`);
     }
 
-    const parentIndent = this.getLineIndent(note.lines[parentIdx]);
+    const parentIndent = this.getLineIndent(lines[parentIdx]);
     if (parentIndent >= 9) {
       throw new Error("Maximum nesting depth (10 levels) reached.");
     }
 
     // Insert right after the entire contiguous subtree of this parent
     let insertIdx = parentIdx + 1;
-    while (insertIdx < note.lines.length && this.getLineIndent(note.lines[insertIdx]) > parentIndent) {
+    while (insertIdx < lines.length && this.getLineIndent(lines[insertIdx]) > parentIndent) {
       insertIdx += 1;
     }
 
@@ -351,9 +488,9 @@ export class FlowNoteStore {
     const body = cleaned.replace(/^\s*-\s*(\[[ xX]\]\s*)?/, "").trim();
     const formatted = asTodo ? `${prefix}- [ ] ${body}` : `${prefix}- ${body}`;
 
-    const nextLines = [...note.lines];
+    const nextLines = [...lines];
     nextLines.splice(insertIdx, 0, formatted);
-    const nextRaw = nextLines.join("\n") + "\n";
+    const nextRaw = joinDailyRaw(nextLines, dailyNote);
     this.recordHistory("append_subtask", date, prevRaw, nextRaw);
     this.atomicWrite(filePath, nextRaw);
 
@@ -367,14 +504,14 @@ export class FlowNoteStore {
   public updateNoteLine(date: string, lineNumber: number, newContent: string): DailyNote {
     const filePath = this.notePath(date);
     const prevRaw = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
-    const note = this.getNoteByDate(date);
+    const { lines, dailyNote } = splitDailyRaw(prevRaw);
     const idx = lineNumber - 1;
-    if (idx < 0 || idx >= note.lines.length) {
-      throw new Error(`Line ${lineNumber} out of range (1..${note.lines.length}) for ${date}.`);
+    if (idx < 0 || idx >= lines.length) {
+      throw new Error(`Line ${lineNumber} out of range (1..${lines.length}) for ${date}.`);
     }
-    const nextLines = [...note.lines];
+    const nextLines = [...lines];
     nextLines[idx] = newContent;
-    const nextRaw = nextLines.join("\n") + "\n";
+    const nextRaw = joinDailyRaw(nextLines, dailyNote);
     this.recordHistory("update_note_line", date, prevRaw, nextRaw);
     this.atomicWrite(filePath, nextRaw);
     return this.getNoteByDate(date);

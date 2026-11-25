@@ -126,9 +126,31 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
     assert.ok(opticsRaw.indexOf("## 进展手记") < opticsRaw.indexOf("<!-- flownote:notes-start -->"));
     assert.match(store.getProject("rebuild").content, /G0W0 子阶段日志推进到 32%/);
 
-    // 9. History log exists and recorded writes
+    // 9. v2.0 Daily Notes isolation (<!-- flownote:day-note -->), getDayFull, appendDailyNote & getChangesSince
+    const appendedDaily = store.appendDailyNote("2026-11-22", "> [!NOTE] 今日总结\n> 完成了编译验证和党课准备工作。");
+    assert.match(appendedDaily.dailyNote, /今日总结/);
+    // Ensure subsequent outline operations NEVER corrupt or swallow dailyNote!
+    store.appendNote("2026-11-22", "晚间补记一项实验检查", true);
+    store.toggleTodo("2026-11-22", { keyword: "晚间补记", done: true });
+    const fullDay = store.getDayFull("2026-11-22");
+    assert.ok(fullDay.lines.every((l) => !l.includes("今日总结") && !l.includes("flownote:day-note")));
+    assert.match(fullDay.dailyNote || "", /完成了编译验证和党课准备工作/);
+    assert.ok(Boolean(fullDay.lastModified));
+
+    // Search hits dailyNote too
+    const dailyNoteHits = store.searchNotes("党课准备");
+    assert.equal(dailyNoteHits.length, 1);
+    assert.match(dailyNoteHits[0].text, /\[随记\]/);
+
+    // getChangesSince captures modified daily & project files
+    const pastIso = new Date(Date.now() - 60_000).toISOString();
+    const changes = store.getChangesSince(pastIso);
+    assert.ok(changes.some((c) => c.kind === "daily" && c.id === "2026-11-22"));
+    assert.ok(changes.some((c) => c.kind === "project" && c.id === "p_optics"));
+
+    // 10. History log exists and recorded writes
     const histLines = fs.readFileSync(store.historyLogPath, "utf8").trim().split("\n");
-    assert.ok(histLines.length >= 9);
+    assert.ok(histLines.length >= 11);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

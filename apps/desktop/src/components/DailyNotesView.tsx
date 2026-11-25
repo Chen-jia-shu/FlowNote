@@ -1,0 +1,428 @@
+import React, { useEffect, useMemo, useState } from "react";
+import type { AppSettings, NoteLine, ProjectTask } from "../types";
+import { buildDailyDigest } from "../dailyDigest";
+import {
+  WEEKDAYS_SHORT,
+  dayHasContent,
+  formatYMD,
+  hexToRgba,
+  parseYMD,
+  shortMD
+} from "../utils";
+import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
+import { ProjectNotesEditor } from "./ProjectNotesEditor";
+
+interface DailyNotesViewProps {
+  selectedYmd: string;
+  todayYMD: string;
+  notes: Record<string, NoteLine[]>;
+  dailyNotes: Record<string, string>;
+  projects: ProjectTask[];
+  settings: AppSettings;
+  flowNoteDir: string;
+  bgIsLight: boolean;
+  onSelectDate: (ymd: string) => void;
+  onUpdateDailyNote: (ymd: string, nextMarkdown: string) => void;
+  onJumpToTimeFlowDate: (ymd: string) => void;
+  onOpenProjectTab: (projectId: string) => void;
+  onToggleNotesFirstLineIndent: () => void;
+}
+
+function shiftDate(ymd: string, deltaDays: number): string {
+  const dt = parseYMD(ymd);
+  dt.setDate(dt.getDate() + deltaDays);
+  return formatYMD(dt);
+}
+
+export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
+  selectedYmd,
+  todayYMD,
+  notes,
+  dailyNotes,
+  projects,
+  settings,
+  flowNoteDir,
+  bgIsLight,
+  onSelectDate,
+  onUpdateDailyNote,
+  onJumpToTimeFlowDate,
+  onOpenProjectTab,
+  onToggleNotesFirstLineIndent
+}) => {
+  const [focusMode, setFocusMode] = useState(false);
+  const [digestCollapsed, setDigestCollapsed] = useState(false);
+  const [showTodoSummary, setShowTodoSummary] = useState(true);
+  const [insertedToast, setInsertedToast] = useState(false);
+
+  const isHistoricalDay = selectedYmd !== todayYMD;
+
+  // Automatically expand the daily todo summary whenever the user switches to a historical date
+  useEffect(() => {
+    if (selectedYmd !== todayYMD) {
+      setShowTodoSummary(true);
+    }
+  }, [selectedYmd, todayYMD]);
+
+  const dayLines = notes[selectedYmd] || [];
+  const noteValue = dailyNotes[selectedYmd] || "";
+
+  const digest = useMemo(
+    () => buildDailyDigest(selectedYmd, dayLines, projects, todayYMD),
+    [selectedYmd, dayLines, projects, todayYMD]
+  );
+
+  // Build a 7-day rolling strip centered around `selectedYmd` (-3 .. +3)
+  const timelineStrip = useMemo(() => {
+    return Array.from({ length: 7 }, (_, i) => shiftDate(selectedYmd, i - 3));
+  }, [selectedYmd]);
+
+  const handleMergeDigestIntoNote = () => {
+    const draft = digest.markdownDraft.trim();
+    if (!draft) return;
+    const current = noteValue.trimEnd();
+    const next = current ? `${current}\n\n${draft}\n` : `${draft}\n`;
+    onUpdateDailyNote(selectedYmd, next);
+    setInsertedToast(true);
+    window.setTimeout(() => setInsertedToast(false), 1600);
+  };
+
+  const handleCopyFullDayMd = () => {
+    const header = `# ${selectedYmd}（${digest.weekday}）每日笔记\n\n`;
+    const body = noteValue.trim() ? noteValue.trim() : digest.markdownDraft;
+    navigator.clipboard?.writeText(header + body + "\n").catch(() => {});
+  };
+
+  const weekday = WEEKDAYS_SHORT[parseYMD(selectedYmd).getDay()];
+
+  return (
+    <div className="flex flex-col h-full min-h-0 space-y-2.5">
+      {/* 1. Compact Date Timeline Switcher (hidden in focusMode for pure full-page writing) */}
+      {!focusMode && (
+        <div
+          className="rounded-xl border border-current/12 px-2.5 py-2 space-y-2 font-ui select-none shrink-0"
+          style={{
+            backgroundColor: bgIsLight ? "rgba(0,0,0,0.03)" : "rgba(255,255,255,0.035)"
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-semibold tabular-nums">
+                {selectedYmd.replace(/-/g, ".")} {weekday}
+              </span>
+              {selectedYmd === todayYMD ? (
+                <span
+                  className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold leading-none"
+                  style={{
+                    backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
+                    color: bgIsLight ? "#1c4f21" : "#9cf3a4"
+                  }}
+                >
+                  今天
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onSelectDate(todayYMD)}
+                  className="text-[10.5px] px-1.5 py-0.5 rounded-md border border-current/20 opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                >
+                  回今天
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1 text-[11px]">
+              <input
+                type="date"
+                value={selectedYmd}
+                onChange={(e) => {
+                  if (e.target.value) onSelectDate(e.target.value);
+                }}
+                title="快速跳转到任意日期"
+                className="px-1.5 py-0.5 rounded-md border border-current/18 bg-transparent text-[10.5px] outline-none cursor-pointer tabular-nums opacity-80 hover:opacity-100"
+              />
+              <button
+                type="button"
+                onClick={() => onJumpToTimeFlowDate(selectedYmd)}
+                title="切换到 Time Flow 编辑当天待办明细"
+                className="px-2 py-0.5 rounded-md border border-current/18 opacity-75 hover:opacity-100 hover:bg-current/10 cursor-pointer text-[10.5px]"
+              >
+                → Time Flow
+              </button>
+            </div>
+          </div>
+
+          {/* 7-day horizontal date ribbon */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onSelectDate(shiftDate(selectedYmd, -1))}
+              title="前一天"
+              className="icon-btn w-6 h-7 shrink-0 opacity-70 hover:opacity-100"
+            >
+              <ChevronLeftIcon size={13} />
+            </button>
+
+            <div className="flex-1 grid grid-cols-7 gap-1 min-w-0">
+              {timelineStrip.map((d) => {
+                const isSel = d === selectedYmd;
+                const isTod = d === todayYMD;
+                const hasTodos = dayHasContent(notes[d]);
+                const hasDailyNote = Boolean((dailyNotes[d] || "").trim());
+                const wd = WEEKDAYS_SHORT[parseYMD(d).getDay()].replace("周", "");
+
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => onSelectDate(d)}
+                    title={`${d} 周${wd}${hasTodos ? " · 有待办" : ""}${hasDailyNote ? " · 有随记" : ""}`}
+                    className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg text-[10.5px] leading-tight cursor-pointer transition-colors ${
+                      isSel ? "font-semibold" : "opacity-65 hover:opacity-100 hover:bg-current/8"
+                    }`}
+                    style={
+                      isSel
+                        ? {
+                            backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.22 : 0.3),
+                            border: `1px solid ${hexToRgba(settings.headerColor, 0.5)}`
+                          }
+                        : { border: "1px solid transparent" }
+                    }
+                  >
+                    <span className="text-[9.5px] opacity-70">{isTod ? "今" : wd}</span>
+                    <span className="tabular-nums mt-0.5">{shortMD(d)}</span>
+                    <span className="flex items-center gap-0.5 mt-0.5 h-1.5">
+                      {hasTodos && (
+                        <span
+                          className="w-1 h-1 rounded-full"
+                          style={{ backgroundColor: settings.headerColor }}
+                        />
+                      )}
+                      {hasDailyNote && (
+                        <span className="w-1 h-1 rounded-full bg-current opacity-70" />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onSelectDate(shiftDate(selectedYmd, 1))}
+              title="后一天"
+              className="icon-btn w-6 h-7 shrink-0 opacity-70 hover:opacity-100"
+            >
+              <ChevronRightIcon size={13} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 2. Upper Card: Non-Robotic Daily Synthesis + Historical Day Todo Summary */}
+      {!focusMode && (
+        <div
+          className="rounded-xl border border-current/14 overflow-hidden font-ui shrink-0"
+          style={{
+            backgroundColor: bgIsLight ? "rgba(255,255,255,0.52)" : "rgba(0,0,0,0.22)"
+          }}
+        >
+          <div
+            className="px-3 py-1.5 border-b border-current/10 flex flex-wrap items-center justify-between gap-1.5 select-none"
+            style={{
+              backgroundColor: bgIsLight ? "rgba(0,0,0,0.025)" : "rgba(255,255,255,0.03)"
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setDigestCollapsed((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-[11px] font-semibold opacity-85 hover:opacity-100 cursor-pointer"
+            >
+              <span>{digestCollapsed ? "▸" : "▾"}</span>
+              <span>当日脉络提炼 & 待办摘要</span>
+              {digest.todoTotal > 0 && (
+                <span className="text-[10px] font-normal px-1.5 py-0.5 rounded-full border border-current/15 opacity-75 tabular-nums">
+                  完成 {digest.todoDone}/{digest.todoTotal}
+                  {digest.todoDoing > 0 ? ` · 运行中 ${digest.todoDoing}` : ""}
+                </span>
+              )}
+              {digest.projectActivities.length > 0 && (
+                <span className="text-[10px] font-normal opacity-60 tabular-nums">
+                  · 联动 {digest.projectActivities.length} 个长任务
+                </span>
+              )}
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              {digest.hasAnyActivity && (
+                <button
+                  type="button"
+                  onClick={handleMergeDigestIntoNote}
+                  title="把这段提炼好的工作脉络追加到下方随记编辑器中（不会覆盖已写内容）"
+                  className="px-2 py-0.5 rounded-md text-[10.5px] font-medium cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
+                    border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
+                  }}
+                >
+                  {insertedToast ? "已融入下方笔记 ✓" : "↙ 融入下方笔记"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {!digestCollapsed && (
+            <div className="px-3 py-2.5 space-y-2 text-xs">
+              {/* Narrative synthesis paragraph */}
+              <p className="leading-relaxed opacity-92">{digest.summarySentence}</p>
+
+              {/* Semantic highlights */}
+              {(digest.completedHighlights.length > 0 ||
+                digest.runningHighlights.length > 0 ||
+                digest.pausedHighlights.length > 0) && (
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  {digest.completedHighlights.slice(0, 4).map((h, i) => (
+                    <span
+                      key={`done-${i}`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-current/12"
+                      style={{
+                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.13 : 0.18)
+                      }}
+                    >
+                      <span className="opacity-80">✓</span>
+                      <span className="truncate max-w-[230px]">{h}</span>
+                    </span>
+                  ))}
+                  {digest.runningHighlights.slice(0, 3).map((h, i) => (
+                    <span
+                      key={`run-${i}`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-current/12"
+                      style={{
+                        backgroundColor: bgIsLight
+                          ? "rgba(217, 138, 28, 0.12)"
+                          : "rgba(240, 173, 78, 0.16)"
+                      }}
+                    >
+                      <span>●</span>
+                      <span className="truncate max-w-[230px]">{h}</span>
+                    </span>
+                  ))}
+                  {digest.pausedHighlights.slice(0, 2).map((h, i) => (
+                    <span
+                      key={`pause-${i}`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-dashed border-current/20 opacity-80"
+                    >
+                      <span>⏸</span>
+                      <span className="truncate max-w-[210px]">{h}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Touched Long-Term Task Activity chips */}
+              {digest.projectActivities.length > 0 && (
+                <div className="pt-1 border-t border-current/8 space-y-1">
+                  <div className="text-[10.5px] opacity-60">当日联动长任务（点击直达）</div>
+                  <div className="space-y-1">
+                    {digest.projectActivities.map((pa) => {
+                      const bits: string[] = [];
+                      if (pa.doneToday.length > 0) bits.push(`完成 ${pa.doneToday.length} 项`);
+                      if (pa.updatedToday.length > 0) bits.push(`推进 ${pa.updatedToday.length} 项`);
+                      if (pa.logsToday.length > 0) bits.push(`手记「${pa.logsToday[0].text.slice(0, 24)}」`);
+                      if (pa.notesHeadings.length > 0) bits.push(`笔记：${pa.notesHeadings.join(" / ")}`);
+                      else if (pa.notesUpdatedToday && bits.length === 0) bits.push("更新了任务笔记");
+                      return (
+                        <button
+                          key={pa.projectId}
+                          type="button"
+                          onClick={() => onOpenProjectTab(pa.projectId)}
+                          className="w-full text-left px-2 py-1 rounded-lg border border-current/10 hover:border-current/28 hover:bg-current/6 transition-colors flex items-center justify-between gap-2 text-[11px] cursor-pointer"
+                        >
+                          <span className="font-medium truncate">↗ {pa.title}</span>
+                          <span className="opacity-65 truncate max-w-[62%] text-right">
+                            {bits.join(" · ")}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Day's Todo Summary List (visible right away when switching to any historical day!) */}
+              {digest.todoSummaryItems.length > 0 && (
+                <div className="pt-1.5 border-t border-current/10">
+                  <div className="flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setShowTodoSummary((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[10.5px] opacity-70 hover:opacity-100 cursor-pointer"
+                    >
+                      <span>{showTodoSummary ? "▾" : "▸"}</span>
+                      <span>
+                        {isHistoricalDay ? `${shortMD(selectedYmd)} 当天待办摘要` : "今日待办摘要"}（
+                        {digest.todoSummaryItems.length} 条）
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onJumpToTimeFlowDate(selectedYmd)}
+                      className="text-[10.5px] opacity-60 hover:opacity-100 underline cursor-pointer"
+                    >
+                      去 Time Flow 编辑
+                    </button>
+                  </div>
+
+                  {showTodoSummary && (
+                    <div className="mt-1.5 max-h-36 overflow-y-auto fine-scroll space-y-1 pr-1">
+                      {digest.todoSummaryItems.map((it) => (
+                        <div
+                          key={it.id}
+                          style={{ paddingLeft: `${Math.min(4, it.indent) * 12}px` }}
+                          className="flex items-start gap-1.5 text-[11.5px] leading-snug"
+                        >
+                          <span className="shrink-0 mt-[1px] opacity-75">
+                            {it.type === "todo"
+                              ? it.done
+                                ? "☑"
+                                : it.doing
+                                  ? "◐"
+                                  : "☐"
+                              : "•"}
+                          </span>
+                          <span className={it.done ? "opacity-60 line-through" : "opacity-90"}>
+                            {it.text}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 3. Lower Section: Full Research Markdown Editor for Daily Free-Form Notes */}
+      <div className="flex-1 flex flex-col min-h-0">
+        <ProjectNotesEditor
+          projectId={`daily-${selectedYmd}`}
+          projectTitle={`${selectedYmd} 每日笔记`}
+          titleLabel={`${shortMD(selectedYmd)} 每日随记（Markdown · 提示框 · 公式 · 代码 · 贴图）`}
+          placeholder={`记录 ${shortMD(selectedYmd)} 的深度思考、实验现象、报错排查或文献摘录…\n\n小提示：\n• 点击上方「↙ 融入下方笔记」可把今日脉络一键导入到此处继续润色\n• 输入 / 呼出快捷插入菜单（提示框 / 代码块 / 公式 / 表格 / 时间戳）\n• 点击右上角「☐ 最大化」或按 F11，可开启全屏沉浸写作`}
+          value={noteValue}
+          onChange={(nextMd) => onUpdateDailyNote(selectedYmd, nextMd)}
+          flowNoteDir={flowNoteDir}
+          accentColor={settings.headerColor}
+          bgIsLight={bgIsLight}
+          focusMode={focusMode}
+          onToggleFocusMode={() => setFocusMode((v) => !v)}
+          firstLineIndent={settings.notesFirstLineIndent}
+          onToggleFirstLineIndent={onToggleNotesFirstLineIndent}
+          onExportProjectMd={handleCopyFullDayMd}
+          disableCollapse
+        />
+      </div>
+    </div>
+  );
+};

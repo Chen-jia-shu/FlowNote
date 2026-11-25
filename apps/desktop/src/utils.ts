@@ -217,6 +217,58 @@ export function markdownToLines(md: string): NoteLine[] {
   return normalizeLineIndents(rawLines);
 }
 
+export const DAY_NOTE_ANCHOR = "<!-- flownote:day-note -->";
+export const DAY_NOTE_HEADER = "## 当日随记";
+
+/**
+ * Parse a `daily/YYYY-MM-DD.md` file into:
+ * - `lines`: top outline items for Time Flow
+ * - `dailyNote`: free-form research Markdown stored strictly after `<!-- flownote:day-note -->`
+ */
+export function parseDayFile(md: string): { lines: NoteLine[]; dailyNote: string } {
+  const raw = (md || "").replace(/\r\n/g, "\n");
+  if (!raw.trim()) return { lines: [], dailyNote: "" };
+
+  const anchorIdx = raw.indexOf(DAY_NOTE_ANCHOR);
+  if (anchorIdx >= 0) {
+    const outlineRaw = raw.slice(0, anchorIdx);
+    let notePart = raw.slice(anchorIdx + DAY_NOTE_ANCHOR.length).replace(/^\n+/, "");
+    if (notePart.startsWith(DAY_NOTE_HEADER)) {
+      notePart = notePart.slice(DAY_NOTE_HEADER.length).replace(/^\n+/, "");
+    }
+    return {
+      lines: markdownToLines(outlineRaw),
+      dailyNote: notePart.trimEnd()
+    };
+  }
+
+  const hdrPattern = `\n${DAY_NOTE_HEADER}\n`;
+  const hdrIdx = raw.indexOf(hdrPattern);
+  if (hdrIdx >= 0) {
+    const outlineRaw = raw.slice(0, hdrIdx);
+    const notePart = raw.slice(hdrIdx + hdrPattern.length).replace(/^\n+/, "").trimEnd();
+    return {
+      lines: markdownToLines(outlineRaw),
+      dailyNote: notePart
+    };
+  }
+
+  return { lines: markdownToLines(raw), dailyNote: "" };
+}
+
+/** Serialize outline lines + optional free-form daily Markdown note into a single clean `daily/YYYY-MM-DD.md` */
+export function serializeDayFile(lines: NoteLine[], dailyNote?: string): string {
+  const outlineMd = linesToMarkdown(lines).trimEnd();
+  const noteClean = (dailyNote || "").replace(/\r\n/g, "\n").trimEnd();
+  if (!noteClean) {
+    return outlineMd;
+  }
+  if (!outlineMd) {
+    return `${DAY_NOTE_ANCHOR}\n${DAY_NOTE_HEADER}\n\n${noteClean}\n`;
+  }
+  return `${outlineMd}\n\n${DAY_NOTE_ANCHOR}\n${DAY_NOTE_HEADER}\n\n${noteClean}\n`;
+}
+
 export function computeArchivedWeeks(
   notes: Record<string, NoteLine[]>,
   todayYMD: string,

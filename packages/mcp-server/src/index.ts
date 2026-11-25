@@ -9,7 +9,7 @@ const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
 const server = new McpServer({
   name: "flownote-mcp",
-  version: "1.0.0"
+  version: "2.0.0"
 });
 
 function formatDailyText(date: string, weekday: string, lines: string[]): string {
@@ -60,7 +60,7 @@ server.tool(
 
 server.tool(
   "get_note_by_date",
-  "Read all sticky note lines for a specific date (YYYY-MM-DD) with line numbers.",
+  "Read all sticky note outline lines for a specific date (YYYY-MM-DD) with line numbers.",
   {
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Target date in YYYY-MM-DD format")
   },
@@ -73,8 +73,56 @@ server.tool(
 );
 
 server.tool(
+  "get_day_full",
+  "Read BOTH the Time Flow todo outline AND the free-form '## 当日随记' Markdown daily note for a specific date (YYYY-MM-DD), along with file lastModified timestamp.",
+  {
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Target date in YYYY-MM-DD format")
+  },
+  async ({ date }) => {
+    const full = store.getDayFull(date);
+    const parts = [formatDailyText(full.date, full.weekday, full.lines)];
+    if (full.dailyNote && full.dailyNote.trim()) {
+      parts.push(`### 当日随记\n${full.dailyNote}`);
+    } else {
+      parts.push("### 当日随记\n（暂无随记）");
+    }
+    if (full.lastModified) {
+      parts.push(`_最近修改: ${full.lastModified}_`);
+    }
+    return {
+      content: [{ type: "text", text: parts.join("\n\n") }]
+    };
+  }
+);
+
+server.tool(
+  "get_changes_since",
+  "Return every Timeflow daily file (outline + daily note) and Long-Term Task file modified on or after a given ISO timestamp. Ideal for daily/evening AI reviews without missing edits made to historical days.",
+  {
+    since_iso: z.string().min(10).describe("ISO-8601 timestamp, e.g. '2026-11-25T00:00:00+08:00'")
+  },
+  async ({ since_iso }) => {
+    const changes = store.getChangesSince(since_iso);
+    if (changes.length === 0) {
+      return { content: [{ type: "text", text: `自 ${since_iso} 以来暂无文件变动。` }] };
+    }
+    const blocks = changes.map((c) => {
+      if (c.kind === "daily") {
+        const outline = c.outlineLines?.length ? c.outlineLines.join("\n") : "（无待办行）";
+        const note = c.dailyNote ? `\n\n[当日随记]\n${c.dailyNote}` : "";
+        return `## [每日] ${c.id}（更新于 ${c.lastModified}）\n${outline}${note}`;
+      }
+      return `## [长任务] ${c.title || c.id} (${c.id}，更新于 ${c.lastModified})\n${(c.content || "").trim()}`;
+    });
+    return {
+      content: [{ type: "text", text: `自 ${since_iso} 起共 ${changes.length} 处更新：\n\n${blocks.join("\n\n---\n\n")}` }]
+    };
+  }
+);
+
+server.tool(
   "search_notes",
-  "Full-text keyword search across all FlowNote daily notes and archived weeks.",
+  "Full-text keyword search across all FlowNote daily notes, daily journals, and archived weeks.",
   {
     query: z.string().min(1).describe("Keyword to search"),
     limit: z.number().int().min(1).max(100).optional().describe("Max hits to return (default 30)")
@@ -91,7 +139,7 @@ server.tool(
 
 server.tool(
   "list_note_dates",
-  "List all dates that have recorded FlowNote entries, optionally filtered by YYYY-MM month prefix.",
+  "List all dates that have recorded FlowNote entries or daily notes, optionally filtered by YYYY-MM month prefix.",
   {
     month: z.string().regex(/^\d{4}-\d{2}$/).optional().describe("Optional month filter like 2026-11")
   },
@@ -100,7 +148,7 @@ server.tool(
     if (list.length === 0) {
       return { content: [{ type: "text", text: "暂无已记录的日期。" }] };
     }
-    const text = list.map(i => `${i.date} (${i.lineCount} 行)`).join("\n");
+    const text = list.map(i => `${i.date} (${i.lineCount} 行${i.hasDailyNote ? " · 含随记" : ""})`).join("\n");
     return { content: [{ type: "text", text }] };
   }
 );
@@ -121,6 +169,21 @@ if (!readOnly) {
           type: "text",
           text: `已追加到 ${date}：\n\n${formatDailyText(updated.date, updated.weekday, updated.lines)}`
         }]
+      };
+    }
+  );
+
+  server.tool(
+    "append_daily_note",
+    "Append free-form Markdown (synthesis, insights, tables, callouts, formulas) to a date's '## 当日随记' section without modifying its Time Flow todo outline.",
+    {
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Target date YYYY-MM-DD"),
+      markdown: z.string().min(1).describe("Markdown content to append to the daily note")
+    },
+    async ({ date, markdown }) => {
+      const res = store.appendDailyNote(date, markdown);
+      return {
+        content: [{ type: "text", text: `已追加到 ${res.date} 当日随记：\n\n${res.appended}` }]
       };
     }
   );

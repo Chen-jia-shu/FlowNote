@@ -237,6 +237,45 @@ input[type="range"].slim-range::-webkit-slider-thumb {
   border-radius: 0 6px 6px 0;
   opacity: 0.92;
 }
+.flownote-md-prose .fn-callout {
+  margin: 0.68em 0;
+  padding: 0.55em 0.85em;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-left-width: 3.5px;
+  background: color-mix(in srgb, currentColor 5.5%, transparent);
+}
+.flownote-md-prose .fn-callout-note {
+  border-left-color: #4f9cf9;
+  background: rgba(79, 156, 249, 0.09);
+}
+.flownote-md-prose .fn-callout-tip {
+  border-left-color: #49b879;
+  background: rgba(73, 184, 121, 0.09);
+}
+.flownote-md-prose .fn-callout-important {
+  border-left-color: #a975f5;
+  background: rgba(169, 117, 245, 0.09);
+}
+.flownote-md-prose .fn-callout-warning {
+  border-left-color: #e59a38;
+  background: rgba(229, 154, 56, 0.10);
+}
+.flownote-md-prose .fn-callout-title {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  font-weight: 600;
+  font-size: 0.92em;
+  margin-bottom: 0.25em;
+  opacity: 0.95;
+}
+.flownote-md-prose .fn-callout-body > *:first-child {
+  margin-top: 0;
+}
+.flownote-md-prose .fn-callout-body > *:last-child {
+  margin-bottom: 0;
+}
 .flownote-md-prose hr {
   border: none;
   border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);

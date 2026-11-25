@@ -138,6 +138,32 @@ export function renderResearchMarkdown(source: string, flowNoteDir?: string): st
   // Basic script tag safety strip
   html = html.replace(/<script[\s\S]*?<\/script>/gi, "");
 
+  // Convert Notion `<aside>...</aside>` blocks into clean Callout cards
+  html = html.replace(/<aside>([\s\S]*?)<\/aside>/gi, (_m, inner: string) => {
+    const trimmed = inner.trim();
+    return `<div class="fn-callout fn-callout-note"><div class="fn-callout-body">${trimmed}</div></div>`;
+  });
+
+  // Convert GitHub / Obsidian Callout blockquotes: `> [!NOTE]` / `[!TIP]` / `[!IMPORTANT]` / `[!WARNING]` / `[!CAUTION]`
+  const CALLOUT_META: Record<string, { cls: string; icon: string; title: string }> = {
+    NOTE: { cls: "fn-callout-note", icon: "📌", title: "要点记录" },
+    TIP: { cls: "fn-callout-tip", icon: "💡", title: "经验提示" },
+    IMPORTANT: { cls: "fn-callout-important", icon: "✦", title: "重要结论" },
+    WARNING: { cls: "fn-callout-warning", icon: "⚠", title: "注意事项" },
+    CAUTION: { cls: "fn-callout-warning", icon: "⚠", title: "警示" }
+  };
+  html = html.replace(
+    /<blockquote>\s*<p>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\n<]+))?(?:<br\s*\/?>|\n)?([\s\S]*?)<\/blockquote>/gi,
+    (_m, rawType: string, customTitle: string | undefined, rest: string) => {
+      const key = rawType.toUpperCase();
+      const meta = CALLOUT_META[key] || CALLOUT_META.NOTE;
+      const titleText = (customTitle || "").trim() || meta.title;
+      const cleanedRest = rest.replace(/^\s*<\/p>/, "");
+      const bodyHtml = cleanedRest.trimStart().startsWith("<") ? cleanedRest : `<p>${cleanedRest}`;
+      return `<div class="fn-callout ${meta.cls}"><div class="fn-callout-title"><span>${meta.icon}</span><span>${escapeHtml(titleText)}</span></div><div class="fn-callout-body">${bodyHtml}</div></div>`;
+    }
+  );
+
   // 4. Restore KaTeX HTML placeholders
   html = html.replace(/@@FLOWMATH_(\d+)@@/g, (_m, idxStr: string) => mathHtmlList[Number(idxStr)] || "");
 

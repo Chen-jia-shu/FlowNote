@@ -317,6 +317,234 @@ export function markdownToProject(id: string, md: string): ProjectTask {
   return { id, title, createdAt, updatedAt, archived, lines, logs, notes };
 }
 
+function cleanImportedFileName(fileName: string): string {
+  const base = (fileName || "")
+    .replace(/^.*[\\/]/, "")
+    .replace(/\.(md|markdown|txt)$/i, "")
+    .trim();
+  // Strip trailing Notion 32-hex export UUID (e.g. "研2（1）主线、支线任务清单 3bf92e28e6808006a506d0cbf759ba72")
+  return base.replace(/\s+[0-9a-f]{32}$/i, "").trim() || "导入的长任务";
+}
+
+function extractChineseOrIsoDate(text: string): string | null {
+  const iso = text.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (iso) {
+    return `${iso[1]}-${String(Number(iso[2])).padStart(2, "0")}-${String(Number(iso[3])).padStart(2, "0")}`;
+  }
+  const cn = text.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+  if (cn) {
+    return `${cn[1]}-${String(Number(cn[2])).padStart(2, "0")}-${String(Number(cn[3])).padStart(2, "0")}`;
+  }
+  return null;
+}
+
+/**
+ * Import any local `.md` file into a Timeflow Long-Term Task page:
+ * - If it's already a Timeflow project `.md` (contains `project-meta` or `## 任务大纲`), preserves everything with a fresh ID.
+ * - Otherwise smartly parses Notion-exported / general Markdown (strips Notion 32-hex UUID, extracts `开始时间`,
+ *   maps `#` headings as foldable top-level groups, adapts 4-space or 2-space indentation, preserves bold/inline formatting,
+ *   checkboxes, numbered lists, and continuation notes).
+ */
+export function importMarkdownAsProject(fileName: string, rawMd: string): ProjectTask {
+  const id = projectUid();
+  const raw = (rawMd || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+
+  // 1. Native Timeflow project Markdown
+  if (/<!--\s*project-meta:/.test(raw) || /^##\s+任务大纲\s*$/m.test(raw)) {
+    const parsed = markdownToProject(id, raw);
+    const nowStamp = nowProjectStamp();
+    return {
+      ...parsed,
+      id,
+      title: parsed.title && parsed.title !== "长任务清单" ? parsed.title : cleanImportedFileName(fileName),
+      updatedAt: nowStamp
+    };
+  }
+
+  const rawLines = raw.split("\n");
+  let title = cleanImportedFileName(fileName);
+  let startIdx = 0;
+
+  // Skip leading empty lines & YAML frontmatter if present
+  while (startIdx < rawLines.length && !rawLines[startIdx].trim()) startIdx++;
+  let createdAt = nowProjectStamp();
+  if (rawLines[startIdx]?.trim() === "---") {
+    let fmEnd = startIdx + 1;
+    while (fmEnd < rawLines.length && rawLines[fmEnd].trim() !== "---") {
+      const fmLine = rawLines[fmEnd].trim();
+      if (/^(created|date|开始时间|创建时间)\s*:/i.test(fmLine)) {
+        const dt = extractChineseOrIsoDate(fmLine);
+        if (dt) createdAt = dt;
+      }
+      if (/^title\s*:/i.test(fmLine)) {
+        const t = fmLine.replace(/^title\s*:\s*/i, "").replace(/^["']|["']$/g, "").trim();
+        if (t) title = t;
+      }
+      fmEnd++;
+    }
+    if (fmEnd < rawLines.length) startIdx = fmEnd + 1;
+  }
+
+  while (startIdx < rawLines.length && !rawLines[startIdx].trim()) startIdx++;
+
+  // If the first non-empty line is `# Title`, treat it as the page title
+  const firstHeading = rawLines[startIdx]?.match(/^#\s+(.+)$/);
+  if (firstHeading) {
+    title = firstHeading[1].trim() || title;
+    startIdx++;
+  }
+
+  // Parse Notion-style property header lines directly below the title (e.g. `开始时间: 2026年8月20日 → ...`)
+  const metaNotes: string[] = [];
+  const NOTION_PROP_RE = /^(开始时间|创建时间|截止时间|日期|优先性|优先级|已完成|状态|标签|分类|Obsidian状态|所属|备注)\s*[:：]\s*(.+)$/;
+  while (startIdx < rawLines.length) {
+    const t = rawLines[startIdx].trim();
+    if (!t) {
+      startIdx++;
+      continue;
+    }
+    const propMatch = t.match(NOTION_PROP_RE);
+    if (!propMatch) break;
+    const key = propMatch[1];
+    const val = propMatch[2].trim();
+    if (/开始时间|创建时间|日期/.test(key)) {
+      const dt = extractChineseOrIsoDate(val);
+      if (dt) createdAt = dt;
+    }
+    metaNotes.push(`- **${key}**：${val}`);
+    startIdx++;
+  }
+
+  const bodyLines = rawLines.slice(startIdx);
+
+  // Detect indentation step: Notion exports use 4 spaces per level; standard MD often uses 2 spaces
+  let hasTwoSpaceIndent = false;
+  let hasFourSpaceIndent = false;
+  for (const ln of bodyLines) {
+    const m = ln.match(/^( +)(?:[-*•]|\d+\.)\s/);
+    if (m) {
+      if (m[1].length === 2) hasTwoSpaceIndent = true;
+      if (m[1].length >= 4 && m[1].length % 4 === 0) hasFourSpaceIndent = true;
+    }
+  }
+  const spaceStep = !hasTwoSpaceIndent && hasFourSpaceIndent ? 4 : 2;
+
+  const outlineMdLines: string[] = [];
+  let sectionOffset = 0; // becomes 1 once we see a `# Section` heading so items nest cleanly beneath it
+  let lastListIndent = 0;
+  let inFencedCode = false;
+  const extraCodeNotes: string[] = [];
+  let currentFenceBuf: string[] = [];
+
+  for (const rawLn of bodyLines) {
+    const trimmedRight = rawLn.replace(/\s+$/, "");
+    const trimmed = trimmedRight.trim();
+
+    if (/^```|^~~~/.test(trimmed)) {
+      if (!inFencedCode) {
+        inFencedCode = true;
+        currentFenceBuf = [trimmedRight];
+      } else {
+        inFencedCode = false;
+        currentFenceBuf.push(trimmedRight);
+        extraCodeNotes.push(currentFenceBuf.join("\n"));
+        currentFenceBuf = [];
+      }
+      continue;
+    }
+    if (inFencedCode) {
+      currentFenceBuf.push(trimmedRight);
+      continue;
+    }
+    if (!trimmed) continue;
+
+    // Headings inside body become bold structural outline nodes
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      const level = hMatch[1].length;
+      const headingText = hMatch[2].trim();
+      if (!headingText) continue;
+      const hIndent = Math.min(3, level - 1);
+      sectionOffset = hIndent + 1;
+      lastListIndent = hIndent;
+      outlineMdLines.push(`${"  ".repeat(hIndent)}- **${headingText}**`);
+      continue;
+    }
+
+    const leadMatch = trimmedRight.match(/^([ \t]*)/);
+    const expandedSpaces = (leadMatch ? leadMatch[1] : "").replace(/\t/g, " ".repeat(spaceStep)).length;
+    const rawLevel = Math.floor(expandedSpaces / spaceStep);
+    const baseIndent = Math.min(9, sectionOffset + rawLevel);
+
+    // Checkbox todo item
+    const todoMatch = trimmed.match(/^[-*•]\s*\[([ xX\-~])\]\s*(.*)$/);
+    if (todoMatch) {
+      const body = todoMatch[2].trim();
+      if (!body) continue;
+      lastListIndent = baseIndent;
+      outlineMdLines.push(`${"  ".repeat(baseIndent)}- [${todoMatch[1]}] ${body}`);
+      continue;
+    }
+
+    // Bullet item
+    const bulletMatch = trimmed.match(/^[-*•]\s+(.*)$/);
+    if (bulletMatch) {
+      const body = bulletMatch[1].trim();
+      if (!body) continue;
+      lastListIndent = baseIndent;
+      outlineMdLines.push(`${"  ".repeat(baseIndent)}- ${body}`);
+      continue;
+    }
+
+    // Numbered list item (e.g. `1. vasp阶段...`, skip empty `2.`)
+    const numMatch = trimmed.match(/^(\d+)\.\s*(.*)$/);
+    if (numMatch) {
+      const body = numMatch[2].trim();
+      if (!body) continue;
+      lastListIndent = baseIndent;
+      outlineMdLines.push(`${"  ".repeat(baseIndent)}- ${numMatch[1]}. ${body}`);
+      continue;
+    }
+
+    // Continuation paragraph or standalone text under a section/list item
+    const paraIndent =
+      expandedSpaces > 0
+        ? Math.min(9, Math.max(sectionOffset, lastListIndent + 1))
+        : Math.min(9, sectionOffset);
+    outlineMdLines.push(`${"  ".repeat(paraIndent)}${trimmed}`);
+  }
+
+  const parsedLines = markdownToLines(outlineMdLines.join("\n"));
+  const stamp = nowProjectStamp();
+  const lines: NoteLine[] =
+    parsedLines.length > 0
+      ? parsedLines.map((l) =>
+          l.type !== "image" && stripHtml(l.html) !== ""
+            ? { ...l, createdAt: l.createdAt || createdAt }
+            : l
+        )
+      : [{ id: uid(), type: "todo", done: false, doing: false, html: "", indent: 0, syncVersion: 1 }];
+
+  const notesSections: string[] = [];
+  if (metaNotes.length > 0) {
+    notesSections.push(`> [!NOTE] 导入来源信息（${fileName}）\n${metaNotes.map((m) => `> ${m}`).join("\n")}`);
+  }
+  if (extraCodeNotes.length > 0) {
+    notesSections.push(`### 导入的附带代码块\n\n${extraCodeNotes.join("\n\n")}`);
+  }
+
+  return {
+    id,
+    title,
+    createdAt,
+    updatedAt: stamp,
+    archived: false,
+    lines,
+    logs: [],
+    notes: notesSections.join("\n\n")
+  };
+}
+
 export interface AutoMatrixCell {
   lineId: string;
   status: TodoStatus;

@@ -9,6 +9,7 @@ import {
   emitSettingsPatch,
   getFlowNoteDir,
   isTauriRuntime,
+  listenMaximizeChanged,
   listenProjectChanges,
   listenProjectDeleted,
   listenSettingsSync,
@@ -16,13 +17,14 @@ import {
   loadSettings,
   loadUserCustomFonts,
   saveProject,
-  startNativeResize
+  startNativeResize,
+  toggleMaximizeWindow
 } from "../storage";
 import { hexToRgba, isLightColor } from "../utils";
 import { computeProjectStats, markdownToProject, projectToMarkdown } from "../projectUtils";
 import { DoneStampFilterDefs } from "./DoneStamp";
 import { ProjectView } from "./ProjectView";
-import { CloseIcon, PinIcon } from "./Icons";
+import { CloseIcon, MaximizeIcon, PinIcon, RestoreIcon } from "./Icons";
 
 interface ProjectWindowAppProps {
   projectId: string;
@@ -34,10 +36,12 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   const [customFonts, setCustomFonts] = useState<FontProfile[]>([]);
   const [flowNoteDir, setFlowNoteDir] = useState("");
   const [pinned, setPinned] = useState(true);
+  const [isMaximized, setIsMaximized] = useState(false);
   const [statusText, setStatusText] = useState("独立长任务窗");
   const saveTimerRef = useRef<number | null>(null);
   const selfSavedAtRef = useRef<number>(0);
   const lastSelfContentRef = useRef<string>("");
+  const windowLabel = `proj-${projectId}`;
 
   useEffect(() => {
     let active = true;
@@ -65,6 +69,9 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   useEffect(() => {
     const cleanups: Array<() => void> = [];
     listenSettingsSync((next) => setSettings(next)).then((u) => u && cleanups.push(u));
+    listenMaximizeChanged(({ label, maximized }) => {
+      if (label === windowLabel) setIsMaximized(maximized);
+    }).then((u) => u && cleanups.push(u));
     listenProjectChanges(({ id, content }) => {
       if (id !== projectId) return;
       const incomingTrimmed = (content || "").replace(/\r\n/g, "\n").trim();
@@ -85,7 +92,18 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
       cleanups.forEach((fn) => fn());
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
-  }, [projectId]);
+  }, [projectId, windowLabel]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F11" && isTauriRuntime()) {
+        e.preventDefault();
+        toggleMaximizeWindow(windowLabel).then(setIsMaximized).catch(() => {});
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [windowLabel]);
 
   const handleUpdateProject = useCallback((updater: (prev: ProjectTask) => ProjectTask) => {
     setProject((prev) => {
@@ -111,6 +129,16 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
     }
   };
 
+  const handleToggleMaximize = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const next = await toggleMaximizeWindow(windowLabel);
+      setIsMaximized(next);
+    } catch {
+      // ignore
+    }
+  };
+
   const allFonts = useMemo(() => [...customFonts, ...BUILTIN_FONTS], [customFonts]);
   const activeFont = useMemo(
     () => allFonts.find((f) => f.id === settings.fontId) || BUILTIN_FONTS[6],
@@ -131,14 +159,20 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
 
   return (
     <div
-      className="relative w-full h-full flex flex-col rounded-xl overflow-hidden select-text"
+      className={`relative w-full h-full flex flex-col overflow-hidden select-text ${
+        isMaximized ? "rounded-none" : "rounded-xl"
+      }`}
       style={{
         color: effectiveTextColor,
         backgroundColor: settings.bgImage
           ? "transparent"
           : hexToRgba(settings.bgColor, settings.bgOpacity / 100),
-        border: bgIsLight ? "1px solid rgba(0,0,0,0.14)" : "1px solid rgba(255,255,255,0.15)",
-        boxShadow: "inset 0 1px 0 rgba(255,255,255,0.12)"
+        border: isMaximized
+          ? "none"
+          : bgIsLight
+            ? "1px solid rgba(0,0,0,0.14)"
+            : "1px solid rgba(255,255,255,0.15)",
+        boxShadow: isMaximized ? "none" : "inset 0 1px 0 rgba(255,255,255,0.12)"
       }}
     >
       <DoneStampFilterDefs />
@@ -157,7 +191,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
       )}
 
       {/* Native Resize Handles */}
-      {isTauriRuntime() && (
+      {isTauriRuntime() && !isMaximized && (
         <>
           <div onMouseDown={() => startNativeResize("West")} className="absolute top-10 bottom-3 left-0 w-1.5 z-40 cursor-ew-resize" />
           <div onMouseDown={() => startNativeResize("East")} className="absolute top-10 bottom-3 right-0 w-1.5 z-40 cursor-ew-resize" />
@@ -170,6 +204,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
       {/* Draggable Header Bar */}
       <header
         data-tauri-drag-region
+        onDoubleClick={handleToggleMaximize}
         className="relative z-20 h-9 px-3 flex items-center justify-between gap-2 shrink-0 select-none font-ui"
         style={{
           background: `linear-gradient(180deg, ${settings.headerColor}, ${hexToRgba(settings.headerColor, 0.92)})`,
@@ -209,6 +244,16 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           >
             <PinIcon size={13} />
           </button>
+          {isTauriRuntime() && (
+            <button
+              type="button"
+              onClick={handleToggleMaximize}
+              title={isMaximized ? "还原小窗 (F11)" : "最大化全屏写作 (F11)"}
+              className="icon-btn w-6 h-6"
+            >
+              {isMaximized ? <RestoreIcon size={11} /> : <MaximizeIcon size={11} />}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => closeProjectWindow(projectId, false)}

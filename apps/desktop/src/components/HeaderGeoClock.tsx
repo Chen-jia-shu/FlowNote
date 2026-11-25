@@ -14,8 +14,26 @@ export function formatCoordPair(c: LocationCoords): string {
   return `${Math.abs(c.lat).toFixed(2)}°${latDir} ${Math.abs(c.lon).toFixed(2)}°${lonDir}`;
 }
 
+async function fetchGeoEndpoint(
+  url: string,
+  parse: (j: Record<string, unknown>) => LocationCoords | null,
+  timeoutMs = 2600
+): Promise<LocationCoords | null> {
+  try {
+    const ctrl = new AbortController();
+    const tid = window.setTimeout(() => ctrl.abort(), timeoutMs);
+    const res = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
+    window.clearTimeout(tid);
+    if (!res.ok) return null;
+    const json = (await res.json()) as Record<string, unknown>;
+    return parse(json);
+  } catch {
+    return null;
+  }
+}
+
 async function detectLocalCoordinates(): Promise<LocationCoords | null> {
-  // 1. Try native OS / WebView2 geolocation first
+  // 1. Try native OS / WebView2 geolocation first (tight 2s budget so it never hangs)
   if (typeof navigator !== "undefined" && "geolocation" in navigator) {
     const geo = await new Promise<LocationCoords | null>((resolve) => {
       let settled = false;
@@ -24,7 +42,7 @@ async function detectLocalCoordinates(): Promise<LocationCoords | null> {
           settled = true;
           resolve(null);
         }
-      }, 3800);
+      }, 2000);
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           if (settled) return;
@@ -41,17 +59,39 @@ async function detectLocalCoordinates(): Promise<LocationCoords | null> {
           window.clearTimeout(timer);
           resolve(null);
         },
-        { enableHighAccuracy: false, timeout: 3500, maximumAge: 600_000 }
+        { enableHighAccuracy: false, timeout: 1900, maximumAge: 600_000 }
       );
     });
     if (geo) return geo;
   }
 
-  // 2. Fallback to lightweight read-only IP geolocation if OS location is disabled
+  // 2. Race lightweight read-only IP geolocation endpoints in parallel (including China-friendly mirrors)
   const endpoints: Array<{
     url: string;
     parse: (j: Record<string, unknown>) => LocationCoords | null;
   }> = [
+    {
+      url: "https://ipinfo.io/json",
+      parse: (j) => {
+        if (typeof j.loc !== "string") return null;
+        const [latS, lonS] = j.loc.split(",");
+        const lat = Number(latS);
+        const lon = Number(lonS);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+        const label = typeof j.city === "string" && j.city ? j.city : undefined;
+        return { lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)), label };
+      }
+    },
+    {
+      url: "https://api.ip.sb/geoip",
+      parse: (j) => {
+        const lat = Number(j.latitude);
+        const lon = Number(j.longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+        const label = typeof j.city === "string" && j.city ? j.city : undefined;
+        return { lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)), label };
+      }
+    },
     {
       url: "https://ipwho.is/",
       parse: (j) => {
@@ -75,21 +115,34 @@ async function detectLocalCoordinates(): Promise<LocationCoords | null> {
     }
   ];
 
-  for (const ep of endpoints) {
-    try {
-      const ctrl = new AbortController();
-      const tid = window.setTimeout(() => ctrl.abort(), 4000);
-      const res = await fetch(ep.url, { signal: ctrl.signal });
-      window.clearTimeout(tid);
-      if (!res.ok) continue;
-      const json = (await res.json()) as Record<string, unknown>;
-      const parsed = ep.parse(json);
-      if (parsed) return parsed;
-    } catch {
-      // ignore network failure when offline
+  // Return the first non-null response (never waiting for slow/blocked endpoints)
+  return new Promise<LocationCoords | null>((resolve) => {
+    let settled = false;
+    let remaining = endpoints.length;
+    const hardTimer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, 3000);
+
+    for (const ep of endpoints) {
+      fetchGeoEndpoint(ep.url, ep.parse, 2600).then((res) => {
+        remaining -= 1;
+        if (res && !settled) {
+          settled = true;
+          window.clearTimeout(hardTimer);
+          resolve(res);
+          return;
+        }
+        if (remaining === 0 && !settled) {
+          settled = true;
+          window.clearTimeout(hardTimer);
+          resolve(null);
+        }
+      });
     }
-  }
-  return null;
+  });
 }
 
 function formatLiveClock(dt: Date): string {

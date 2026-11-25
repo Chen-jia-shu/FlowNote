@@ -24,10 +24,11 @@ import {
   listenDockStateChanges,
   listenExternalNoteChanges,
   listenFocusProjectTab,
+  listenMaximizeChanged,
   listenProjectChanges,
   listenProjectDeleted,
   listenSettingsPatch,
-  loadAllNotes,
+  loadAllDayData,
   loadAllProjects,
   loadSettings,
   loadUserCustomFonts,
@@ -45,6 +46,7 @@ import {
   setWindowAlwaysOnTop,
   startNativeResize,
   toggleAppearanceWindow,
+  toggleMaximizeWindow,
   undockWindow,
   unpeekDockedWindow
 } from "./storage";
@@ -56,6 +58,7 @@ import {
 import {
   computeProjectStats,
   cycleTodoLineState,
+  importMarkdownAsProject,
   markdownToProject,
   nowProjectStamp,
   projectToMarkdown,
@@ -82,8 +85,8 @@ import {
   hexToRgba,
   isLightColor,
   linesToMarkdown,
-  markdownToLines,
   normalizeLineIndents,
+  parseDayFile,
   parseYMD,
   shortMD,
   stripHtml,
@@ -107,13 +110,18 @@ import {
   DockRightIcon,
   DownloadIcon,
   ImageIcon,
+  ImportFileIcon,
   IndentDecreaseIcon,
   IndentIncreaseIcon,
+  JournalIcon,
   ListIcon,
+  MaximizeIcon,
   PaletteIcon,
   PinIcon,
   PlusIcon,
-  SearchIcon
+  RestoreIcon,
+  SearchIcon,
+  TimelineGridIcon
 } from "./components/Icons";
 import { CalendarPopover } from "./components/CalendarPopover";
 import { AppearancePopover } from "./components/AppearancePopover";
@@ -130,10 +138,15 @@ import {
 } from "./components/DragOverlay";
 import { SelectionActionBar } from "./components/SelectionActionBar";
 import { HeaderGeoClock } from "./components/HeaderGeoClock";
+import { DailyNotesView } from "./components/DailyNotesView";
+import { TimelineOverviewView } from "./components/TimelineOverviewView";
 
 export default function App() {
   const todayYMD = useMemo(() => getTodayYMD(), []);
   const [notes, setNotes] = useState<Record<string, NoteLine[]>>({});
+  const [dailyNotes, setDailyNotes] = useState<Record<string, string>>({});
+  const [selectedDailyNoteYmd, setSelectedDailyNoteYmd] = useState(todayYMD);
+  const [isMaximized, setIsMaximized] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [userFonts, setUserFonts] = useState<FontProfile[]>([]);
   const [flowNoteDir, setFlowNoteDir] = useState("~/FlowNote");
@@ -176,6 +189,7 @@ export default function App() {
   const unpeekTimerRef = useRef<number | null>(null);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const mdImportInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const mainScrollRef = useRef<HTMLElement>(null);
   const lastSelectedAnchorRef = useRef<string | null>(null);
@@ -184,6 +198,8 @@ export default function App() {
   settingsRef.current = settings;
   const notesRef = useRef(notes);
   notesRef.current = notes;
+  const dailyNotesRef = useRef(dailyNotes);
+  dailyNotesRef.current = dailyNotes;
   const collapsedParentsRef = useRef(collapsedParents);
   collapsedParentsRef.current = collapsedParents;
 
@@ -204,14 +220,16 @@ export default function App() {
     const cleanups: Array<() => void> = [];
 
     (async () => {
-      const [loadedNotes, loadedProjects, loadedSettings, dir, customFonts] = await Promise.all([
-        loadAllNotes(),
+      const [loadedDayData, loadedProjects, loadedSettings, dir, customFonts] = await Promise.all([
+        loadAllDayData(),
         loadAllProjects(),
         loadSettings(),
         getFlowNoteDir(),
         loadUserCustomFonts()
       ]);
+      const loadedNotes = loadedDayData.notes;
       setNotes(loadedNotes);
+      setDailyNotes(loadedDayData.dailyNotes);
       setProjects(loadedProjects);
       Object.values(loadedProjects).forEach((p) => {
         projLastSelfContentRef.current[p.id] = projectToMarkdown(p).trim();
@@ -241,8 +259,16 @@ export default function App() {
 
       const uNotes = await listenExternalNoteChanges(({ date, content }) => {
         const externalVersion = Date.now();
-        const parsed = markdownToLines(content).map((l) => ({ ...l, syncVersion: externalVersion }));
+        const { lines: parsedLines, dailyNote: parsedDailyNote } = parseDayFile(content);
+        const parsed = parsedLines.map((l) => ({ ...l, syncVersion: externalVersion }));
         setNotes((prev) => ({ ...prev, [date]: parsed }));
+        setDailyNotes((prev) => {
+          if (parsedDailyNote) return { ...prev, [date]: parsedDailyNote };
+          if (!(date in prev)) return prev;
+          const next = { ...prev };
+          delete next[date];
+          return next;
+        });
         setFlashedDay(date);
         setStatusText("Codex 已更新");
         window.setTimeout(() => {
@@ -256,6 +282,11 @@ export default function App() {
         setDockState(payload);
       });
       if (uDock) cleanups.push(uDock);
+
+      const uMax = await listenMaximizeChanged(({ label, maximized }) => {
+        if (label === "main") setIsMaximized(maximized);
+      });
+      if (uMax) cleanups.push(uMax);
 
       const uProj = await listenProjectChanges(({ id, content }) => {
         const incomingTrimmed = (content || "").replace(/\r\n/g, "\n").trim();
@@ -291,13 +322,27 @@ export default function App() {
     };
   }, []);
 
-  // Global keyboard shortcuts (Ctrl+F search, Esc close overlays)
+  const handleToggleMaximize = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const next = await toggleMaximizeWindow("main");
+      setIsMaximized(next);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Global keyboard shortcuts (Ctrl+F search, F11 maximize/restore, Esc close overlays)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setShowSearch(true);
         window.setTimeout(() => searchInputRef.current?.focus(), 20);
+      }
+      if (e.key === "F11" && isTauriRuntime()) {
+        e.preventDefault();
+        handleToggleMaximize();
       }
       if (e.key === "Escape") {
         setPopover(null);
@@ -308,7 +353,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [handleToggleMaximize]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => {
@@ -326,13 +371,14 @@ export default function App() {
     });
   }, []);
 
-  const scheduleDaySave = useCallback((ymd: string, lines: NoteLine[]) => {
+  const scheduleDaySave = useCallback((ymd: string, lines: NoteLine[], dailyNoteOverride?: string) => {
     setStatusText("保存中…");
     if (saveTimersRef.current[ymd]) {
       window.clearTimeout(saveTimersRef.current[ymd]);
     }
     saveTimersRef.current[ymd] = window.setTimeout(async () => {
-      await saveDayNote(ymd, lines);
+      const noteMd = dailyNoteOverride !== undefined ? dailyNoteOverride : dailyNotesRef.current[ymd];
+      await saveDayNote(ymd, lines, noteMd);
       setStatusText("已保存 · Codex MCP 就绪");
     }, 240);
   }, []);
@@ -343,6 +389,18 @@ export default function App() {
         const nextLines = normalizeLineIndents(updater(prev[ymd] || []));
         scheduleDaySave(ymd, nextLines);
         return { ...prev, [ymd]: nextLines };
+      });
+    },
+    [scheduleDaySave]
+  );
+
+  const mutateDailyNote = useCallback(
+    (ymd: string, nextMarkdown: string) => {
+      setDailyNotes((prev) => {
+        const next = { ...prev, [ymd]: nextMarkdown };
+        dailyNotesRef.current = next;
+        scheduleDaySave(ymd, notesRef.current[ymd] || [], nextMarkdown);
+        return next;
       });
     },
     [scheduleDaySave]
@@ -431,6 +489,23 @@ export default function App() {
     },
     []
   );
+
+  const handleImportMdFile = useCallback(async (file: File) => {
+    try {
+      const rawText = await file.text();
+      const imported = importMarkdownAsProject(file.name, rawText);
+      setProjects((prev) => ({ ...prev, [imported.id]: imported }));
+      projSelfSavedAtRef.current[imported.id] = Date.now();
+      projLastSelfContentRef.current[imported.id] = projectToMarkdown(imported).trim();
+      await saveProject(imported);
+      setActivePageTab(imported.id);
+      setStatusText(`已导入长任务「${imported.title.slice(0, 14)}」✓`);
+      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 2200);
+    } catch {
+      setStatusText("导入 Markdown 失败");
+      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 2000);
+    }
+  }, []);
 
   const handleDeleteProject = useCallback(async (id: string) => {
     setProjects((prev) => {
@@ -1096,7 +1171,7 @@ export default function App() {
   const searchHits = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
-    const hits: Array<{ ymd: string; txt: string; projectId?: string }> = [];
+    const hits: Array<{ ymd: string; txt: string; projectId?: string; dailyNoteYmd?: string }> = [];
     Object.values(projects).forEach((proj) => {
       proj.lines.forEach((l) => {
         const txt = stripHtml(l.html);
@@ -1118,6 +1193,17 @@ export default function App() {
         }
       }
     });
+    Object.entries(dailyNotes)
+      .sort(([a], [b]) => b.localeCompare(a))
+      .forEach(([ymd, md]) => {
+        if (!md) return;
+        for (const rawLn of md.split("\n")) {
+          const clean = rawLn.trim();
+          if (clean && clean.toLowerCase().includes(q)) {
+            hits.push({ ymd: `每日笔记 · ${ymd}`, txt: clean.slice(0, 80), dailyNoteYmd: ymd });
+          }
+        }
+      });
     Object.entries(notes)
       .sort(([a], [b]) => b.localeCompare(a))
       .forEach(([ymd, lines]) => {
@@ -1127,7 +1213,7 @@ export default function App() {
         });
       });
     return hits;
-  }, [notes, projects, searchQuery]);
+  }, [notes, dailyNotes, projects, searchQuery]);
 
   // 20-second ticker for meeting reminders & upcoming strip freshness
   useEffect(() => {
@@ -2422,12 +2508,18 @@ export default function App() {
     <div
       onMouseEnter={handleWindowMouseEnter}
       onMouseLeave={handleWindowMouseLeave}
-      className="relative w-full h-full flex flex-col rounded-xl overflow-hidden select-text"
+      className={`relative w-full h-full flex flex-col overflow-hidden select-text ${
+        isMaximized ? "rounded-none" : "rounded-xl"
+      }`}
       style={{
         color: effectiveTextColor,
         backgroundColor: settings.bgImage ? "transparent" : hexToRgba(settings.bgColor, settings.bgOpacity / 100),
-        border: bgIsLight ? "1px solid rgba(0,0,0,0.12)" : "1px solid rgba(255,255,255,0.13)",
-        boxShadow: "inset 0 1px 0 rgba(255,255,255,0.12)"
+        border: isMaximized
+          ? "none"
+          : bgIsLight
+            ? "1px solid rgba(0,0,0,0.12)"
+            : "1px solid rgba(255,255,255,0.13)",
+        boxShadow: isMaximized ? "none" : "inset 0 1px 0 rgba(255,255,255,0.12)"
       }}
     >
       <DoneStampFilterDefs />
@@ -2446,7 +2538,7 @@ export default function App() {
       )}
 
       {/* Explicit Frameless Native Resize Handles (Windows smooth edge & corner resize) */}
-      {isTauriRuntime() && (
+      {isTauriRuntime() && !isMaximized && (
         <>
           <div
             onMouseDown={() => startNativeResize("West")}
@@ -2479,6 +2571,7 @@ export default function App() {
       {/* 1. Frameless Draggable Header Bar */}
       <header
         data-tauri-drag-region
+        onDoubleClick={handleToggleMaximize}
         className="relative z-20 flex items-center justify-between px-2.5 h-10 select-none shrink-0 border-b border-black/10 font-ui"
         style={{
           background: `linear-gradient(180deg, ${settings.headerColor}, ${hexToRgba(settings.headerColor, 0.92)})`,
@@ -2486,7 +2579,15 @@ export default function App() {
         }}
       >
         <div className="flex items-center gap-0.5 shrink-0">
-          <button type="button" onClick={addQuickLineToToday} title="在今天快速新增一行" className="icon-btn w-7 h-7">
+          <button
+            type="button"
+            onClick={() => {
+              setActivePageTab("weekly");
+              addQuickLineToToday();
+            }}
+            title="在今天快速新增一行"
+            className="icon-btn w-7 h-7"
+          >
             <PlusIcon size={15} />
           </button>
           <button type="button" onClick={() => setWeekOffset((w) => w - 1)} title="上一周" className="icon-btn w-6 h-7">
@@ -2521,8 +2622,9 @@ export default function App() {
             onClick={() => {
               setWeekOffset(0);
               setActiveDay(todayYMD);
+              setSelectedDailyNoteYmd(todayYMD);
             }}
-            title="回到本周今天"
+            title="回到今天"
             className="icon-btn px-2 h-7 text-[11px] font-semibold"
           >
             今
@@ -2533,7 +2635,7 @@ export default function App() {
               setShowSearch((s) => !s);
               window.setTimeout(() => searchInputRef.current?.focus(), 20);
             }}
-            title="搜索所有便签与归档 (Ctrl+F)"
+            title="搜索所有便签、每日笔记与长任务 (Ctrl+F)"
             className="icon-btn w-7 h-7"
           >
             <SearchIcon size={14} />
@@ -2566,7 +2668,7 @@ export default function App() {
           >
             <PinIcon size={14} />
           </button>
-          {isTauriRuntime() && (
+          {isTauriRuntime() && !isMaximized && (
             <button
               type="button"
               onClick={() => (dockState.dockedSide ? undockWindow() : dockWindowToEdge("right"))}
@@ -2591,6 +2693,16 @@ export default function App() {
           {isTauriRuntime() && (
             <button
               type="button"
+              onClick={handleToggleMaximize}
+              title={isMaximized ? "还原便签窗口 (F11)" : "最大化全屏写作 (F11)"}
+              className="icon-btn w-7 h-7"
+            >
+              {isMaximized ? <RestoreIcon size={12} /> : <MaximizeIcon size={12} />}
+            </button>
+          )}
+          {isTauriRuntime() && (
+            <button
+              type="button"
               onClick={() => hideWindowToTray()}
               title="隐藏到右下角托盘 (Alt+Shift+N 随时唤起)"
               className="icon-btn w-7 h-7"
@@ -2611,7 +2723,7 @@ export default function App() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索本周与往周归档内容…"
+              placeholder="搜索时间流、每日笔记、长任务与归档内容…"
               className="flex-1 bg-transparent text-xs outline-none placeholder:opacity-50"
             />
             {searchQuery && <span className="text-[11px] opacity-60 tabular-nums">{searchHits.length} 条</span>}
@@ -2638,6 +2750,9 @@ export default function App() {
                     onClick={() => {
                       if (h.projectId) {
                         setActivePageTab(h.projectId);
+                      } else if (h.dailyNoteYmd) {
+                        setSelectedDailyNoteYmd(h.dailyNoteYmd);
+                        setActivePageTab("daily-notes");
                       } else {
                         setActivePageTab("weekly");
                         jumpToDate(h.ymd);
@@ -2664,10 +2779,19 @@ export default function App() {
           activeDay={activeDay}
           accentColor={settings.headerColor}
           notes={notes}
-          onSelectDate={jumpToDate}
+          onSelectDate={(ymd) => {
+            if (activePageTab === "daily-notes") {
+              setSelectedDailyNoteYmd(ymd);
+              setPopover(null);
+            } else {
+              setActivePageTab("weekly");
+              jumpToDate(ymd);
+            }
+          }}
           onJumpToday={() => {
             setWeekOffset(0);
             setActiveDay(todayYMD);
+            setSelectedDailyNoteYmd(todayYMD);
             setPopover(null);
           }}
         />
@@ -2714,6 +2838,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
+              setActivePageTab("weekly");
               jumpToDate(activeReminder.sourceDate);
               setActiveReminder(null);
             }}
@@ -2731,7 +2856,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Page Mode Tab Strip: Time Flow <-> Dedicated Long-Term Task Pages (click to switch, drag outside or ↗ to detach!) */}
+      {/* Page Mode Tab Strip: 3 Fixed Core Views (Time Flow | 每日笔记 | 时间线总览) + Long-Term Tasks + New / Import MD */}
       <div
         className="relative z-10 px-3 py-1.5 border-b border-current/10 flex items-center gap-1 overflow-x-auto fine-scroll shrink-0 font-ui text-[11px] select-none"
         style={{
@@ -2742,7 +2867,7 @@ export default function App() {
           type="button"
           onClick={() => setActivePageTab("weekly")}
           className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors shrink-0 tracking-wide ${
-            activePageTab === "weekly" ? "font-semibold shadow-xs" : "opacity-65 hover:opacity-100"
+            activePageTab === "weekly" ? "font-semibold shadow-xs" : "opacity-68 hover:opacity-100"
           }`}
           style={
             activePageTab === "weekly"
@@ -2750,11 +2875,53 @@ export default function App() {
                   backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
                   border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
                 }
-              : undefined
+              : { border: "1px solid transparent" }
           }
         >
           Time Flow
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActivePageTab("daily-notes")}
+          title="逐天笔记：自动从待办与长任务提炼今日脉络，支持切换历史日期查看当天待办摘要与 Markdown 随记"
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer transition-colors shrink-0 ${
+            activePageTab === "daily-notes" ? "font-semibold shadow-xs" : "opacity-68 hover:opacity-100"
+          }`}
+          style={
+            activePageTab === "daily-notes"
+              ? {
+                  backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
+                  border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
+                }
+              : { border: "1px solid transparent" }
+          }
+        >
+          <JournalIcon size={11} />
+          <span>每日笔记</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActivePageTab("timeline")}
+          title="时间线总览：默认展示当月表格总览，可切换近两周 / 近30天 / 全部记录"
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer transition-colors shrink-0 ${
+            activePageTab === "timeline" ? "font-semibold shadow-xs" : "opacity-68 hover:opacity-100"
+          }`}
+          style={
+            activePageTab === "timeline"
+              ? {
+                  backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
+                  border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
+                }
+              : { border: "1px solid transparent" }
+          }
+        >
+          <TimelineGridIcon size={11} />
+          <span>时间线总览</span>
+        </button>
+
+        <span className="w-px h-3.5 bg-current opacity-15 mx-0.5 shrink-0" />
 
         {Object.values(projects)
           .filter((p) => showArchivedProjects || !p.archived || activePageTab === p.id)
@@ -2824,6 +2991,27 @@ export default function App() {
           <PlusIcon size={11} />
           <span>长任务</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => mdImportInputRef.current?.click()}
+          title="导入本地 Markdown 文件（支持 Notion 导出的任务清单或 Timeflow 长任务 .md），自动生成长任务页"
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-dashed border-current/25 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+        >
+          <ImportFileIcon size={11} />
+          <span>导入MD</span>
+        </button>
+        <input
+          ref={mdImportInputRef}
+          type="file"
+          accept=".md,.markdown,.txt,text/markdown,text/plain"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) handleImportMdFile(f);
+            e.target.value = "";
+          }}
+        />
 
         {Object.values(projects).some((p) => p.archived) && (
           <button
@@ -2897,7 +3085,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 2. Main Editing Stream: Either Selected Long-Term Task Page OR Weekly 7-Day View */}
+      {/* 2. Main Editing Stream: Daily Notes | Timeline Overview | Long-Term Task | Weekly Time Flow */}
       <main
         ref={mainScrollRef}
         onPointerDown={handleWeeklyMainPointerDown}
@@ -2909,7 +3097,44 @@ export default function App() {
           lineHeight: settings.lineHeight
         }}
       >
-        {activePageTab !== "weekly" && projects[activePageTab] ? (
+        {activePageTab === "daily-notes" ? (
+          <DailyNotesView
+            selectedYmd={selectedDailyNoteYmd}
+            todayYMD={todayYMD}
+            notes={notes}
+            dailyNotes={dailyNotes}
+            projects={Object.values(projects)}
+            settings={settings}
+            flowNoteDir={flowNoteDir}
+            bgIsLight={bgIsLight}
+            onSelectDate={(ymd) => setSelectedDailyNoteYmd(ymd)}
+            onUpdateDailyNote={mutateDailyNote}
+            onJumpToTimeFlowDate={(ymd) => {
+              setActivePageTab("weekly");
+              jumpToDate(ymd);
+            }}
+            onOpenProjectTab={(pid) => setActivePageTab(pid)}
+            onToggleNotesFirstLineIndent={() =>
+              updateSettings({ notesFirstLineIndent: !settings.notesFirstLineIndent })
+            }
+          />
+        ) : activePageTab === "timeline" ? (
+          <TimelineOverviewView
+            todayYMD={todayYMD}
+            notes={notes}
+            dailyNotes={dailyNotes}
+            accentColor={settings.headerColor}
+            bgIsLight={bgIsLight}
+            onOpenDailyNote={(ymd) => {
+              setSelectedDailyNoteYmd(ymd);
+              setActivePageTab("daily-notes");
+            }}
+            onJumpToTimeFlowDate={(ymd) => {
+              setActivePageTab("weekly");
+              jumpToDate(ymd);
+            }}
+          />
+        ) : activePageTab !== "weekly" && projects[activePageTab] ? (
           <ProjectView
             project={projects[activePageTab]}
             settings={settings}

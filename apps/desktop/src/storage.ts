@@ -3,12 +3,13 @@ import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppSettings, DockedSide, FontProfile, NoteLine, ProjectTask } from "./types";
 import type { TextSelectionState } from "./inlineFormat";
-import { linesToMarkdown, markdownToLines, getTodayYMD, uid } from "./utils";
+import { parseDayFile, serializeDayFile, getTodayYMD, uid } from "./utils";
 import { markdownToProject, projectToMarkdown } from "./projectUtils";
 
 const WEB_PROJECTS_KEY = "flownote_desktop_web_projects_v1";
 
 const WEB_NOTES_KEY = "flownote_desktop_web_notes_v1";
+const WEB_DAILY_NOTES_KEY = "flownote_desktop_web_daily_notes_v1";
 const WEB_SETTINGS_KEY = "flownote_desktop_web_settings_v1";
 
 export function isTauriRuntime(): boolean {
@@ -49,34 +50,55 @@ function createStarterNotes(): Record<string, NoteLine[]> {
   const today = getTodayYMD();
   return {
     [today]: [
-      { id: uid(), type: "todo", done: false, html: "欢迎使用 FlowNote！点击顶栏调色盘可切换黄庭坚、毛体、欧阳询等书法字体与 10 套主题" },
-      { id: uid(), type: "bullet", done: false, html: "英文与数字如 2026.11.22 / P191 默认以 Times New Roman（新罗马字体）渲染" },
+      { id: uid(), type: "todo", done: false, html: "欢迎使用 Timeflow！点击顶栏调色盘可切换黄庭坚、毛体、欧阳询等书法字体与 10 套主题" },
+      { id: uid(), type: "bullet", done: false, html: "英文与数字如 2026.11.25 / P191 默认以 Times New Roman（新罗马字体）渲染" },
       { id: uid(), type: "bullet", done: false, html: "拖动顶栏贴近屏幕左右边缘会自动折叠收起，鼠标移上去即可滑出" }
     ]
   };
 }
 
-export async function loadAllNotes(): Promise<Record<string, NoteLine[]>> {
+export async function loadAllDayData(): Promise<{
+  notes: Record<string, NoteLine[]>;
+  dailyNotes: Record<string, string>;
+}> {
   if (isTauriRuntime()) {
     const rawMap = await invoke<Record<string, string>>("load_all_notes");
-    const parsed: Record<string, NoteLine[]> = {};
+    const notes: Record<string, NoteLine[]> = {};
+    const dailyNotes: Record<string, string> = {};
     for (const [date, md] of Object.entries(rawMap)) {
-      parsed[date] = markdownToLines(md);
+      const parsed = parseDayFile(md);
+      notes[date] = parsed.lines;
+      if (parsed.dailyNote) {
+        dailyNotes[date] = parsed.dailyNote;
+      }
     }
-    return parsed;
+    return { notes, dailyNotes };
   }
+  let notes: Record<string, NoteLine[]> = createStarterNotes();
+  let dailyNotes: Record<string, string> = {};
   try {
     const raw = localStorage.getItem(WEB_NOTES_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) notes = JSON.parse(raw);
+    const rawDaily = localStorage.getItem(WEB_DAILY_NOTES_KEY);
+    if (rawDaily) dailyNotes = JSON.parse(rawDaily);
   } catch {
     // ignore storage errors
   }
-  return createStarterNotes();
+  return { notes, dailyNotes };
 }
 
-export async function saveDayNote(date: string, lines: NoteLine[]): Promise<void> {
+export async function loadAllNotes(): Promise<Record<string, NoteLine[]>> {
+  const { notes } = await loadAllDayData();
+  return notes;
+}
+
+export async function saveDayNote(
+  date: string,
+  lines: NoteLine[],
+  dailyNote?: string
+): Promise<void> {
   if (isTauriRuntime()) {
-    const md = linesToMarkdown(lines);
+    const md = serializeDayFile(lines, dailyNote);
     await invoke("save_day_note", { date, content: md });
     return;
   }
@@ -85,6 +107,14 @@ export async function saveDayNote(date: string, lines: NoteLine[]): Promise<void
     const map: Record<string, NoteLine[]> = raw ? JSON.parse(raw) : {};
     map[date] = lines;
     localStorage.setItem(WEB_NOTES_KEY, JSON.stringify(map));
+
+    if (dailyNote !== undefined) {
+      const rawD = localStorage.getItem(WEB_DAILY_NOTES_KEY);
+      const dMap: Record<string, string> = rawD ? JSON.parse(rawD) : {};
+      if (dailyNote.trim()) dMap[date] = dailyNote;
+      else delete dMap[date];
+      localStorage.setItem(WEB_DAILY_NOTES_KEY, JSON.stringify(dMap));
+    }
   } catch {
     // ignore
   }
@@ -470,6 +500,23 @@ export async function listenFocusProjectTab(handler: (projectId: string) => void
   if (!isTauriRuntime()) return null;
   return listen<string>("flownote://focus-project-tab", (ev) => handler(ev.payload));
 }
+
+export async function toggleMaximizeWindow(windowLabel?: string): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return invoke<boolean>("toggle_maximize_window", { windowLabel: windowLabel ?? null });
+  }
+  return false;
+}
+
+export async function listenMaximizeChanged(
+  handler: (payload: { label: string; maximized: boolean }) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<{ label: string; maximized: boolean }>("flownote://maximize-changed", (ev) =>
+    handler(ev.payload)
+  );
+}
+
 
 
 

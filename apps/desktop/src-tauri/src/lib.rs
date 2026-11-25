@@ -41,6 +41,13 @@ struct DockStatePayload {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MaximizeChangedPayload {
+    label: String,
+    maximized: bool,
+}
+
+#[derive(Clone, Serialize)]
 struct FileChangedPayload {
     date: String,
     content: String,
@@ -736,7 +743,7 @@ async fn open_project_window(app: AppHandle, project_id: String) -> Result<(), S
         .inner_size(400.0, 560.0)
         .min_inner_size(300.0, 340.0)
         .resizable(true)
-        .maximizable(false)
+        .maximizable(true)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -789,9 +796,14 @@ async fn open_project_window(app: AppHandle, project_id: String) -> Result<(), S
         }
         WindowEvent::Resized(_) => {
             if let Some(w) = app_handle.get_webview_window(&win_label) {
-                if w.is_maximized().unwrap_or(false) {
-                    let _ = w.unmaximize();
-                }
+                let maximized = w.is_maximized().unwrap_or(false);
+                let _ = app_handle.emit(
+                    "flownote://maximize-changed",
+                    MaximizeChangedPayload {
+                        label: win_label.clone(),
+                        maximized,
+                    },
+                );
             }
         }
         _ => {}
@@ -822,6 +834,62 @@ async fn close_project_window(
         let _ = app.emit("flownote://project-window-closed", project_id);
     }
     Ok(())
+}
+
+#[tauri::command]
+fn toggle_maximize_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    window_label: Option<String>,
+) -> Result<bool, String> {
+    let label = window_label.unwrap_or_else(|| "main".to_string());
+    let Some(win) = app.get_webview_window(&label) else {
+        return Err(format!("Window not found: {}", label));
+    };
+
+    if label == "main" {
+        let was_docked = state
+            .dock
+            .lock()
+            .map(|d| d.docked_side.is_some())
+            .unwrap_or(false);
+        if was_docked {
+            if let Ok(mut d) = state.dock.lock() {
+                d.docked_side = None;
+                d.peeking = false;
+                d.peeking_since = None;
+                d.pending_move_at = None;
+                d.pending_move_pos = None;
+                d.internal_move_until = Some(Instant::now() + Duration::from_millis(500));
+            }
+            emit_dock_state(&app, None, false);
+        }
+    }
+
+    let currently_max = win.is_maximized().unwrap_or(false);
+    let next_max = if currently_max {
+        win.unmaximize().map_err(|e| e.to_string())?;
+        false
+    } else {
+        if label == "main" {
+            if let Ok(mut d) = state.dock.lock() {
+                d.pending_move_at = None;
+                d.pending_move_pos = None;
+                d.internal_move_until = Some(Instant::now() + Duration::from_millis(500));
+            }
+        }
+        win.maximize().map_err(|e| e.to_string())?;
+        true
+    };
+
+    let _ = app.emit(
+        "flownote://maximize-changed",
+        MaximizeChangedPayload {
+            label,
+            maximized: next_max,
+        },
+    );
+    Ok(next_max)
 }
 
 #[tauri::command]
@@ -907,7 +975,7 @@ fn spawn_edge_dock_settler(app: AppHandle, dock_arc: Arc<Mutex<DockRuntime>>) {
             continue;
         };
         if win.is_maximized().unwrap_or(false) {
-            let _ = win.unmaximize();
+            continue;
         }
         let (Ok(Some(monitor)), Ok(size)) = (win.current_monitor(), win.outer_size()) else {
             continue;
@@ -1143,16 +1211,23 @@ pub fn run() {
                         }
                     }
                     WindowEvent::Resized(size) => {
-                        if let Some(w) = win_handle.get_webview_window("main") {
-                            if w.is_maximized().unwrap_or(false) {
-                                let _ = w.unmaximize();
-                                return;
-                            }
-                        }
-                        if let Ok(mut d) = dock_arc.lock() {
-                            if d.docked_side.is_none() && size.width > 240 && size.height > 240 {
-                                d.saved_width = size.width;
-                                d.saved_height = size.height;
+                        let is_max = win_handle
+                            .get_webview_window("main")
+                            .map(|w| w.is_maximized().unwrap_or(false))
+                            .unwrap_or(false);
+                        let _ = win_handle.emit(
+                            "flownote://maximize-changed",
+                            MaximizeChangedPayload {
+                                label: "main".to_string(),
+                                maximized: is_max,
+                            },
+                        );
+                        if !is_max {
+                            if let Ok(mut d) = dock_arc.lock() {
+                                if d.docked_side.is_none() && size.width > 240 && size.height > 240 {
+                                    d.saved_width = size.width;
+                                    d.saved_height = size.height;
+                                }
                             }
                         }
                     }
@@ -1185,6 +1260,7 @@ pub fn run() {
             close_appearance_window,
             open_project_window,
             close_project_window,
+            toggle_maximize_window,
             hide_to_tray,
             send_windows_notification
         ])

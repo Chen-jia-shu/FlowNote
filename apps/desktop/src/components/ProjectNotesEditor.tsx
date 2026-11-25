@@ -105,10 +105,22 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     })
   },
   {
+    id: "callout",
+    label: "提示框 (Callout)",
+    desc: "仿 Notion 高亮卡片（放集群配置/关键命令）",
+    keywords: "callout note tip aside 提示框 卡片 tishi",
+    icon: "📌",
+    build: () => ({
+      text: "> [!NOTE] 要点标题\n> 在这里写集群路径、关键结论或注意事项",
+      selectStartOffset: 10,
+      selectEndOffset: 14
+    })
+  },
+  {
     id: "quote",
     label: "引用 / 结论高亮块",
     desc: "> 重点结论或备注",
-    keywords: "quote callout 引用 结论 yinyong",
+    keywords: "quote 引用 结论 yinyong",
     icon: "❝",
     build: () => ({ text: "> 结论：", selectStartOffset: 5, selectEndOffset: 5 })
   },
@@ -154,6 +166,12 @@ interface ProjectNotesEditorProps {
   firstLineIndent?: boolean;
   onToggleFirstLineIndent?: () => void;
   onExportProjectMd?: () => void;
+  /** Optional custom header label when embedded in DailyNotesView */
+  titleLabel?: string;
+  /** Optional custom placeholder text */
+  placeholder?: string;
+  /** Disable collapsing header (e.g. when notes editor is the primary view in DailyNotesView) */
+  disableCollapse?: boolean;
 }
 
 export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
@@ -168,7 +186,10 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   onToggleFocusMode,
   firstLineIndent = false,
   onToggleFirstLineIndent,
-  onExportProjectMd
+  onExportProjectMd,
+  titleLabel,
+  placeholder,
+  disableCollapse = false
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -465,23 +486,31 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
 
   const charCount = value.trim().length;
 
+  const isCollapsed = !disableCollapse && collapsed && !focusMode;
+
   return (
     <div
       ref={containerRef}
-      className={`pt-2.5 border-t border-current/12 space-y-2 ${focusMode ? "pt-0 border-t-0 flex-1 flex flex-col min-h-0" : ""}`}
+      className={`${disableCollapse ? "" : "pt-2.5 border-t border-current/12"} space-y-2 ${
+        focusMode || disableCollapse ? "flex-1 flex flex-col min-h-0" : ""
+      }`}
     >
       {/* Header row: Title + Mode switcher + First-line indent toggle + Focus & Export */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-ui select-none">
         <button
           type="button"
           onClick={() => {
-            if (!focusMode) setCollapsed((v) => !v);
+            if (!focusMode && !disableCollapse) setCollapsed((v) => !v);
           }}
-          className="inline-flex items-center gap-1.5 opacity-75 hover:opacity-100 cursor-pointer"
+          className={`inline-flex items-center gap-1.5 opacity-80 ${
+            disableCollapse ? "cursor-default" : "hover:opacity-100 cursor-pointer"
+          }`}
         >
-          <span>{collapsed && !focusMode ? "▸" : "▾"}</span>
+          {!disableCollapse && <span>{isCollapsed ? "▸" : "▾"}</span>}
           <span className="font-semibold">
-            {focusMode ? `笔记专注 · ${projectTitle || "长任务"}` : "任务笔记（Markdown · 公式 · 代码 · 贴图）"}
+            {focusMode
+              ? `笔记专注 · ${projectTitle || "长任务"}`
+              : titleLabel || "任务笔记（Markdown · 公式 · 代码 · 贴图）"}
           </span>
           {charCount > 0 && (
             <span className="text-[10px] opacity-55 tabular-nums">{charCount} 字</span>
@@ -489,7 +518,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
         </button>
 
         <div className="flex items-center gap-1 shrink-0">
-          {(!collapsed || focusMode) && (
+          {!isCollapsed && (
             <div
               className="inline-flex items-center rounded-md p-0.5 border border-current/15 text-[10.5px]"
               style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.05)" }}
@@ -523,7 +552,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
             </div>
           )}
 
-          {(!collapsed || focusMode) && onToggleFirstLineIndent && (
+          {!isCollapsed && onToggleFirstLineIndent && (
             <button
               type="button"
               onClick={onToggleFirstLineIndent}
@@ -555,7 +584,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                 setCopiedAll(true);
                 window.setTimeout(() => setCopiedAll(false), 1400);
               }}
-              title="复制本长任务完整 Markdown（含大纲、手记与笔记）"
+              title="复制完整 Markdown"
               className="px-1.5 py-0.5 rounded border border-current/15 text-[10.5px] opacity-75 hover:opacity-100 hover:bg-current/10 cursor-pointer"
             >
               {copiedAll ? "已复制 ✓" : "复制MD"}
@@ -568,7 +597,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
               if (collapsed) setCollapsed(false);
               onToggleFocusMode();
             }}
-            title={focusMode ? "退出专注模式，恢复显示上方进度与大纲" : "收起上方大纲，进入全页 Notion 写作视野"}
+            title={focusMode ? "退出专注模式，恢复显示上方内容" : "收起上方区块，进入专注写作视野"}
             className="px-2 py-0.5 rounded border text-[10.5px] cursor-pointer transition-colors"
             style={
               focusMode
@@ -585,10 +614,10 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
         </div>
       </div>
 
-      {(!collapsed || focusMode) && (
+      {!isCollapsed && (
         <div
           className={`rounded-xl border border-current/15 overflow-hidden flex flex-col ${
-            focusMode ? "flex-1 min-h-[380px]" : ""
+            focusMode || disableCollapse ? "flex-1 min-h-[340px]" : ""
           }`}
           style={{
             backgroundColor: bgIsLight ? "rgba(255,255,255,0.48)" : "rgba(0,0,0,0.20)"
@@ -609,6 +638,11 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                   label: "⇥2格",
                   title: "切换当前段首行缩进两字符（　　，普通正文按 Tab / Shift+Tab 同样生效）",
                   fn: toggleParagraphTwoSpaceIndent
+                },
+                {
+                  label: "提示框",
+                  title: "插入仿 Notion 提示卡片（适合放集群命令、配置与结论）",
+                  fn: () => applyMarkdownInsertion("> [!NOTE] ", "\n> 在此记录要点内容", "要点标题")
                 },
                 { label: "引用", title: "插入引用/结论块", fn: () => applyMarkdownInsertion("> ", "", "重点结论") },
                 {
@@ -735,9 +769,12 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                   onChange={handleTextareaChange}
                   onKeyDown={handleTextareaKeyDown}
                   onPaste={handleTextareaPaste}
-                  placeholder={`像 Notion 一样自由记录这个课题的思路、参数对比、公式与代码…\n\n小提示：\n• 输入 / 呼出快捷插入菜单（标题 / 代码块 / 公式 / 表格 / 时间戳）\n• 普通段落按 Tab 自动首行缩进两字符（　　），Shift+Tab 取消缩进；也可点右上角「首行缩进」一键整篇排版\n• 直接 Ctrl+V 粘贴光谱截图，自动保存到本地 assets 文件夹`}
+                  placeholder={
+                    placeholder ||
+                    `像 Notion 一样自由记录这个课题的思路、参数对比、公式与代码…\n\n小提示：\n• 输入 / 呼出快捷插入菜单（标题 / 提示框 / 代码块 / 公式 / 表格 / 时间戳）\n• 普通段落按 Tab 自动首行缩进两字符（　　），Shift+Tab 取消缩进；也可点右上角「首行缩进」一键整篇排版\n• 直接 Ctrl+V 粘贴光谱截图，自动保存到本地 assets 文件夹`
+                  }
                   className={`w-full flex-1 bg-transparent px-3 py-2.5 outline-none resize-y fine-scroll font-mono-code text-[0.92em] leading-relaxed ${
-                    focusMode ? "min-h-[340px]" : "min-h-[210px]"
+                    focusMode || disableCollapse ? "min-h-[300px]" : "min-h-[210px]"
                   }`}
                 />
 
