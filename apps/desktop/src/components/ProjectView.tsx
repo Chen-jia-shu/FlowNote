@@ -69,6 +69,7 @@ interface ProjectViewProps {
   onDeleteProject: (id: string) => void;
   onDetachWindow?: (id: string) => void;
   onFocusLine?: (lineId: string) => void;
+  onToggleNotesFirstLineIndent?: () => void;
 }
 
 export const ProjectView: React.FC<ProjectViewProps> = ({
@@ -88,7 +89,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onUpdateProject,
   onDeleteProject,
   onDetachWindow,
-  onFocusLine
+  onFocusLine,
+  onToggleNotesFirstLineIndent
 }) => {
   const [showMatrix, setShowMatrix] = useState(false);
   const [logsExpanded, setLogsExpanded] = useState(true);
@@ -1340,6 +1342,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         bgIsLight={bgIsLight}
         focusMode={notesFocusMode}
         onToggleFocusMode={() => setNotesFocusMode((v) => !v)}
+        firstLineIndent={Boolean(settings.notesFirstLineIndent)}
+        onToggleFirstLineIndent={onToggleNotesFirstLineIndent}
         onExportProjectMd={() => {
           const md = projectToMarkdown(project);
           navigator.clipboard?.writeText(md).catch(() => {});

@@ -6,6 +6,7 @@ import {
   DEFAULT_SETTINGS,
   closeProjectWindow,
   deleteProject,
+  emitSettingsPatch,
   getFlowNoteDir,
   isTauriRuntime,
   listenProjectChanges,
@@ -237,6 +238,11 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
             bgIsLight={bgIsLight}
             headerIsLight={headerIsLight}
             onUpdateProject={handleUpdateProject}
+            onToggleNotesFirstLineIndent={() => {
+              const nextVal = !settings.notesFirstLineIndent;
+              setSettings((prev) => ({ ...prev, notesFirstLineIndent: nextVal }));
+              emitSettingsPatch({ notesFirstLineIndent: nextVal });
+            }}
             onDeleteProject={async (id) => {
               await deleteProject(id);
               await closeProjectWindow(id, false);

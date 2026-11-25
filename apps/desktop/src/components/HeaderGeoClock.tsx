@@ -93,10 +93,12 @@ async function detectLocalCoordinates(): Promise<LocationCoords | null> {
 }
 
 function formatLiveClock(dt: Date): string {
+  const mo = String(dt.getMonth() + 1).padStart(2, "0");
+  const da = String(dt.getDate()).padStart(2, "0");
   const hh = String(dt.getHours()).padStart(2, "0");
   const mm = String(dt.getMinutes()).padStart(2, "0");
   const ss = String(dt.getSeconds()).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
+  return `${mo}.${da} ${hh}:${mm}:${ss}`;
 }
 
 export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({

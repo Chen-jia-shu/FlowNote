@@ -2479,13 +2479,13 @@ export default function App() {
       {/* 1. Frameless Draggable Header Bar */}
       <header
         data-tauri-drag-region
-        className="relative z-10 flex items-center justify-between px-2.5 h-10 select-none shrink-0 border-b border-black/10 font-ui"
+        className="relative z-20 flex items-center justify-between px-2.5 h-10 select-none shrink-0 border-b border-black/10 font-ui"
         style={{
           background: `linear-gradient(180deg, ${settings.headerColor}, ${hexToRgba(settings.headerColor, 0.92)})`,
           color: headerIsLight ? "#151916" : "#f4f6f8"
         }}
       >
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-0.5 shrink-0">
           <button type="button" onClick={addQuickLineToToday} title="在今天快速新增一行" className="icon-btn w-7 h-7">
             <PlusIcon size={15} />
           </button>
@@ -2508,7 +2508,14 @@ export default function App() {
           </button>
         </div>
 
-        <div className="flex items-center gap-0.5">
+        <HeaderGeoClock
+          coords={settings.locationCoords}
+          onUpdateCoords={(c) => updateSettings({ locationCoords: c })}
+          bgIsLight={bgIsLight}
+          headerIsLight={headerIsLight}
+        />
+
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -2927,6 +2934,9 @@ export default function App() {
               setActiveDay(`proj:${activePageTab}`);
               setActiveLineId(lid);
             }}
+            onToggleNotesFirstLineIndent={() =>
+              updateSettings({ notesFirstLineIndent: !settings.notesFirstLineIndent })
+            }
           />
         ) : (
           <>

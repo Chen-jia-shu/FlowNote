@@ -39,7 +39,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   collapsedDays: {},
   collapsedParents: {},
   archivesSectionCollapsed: false,
-  locationCoords: null
+  locationCoords: null,
+  notesFirstLineIndent: false
 };
 
 let cachedFlowNoteDir = "";

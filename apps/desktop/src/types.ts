@@ -111,6 +111,8 @@ export interface AppSettings {
   archivesSectionCollapsed: boolean;
   /** Cached or custom local coordinates displayed in the header clock bar */
   locationCoords: LocationCoords | null;
+  /** Auto 2-character first-line indent for prose paragraphs in Markdown notes preview (default false) */
+  notesFirstLineIndent: boolean;
 }
 
 export interface ArchivedWeekGroup {

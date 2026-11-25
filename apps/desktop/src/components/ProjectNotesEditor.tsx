@@ -151,6 +151,8 @@ interface ProjectNotesEditorProps {
   bgIsLight: boolean;
   focusMode: boolean;
   onToggleFocusMode: () => void;
+  firstLineIndent?: boolean;
+  onToggleFirstLineIndent?: () => void;
   onExportProjectMd?: () => void;
 }
 
@@ -164,6 +166,8 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   bgIsLight,
   focusMode,
   onToggleFocusMode,
+  firstLineIndent = false,
+  onToggleFirstLineIndent,
   onExportProjectMd
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -347,14 +351,53 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
       }
     }
 
-    // Tab inserts 2 spaces for clean Markdown / code indentation
+    // Smart Tab / Shift+Tab:
+    // - Inside fenced code blocks or list/quote/table lines: standard 2-space indent/outdent
+    // - On normal Chinese prose lines: inserts two full-width spaces (　　) so Markdown NEVER turns it into a 4-space code block!
     if (e.key === "Tab") {
       e.preventDefault();
-      applyMarkdownInsertion("  ", "");
+      const ta = textareaRef.current;
+      const start = ta?.selectionStart ?? value.length;
+      const end = ta?.selectionEnd ?? value.length;
+      const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+      const lineEndIdx = value.indexOf("\n", start);
+      const currentLine = value.slice(lineStart, lineEndIdx === -1 ? value.length : lineEndIdx);
+
+      // Count fenced code delimiters before current line
+      const beforeLines = value.slice(0, lineStart).split("\n");
+      let fenceCount = 0;
+      for (const ln of beforeLines) {
+        if (/^\s*(?:```|~~~)/.test(ln)) fenceCount += 1;
+      }
+      const inCodeBlock = fenceCount % 2 === 1;
+      const isStructuredMd = /^\s*(?:[-*+]\s|\d+\.\s|#|>|\|)/.test(currentLine);
+
+      if (e.shiftKey) {
+        // Outdent current line cleanly (remove leading 　　 or up to 2 ASCII spaces)
+        let removeLen = 0;
+        if (currentLine.startsWith("\u3000\u3000")) removeLen = 2;
+        else if (currentLine.startsWith("\u3000")) removeLen = 1;
+        else if (currentLine.startsWith("  ")) removeLen = 2;
+        else if (currentLine.startsWith(" ")) removeLen = 1;
+        if (removeLen > 0) {
+          const next = value.slice(0, lineStart) + value.slice(lineStart + removeLen);
+          onChange(next);
+          const nextStart = Math.max(lineStart, start - removeLen);
+          const nextEnd = Math.max(lineStart, end - removeLen);
+          focusEditorWithSelection(nextStart, nextEnd);
+        }
+        return;
+      }
+
+      if (inCodeBlock || isStructuredMd) {
+        applyMarkdownInsertion("  ", "");
+      } else {
+        applyMarkdownInsertion("\u3000\u3000", "");
+      }
       return;
     }
 
-    // Standard shortcuts: Ctrl+B / Ctrl+I / Ctrl+K
+    // Standard shortcuts: Ctrl+B / Ctrl+I / Ctrl+E
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey) {
       const k = e.key.toLowerCase();
       if (k === "b") {
@@ -367,6 +410,26 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
         e.preventDefault();
         applyMarkdownInsertion("`", "`", "code");
       }
+    }
+  };
+
+  /** Toggle 2-character Chinese full-width first-line indent (　　) on the current paragraph */
+  const toggleParagraphTwoSpaceIndent = () => {
+    const ta = textareaRef.current;
+    const start = ta?.selectionStart ?? value.length;
+    const end = ta?.selectionEnd ?? value.length;
+    const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const lineEndIdx = value.indexOf("\n", start);
+    const currentLine = value.slice(lineStart, lineEndIdx === -1 ? value.length : lineEndIdx);
+
+    if (currentLine.startsWith("\u3000\u3000")) {
+      const next = value.slice(0, lineStart) + value.slice(lineStart + 2);
+      onChange(next);
+      focusEditorWithSelection(Math.max(lineStart, start - 2), Math.max(lineStart, end - 2));
+    } else {
+      const next = value.slice(0, lineStart) + "\u3000\u3000" + value.slice(lineStart);
+      onChange(next);
+      focusEditorWithSelection(start + 2, end + 2);
     }
   };
 
@@ -407,7 +470,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
       ref={containerRef}
       className={`pt-2.5 border-t border-current/12 space-y-2 ${focusMode ? "pt-0 border-t-0 flex-1 flex flex-col min-h-0" : ""}`}
     >
-      {/* Header row: Title + Mode switcher + Focus & Export */}
+      {/* Header row: Title + Mode switcher + First-line indent toggle + Focus & Export */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-ui select-none">
         <button
           type="button"
@@ -458,6 +521,30 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                 </button>
               ))}
             </div>
+          )}
+
+          {(!collapsed || focusMode) && onToggleFirstLineIndent && (
+            <button
+              type="button"
+              onClick={onToggleFirstLineIndent}
+              title={
+                firstLineIndent
+                  ? "当前已开启：预览区所有普通正文段落自动首行缩进两字符（点击关闭）"
+                  : "点击开启：预览区普通正文段落自动首行缩进两字符（默认关闭；也可在行首按 Tab 手动缩进单段）"
+              }
+              className="px-1.5 py-0.5 rounded border text-[10.5px] cursor-pointer transition-colors"
+              style={
+                firstLineIndent
+                  ? {
+                      borderColor: hexToRgba(accentColor, 0.55),
+                      backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.18 : 0.26),
+                      fontWeight: 600
+                    }
+                  : { borderColor: "color-mix(in srgb, currentColor 18%, transparent)", opacity: 0.7 }
+              }
+            >
+              首行缩进
+            </button>
           )}
 
           {onExportProjectMd && (
@@ -518,6 +605,11 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                 { label: "H2", title: "二级标题", fn: () => applyMarkdownInsertion("## ", "", "小节标题") },
                 { label: "B", title: "加粗 (Ctrl+B)", bold: true, fn: () => applyMarkdownInsertion("**", "**", "重点") },
                 { label: "I", title: "斜体 (Ctrl+I)", italic: true, fn: () => applyMarkdownInsertion("*", "*", "斜体") },
+                {
+                  label: "⇥2格",
+                  title: "切换当前段首行缩进两字符（　　，普通正文按 Tab / Shift+Tab 同样生效）",
+                  fn: toggleParagraphTwoSpaceIndent
+                },
                 { label: "引用", title: "插入引用/结论块", fn: () => applyMarkdownInsertion("> ", "", "重点结论") },
                 {
                   label: "代码",
@@ -548,11 +640,6 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                   label: "分割线",
                   title: "插入分割线",
                   fn: () => applyMarkdownInsertion("\n---\n", "", "")
-                },
-                {
-                  label: "🕒时间",
-                  title: "插入当前时间戳",
-                  fn: () => applyMarkdownInsertion(`> **${nowReadableStamp()}** — `, "", "")
                 }
               ].map((btn) => (
                 <button
@@ -572,11 +659,48 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
+                onClick={() => applyMarkdownInsertion(`> **${nowReadableStamp()}** — `, "", "")}
+                title="插入当前时间戳"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                <svg
+                  width="11"
+                  height="11"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <polyline points="12 6 12 12 16 14" />
+                </svg>
+                <span>时间</span>
+              </button>
+
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => fileInputRef.current?.click()}
                 title="插入本地图片（也支持直接 Ctrl+V 粘贴截图，自动存入 FlowNote/assets）"
-                className="px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer"
               >
-                {uploadingImg ? "存图中…" : "🖼贴图"}
+                <svg
+                  width="11"
+                  height="11"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+                  <circle cx="9" cy="9" r="2" />
+                  <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+                </svg>
+                <span>{uploadingImg ? "存图中…" : "贴图"}</span>
               </button>
               <input
                 ref={fileInputRef}
@@ -590,8 +714,8 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                 }}
               />
 
-              <span className="ml-auto text-[10px] opacity-45 hidden min-[520px]:inline">
-                输入 / 呼出插入菜单 · Ctrl+V 贴图
+              <span className="ml-auto text-[10px] opacity-45 hidden min-[560px]:inline">
+                / 菜单 · Tab 缩进2格 · Ctrl+V 贴图
               </span>
             </div>
           )}
@@ -611,7 +735,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                   onChange={handleTextareaChange}
                   onKeyDown={handleTextareaKeyDown}
                   onPaste={handleTextareaPaste}
-                  placeholder={`像 Notion 一样自由记录这个课题的思路、参数对比、公式与代码…\n\n小提示：\n• 输入 / 呼出快捷插入菜单（标题 / 代码块 / 公式 / 表格 / 时间戳）\n• 直接 Ctrl+V 粘贴光谱截图，自动保存到本地 assets 文件夹\n• 行内公式用 $E_g$，独立公式用 $$ ... $$`}
+                  placeholder={`像 Notion 一样自由记录这个课题的思路、参数对比、公式与代码…\n\n小提示：\n• 输入 / 呼出快捷插入菜单（标题 / 代码块 / 公式 / 表格 / 时间戳）\n• 普通段落按 Tab 自动首行缩进两字符（　　），Shift+Tab 取消缩进；也可点右上角「首行缩进」一键整篇排版\n• 直接 Ctrl+V 粘贴光谱截图，自动保存到本地 assets 文件夹`}
                   className={`w-full flex-1 bg-transparent px-3 py-2.5 outline-none resize-y fine-scroll font-mono-code text-[0.92em] leading-relaxed ${
                     focusMode ? "min-h-[340px]" : "min-h-[210px]"
                   }`}
@@ -676,7 +800,9 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
               >
                 {renderedHtml ? (
                   <div
-                    className={`flownote-md-prose ${bgIsLight ? "fn-prose-light" : "fn-prose-dark"}`}
+                    className={`flownote-md-prose ${bgIsLight ? "fn-prose-light" : "fn-prose-dark"} ${
+                      firstLineIndent ? "fn-prose-indent" : ""
+                    }`}
                     dangerouslySetInnerHTML={{ __html: renderedHtml }}
                   />
                 ) : (

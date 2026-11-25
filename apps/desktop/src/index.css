@@ -208,6 +208,13 @@ input[type="range"].slim-range::-webkit-slider-thumb {
 .flownote-md-prose p {
   margin: 0.48em 0;
 }
+.flownote-md-prose.fn-prose-indent > p {
+  text-indent: 2em;
+}
+.flownote-md-prose.fn-prose-indent > p:has(> img.fn-md-img:only-child),
+.flownote-md-prose.fn-prose-indent > p:has(> .fn-math-block:only-child) {
+  text-indent: 0;
+}
 .flownote-md-prose ul,
 .flownote-md-prose ol {
   margin: 0.45em 0;
