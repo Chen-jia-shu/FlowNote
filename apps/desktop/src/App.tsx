@@ -1,8 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MAX_INDENT, type AppSettings, type DockedSide, type FontProfile, type LineType, type NoteLine } from "./types";
+import {
+  MAX_INDENT,
+  type AppSettings,
+  type DockedSide,
+  type FontProfile,
+  type LineType,
+  type NoteLine,
+  type ProjectTask
+} from "./types";
 import { BUILTIN_FONTS, TEXT_SWATCHES, buildEffectiveFontFamily } from "./themes";
 import {
   DEFAULT_SETTINGS,
+  deleteProject,
   dockWindowToEdge,
   emitSelectionState,
   emitSettingsSync,
@@ -14,14 +23,20 @@ import {
   listenClearSelection,
   listenDockStateChanges,
   listenExternalNoteChanges,
+  listenFocusProjectTab,
+  listenProjectChanges,
+  listenProjectDeleted,
   listenSettingsPatch,
   loadAllNotes,
+  loadAllProjects,
   loadSettings,
   loadUserCustomFonts,
   openAppearanceWindow,
   openDataFolder,
+  openProjectWindow,
   peekDockedWindow,
   saveDayNote,
+  saveProject,
   saveSettings,
   sendDesktopNotification,
   setEdgeAutoFoldEnabled,
@@ -36,6 +51,12 @@ import {
   getSelectionInElement,
   type SavedTextSelection
 } from "./inlineFormat";
+import {
+  computeProjectStats,
+  cycleTodoLineState,
+  markdownToProject,
+  projectUid
+} from "./projectUtils";
 import {
   WEEKDAYS_SHORT,
   computeArchivedWeeks,
@@ -83,6 +104,8 @@ import { ExportModal } from "./components/ExportModal";
 import { EditableLine } from "./components/EditableLine";
 import { DoneStamp, DoneStampFilterDefs, DoneTimeStamp } from "./components/DoneStamp";
 import { OriginStamp } from "./components/OriginStamp";
+import { TriStateCheckbox } from "./components/TriStateCheckbox";
+import { ProjectView } from "./components/ProjectView";
 
 export default function App() {
   const todayYMD = useMemo(() => getTodayYMD(), []);
@@ -110,8 +133,13 @@ export default function App() {
   const [savedSelection, setSavedSelection] = useState<SavedTextSelection | null>(null);
   const [showQuickColorBar, setShowQuickColorBar] = useState(false);
   const [lastInlineColor, setLastInlineColor] = useState("#b84336");
+  const [projects, setProjects] = useState<Record<string, ProjectTask>>({});
+  const [activePageTab, setActivePageTab] = useState<string>("weekly");
+  const [showArchivedProjects, setShowArchivedProjects] = useState(false);
 
   const saveTimersRef = useRef<Record<string, number>>({});
+  const projSaveTimersRef = useRef<Record<string, number>>({});
+  const projSelfSavedAtRef = useRef<Record<string, number>>({});
   const unpeekTimerRef = useRef<number | null>(null);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -134,17 +162,18 @@ export default function App() {
 
   // Initial load & Tauri listeners
   useEffect(() => {
-    let unlistenNotes: (() => void) | null = null;
-    let unlistenDock: (() => void) | null = null;
+    const cleanups: Array<() => void> = [];
 
     (async () => {
-      const [loadedNotes, loadedSettings, dir, customFonts] = await Promise.all([
+      const [loadedNotes, loadedProjects, loadedSettings, dir, customFonts] = await Promise.all([
         loadAllNotes(),
+        loadAllProjects(),
         loadSettings(),
         getFlowNoteDir(),
         loadUserCustomFonts()
       ]);
       setNotes(loadedNotes);
+      setProjects(loadedProjects);
       setSettings(loadedSettings);
       settingsRef.current = loadedSettings;
       emitSettingsSync(loadedSettings);
@@ -153,7 +182,7 @@ export default function App() {
       await setWindowAlwaysOnTop(loadedSettings.pinned);
       await setEdgeAutoFoldEnabled(loadedSettings.edgeAutoFold);
 
-      unlistenNotes = await listenExternalNoteChanges(({ date, content }) => {
+      const uNotes = await listenExternalNoteChanges(({ date, content }) => {
         const externalVersion = Date.now();
         const parsed = markdownToLines(content).map((l) => ({ ...l, syncVersion: externalVersion }));
         setNotes((prev) => ({ ...prev, [date]: parsed }));
@@ -164,15 +193,40 @@ export default function App() {
           setStatusText("已保存 · Codex MCP 就绪");
         }, 1500);
       });
+      if (uNotes) cleanups.push(uNotes);
 
-      unlistenDock = await listenDockStateChanges((payload) => {
+      const uDock = await listenDockStateChanges((payload) => {
         setDockState(payload);
       });
+      if (uDock) cleanups.push(uDock);
+
+      const uProj = await listenProjectChanges(({ id, content }) => {
+        if (Date.now() - (projSelfSavedAtRef.current[id] || 0) < 550) return;
+        const extVer = Date.now();
+        const parsed = markdownToProject(id, content);
+        parsed.lines = parsed.lines.map((l) => ({ ...l, syncVersion: extVer }));
+        setProjects((prev) => ({ ...prev, [id]: parsed }));
+      });
+      if (uProj) cleanups.push(uProj);
+
+      const uProjDel = await listenProjectDeleted((id) => {
+        setProjects((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        setActivePageTab((cur) => (cur === id ? "weekly" : cur));
+      });
+      if (uProjDel) cleanups.push(uProjDel);
+
+      const uFocusTab = await listenFocusProjectTab((id) => {
+        setActivePageTab(id);
+      });
+      if (uFocusTab) cleanups.push(uFocusTab);
     })();
 
     return () => {
-      unlistenNotes?.();
-      unlistenDock?.();
+      cleanups.forEach((fn) => fn());
       if (unpeekTimerRef.current) window.clearTimeout(unpeekTimerRef.current);
     };
   }, []);
@@ -233,6 +287,71 @@ export default function App() {
     },
     [scheduleDaySave]
   );
+
+  const scheduleProjectSave = useCallback((proj: ProjectTask) => {
+    setStatusText("保存中…");
+    if (projSaveTimersRef.current[proj.id]) {
+      window.clearTimeout(projSaveTimersRef.current[proj.id]);
+    }
+    projSaveTimersRef.current[proj.id] = window.setTimeout(async () => {
+      projSelfSavedAtRef.current[proj.id] = Date.now();
+      await saveProject(proj);
+      setStatusText("已保存 · Codex MCP 就绪");
+    }, 220);
+  }, []);
+
+  const mutateProject = useCallback(
+    (id: string, updater: (prev: ProjectTask) => ProjectTask) => {
+      setProjects((prev) => {
+        const cur = prev[id];
+        if (!cur) return prev;
+        const next = updater(cur);
+        scheduleProjectSave(next);
+        return { ...prev, [id]: next };
+      });
+    },
+    [scheduleProjectSave]
+  );
+
+  const createNewProject = useCallback(
+    (initialTitle = "新建长任务", initialLines?: NoteLine[]) => {
+      const id = projectUid();
+      const lines: NoteLine[] =
+        initialLines && initialLines.length > 0
+          ? initialLines
+          : [{ id: uid(), type: "todo", done: false, doing: false, html: "", indent: 0, syncVersion: 1 }];
+      const created: ProjectTask = {
+        id,
+        title: initialTitle,
+        createdAt: todayYMD,
+        archived: false,
+        lines: normalizeLineIndents(lines),
+        logs: []
+      };
+      setProjects((prev) => ({ ...prev, [id]: created }));
+      projSelfSavedAtRef.current[id] = Date.now();
+      saveProject(created);
+      setActivePageTab(id);
+      return id;
+    },
+    [todayYMD]
+  );
+
+  const handleDeleteProject = useCallback(async (id: string) => {
+    setProjects((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setActivePageTab((cur) => (cur === id ? "weekly" : cur));
+    await deleteProject(id);
+  }, []);
+
+  const handleDetachProjectWindow = useCallback(async (id: string) => {
+    if (!isTauriRuntime()) return;
+    await openProjectWindow(id);
+    setActivePageTab((cur) => (cur === id ? "weekly" : cur));
+  }, []);
 
   const currentWeekDates = useMemo(
     () => getWeekRange(todayYMD, settings.weekMode, weekOffset),
@@ -322,6 +441,14 @@ export default function App() {
 
   const handleCommitHtml = useCallback(
     (ymd: string, lineId: string, html: string) => {
+      if (ymd.startsWith("proj:")) {
+        const projId = ymd.slice(5);
+        mutateProject(projId, (prev) => ({
+          ...prev,
+          lines: prev.lines.map((l) => (l.id === lineId ? { ...l, html } : l))
+        }));
+        return;
+      }
       mutateDay(ymd, (prev) =>
         prev.map((l) => {
           if (l.id !== lineId) return l;
@@ -332,7 +459,7 @@ export default function App() {
         })
       );
     },
-    [mutateDay, todayYMD]
+    [mutateDay, mutateProject, todayYMD]
   );
 
   const clearSavedSelection = useCallback(() => {
@@ -785,7 +912,15 @@ export default function App() {
   const searchHits = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
-    const hits: Array<{ ymd: string; txt: string }> = [];
+    const hits: Array<{ ymd: string; txt: string; projectId?: string }> = [];
+    Object.values(projects).forEach((proj) => {
+      proj.lines.forEach((l) => {
+        const txt = stripHtml(l.html);
+        if (txt.toLowerCase().includes(q)) {
+          hits.push({ ymd: `长任务 · ${proj.title}`, txt, projectId: proj.id });
+        }
+      });
+    });
     Object.entries(notes)
       .sort(([a], [b]) => b.localeCompare(a))
       .forEach(([ymd, lines]) => {
@@ -795,7 +930,7 @@ export default function App() {
         });
       });
     return hits;
-  }, [notes, searchQuery]);
+  }, [notes, projects, searchQuery]);
 
   // 20-second ticker for meeting reminders & upcoming strip freshness
   useEffect(() => {
@@ -876,6 +1011,44 @@ export default function App() {
       }, 1500);
     },
     [notes, scheduleDaySave]
+  );
+
+  // One-click promote a line (and its entire subtree) from weekly notes into its own Long-Term Task page!
+  const promoteSubtreeToProject = useCallback(
+    (sourceYmd: string, lineId: string) => {
+      const sourceList = notes[sourceYmd] || [];
+      const itemIdx = sourceList.findIndex((l) => l.id === lineId);
+      if (itemIdx === -1) return;
+
+      const rootLine = sourceList[itemIdx];
+      const rootIndent = Math.max(0, Math.min(MAX_INDENT, rootLine.indent ?? 0));
+      const subEnd = getSubtreeEnd(sourceList, itemIdx);
+      const group = sourceList.slice(itemIdx, subEnd);
+      const groupIds = new Set(group.map((g) => g.id));
+
+      const rawTitle = stripOriginTag(stripHtml(rootLine.html)).trim() || "长期任务清单";
+      const children = group.slice(1);
+      const initialLines: NoteLine[] =
+        children.length > 0
+          ? children.map((c) => ({
+              ...c,
+              indent: Math.max(0, Math.min(MAX_INDENT, (c.indent ?? 0) - rootIndent - 1)),
+              syncVersion: 1
+            }))
+          : [{ ...rootLine, indent: 0, syncVersion: 1 }];
+
+      // Remove migrated subtree from weekly day note so it lives cleanly on its own page
+      setNotes((prev) => {
+        const nextSource = normalizeLineIndents((prev[sourceYmd] || []).filter((l) => !groupIds.has(l.id)));
+        scheduleDaySave(sourceYmd, nextSource);
+        return { ...prev, [sourceYmd]: nextSource };
+      });
+
+      createNewProject(rawTitle, initialLines);
+      setStatusText(`已独立为长任务「${rawTitle.slice(0, 12)}」✓`);
+      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+    },
+    [notes, createNewProject, scheduleDaySave]
   );
 
   // Debounced hover-leave for edge-docked peeking window (prevents flicker!)
@@ -1018,49 +1191,19 @@ export default function App() {
           }`}
         >
           {line.type === "todo" ? (
-            <button
-              type="button"
-              onClick={() =>
+            <TriStateCheckbox
+              line={line}
+              isChild={isChild}
+              accentColor={settings.headerColor}
+              accentIsLight={headerIsLight}
+              bgIsLight={bgIsLight}
+              onCycle={() => {
+                const nowStamp = formatOriginValue(getTodayYMD());
                 mutateDay(ymd, (prev) =>
-                  prev.map((l) => {
-                    if (l.id !== line.id) return l;
-                    const nextDone = !l.done;
-                    return {
-                      ...l,
-                      done: nextDone,
-                      doneAt: nextDone ? formatOriginValue(getTodayYMD()) : undefined
-                    };
-                  })
-                )
-              }
-              className={`${
-                isChild ? "mt-[4.5px] w-[13.5px] h-[13.5px] rounded-[3.5px]" : "mt-[4px] w-[15px] h-[15px] rounded-[4px]"
-              } border flex items-center justify-center shrink-0 cursor-pointer transition-all`}
-              style={
-                line.done
-                  ? {
-                      backgroundColor: settings.headerColor,
-                      borderColor: settings.headerColor,
-                      color: headerIsLight ? "#151916" : "#ffffff"
-                    }
-                  : { borderColor: "currentColor", opacity: 0.48 }
-              }
-            >
-              {line.done && (
-                <svg
-                  width={isChild ? "9" : "10"}
-                  height={isChild ? "9" : "10"}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              )}
-            </button>
+                  prev.map((l) => (l.id === line.id ? cycleTodoLineState(l, nowStamp) : l))
+                );
+              }}
+            />
           ) : line.type === "bullet" ? (
             <span
               className={`${
@@ -1086,8 +1229,22 @@ export default function App() {
                 onPasteImage={insertImageFile}
               />
 
-              {(line.type === "todo" && line.done || canAddSubtask || (stat && stat.total > 0)) && (
+              {(line.type === "todo" && (line.done || line.doing) || canAddSubtask || (stat && stat.total > 0)) && (
                 <div className="shrink-0 flex items-center gap-1 pt-[1.5px] font-ui select-none">
+                  {line.type === "todo" && line.doing && !line.done && (
+                    <span
+                      className="inline-flex items-center gap-1 px-1.5 h-[18px] rounded-full text-[10px] font-medium leading-none"
+                      style={{
+                        color: bgIsLight ? "#b86e0c" : "#f0ad4e",
+                        backgroundColor: bgIsLight
+                          ? "rgba(198, 122, 18, 0.13)"
+                          : "rgba(240, 173, 78, 0.18)"
+                      }}
+                    >
+                      <span>●</span>
+                      <span>运行中</span>
+                    </span>
+                  )}
                   {line.type === "todo" && line.done && (
                     <DoneStamp
                       styleType={settings.doneStampStyle}
@@ -1121,6 +1278,16 @@ export default function App() {
                       className="opacity-0 group-hover/line:opacity-65 hover:!opacity-100 text-[10.5px] leading-none px-1.5 py-0.5 rounded-md hover:bg-current/10 cursor-pointer transition-opacity"
                     >
                       +子项
+                    </button>
+                  )}
+                  {stripHtml(line.html) !== "" && (depth === 0 || Boolean(stat && stat.total > 0)) && (
+                    <button
+                      type="button"
+                      onClick={() => promoteSubtreeToProject(ymd, line.id)}
+                      title="将此条目（连同全部子项）独立拆分为专属「长任务页」"
+                      className="opacity-0 group-hover/line:opacity-60 hover:!opacity-100 text-[10px] leading-none px-1.5 py-0.5 rounded-md hover:bg-current/10 cursor-pointer transition-opacity"
+                    >
+                      ↗长任务
                     </button>
                   )}
                 </div>
@@ -1392,7 +1559,12 @@ export default function App() {
                     key={`${h.ymd}-${i}`}
                     type="button"
                     onClick={() => {
-                      jumpToDate(h.ymd);
+                      if (h.projectId) {
+                        setActivePageTab(h.projectId);
+                      } else {
+                        setActivePageTab("weekly");
+                        jumpToDate(h.ymd);
+                      }
                       setShowSearch(false);
                       setSearchQuery("");
                     }}
@@ -1482,8 +1654,110 @@ export default function App() {
         </div>
       )}
 
+      {/* Page Mode Tab Strip: Weekly Sticky Note <-> Dedicated Long-Term Task Pages (click to switch, drag outside or ↗ to detach!) */}
+      <div
+        className="relative z-10 px-3 py-1.5 border-b border-current/10 flex items-center gap-1 overflow-x-auto fine-scroll shrink-0 font-ui text-[11px] select-none"
+        style={{
+          backgroundColor: bgIsLight ? "rgba(0,0,0,0.035)" : "rgba(255,255,255,0.04)"
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setActivePageTab("weekly")}
+          className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors shrink-0 ${
+            activePageTab === "weekly" ? "font-semibold shadow-xs" : "opacity-65 hover:opacity-100"
+          }`}
+          style={
+            activePageTab === "weekly"
+              ? {
+                  backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
+                  border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
+                }
+              : undefined
+          }
+        >
+          周便签
+        </button>
+
+        {Object.values(projects)
+          .filter((p) => showArchivedProjects || !p.archived || activePageTab === p.id)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          .map((proj) => {
+            const pStats = computeProjectStats(proj.lines);
+            const active = activePageTab === proj.id;
+            return (
+              <div
+                key={proj.id}
+                draggable={isTauriRuntime()}
+                onDragEnd={(e) => {
+                  // Dragging the tab outside the main window bounds pops it out as a standalone sticky window!
+                  if (
+                    e.clientX < -16 ||
+                    e.clientX > window.innerWidth + 16 ||
+                    e.clientY < -16 ||
+                    e.clientY > window.innerHeight + 16
+                  ) {
+                    handleDetachProjectWindow(proj.id);
+                  }
+                }}
+                title={`${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 拖出窗外或点 ↗ 可独立成置顶小窗）`}
+                className={`group/ptab inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 rounded-md cursor-pointer transition-colors shrink-0 ${
+                  active ? "font-semibold shadow-xs" : "opacity-70 hover:opacity-100"
+                }`}
+                style={
+                  active
+                    ? {
+                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
+                        border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
+                      }
+                    : { border: "1px solid transparent" }
+                }
+                onClick={() => setActivePageTab(proj.id)}
+              >
+                <span className="max-w-[105px] truncate">{proj.title || "未命名"}</span>
+                {pStats.totalTodos > 0 && (
+                  <span className="text-[10px] opacity-70 tabular-nums">{pStats.percent}%</span>
+                )}
+                {isTauriRuntime() && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDetachProjectWindow(proj.id);
+                    }}
+                    title="弹出为独立置顶长任务窗口"
+                    className="opacity-0 group-hover/ptab:opacity-75 hover:!opacity-100 px-0.5 text-[10px] cursor-pointer"
+                  >
+                    ↗
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+        <button
+          type="button"
+          onClick={() => createNewProject("新建长任务")}
+          title="新增一个独立的长期任务进度记录页（一页记一件事，不随周归档）"
+          className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md border border-dashed border-current/25 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+        >
+          <PlusIcon size={11} />
+          <span>长任务</span>
+        </button>
+
+        {Object.values(projects).some((p) => p.archived) && (
+          <button
+            type="button"
+            onClick={() => setShowArchivedProjects((v) => !v)}
+            className="px-1.5 py-0.5 rounded text-[10px] opacity-50 hover:opacity-90 cursor-pointer shrink-0 ml-auto"
+          >
+            {showArchivedProjects ? "隐藏已结项" : "已结项"}
+          </button>
+        )}
+      </div>
+
       {/* Minimal Top Upcoming Meetings Strip (Next 3 Days Timed Uncompleted Items) */}
-      {settings.showUpcomingBar && upcomingEvents.length > 0 && (
+      {activePageTab === "weekly" && settings.showUpcomingBar && upcomingEvents.length > 0 && (
         <div
           className="relative z-10 px-3.5 py-1.5 border-b border-current/10 shrink-0 font-ui select-none"
           style={{
@@ -1543,7 +1817,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 2. Weekly 7-Day Expanded Editing Stream + Auto-Archived Past Weeks */}
+      {/* 2. Main Editing Stream: Either Selected Long-Term Task Page OR Weekly 7-Day View */}
       <main
         onClick={() => setPopover(null)}
         className="relative z-10 flex-1 overflow-y-auto fine-scroll px-4 py-3.5 space-y-3.5"
@@ -1553,6 +1827,22 @@ export default function App() {
           lineHeight: settings.lineHeight
         }}
       >
+        {activePageTab !== "weekly" && projects[activePageTab] ? (
+          <ProjectView
+            project={projects[activePageTab]}
+            settings={settings}
+            bgIsLight={bgIsLight}
+            headerIsLight={headerIsLight}
+            onUpdateProject={(updater) => mutateProject(activePageTab, updater)}
+            onDeleteProject={handleDeleteProject}
+            onDetachWindow={handleDetachProjectWindow}
+            onFocusLine={(lid) => {
+              setActiveDay(`proj:${activePageTab}`);
+              setActiveLineId(lid);
+            }}
+          />
+        ) : (
+          <>
         {currentWeekDates.map((ymd) => {
           const wd = WEEKDAYS_SHORT[parseYMD(ymd).getDay()];
           const isToday = ymd === todayYMD;
@@ -1686,6 +1976,8 @@ export default function App() {
               );
             })}
           </div>
+        )}
+          </>
         )}
       </main>
 

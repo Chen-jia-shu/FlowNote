@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capabilities for FlowNote main sticky window",
-  "windows": ["main", "appearance"],
+  "windows": ["main", "appearance", "proj-*"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

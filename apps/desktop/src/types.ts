@@ -1,4 +1,5 @@
 export type LineType = "bullet" | "todo" | "plain" | "image";
+export type TodoStatus = "todo" | "doing" | "done";
 export type WeekMode = "rolling" | "natural";
 export type DockedSide = "left" | "right" | "top" | null;
 export type DoneStampStyle = "seal-rect" | "seal-oval" | "seal-check";
@@ -12,6 +13,8 @@ export interface NoteLine {
   id: string;
   type: LineType;
   done: boolean;
+  /** Tri-state middle state: true when checkbox is clicked once ("运行中" [-]) */
+  doing?: boolean;
   html: string;
   /** Nesting level 0..9 (up to 10 levels: 0 = top-level, 1..9 = nested subtasks) */
   indent?: number;
@@ -23,6 +26,21 @@ export interface NoteLine {
   name?: string;
   /** Incremented ONLY on external/programmatic updates so React never resets caret or kills IME composition */
   syncVersion?: number;
+}
+
+export interface ProjectLogEntry {
+  id: string;
+  ts: string;
+  text: string;
+}
+
+export interface ProjectTask {
+  id: string;
+  title: string;
+  createdAt: string;
+  archived: boolean;
+  lines: NoteLine[];
+  logs: ProjectLogEntry[];
 }
 
 export interface FontProfile {

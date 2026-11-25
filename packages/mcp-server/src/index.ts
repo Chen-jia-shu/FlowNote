@@ -189,7 +189,57 @@ if (!readOnly) {
       };
     }
   );
+
+  server.tool(
+    "append_project_log",
+    "Append a timestamped progress journal entry to a FlowNote Long-Term Task page.",
+    {
+      project_id_or_title: z.string().min(1).describe("Project ID or title keyword (e.g. 'rebuild')"),
+      log_text: z.string().min(1).describe("Progress note to record")
+    },
+    async ({ project_id_or_title, log_text }) => {
+      const res = store.appendProjectLog(project_id_or_title, log_text);
+      return {
+        content: [{ type: "text", text: `已写入长任务 (${res.id}) 进展手记：\n${res.entry}` }]
+      };
+    }
+  );
 }
+
+server.tool(
+  "list_projects",
+  "List all dedicated FlowNote Long-Term Task pages with tri-state progress counts (todo / doing / done).",
+  {
+    include_archived: z.boolean().optional().describe("Include completed/archived projects")
+  },
+  async ({ include_archived }) => {
+    const list = store.listProjects(include_archived ?? false);
+    if (list.length === 0) {
+      return { content: [{ type: "text", text: "暂无独立长任务页面。" }] };
+    }
+    const text = list
+      .map(
+        (p) =>
+          `- [${p.id}] ${p.title}（立项 ${p.createdAt}）| 已完成 ${p.doneCount}/${p.totalTodos} · 运行中 ${p.doingCount} · 手记 ${p.logCount} 条`
+      )
+      .join("\n");
+    return { content: [{ type: "text", text }] };
+  }
+);
+
+server.tool(
+  "get_project",
+  "Read the full Markdown outline (including [-] running & [x] done items) and progress journal of a Long-Term Task page.",
+  {
+    project_id_or_title: z.string().min(1).describe("Project ID or title substring (e.g. 'rebuild')")
+  },
+  async ({ project_id_or_title }) => {
+    const proj = store.getProject(project_id_or_title);
+    return {
+      content: [{ type: "text", text: proj.content }]
+    };
+  }
+);
 
 async function main(): Promise<void> {
   const transport = new StdioServerTransport();

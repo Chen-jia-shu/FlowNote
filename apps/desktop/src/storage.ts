@@ -1,9 +1,12 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { AppSettings, DockedSide, FontProfile, NoteLine } from "./types";
+import type { AppSettings, DockedSide, FontProfile, NoteLine, ProjectTask } from "./types";
 import type { TextSelectionState } from "./inlineFormat";
 import { linesToMarkdown, markdownToLines, getTodayYMD, uid } from "./utils";
+import { markdownToProject, projectToMarkdown } from "./projectUtils";
+
+const WEB_PROJECTS_KEY = "flownote_desktop_web_projects_v1";
 
 const WEB_NOTES_KEY = "flownote_desktop_web_notes_v1";
 const WEB_SETTINGS_KEY = "flownote_desktop_web_settings_v1";
@@ -325,6 +328,86 @@ export async function listenAppearanceFocusTab(
   if (!isTauriRuntime()) return null;
   return listen<"header" | "bg" | "text">("flownote://appearance-focus-tab", (ev) => handler(ev.payload));
 }
+
+export async function loadAllProjects(): Promise<Record<string, ProjectTask>> {
+  if (isTauriRuntime()) {
+    const rawMap = await invoke<Record<string, string>>("load_all_projects");
+    const parsed: Record<string, ProjectTask> = {};
+    for (const [id, md] of Object.entries(rawMap)) {
+      parsed[id] = markdownToProject(id, md);
+    }
+    return parsed;
+  }
+  try {
+    const raw = localStorage.getItem(WEB_PROJECTS_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+export async function saveProject(project: ProjectTask): Promise<void> {
+  if (isTauriRuntime()) {
+    const md = projectToMarkdown(project);
+    await invoke("save_project_file", { id: project.id, content: md });
+    return;
+  }
+  try {
+    const raw = localStorage.getItem(WEB_PROJECTS_KEY);
+    const map: Record<string, ProjectTask> = raw ? JSON.parse(raw) : {};
+    map[project.id] = project;
+    localStorage.setItem(WEB_PROJECTS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("delete_project_file", { id });
+    return;
+  }
+  try {
+    const raw = localStorage.getItem(WEB_PROJECTS_KEY);
+    if (!raw) return;
+    const map: Record<string, ProjectTask> = JSON.parse(raw);
+    delete map[id];
+    localStorage.setItem(WEB_PROJECTS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export async function openProjectWindow(projectId: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("open_project_window", { projectId });
+  }
+}
+
+export async function closeProjectWindow(projectId: string, focusInMain = false): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("close_project_window", { projectId, focusInMain });
+  }
+}
+
+export async function listenProjectChanges(
+  handler: (payload: { id: string; content: string }) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<{ id: string; content: string }>("flownote://project-changed", (ev) => handler(ev.payload));
+}
+
+export async function listenProjectDeleted(handler: (id: string) => void): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("flownote://project-deleted", (ev) => handler(ev.payload));
+}
+
+export async function listenFocusProjectTab(handler: (projectId: string) => void): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("flownote://focus-project-tab", (ev) => handler(ev.payload));
+}
+
 
 
 

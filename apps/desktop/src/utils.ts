@@ -102,7 +102,10 @@ export function linesToMarkdown(lines: NoteLine[]): string {
       const text = htmlToInlineMarkdown(l.html);
       const originMeta = l.origin ? ` <!-- origin:${l.origin} -->` : "";
       const doneMeta = l.type === "todo" && l.done && l.doneAt ? ` <!-- done:${l.doneAt} -->` : "";
-      if (l.type === "todo") return `${prefix}- [${l.done ? "x" : " "}] ${text}${originMeta}${doneMeta}`;
+      if (l.type === "todo") {
+        const mark = l.done ? "x" : l.doing ? "-" : " ";
+        return `${prefix}- [${mark}] ${text}${originMeta}${doneMeta}`;
+      }
       if (l.type === "bullet") return `${prefix}- ${text}${originMeta}`;
       return `${prefix}${text}${originMeta}`;
     })
@@ -147,13 +150,16 @@ export function markdownToLines(md: string): NoteLine[] {
           src: imgMatch[2]
         };
       }
-      const todoMatch = trimmed.match(/^-\s*\[([ xX])\]\s*(.*)$/);
+      const todoMatch = trimmed.match(/^-\s*\[([ xX\-~])\]\s*(.*)$/);
       if (todoMatch) {
-        const done = todoMatch[1].toLowerCase() === "x";
+        const ch = todoMatch[1].toLowerCase();
+        const done = ch === "x";
+        const doing = !done && (ch === "-" || ch === "~");
         return {
           id: uid(),
           type: "todo",
           done,
+          doing,
           html: inlineMarkdownToHtml(todoMatch[2]),
           indent,
           origin,

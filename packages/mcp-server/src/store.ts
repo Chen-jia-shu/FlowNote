@@ -77,15 +77,28 @@ export function getWeekDates(anchorDate: string, mode: WeekMode = "rolling", wee
   });
 }
 
+export interface ProjectSummary {
+  id: string;
+  title: string;
+  createdAt: string;
+  archived: boolean;
+  totalTodos: number;
+  doingCount: number;
+  doneCount: number;
+  logCount: number;
+}
+
 export class FlowNoteStore {
   public readonly baseDir: string;
   public readonly dailyDir: string;
+  public readonly projectsDir: string;
   public readonly metaDir: string;
   public readonly historyLogPath: string;
 
   constructor(baseDir: string = getDefaultFlowNoteDir()) {
     this.baseDir = path.resolve(baseDir);
     this.dailyDir = path.join(this.baseDir, "daily");
+    this.projectsDir = path.join(this.baseDir, "projects");
     this.metaDir = path.join(this.baseDir, ".flownote");
     this.historyLogPath = path.join(this.metaDir, "history.log");
     this.ensureDirs();
@@ -93,7 +106,15 @@ export class FlowNoteStore {
 
   private ensureDirs(): void {
     fs.mkdirSync(this.dailyDir, { recursive: true });
+    fs.mkdirSync(this.projectsDir, { recursive: true });
     fs.mkdirSync(this.metaDir, { recursive: true });
+  }
+
+  private projectPath(id: string): string {
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) {
+      throw new Error(`Invalid project id "${id}".`);
+    }
+    return path.join(this.projectsDir, `${id}.md`);
   }
 
   private notePath(date: string): string {
@@ -356,5 +377,85 @@ export class FlowNoteStore {
     this.recordHistory("update_note_line", date, prevRaw, nextRaw);
     this.atomicWrite(filePath, nextRaw);
     return this.getNoteByDate(date);
+  }
+
+  public listProjects(includeArchived = false): ProjectSummary[] {
+    this.ensureDirs();
+    const files = fs.readdirSync(this.projectsDir).filter((f) => f.endsWith(".md")).sort();
+    const out: ProjectSummary[] = [];
+
+    for (const file of files) {
+      const id = file.slice(0, -3);
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) continue;
+      const raw = fs.readFileSync(path.join(this.projectsDir, file), "utf8");
+      const titleMatch = raw.match(/^#\s+(.+)$/m);
+      const metaMatch = raw.match(/<!--\s*project-meta:\s*created=(\d{4}-\d{2}-\d{2})(?:\s+archived=(true|false))?\s*-->/);
+      const title = titleMatch ? titleMatch[1].trim() : id;
+      const createdAt = metaMatch ? metaMatch[1] : formatYMD(new Date());
+      const archived = metaMatch ? metaMatch[2] === "true" : false;
+      if (!includeArchived && archived) continue;
+
+      const logSplit = raw.indexOf("\n## 进展手记");
+      const mainBody = logSplit >= 0 ? raw.slice(0, logSplit) : raw;
+      const logBody = logSplit >= 0 ? raw.slice(logSplit) : "";
+
+      let totalTodos = 0;
+      let doingCount = 0;
+      let doneCount = 0;
+      for (const ln of mainBody.split(/\r?\n/)) {
+        const m = ln.trimStart().match(/^-\s*\[([ xX\-~])\]/);
+        if (m) {
+          totalTodos += 1;
+          const ch = m[1].toLowerCase();
+          if (ch === "x") doneCount += 1;
+          else if (ch === "-" || ch === "~") doingCount += 1;
+        }
+      }
+      const logCount = logBody
+        .split(/\r?\n/)
+        .filter((l) => l.trim().startsWith("- `")).length;
+
+      out.push({ id, title, createdAt, archived, totalTodos, doingCount, doneCount, logCount });
+    }
+    return out;
+  }
+
+  public getProject(idOrKeyword: string): { id: string; content: string } {
+    this.ensureDirs();
+    const directPath = path.join(this.projectsDir, `${idOrKeyword}.md`);
+    if (/^[a-zA-Z0-9_-]{1,64}$/.test(idOrKeyword) && fs.existsSync(directPath)) {
+      return { id: idOrKeyword, content: fs.readFileSync(directPath, "utf8") };
+    }
+    const kw = idOrKeyword.toLowerCase();
+    const match = this.listProjects(true).find(
+      (p) => p.id.toLowerCase() === kw || p.title.toLowerCase().includes(kw)
+    );
+    if (!match) {
+      throw new Error(`Project matching "${idOrKeyword}" not found.`);
+    }
+    return { id: match.id, content: fs.readFileSync(this.projectPath(match.id), "utf8") };
+  }
+
+  public appendProjectLog(idOrKeyword: string, logText: string): { id: string; entry: string } {
+    const { id, content: prevRaw } = this.getProject(idOrKeyword);
+    const filePath = this.projectPath(id);
+    const now = new Date();
+    const ts = `${String(now.getMonth() + 1).padStart(2, "0")}.${String(now.getDate()).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const entry = `- \`${ts}\` ${logText.replace(/\r?\n/g, " ").trim()}`;
+
+    let nextRaw: string;
+    const marker = "\n## 进展手记";
+    const idx = prevRaw.indexOf(marker);
+    if (idx >= 0) {
+      const head = prevRaw.slice(0, idx + marker.length);
+      const tail = prevRaw.slice(idx + marker.length).replace(/^\r?\n/, "");
+      nextRaw = `${head}\n${entry}\n${tail}`.trimEnd() + "\n";
+    } else {
+      nextRaw = `${prevRaw.trimEnd()}\n\n## 进展手记\n${entry}\n`;
+    }
+
+    this.recordHistory("append_project_log", id, prevRaw, nextRaw);
+    this.atomicWrite(filePath, nextRaw);
+    return { id, entry };
   }
 }

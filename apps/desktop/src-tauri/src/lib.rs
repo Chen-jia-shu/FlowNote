@@ -47,6 +47,12 @@ struct FileChangedPayload {
 }
 
 #[derive(Clone, Serialize)]
+struct ProjectChangedPayload {
+    id: String,
+    content: String,
+}
+
+#[derive(Clone, Serialize)]
 struct CustomFontFile {
     name: String,
     path: String,
@@ -102,6 +108,7 @@ fn resolve_flownote_dir() -> PathBuf {
 
 fn ensure_layout(base_dir: &Path) -> Result<(), String> {
     fs::create_dir_all(base_dir.join("daily")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(base_dir.join("projects")).map_err(|e| e.to_string())?;
     fs::create_dir_all(base_dir.join("assets")).map_err(|e| e.to_string())?;
     fs::create_dir_all(base_dir.join("fonts")).map_err(|e| e.to_string())?;
     fs::create_dir_all(base_dir.join(".flownote")).map_err(|e| e.to_string())?;
@@ -114,6 +121,14 @@ fn is_valid_date_name(date: &str) -> bool {
         && bytes[4] == b'-'
         && bytes[7] == b'-'
         && bytes.iter().enumerate().all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+}
+
+fn is_valid_project_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn atomic_write_file(target: &Path, content: &str) -> Result<(), String> {
@@ -163,7 +178,7 @@ fn save_day_note(state: State<'_, AppState>, date: String, content: String) -> R
     let target = state.base_dir.join("daily").join(format!("{}.md", date));
 
     if let Ok(mut writes) = state.recent_self_writes.lock() {
-        writes.insert(date.clone(), Instant::now());
+        writes.insert(format!("daily:{}", date), Instant::now());
     }
 
     if content.trim().is_empty() {
@@ -175,6 +190,79 @@ fn save_day_note(state: State<'_, AppState>, date: String, content: String) -> R
 
     let normalized = format!("{}\n", content.trim_end());
     atomic_write_file(&target, &normalized)
+}
+
+#[tauri::command]
+fn load_all_projects(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
+    ensure_layout(&state.base_dir)?;
+    let proj_dir = state.base_dir.join("projects");
+    let mut map = HashMap::new();
+    let entries = fs::read_dir(&proj_dir).map_err(|e| e.to_string())?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) == Some("md") {
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                if is_valid_project_id(stem) {
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        if !content.trim().is_empty() {
+                            map.insert(stem.to_string(), content);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(map)
+}
+
+#[tauri::command]
+fn save_project_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    content: String,
+) -> Result<(), String> {
+    if !is_valid_project_id(&id) {
+        return Err(format!("Invalid project id: {}", id));
+    }
+    ensure_layout(&state.base_dir)?;
+    let target = state.base_dir.join("projects").join(format!("{}.md", id));
+
+    if let Ok(mut writes) = state.recent_self_writes.lock() {
+        writes.insert(format!("proj:{}", id), Instant::now());
+    }
+
+    let normalized = format!("{}\n", content.trim_end());
+    atomic_write_file(&target, &normalized)?;
+    let _ = app.emit(
+        "flownote://project-changed",
+        ProjectChangedPayload {
+            id,
+            content: normalized,
+        },
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_project_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    if !is_valid_project_id(&id) {
+        return Err(format!("Invalid project id: {}", id));
+    }
+    let target = state.base_dir.join("projects").join(format!("{}.md", id));
+    if target.exists() {
+        let _ = fs::remove_file(&target);
+    }
+    let label = format!("proj-{}", id);
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.hide();
+    }
+    let _ = app.emit("flownote://project-deleted", id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -557,6 +645,114 @@ async fn close_appearance_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// MUST be async on Windows to avoid WebView2 window creation deadlock!
+#[tauri::command]
+async fn open_project_window(app: AppHandle, project_id: String) -> Result<(), String> {
+    if !is_valid_project_id(&project_id) {
+        return Err(format!("Invalid project id: {}", project_id));
+    }
+    let label = format!("proj-{}", project_id);
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let url = format!("index.html?window=project&id={}", project_id);
+    let win = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+        .title("FlowNote 长任务便签")
+        .inner_size(400.0, 560.0)
+        .min_inner_size(300.0, 340.0)
+        .resizable(true)
+        .maximizable(false)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .shadow(true)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    if let Some(main_win) = app.get_webview_window("main") {
+        if let (Ok(main_pos), Ok(main_size), Ok(Some(monitor))) = (
+            main_win.outer_position(),
+            main_win.outer_size(),
+            main_win.current_monitor(),
+        ) {
+            let scale = monitor.scale_factor().max(1.0);
+            let area = monitor.work_area();
+            let wa_x = area.position.x;
+            let wa_y = area.position.y;
+            let wa_w = area.size.width as i32;
+            let wa_h = area.size.height as i32;
+            let pw = (400.0 * scale) as i32;
+            let ph = (560.0 * scale) as i32;
+            let gap = (14.0 * scale) as i32;
+
+            let left_x = main_pos.x - pw - gap;
+            let right_x = main_pos.x + main_size.width as i32 + gap;
+            let target_x = if left_x >= wa_x {
+                left_x
+            } else if right_x + pw <= wa_x + wa_w {
+                right_x
+            } else {
+                (wa_x + (wa_w - pw) / 2).max(wa_x + gap)
+            };
+            let max_y = (wa_y + wa_h - ph - gap).max(wa_y + gap);
+            let target_y = main_pos.y.clamp(wa_y + gap, max_y);
+            let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
+        }
+    }
+
+    let app_handle = app.clone();
+    let win_label = label.clone();
+    let pid_copy = project_id.clone();
+    win.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            if let Some(w) = app_handle.get_webview_window(&win_label) {
+                let _ = w.hide();
+            }
+            let _ = app_handle.emit("flownote://project-window-closed", pid_copy.clone());
+        }
+        WindowEvent::Resized(_) => {
+            if let Some(w) = app_handle.get_webview_window(&win_label) {
+                if w.is_maximized().unwrap_or(false) {
+                    let _ = w.unmaximize();
+                }
+            }
+        }
+        _ => {}
+    });
+
+    let _ = win.show();
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+async fn close_project_window(
+    app: AppHandle,
+    project_id: String,
+    focus_in_main: Option<bool>,
+) -> Result<(), String> {
+    let label = format!("proj-{}", project_id);
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.hide();
+    }
+    if focus_in_main.unwrap_or(false) {
+        if let Some(main_win) = app.get_webview_window("main") {
+            let _ = main_win.show();
+            let _ = main_win.set_focus();
+        }
+        let _ = app.emit("flownote://focus-project-tab", project_id);
+    } else {
+        let _ = app.emit("flownote://project-window-closed", project_id);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn hide_to_tray(app: AppHandle) -> Result<(), String> {
     if let Some(app_win) = app.get_webview_window("appearance") {
@@ -691,14 +887,14 @@ fn spawn_edge_dock_settler(app: AppHandle, dock_arc: Arc<Mutex<DockRuntime>>) {
 
 fn spawn_daily_file_watcher(app: AppHandle, base_dir: PathBuf, recent_writes: Arc<Mutex<HashMap<String, Instant>>>) {
     let daily_dir = base_dir.join("daily");
+    let proj_dir = base_dir.join("projects");
     std::thread::spawn(move || {
         let (tx, rx) = std::sync::mpsc::channel();
         let Ok(mut watcher) = RecommendedWatcher::new(tx, Config::default()) else {
             return;
         };
-        if watcher.watch(&daily_dir, RecursiveMode::NonRecursive).is_err() {
-            return;
-        }
+        let _ = watcher.watch(&daily_dir, RecursiveMode::NonRecursive);
+        let _ = watcher.watch(&proj_dir, RecursiveMode::NonRecursive);
         for res in rx {
             if let Ok(Event { kind, paths, .. }) = res {
                 if !matches!(kind, EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)) {
@@ -711,26 +907,55 @@ fn spawn_daily_file_watcher(app: AppHandle, base_dir: PathBuf, recent_writes: Ar
                     let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                         continue;
                     };
-                    if !is_valid_date_name(stem) {
-                        continue;
+                    let parent_name = path
+                        .parent()
+                        .and_then(|p| p.file_name())
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("");
+
+                    if parent_name == "daily" && is_valid_date_name(stem) {
+                        let key = format!("daily:{}", stem);
+                        let is_self = recent_writes
+                            .lock()
+                            .ok()
+                            .and_then(|m| m.get(&key).copied())
+                            .map(|t| t.elapsed() < Duration::from_millis(850))
+                            .unwrap_or(false);
+                        if is_self {
+                            continue;
+                        }
+                        let content = fs::read_to_string(&path).unwrap_or_default();
+                        let _ = app.emit(
+                            "flownote://file-changed",
+                            FileChangedPayload {
+                                date: stem.to_string(),
+                                content,
+                            },
+                        );
+                    } else if parent_name == "projects" && is_valid_project_id(stem) {
+                        let key = format!("proj:{}", stem);
+                        let is_self = recent_writes
+                            .lock()
+                            .ok()
+                            .and_then(|m| m.get(&key).copied())
+                            .map(|t| t.elapsed() < Duration::from_millis(850))
+                            .unwrap_or(false);
+                        if is_self {
+                            continue;
+                        }
+                        if path.exists() {
+                            let content = fs::read_to_string(&path).unwrap_or_default();
+                            let _ = app.emit(
+                                "flownote://project-changed",
+                                ProjectChangedPayload {
+                                    id: stem.to_string(),
+                                    content,
+                                },
+                            );
+                        } else {
+                            let _ = app.emit("flownote://project-deleted", stem.to_string());
+                        }
                     }
-                    let is_self = recent_writes
-                        .lock()
-                        .ok()
-                        .and_then(|m| m.get(stem).copied())
-                        .map(|t| t.elapsed() < Duration::from_millis(850))
-                        .unwrap_or(false);
-                    if is_self {
-                        continue;
-                    }
-                    let content = fs::read_to_string(&path).unwrap_or_default();
-                    let _ = app.emit(
-                        "flownote://file-changed",
-                        FileChangedPayload {
-                            date: stem.to_string(),
-                            content,
-                        },
-                    );
                 }
             }
         }
@@ -870,6 +1095,9 @@ pub fn run() {
             get_flownote_dir,
             load_all_notes,
             save_day_note,
+            load_all_projects,
+            save_project_file,
+            delete_project_file,
             load_settings,
             save_settings,
             list_custom_fonts,
@@ -883,6 +1111,8 @@ pub fn run() {
             open_appearance_window,
             toggle_appearance_window,
             close_appearance_window,
+            open_project_window,
+            close_project_window,
             hide_to_tray,
             send_windows_notification
         ])

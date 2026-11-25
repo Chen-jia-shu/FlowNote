@@ -1,0 +1,249 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { AppSettings, FontProfile, ProjectTask } from "../types";
+import { BUILTIN_FONTS, buildEffectiveFontFamily } from "../themes";
+import {
+  DEFAULT_SETTINGS,
+  closeProjectWindow,
+  deleteProject,
+  isTauriRuntime,
+  listenProjectChanges,
+  listenProjectDeleted,
+  listenSettingsSync,
+  loadAllProjects,
+  loadSettings,
+  loadUserCustomFonts,
+  saveProject,
+  startNativeResize
+} from "../storage";
+import { hexToRgba, isLightColor } from "../utils";
+import { computeProjectStats, markdownToProject } from "../projectUtils";
+import { DoneStampFilterDefs } from "./DoneStamp";
+import { ProjectView } from "./ProjectView";
+import { CloseIcon, PinIcon } from "./Icons";
+
+interface ProjectWindowAppProps {
+  projectId: string;
+}
+
+export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId }) => {
+  const [project, setProject] = useState<ProjectTask | null>(null);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [customFonts, setCustomFonts] = useState<FontProfile[]>([]);
+  const [pinned, setPinned] = useState(true);
+  const [statusText, setStatusText] = useState("独立长任务窗");
+  const saveTimerRef = useRef<number | null>(null);
+  const selfSavedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [allProjs, loadedSettings, fonts] = await Promise.all([
+        loadAllProjects(),
+        loadSettings(),
+        loadUserCustomFonts()
+      ]);
+      if (!active) return;
+      setSettings(loadedSettings);
+      setCustomFonts(fonts);
+      if (allProjs[projectId]) {
+        setProject(allProjs[projectId]);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
+
+  useEffect(() => {
+    const cleanups: Array<() => void> = [];
+    listenSettingsSync((next) => setSettings(next)).then((u) => u && cleanups.push(u));
+    listenProjectChanges(({ id, content }) => {
+      if (id !== projectId) return;
+      if (Date.now() - selfSavedAtRef.current < 550) return;
+      const extVer = Date.now();
+      const parsed = markdownToProject(id, content);
+      parsed.lines = parsed.lines.map((l) => ({ ...l, syncVersion: extVer }));
+      setProject(parsed);
+    }).then((u) => u && cleanups.push(u));
+    listenProjectDeleted((id) => {
+      if (id === projectId) {
+        closeProjectWindow(projectId, false);
+      }
+    }).then((u) => u && cleanups.push(u));
+    return () => {
+      cleanups.forEach((fn) => fn());
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, [projectId]);
+
+  const handleUpdateProject = useCallback((updater: (prev: ProjectTask) => ProjectTask) => {
+    setProject((prev) => {
+      if (!prev) return prev;
+      const next = updater(prev);
+      setStatusText("保存中…");
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(async () => {
+        selfSavedAtRef.current = Date.now();
+        await saveProject(next);
+        setStatusText("已同步落盘");
+      }, 220);
+      return next;
+    });
+  }, []);
+
+  const togglePin = async () => {
+    const next = !pinned;
+    setPinned(next);
+    if (isTauriRuntime()) {
+      await getCurrentWindow().setAlwaysOnTop(next);
+    }
+  };
+
+  const allFonts = useMemo(() => [...customFonts, ...BUILTIN_FONTS], [customFonts]);
+  const activeFont = useMemo(
+    () => allFonts.find((f) => f.id === settings.fontId) || BUILTIN_FONTS[6],
+    [allFonts, settings.fontId]
+  );
+  const effectiveFontFamily = useMemo(
+    () => buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman),
+    [activeFont, settings.latinTimesNewRoman]
+  );
+
+  const bgIsLight = isLightColor(settings.bgColor);
+  const headerIsLight = isLightColor(settings.headerColor);
+  const effectiveTextColor = settings.textColor || (bgIsLight ? "#1e2022" : "#eceef0");
+  const stats = useMemo(
+    () => computeProjectStats(project?.lines || []),
+    [project?.lines]
+  );
+
+  return (
+    <div
+      className="relative w-full h-full flex flex-col rounded-xl overflow-hidden select-text"
+      style={{
+        color: effectiveTextColor,
+        backgroundColor: settings.bgImage
+          ? "transparent"
+          : hexToRgba(settings.bgColor, settings.bgOpacity / 100),
+        border: bgIsLight ? "1px solid rgba(0,0,0,0.14)" : "1px solid rgba(255,255,255,0.15)",
+        boxShadow: "inset 0 1px 0 rgba(255,255,255,0.12)"
+      }}
+    >
+      <DoneStampFilterDefs />
+
+      {settings.bgImage && (
+        <>
+          <div
+            className="absolute inset-0 bg-cover bg-center pointer-events-none"
+            style={{ backgroundImage: `url("${settings.bgImage}")`, zIndex: 0 }}
+          />
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{ backgroundColor: hexToRgba(settings.bgColor, settings.bgOpacity / 100), zIndex: 1 }}
+          />
+        </>
+      )}
+
+      {/* Native Resize Handles */}
+      {isTauriRuntime() && (
+        <>
+          <div onMouseDown={() => startNativeResize("West")} className="absolute top-10 bottom-3 left-0 w-1.5 z-40 cursor-ew-resize" />
+          <div onMouseDown={() => startNativeResize("East")} className="absolute top-10 bottom-3 right-0 w-1.5 z-40 cursor-ew-resize" />
+          <div onMouseDown={() => startNativeResize("South")} className="absolute left-3 right-3 bottom-0 h-1.5 z-40 cursor-ns-resize" />
+          <div onMouseDown={() => startNativeResize("SouthEast")} className="absolute bottom-0 right-0 w-3.5 h-3.5 z-50 cursor-nwse-resize" />
+          <div onMouseDown={() => startNativeResize("SouthWest")} className="absolute bottom-0 left-0 w-3.5 h-3.5 z-50 cursor-nesw-resize" />
+        </>
+      )}
+
+      {/* Draggable Header Bar */}
+      <header
+        data-tauri-drag-region
+        className="relative z-20 h-9 px-3 flex items-center justify-between gap-2 shrink-0 select-none font-ui"
+        style={{
+          background: `linear-gradient(180deg, ${settings.headerColor}, ${hexToRgba(settings.headerColor, 0.92)})`,
+          color: headerIsLight ? "#151916" : "#f4f6f8"
+        }}
+      >
+        <div data-tauri-drag-region className="flex items-center gap-1.5 min-w-0">
+          <span
+            data-tauri-drag-region
+            className="text-[10px] px-1.5 py-0.5 rounded bg-black/15 font-semibold shrink-0"
+          >
+            长任务
+          </span>
+          <span data-tauri-drag-region className="text-xs font-semibold truncate">
+            {project?.title || "加载中…"}
+          </span>
+          <span data-tauri-drag-region className="text-[10.5px] opacity-80 tabular-nums shrink-0">
+            {stats.percent}%
+          </span>
+        </div>
+
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => closeProjectWindow(projectId, true)}
+            title="收回至主便签窗口的顶部标签页"
+            className="icon-btn px-1.5 h-6 text-[10.5px] font-medium"
+          >
+            ↙ 收回标签
+          </button>
+          <button
+            type="button"
+            onClick={togglePin}
+            title={pinned ? "当前：始终置顶" : "当前：未置顶"}
+            className="icon-btn w-6 h-6"
+            style={{ opacity: pinned ? 1 : 0.45 }}
+          >
+            <PinIcon size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => closeProjectWindow(projectId, false)}
+            title="关闭此独立窗口（数据已自动保存在长任务标签中）"
+            className="icon-btn w-6 h-6"
+          >
+            <CloseIcon size={12} />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main
+        className="relative z-10 flex-1 overflow-y-auto fine-scroll px-3.5 py-3"
+        style={{
+          fontFamily: effectiveFontFamily,
+          fontSize: `${settings.fontSize}px`,
+          lineHeight: settings.lineHeight
+        }}
+      >
+        {project ? (
+          <ProjectView
+            standalone
+            project={project}
+            settings={settings}
+            bgIsLight={bgIsLight}
+            headerIsLight={headerIsLight}
+            onUpdateProject={handleUpdateProject}
+            onDeleteProject={async (id) => {
+              await deleteProject(id);
+              await closeProjectWindow(id, false);
+            }}
+          />
+        ) : (
+          <div className="text-xs opacity-60 py-6 text-center font-ui">正在加载长任务数据…</div>
+        )}
+      </main>
+
+      {/* Minimal Status Footer */}
+      <footer
+        className="relative z-10 h-7 px-3 flex items-center justify-between text-[10.5px] font-ui opacity-70 border-t border-current/10 shrink-0 select-none"
+        style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.03)" : "rgba(0,0,0,0.20)" }}
+      >
+        <span>独立长任务便签 · 不随周归档</span>
+        <span>{statusText}</span>
+      </footer>
+    </div>
+  );
+};

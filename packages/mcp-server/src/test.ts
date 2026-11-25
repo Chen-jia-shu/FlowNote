@@ -78,9 +78,33 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
     assert.equal(archives[0].label, "11.15 - 11.21 一周零碎记录");
     assert.equal(archives[0].openTodos, 1);
 
-    // 8. History log exists and recorded writes
+    // 8. Long-term task projects (tri-state [-] doing / [x] done + progress journal)
+    fs.writeFileSync(
+      path.join(store.projectsDir, "p_rebuild.md"),
+      [
+        "# rebuild 构型计算进度",
+        "<!-- project-meta: created=2026-11-24 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [ ] 结构0：WSe2-MoSe2-WSe2",
+        "  - [x] GW+BSE01：99451",
+        "  - [-] BSE03：102305",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    store.appendProjectLog("rebuild", "结构4 G0W0 子阶段日志推进到 32%");
+    const projs = store.listProjects();
+    assert.equal(projs.length, 1);
+    assert.equal(projs[0].totalTodos, 3);
+    assert.equal(projs[0].doingCount, 1);
+    assert.equal(projs[0].doneCount, 1);
+    assert.equal(projs[0].logCount, 1);
+    assert.match(store.getProject("rebuild").content, /G0W0 子阶段日志推进到 32%/);
+
+    // 9. History log exists and recorded writes
     const histLines = fs.readFileSync(store.historyLogPath, "utf8").trim().split("\n");
-    assert.ok(histLines.length >= 8);
+    assert.ok(histLines.length >= 9);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
