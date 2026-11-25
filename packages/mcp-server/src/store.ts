@@ -255,8 +255,15 @@ export class FlowNoteStore {
     const leadingIndent = "  ".repeat(indentLevel);
     const isChecked = /^\s*-\s*\[[xX]\]/.test(original);
     const desiredDone = opts.done !== undefined ? opts.done : !isChecked;
-    const stripped = original.replace(/^\s*-\s*(\[[ xX]\]\s*)?/, "").trim();
-    const updated = `${leadingIndent}- [${desiredDone ? "x" : " "}] ${stripped}`;
+    const stripped = original
+      .replace(/^\s*-\s*(\[[ xX]\]\s*)?/, "")
+      .replace(/\s*<!--\s*done:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s*-->/g, "")
+      .trim();
+    const now = new Date();
+    const doneStamp = desiredDone
+      ? ` <!-- done:${formatYMD(now)} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")} -->`
+      : "";
+    const updated = `${leadingIndent}- [${desiredDone ? "x" : " "}] ${stripped}${doneStamp}`;
 
     const nextLines = [...note.lines];
     nextLines[targetIdx] = updated;

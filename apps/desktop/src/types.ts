@@ -3,6 +3,7 @@ export type WeekMode = "rolling" | "natural";
 export type DockedSide = "left" | "right" | "top" | null;
 export type DoneStampStyle = "seal-rect" | "seal-oval" | "seal-check";
 export type DoneStampColor = "jade" | "pine" | "cinnabar";
+export type DoneTimeLayout = "subline" | "merged";
 export type OriginStampStyle = "stamp-seal" | "stamp-postmark";
 
 export const MAX_INDENT = 9; // 10 levels total: 0 (Level 1) .. 9 (Level 10)
@@ -16,6 +17,8 @@ export interface NoteLine {
   indent?: number;
   /** Original draft/source timestamp "YYYY-MM-DD HH:mm" shown as an independent visual stamp */
   origin?: string;
+  /** Completion timestamp "YYYY-MM-DD HH:mm" recorded when a todo is checked off */
+  doneAt?: string;
   src?: string;
   name?: string;
   /** Incremented ONLY on external/programmatic updates so React never resets caret or kills IME composition */
@@ -55,6 +58,7 @@ export interface AppSettings {
   textColor: string | null;
   doneStampStyle: DoneStampStyle;
   doneStampColor: DoneStampColor;
+  doneTimeLayout: DoneTimeLayout;
   originStampStyle: OriginStampStyle;
   bgOpacity: number;
   bgImage: string | null;

@@ -5,7 +5,13 @@ import { THEME_PRESETS, buildEffectiveFontFamily } from "../themes";
 import { isLightColor } from "../utils";
 import { isTauriRuntime, startNativeResize } from "../storage";
 import { ColorPicker } from "./ColorPicker";
-import { DONE_STAMP_COLORS, DONE_STAMP_STYLES, DoneStamp, DoneStampFilterDefs } from "./DoneStamp";
+import {
+  DONE_STAMP_COLORS,
+  DONE_STAMP_STYLES,
+  DONE_TIME_LAYOUTS,
+  DoneStamp,
+  DoneStampFilterDefs
+} from "./DoneStamp";
 import { ORIGIN_STAMP_STYLES, OriginStamp } from "./OriginStamp";
 import { CloseIcon, ImageIcon } from "./Icons";
 
@@ -219,6 +225,9 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       styleType={st.id}
                       colorKey={settings.doneStampColor}
                       bgIsLight={false}
+                      doneAt="2026-11-24 18:37"
+                      dayYmd="2026-11-24"
+                      layout={settings.doneTimeLayout}
                       animate={false}
                     />
                   </div>
@@ -226,6 +235,33 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 </button>
               );
             })}
+          </div>
+
+          <div className="pt-1 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-white/55 font-medium">完成时间戳位置</span>
+              <span className="text-[10px] text-white/40">勾选自动记录</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {DONE_TIME_LAYOUTS.map((opt) => {
+                const active = settings.doneTimeLayout === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdate({ doneTimeLayout: opt.id })}
+                    className={`flex flex-col items-start px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                      active
+                        ? "border-[#63c76a] bg-white/14"
+                        : "border-white/10 bg-white/5 hover:bg-white/10"
+                    }`}
+                  >
+                    <span className="text-[11px] font-medium text-white/90 leading-tight">{opt.label}</span>
+                    <span className="text-[10px] text-white/45 leading-tight mt-0.5">{opt.desc}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="pt-1.5 space-y-1.5">

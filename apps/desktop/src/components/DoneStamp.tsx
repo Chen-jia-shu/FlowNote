@@ -1,5 +1,6 @@
 import React from "react";
-import type { DoneStampColor, DoneStampStyle } from "../types";
+import type { DoneStampColor, DoneStampStyle, DoneTimeLayout, OriginStampStyle } from "../types";
+import { WEEKDAYS_SHORT, parseYMD, shortMD } from "../utils";
 
 export interface DoneStampColorDef {
   id: DoneStampColor;
@@ -7,8 +8,12 @@ export interface DoneStampColorDef {
   swatch: string;
   light: string;
   lightSoft: string;
+  lightBorder: string;
+  lightInner: string;
   dark: string;
   darkSoft: string;
+  darkBorder: string;
+  darkInner: string;
 }
 
 export const DONE_STAMP_COLORS: DoneStampColorDef[] = [
@@ -18,8 +23,12 @@ export const DONE_STAMP_COLORS: DoneStampColorDef[] = [
     swatch: "#2d7d53",
     light: "#2d7d53",
     lightSoft: "rgba(45, 125, 83, 0.10)",
+    lightBorder: "rgba(45, 125, 83, 0.42)",
+    lightInner: "rgba(45, 125, 83, 0.22)",
     dark: "#5cc982",
-    darkSoft: "rgba(92, 201, 130, 0.16)"
+    darkSoft: "rgba(92, 201, 130, 0.16)",
+    darkBorder: "rgba(92, 201, 130, 0.45)",
+    darkInner: "rgba(92, 201, 130, 0.24)"
   },
   {
     id: "pine",
@@ -27,8 +36,12 @@ export const DONE_STAMP_COLORS: DoneStampColorDef[] = [
     swatch: "#356859",
     light: "#356859",
     lightSoft: "rgba(53, 104, 89, 0.11)",
+    lightBorder: "rgba(53, 104, 89, 0.42)",
+    lightInner: "rgba(53, 104, 89, 0.22)",
     dark: "#6eb89f",
-    darkSoft: "rgba(110, 184, 159, 0.16)"
+    darkSoft: "rgba(110, 184, 159, 0.16)",
+    darkBorder: "rgba(110, 184, 159, 0.45)",
+    darkInner: "rgba(110, 184, 159, 0.24)"
   },
   {
     id: "cinnabar",
@@ -36,8 +49,12 @@ export const DONE_STAMP_COLORS: DoneStampColorDef[] = [
     swatch: "#b33b2e",
     light: "#b33b2e",
     lightSoft: "rgba(179, 59, 46, 0.09)",
+    lightBorder: "rgba(179, 59, 46, 0.40)",
+    lightInner: "rgba(179, 59, 46, 0.20)",
     dark: "#e06658",
-    darkSoft: "rgba(224, 102, 88, 0.16)"
+    darkSoft: "rgba(224, 102, 88, 0.16)",
+    darkBorder: "rgba(224, 102, 88, 0.44)",
+    darkInner: "rgba(224, 102, 88, 0.24)"
   }
 ];
 
@@ -51,7 +68,46 @@ export const DONE_STAMP_STYLES: Array<{
   { id: "seal-check", label: "金石勾", tag: "笔锋印" }
 ];
 
-const SEAL_FONT_STACK = '"SimSun", "Songti SC", "STSong", "KaiTi", Georgia, serif';
+export const DONE_TIME_LAYOUTS: Array<{
+  id: DoneTimeLayout;
+  label: string;
+  desc: string;
+}> = [
+  { id: "subline", label: "下方时间轴", desc: "方案三 · 不挤正文" },
+  { id: "merged", label: "印章合体", desc: "方案二 · 刻入印框" }
+];
+
+/** Single-font-metric stacks so CJK glyphs and ASCII numerals sit on ONE horizontal baseline */
+const SEAL_UNIFIED_FONT = '"SimSun", "Songti SC", "STSong", "Noto Serif SC", serif';
+const POSTMARK_UNIFIED_FONT = '"Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif';
+
+function parseDoneTimeDisplay(
+  doneAt: string,
+  dayYmd?: string
+): { compactMerged: string; fullSubline: string; tooltip: string } {
+  const m = (doneAt || "").trim().match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})$/);
+  if (!m) {
+    return { compactMerged: doneAt, fullSubline: doneAt, tooltip: `完成于 ${doneAt}` };
+  }
+  const ymd = m[1];
+  const hhmm = m[2];
+  const wd = WEEKDAYS_SHORT[parseYMD(ymd).getDay()];
+  const md = shortMD(ymd);
+
+  const sameDay = Boolean(dayYmd && dayYmd === ymd);
+  let gapHint = "";
+  if (dayYmd && /^\d{4}-\d{2}-\d{2}$/.test(dayYmd) && dayYmd !== ymd) {
+    const diffDays = Math.round((parseYMD(ymd).getTime() - parseYMD(dayYmd).getTime()) / 86400000);
+    if (diffDays > 0) gapHint = `（延后 ${diffDays} 天完成）`;
+    else if (diffDays < 0) gapHint = `（提前 ${Math.abs(diffDays)} 天完成）`;
+  }
+
+  return {
+    compactMerged: sameDay ? hhmm : `${md} ${hhmm}`,
+    fullSubline: `${md} ${wd} ${hhmm}`,
+    tooltip: `完成于 ${ymd.replace(/-/g, ".")} ${wd} ${hhmm}${gapHint}`
+  };
+}
 
 /**
  * Shared SVG displacement filter for subtle hand-carved Chinese stone seal edges.
@@ -72,6 +128,9 @@ interface DoneStampProps {
   styleType: DoneStampStyle;
   colorKey: DoneStampColor;
   bgIsLight: boolean;
+  doneAt?: string;
+  dayYmd?: string;
+  layout?: DoneTimeLayout;
   animate?: boolean;
 }
 
@@ -79,17 +138,53 @@ export const DoneStamp: React.FC<DoneStampProps> = ({
   styleType,
   colorKey,
   bgIsLight,
+  doneAt,
+  dayYmd,
+  layout = "subline",
   animate = true
 }) => {
   const palette = DONE_STAMP_COLORS.find((c) => c.id === colorKey) || DONE_STAMP_COLORS[0];
   const color = bgIsLight ? palette.light : palette.dark;
   const softFill = bgIsLight ? palette.lightSoft : palette.darkSoft;
+  const borderCol = bgIsLight ? palette.lightBorder : palette.darkBorder;
+  const innerLine = bgIsLight ? palette.lightInner : palette.darkInner;
   const animClass = animate ? "seal-stamp-pop" : "";
+  const timeInfo = doneAt ? parseDoneTimeDisplay(doneAt, dayYmd) : null;
+
+  // Option 2 (merged): integrate completion timestamp cleanly inside the seal frame
+  if (layout === "merged" && timeInfo) {
+    const isOval = styleType === "seal-oval";
+    const headText = styleType === "seal-oval" ? "已毕" : styleType === "seal-check" ? "✓" : "已完成";
+    return (
+      <span
+        title={timeInfo.tooltip}
+        className={`inline-flex items-center gap-1 px-1.5 h-[19px] select-none shrink-0 ${animClass}`}
+        style={{
+          color,
+          backgroundColor: softFill,
+          border: `1px solid ${borderCol}`,
+          borderRadius: isOval ? "999px" : "3px",
+          boxShadow: `inset 0 0 0 1.5px transparent, inset 0 0 0 2px ${innerLine}`,
+          fontFamily: SEAL_UNIFIED_FONT,
+          fontSize: "10.5px",
+          lineHeight: 1,
+          fontVariantNumeric: "tabular-nums"
+        }}
+      >
+        <span className="font-bold leading-none">{headText}</span>
+        <span className="opacity-45 leading-none">·</span>
+        <span className="leading-none">{timeInfo.compactMerged}</span>
+      </span>
+    );
+  }
+
+  // Classic standalone SVG Chinese seal (used in Option 3 subline mode or legacy items without doneAt)
+  const title = timeInfo ? timeInfo.tooltip : "已完成";
 
   if (styleType === "seal-oval") {
     return (
       <span
-        title="已完成（腰圆闲章）"
+        title={title}
         className={`inline-flex items-center shrink-0 select-none ${animClass}`}
         style={{ color }}
       >
@@ -122,7 +217,7 @@ export const DoneStamp: React.FC<DoneStampProps> = ({
             fontSize="9.2"
             fontWeight="700"
             letterSpacing="2"
-            style={{ fontFamily: SEAL_FONT_STACK }}
+            style={{ fontFamily: SEAL_UNIFIED_FONT }}
           >
             已毕
           </text>
@@ -134,7 +229,7 @@ export const DoneStamp: React.FC<DoneStampProps> = ({
   if (styleType === "seal-check") {
     return (
       <span
-        title="已完成（金石笔锋印）"
+        title={title}
         className={`inline-flex items-center shrink-0 select-none ${animClass}`}
         style={{ color }}
       >
@@ -158,10 +253,9 @@ export const DoneStamp: React.FC<DoneStampProps> = ({
     );
   }
 
-  // Default: C - Rectangular double-frame Yinshou seal (双框引首章「已完成」)
   return (
     <span
-      title="已完成（双框引首章）"
+      title={title}
       className={`inline-flex items-center shrink-0 select-none ${animClass}`}
       style={{ color }}
     >
@@ -194,11 +288,88 @@ export const DoneStamp: React.FC<DoneStampProps> = ({
           fontSize="9.2"
           fontWeight="700"
           letterSpacing="1.8"
-          style={{ fontFamily: SEAL_FONT_STACK }}
+          style={{ fontFamily: SEAL_UNIFIED_FONT }}
         >
           已完成
         </text>
       </svg>
+    </span>
+  );
+};
+
+interface DoneTimeStampProps {
+  doneAt: string;
+  dayYmd?: string;
+  colorKey: DoneStampColor;
+  stampStyle: OriginStampStyle;
+  bgIsLight: boolean;
+}
+
+/**
+ * Option 3 (subline): completion timestamp pill placed cleanly in the metadata row
+ * beneath the todo text, pairing visually with OriginStamp ("原 · ..." -> "完 · ...").
+ */
+export const DoneTimeStamp: React.FC<DoneTimeStampProps> = ({
+  doneAt,
+  dayYmd,
+  colorKey,
+  stampStyle,
+  bgIsLight
+}) => {
+  const palette = DONE_STAMP_COLORS.find((c) => c.id === colorKey) || DONE_STAMP_COLORS[0];
+  const color = bgIsLight ? palette.light : palette.dark;
+  const softBg = bgIsLight ? palette.lightSoft : palette.darkSoft;
+  const borderCol = bgIsLight ? palette.lightBorder : palette.darkBorder;
+  const innerLine = bgIsLight ? palette.lightInner : palette.darkInner;
+  const { fullSubline, tooltip } = parseDoneTimeDisplay(doneAt, dayYmd);
+
+  if (stampStyle === "stamp-postmark") {
+    return (
+      <span
+        title={tooltip}
+        className="inline-flex items-center gap-1 px-2 h-[19px] rounded-full select-none shrink-0"
+        style={{
+          color,
+          backgroundColor: softBg,
+          border: `1px dashed ${borderCol}`,
+          fontFamily: POSTMARK_UNIFIED_FONT,
+          fontSize: "10.5px",
+          lineHeight: 1,
+          fontVariantNumeric: "tabular-nums"
+        }}
+      >
+        <svg width="10" height="10" viewBox="0 0 12 12" fill="none" className="shrink-0 opacity-85">
+          <path
+            d="M2.4 6.2L4.9 8.7L9.6 3.5"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+        <span className="leading-none">{fullSubline}</span>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      title={tooltip}
+      className="inline-flex items-center gap-1 px-1.5 h-[19px] rounded-[3px] select-none shrink-0"
+      style={{
+        color,
+        backgroundColor: softBg,
+        border: `1px solid ${borderCol}`,
+        boxShadow: `inset 0 0 0 1.5px transparent, inset 0 0 0 2px ${innerLine}`,
+        fontFamily: SEAL_UNIFIED_FONT,
+        fontSize: "10.5px",
+        lineHeight: 1,
+        fontVariantNumeric: "tabular-nums"
+      }}
+    >
+      <span className="font-bold leading-none">完</span>
+      <span className="opacity-45 leading-none">·</span>
+      <span className="leading-none tracking-[0.01em]">{fullSubline}</span>
     </span>
   );
 };

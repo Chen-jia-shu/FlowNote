@@ -81,7 +81,7 @@ import { CalendarPopover } from "./components/CalendarPopover";
 import { AppearancePopover } from "./components/AppearancePopover";
 import { ExportModal } from "./components/ExportModal";
 import { EditableLine } from "./components/EditableLine";
-import { DoneStamp, DoneStampFilterDefs } from "./components/DoneStamp";
+import { DoneStamp, DoneStampFilterDefs, DoneTimeStamp } from "./components/DoneStamp";
 import { OriginStamp } from "./components/OriginStamp";
 
 export default function App() {
@@ -1021,7 +1021,17 @@ export default function App() {
             <button
               type="button"
               onClick={() =>
-                mutateDay(ymd, (prev) => prev.map((l) => (l.id === line.id ? { ...l, done: !l.done } : l)))
+                mutateDay(ymd, (prev) =>
+                  prev.map((l) => {
+                    if (l.id !== line.id) return l;
+                    const nextDone = !l.done;
+                    return {
+                      ...l,
+                      done: nextDone,
+                      doneAt: nextDone ? formatOriginValue(getTodayYMD()) : undefined
+                    };
+                  })
+                )
               }
               className={`${
                 isChild ? "mt-[4.5px] w-[13.5px] h-[13.5px] rounded-[3.5px]" : "mt-[4px] w-[15px] h-[15px] rounded-[4px]"
@@ -1083,6 +1093,9 @@ export default function App() {
                       styleType={settings.doneStampStyle}
                       colorKey={settings.doneStampColor}
                       bgIsLight={bgIsLight}
+                      doneAt={line.doneAt}
+                      dayYmd={ymd}
+                      layout={settings.doneTimeLayout}
                     />
                   )}
                   {stat && stat.total > 0 && (
@@ -1114,7 +1127,9 @@ export default function App() {
               )}
             </div>
 
-            {(line.origin || (canMoveDate && parsed?.explicitDate)) && (
+            {(line.origin ||
+              (settings.doneTimeLayout === "subline" && line.type === "todo" && line.done && line.doneAt) ||
+              (canMoveDate && parsed?.explicitDate)) && (
               <div className="mt-1 flex flex-wrap items-center gap-1.5 select-none">
                 {line.origin && (
                   <OriginStamp
@@ -1127,6 +1142,15 @@ export default function App() {
                         prev.map((l) => (l.id === line.id ? { ...l, origin: undefined } : l))
                       )
                     }
+                  />
+                )}
+                {settings.doneTimeLayout === "subline" && line.type === "todo" && line.done && line.doneAt && (
+                  <DoneTimeStamp
+                    doneAt={line.doneAt}
+                    dayYmd={ymd}
+                    colorKey={settings.doneStampColor}
+                    stampStyle={settings.originStampStyle}
+                    bgIsLight={bgIsLight}
                   />
                 )}
                 {canMoveDate && parsed?.explicitDate && (

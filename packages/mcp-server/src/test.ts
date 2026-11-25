@@ -22,10 +22,16 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
     assert.equal(week[0].lines.length, 2);
     assert.equal(week[0].lines[0], "- [ ] chen账号里面的编译任务已经跑完，周一验证");
 
-    // 3. Toggle todo by keyword
+    // 3. Toggle todo by keyword (auto-stamps completion timestamp and clears on uncheck)
     const toggled = store.toggleTodo("2026-11-22", { keyword: "chen账号", done: true });
     assert.equal(toggled.updatedLine, 1);
-    assert.equal(toggled.lineText, "- [x] chen账号里面的编译任务已经跑完，周一验证");
+    assert.match(
+      toggled.lineText,
+      /^- \[x\] chen账号里面的编译任务已经跑完，周一验证 <!-- done:\d{4}-\d{2}-\d{2} \d{2}:\d{2} -->$/
+    );
+    const untoggled = store.toggleTodo("2026-11-22", { keyword: "chen账号", done: false });
+    assert.equal(untoggled.lineText, "- [ ] chen账号里面的编译任务已经跑完，周一验证");
+    store.toggleTodo("2026-11-22", { keyword: "chen账号", done: true });
 
     // 4. Update specific line
     const edited = store.updateNoteLine("2026-11-22", 1, "- [x] chen账号里面的编译任务已经跑完，周一验证（Codex 已复核）");
@@ -44,7 +50,10 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
     const sub2 = store.appendSubtask("2026-11-22", { parentKeyword: "党课", content: "会后写两份会议记录", asTodo: true });
     assert.equal(sub2.insertedLine, 4);
     const subToggled = store.toggleTodo("2026-11-22", { keyword: "P191", done: true });
-    assert.equal(subToggled.lineText, "  - [x] 写在工作手册 P191 签字");
+    assert.match(
+      subToggled.lineText,
+      /^  - \[x\] 写在工作手册 P191 签字 <!-- done:\d{4}-\d{2}-\d{2} \d{2}:\d{2} -->$/
+    );
 
     // Nest down to level 10 (indent 9 = 18 leading spaces)
     let parentKw = "会后写两份会议记录";
@@ -54,7 +63,10 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
       parentKw = `第${lvl}级子任务`;
     }
     const deepToggle = store.toggleTodo("2026-11-22", { keyword: "第10级子任务", done: true });
-    assert.equal(deepToggle.lineText, `${"  ".repeat(9)}- [x] 第10级子任务`);
+    assert.match(
+      deepToggle.lineText,
+      new RegExp(`^${"  ".repeat(9)}- \\[x\\] 第10级子任务 <!-- done:\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} -->$`)
+    );
     assert.throws(
       () => store.appendSubtask("2026-11-22", { parentKeyword: "第10级子任务", content: "第11级应报错", asTodo: true }),
       /10 levels/
