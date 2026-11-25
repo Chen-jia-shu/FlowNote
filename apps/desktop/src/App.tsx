@@ -35,7 +35,9 @@ import {
   openDataFolder,
   openProjectWindow,
   peekDockedWindow,
+  resolveAssetUrl,
   saveDayNote,
+  saveImageAsset,
   saveProject,
   saveSettings,
   sendDesktopNotification,
@@ -56,6 +58,7 @@ import {
   cycleTodoLineState,
   markdownToProject,
   nowProjectStamp,
+  projectToMarkdown,
   projectUid
 } from "./projectUtils";
 import {
@@ -126,6 +129,7 @@ import {
   type ActiveDragVisualState
 } from "./components/DragOverlay";
 import { SelectionActionBar } from "./components/SelectionActionBar";
+import { HeaderGeoClock } from "./components/HeaderGeoClock";
 
 export default function App() {
   const todayYMD = useMemo(() => getTodayYMD(), []);
@@ -168,6 +172,7 @@ export default function App() {
   const saveTimersRef = useRef<Record<string, number>>({});
   const projSaveTimersRef = useRef<Record<string, number>>({});
   const projSelfSavedAtRef = useRef<Record<string, number>>({});
+  const projLastSelfContentRef = useRef<Record<string, string>>({});
   const unpeekTimerRef = useRef<number | null>(null);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -208,8 +213,26 @@ export default function App() {
       ]);
       setNotes(loadedNotes);
       setProjects(loadedProjects);
+      Object.values(loadedProjects).forEach((p) => {
+        projLastSelfContentRef.current[p.id] = projectToMarkdown(p).trim();
+      });
       setSettings(loadedSettings);
       settingsRef.current = loadedSettings;
+      // Restore persisted collapsed parent tasks by date + text signature (stable across restarts!)
+      const persistedParents = loadedSettings.collapsedParents || {};
+      if (Object.keys(persistedParents).length > 0) {
+        const restored: Record<string, boolean> = {};
+        for (const [ymd, dayLines] of Object.entries(loadedNotes)) {
+          for (const ln of dayLines) {
+            if (ln.type === "image") continue;
+            const sig = `${ymd}:${stripHtml(ln.html).trim().slice(0, 60)}`;
+            if (persistedParents[sig]) {
+              restored[`${ymd}:${ln.id}`] = true;
+            }
+          }
+        }
+        setCollapsedParents(restored);
+      }
       emitSettingsSync(loadedSettings);
       setFlowNoteDir(dir);
       setUserFonts(customFonts);
@@ -235,10 +258,13 @@ export default function App() {
       if (uDock) cleanups.push(uDock);
 
       const uProj = await listenProjectChanges(({ id, content }) => {
-        if (Date.now() - (projSelfSavedAtRef.current[id] || 0) < 550) return;
+        const incomingTrimmed = (content || "").replace(/\r\n/g, "\n").trim();
+        if (incomingTrimmed === projLastSelfContentRef.current[id]) return;
+        if (Date.now() - (projSelfSavedAtRef.current[id] || 0) < 900) return;
         const extVer = Date.now();
         const parsed = markdownToProject(id, content);
         parsed.lines = parsed.lines.map((l) => ({ ...l, syncVersion: extVer }));
+        projLastSelfContentRef.current[id] = incomingTrimmed;
         setProjects((prev) => ({ ...prev, [id]: parsed }));
       });
       if (uProj) cleanups.push(uProj);
@@ -329,9 +355,10 @@ export default function App() {
     }
     projSaveTimersRef.current[proj.id] = window.setTimeout(async () => {
       projSelfSavedAtRef.current[proj.id] = Date.now();
+      projLastSelfContentRef.current[proj.id] = projectToMarkdown(proj).trim();
       await saveProject(proj);
       setStatusText("已保存 · Codex MCP 就绪");
-    }, 220);
+    }, 240);
   }, []);
 
   const mutateProject = useCallback(
@@ -345,6 +372,33 @@ export default function App() {
       });
     },
     [scheduleProjectSave]
+  );
+
+  const toggleDayCollapse = useCallback(
+    (ymd: string) => {
+      const cur = Boolean(settingsRef.current.collapsedDays?.[ymd]);
+      const nextMap = { ...(settingsRef.current.collapsedDays || {}) };
+      if (cur) delete nextMap[ymd];
+      else nextMap[ymd] = true;
+      updateSettings({ collapsedDays: nextMap });
+    },
+    [updateSettings]
+  );
+
+  const toggleParentCollapse = useCallback(
+    (ymd: string, line: NoteLine) => {
+      const runtimeKey = `${ymd}:${line.id}`;
+      const nextCollapsed = !collapsedParentsRef.current[runtimeKey];
+      setCollapsedParents((prev) => ({ ...prev, [runtimeKey]: nextCollapsed }));
+      const sig = `${ymd}:${stripHtml(line.html).trim().slice(0, 60)}`;
+      if (sig.length > ymd.length + 1) {
+        const nextPersisted = { ...(settingsRef.current.collapsedParents || {}) };
+        if (nextCollapsed) nextPersisted[sig] = true;
+        else delete nextPersisted[sig];
+        updateSettings({ collapsedParents: nextPersisted });
+      }
+    },
+    [updateSettings]
   );
 
   const createNewProject = useCallback(
@@ -365,10 +419,12 @@ export default function App() {
         createdAt: stamp,
         archived: false,
         lines: normalizeLineIndents(lines),
-        logs: []
+        logs: [],
+        notes: ""
       };
       setProjects((prev) => ({ ...prev, [id]: created }));
       projSelfSavedAtRef.current[id] = Date.now();
+      projLastSelfContentRef.current[id] = projectToMarkdown(created).trim();
       saveProject(created);
       setActivePageTab(id);
       return id;
@@ -851,26 +907,52 @@ export default function App() {
   );
 
   const insertImageFile = useCallback(
-    (ymd: string, file: File) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const imgLine: NoteLine = {
-          id: uid(),
-          type: "image",
-          done: false,
-          html: "",
-          indent: 0,
-          src: String(reader.result || ""),
-          name: file.name || "pasted.png"
-        };
-        mutateDay(ymd, (prev) => [...prev, imgLine]);
+    async (ymd: string, file: File) => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl?.matches("[data-notes-textarea]")) {
+        window.dispatchEvent(
+          new CustomEvent("flownote:notes-format", { detail: { action: "image", file } })
+        );
+        return;
+      }
+      const assetSrc = await saveImageAsset(file);
+      const imgLine: NoteLine = {
+        id: uid(),
+        type: "image",
+        done: false,
+        html: "",
+        indent: 0,
+        src: assetSrc,
+        name: file.name || "pasted.png"
       };
-      reader.readAsDataURL(file);
+      if (ymd.startsWith("proj:")) {
+        const pid = ymd.slice(5);
+        mutateProject(pid, (prev) => ({
+          ...prev,
+          updatedAt: nowProjectStamp(),
+          lines: [...prev.lines, imgLine]
+        }));
+        return;
+      }
+      if (activePageTab !== "weekly" && projects[activePageTab]) {
+        mutateProject(activePageTab, (prev) => ({
+          ...prev,
+          updatedAt: nowProjectStamp(),
+          lines: [...prev.lines, imgLine]
+        }));
+        return;
+      }
+      mutateDay(ymd, (prev) => [...prev, imgLine]);
     },
-    [mutateDay]
+    [mutateDay, mutateProject, activePageTab, projects]
   );
 
   const execInlineFormat = (cmd: string) => {
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl?.matches("[data-notes-textarea]")) {
+      window.dispatchEvent(new CustomEvent("flownote:notes-format", { detail: { action: cmd } }));
+      return;
+    }
     document.execCommand(cmd, false, undefined);
     if (activeDay && activeLineId) {
       const el = document.querySelector<HTMLDivElement>(`[data-line-id="${activeLineId}"]`);
@@ -879,6 +961,31 @@ export default function App() {
   };
 
   const toggleActiveLineType = (targetType: "bullet" | "todo") => {
+    if (activePageTab !== "weekly" && projects[activePageTab]) {
+      const proj = projects[activePageTab];
+      const target = proj.lines.find((l) => l.id === activeLineId) || proj.lines[proj.lines.length - 1];
+      if (!target || target.type === "image") {
+        const newLine: NoteLine = { id: uid(), type: targetType, done: false, html: "", indent: 0, syncVersion: 1 };
+        mutateProject(proj.id, (prev) => ({
+          ...prev,
+          updatedAt: nowProjectStamp(),
+          lines: normalizeLineIndents([...prev.lines, newLine])
+        }));
+        setActiveLineId(newLine.id);
+        focusLineEl(newLine.id, "end");
+      } else {
+        mutateProject(proj.id, (prev) => ({
+          ...prev,
+          updatedAt: nowProjectStamp(),
+          lines: prev.lines.map((l) =>
+            l.id === target.id ? { ...l, type: l.type === targetType ? "plain" : targetType } : l
+          )
+        }));
+        focusLineEl(target.id, "end");
+      }
+      return;
+    }
+
     const ymd = activeDay || todayYMD;
     const list = notes[ymd] || [];
     const target = list.find((l) => l.id === activeLineId) || list[list.length - 1];
@@ -898,6 +1005,42 @@ export default function App() {
   };
 
   const indentActiveLine = (delta: 1 | -1) => {
+    if (activePageTab !== "weekly" && projects[activePageTab]) {
+      const proj = projects[activePageTab];
+      const target = proj.lines.find((l) => l.id === activeLineId) || proj.lines[proj.lines.length - 1];
+      if (!target || target.type === "image") return;
+      const stamp = nowProjectStamp();
+      mutateProject(proj.id, (prev) => {
+        const idx = prev.lines.findIndex((l) => l.id === target.id);
+        if (idx === -1) return prev;
+        const cur = prev.lines[idx].indent ?? 0;
+        let prevIndent = -1;
+        for (let p = idx - 1; p >= 0; p--) {
+          if (prev.lines[p].type !== "image") {
+            prevIndent = prev.lines[p].indent ?? 0;
+            break;
+          }
+        }
+        const maxAllowed = prevIndent < 0 ? 0 : Math.min(MAX_INDENT, prevIndent + 1);
+        const nextIndent = Math.max(0, Math.min(maxAllowed, cur + delta));
+        if (nextIndent === cur) return prev;
+        const diff = nextIndent - cur;
+        const subEnd = getSubtreeEnd(prev.lines, idx);
+        return {
+          ...prev,
+          updatedAt: stamp,
+          lines: normalizeLineIndents(
+            prev.lines.map((l, k) =>
+              k >= idx && k < subEnd
+                ? { ...l, indent: Math.max(0, Math.min(MAX_INDENT, (l.indent ?? 0) + diff)) }
+                : l
+            )
+          )
+        };
+      });
+      return;
+    }
+
     const ymd = activeDay || todayYMD;
     const list = notes[ymd] || [];
     const target = list.find((l) => l.id === activeLineId) || list[list.length - 1];
@@ -961,6 +1104,19 @@ export default function App() {
           hits.push({ ymd: `长任务 · ${proj.title}`, txt, projectId: proj.id });
         }
       });
+      proj.logs.forEach((entry) => {
+        if (entry.text.toLowerCase().includes(q)) {
+          hits.push({ ymd: `手记 · ${proj.title}`, txt: `[${entry.ts}] ${entry.text}`, projectId: proj.id });
+        }
+      });
+      if (proj.notes) {
+        for (const rawLn of proj.notes.split("\n")) {
+          const clean = rawLn.trim();
+          if (clean && clean.toLowerCase().includes(q)) {
+            hits.push({ ymd: `笔记 · ${proj.title}`, txt: clean.slice(0, 80), projectId: proj.id });
+          }
+        }
+      }
     });
     Object.entries(notes)
       .sort(([a], [b]) => b.localeCompare(a))
@@ -999,7 +1155,7 @@ export default function App() {
         const whenText = minsLeft <= 1 ? "即将开始" : `${minsLeft} 分钟后开始`;
         const body = `${ev.timeHHMM}（${whenText}）· ${ev.summary}`;
         setActiveReminder(ev);
-        sendDesktopNotification("FlowNote 会议提醒", body);
+        sendDesktopNotification("Timeflow 会议提醒", body);
       }
     }
   }, [upcomingEvents, settings.reminderLeadMinutes, clockTick]);
@@ -1942,7 +2098,7 @@ export default function App() {
           style={{ backgroundColor: settings.headerColor }}
         />
         <span className={`${isTop ? "tracking-wider" : "vertical-label"} text-[11px] font-semibold font-ui`}>
-          FlowNote
+          Timeflow
         </span>
       </div>
     );
@@ -2021,7 +2177,7 @@ export default function App() {
           >
             <DragGrip onPointerDown={(e) => startWeeklyDrag(e, ymd, line.id)} />
             <div className="relative group inline-block max-w-full">
-              <img src={line.src} alt={line.name || "便签图片"} className="max-h-40 rounded-lg border border-current/15 shadow-sm" />
+              <img src={resolveAssetUrl(line.src, flowNoteDir)} alt={line.name || "便签图片"} className="max-h-40 rounded-lg border border-current/15 shadow-sm" />
               <button
                 type="button"
                 onClick={() => mutateDay(ymd, (prev) => prev.filter((l) => l.id !== line.id))}
@@ -2104,6 +2260,16 @@ export default function App() {
 
           <div className="flex-1 min-w-0">
             <div className="flex items-start gap-1.5">
+              {stat && stat.total > 0 && (
+                <button
+                  type="button"
+                  onClick={() => toggleParentCollapse(ymd, line)}
+                  title={isCollapsed ? "展开子任务" : "折叠子任务"}
+                  className="mt-[0.22em] w-4 h-4 -ml-1 rounded inline-flex items-center justify-center text-[11px] opacity-45 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 select-none transition-opacity"
+                >
+                  {isCollapsed ? "▸" : "▾"}
+                </button>
+              )}
               <EditableLine
                 ymd={ymd}
                 line={line}
@@ -2147,9 +2313,7 @@ export default function App() {
                   {stat && stat.total > 0 && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setCollapsedParents((prev) => ({ ...prev, [collapseKey]: !prev[collapseKey] }))
-                      }
+                      onClick={() => toggleParentCollapse(ymd, line)}
                       title={isCollapsed ? "展开子待办" : "折叠子待办"}
                       className="inline-flex items-center gap-0.5 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border border-current/15 opacity-60 hover:opacity-100 tabular-nums cursor-pointer transition-opacity"
                     >
@@ -2522,7 +2686,7 @@ export default function App() {
           onOpenFolder={() => openDataFolder()}
           onTestNotification={() => {
             sendDesktopNotification(
-              "FlowNote 会议提醒测试",
+              "Timeflow 会议提醒测试",
               `提前 ${settings.reminderLeadMinutes || 15} 分钟自动提醒已就绪，贴边折叠时也会准时弹出！`
             );
             setStatusText("已发送测试通知 ✓");
@@ -2560,7 +2724,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Page Mode Tab Strip: Weekly Sticky Note <-> Dedicated Long-Term Task Pages (click to switch, drag outside or ↗ to detach!) */}
+      {/* Page Mode Tab Strip: Time Flow <-> Dedicated Long-Term Task Pages (click to switch, drag outside or ↗ to detach!) */}
       <div
         className="relative z-10 px-3 py-1.5 border-b border-current/10 flex items-center gap-1 overflow-x-auto fine-scroll shrink-0 font-ui text-[11px] select-none"
         style={{
@@ -2570,7 +2734,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => setActivePageTab("weekly")}
-          className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors shrink-0 ${
+          className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors shrink-0 tracking-wide ${
             activePageTab === "weekly" ? "font-semibold shadow-xs" : "opacity-65 hover:opacity-100"
           }`}
           style={
@@ -2582,7 +2746,7 @@ export default function App() {
               : undefined
           }
         >
-          周便签
+          Time Flow
         </button>
 
         {Object.values(projects)
@@ -2744,6 +2908,7 @@ export default function App() {
             settings={settings}
             bgIsLight={bgIsLight}
             headerIsLight={headerIsLight}
+            flowNoteDir={flowNoteDir}
             allProjects={Object.values(projects)}
             weekDates={currentWeekDates}
             todayYMD={todayYMD}
@@ -2770,8 +2935,12 @@ export default function App() {
           const isToday = ymd === todayYMD;
           const lines = notes[ymd] || [];
           const hasContent = dayHasContent(lines);
-          const showEditor = hasContent || isToday || ymd === activeDay || !settings.compactEmpty;
+          const isDayCollapsed = Boolean(settings.collapsedDays?.[ymd]);
+          const showEditor = !isDayCollapsed && (hasContent || isToday || ymd === activeDay || !settings.compactEmpty);
           const isFlashed = flashedDay === ymd;
+          const nonEmptyCount = lines.filter((l) => l.type === "image" || stripHtml(l.html) !== "").length;
+          const todoCount = lines.filter((l) => l.type === "todo" && stripHtml(l.html) !== "").length;
+          const doneTodoCount = lines.filter((l) => l.type === "todo" && l.done && stripHtml(l.html) !== "").length;
 
           return (
             <section
@@ -2780,8 +2949,27 @@ export default function App() {
               data-day-section={ymd}
               className={`pb-3 border-b border-current/8 last:border-b-0 ${isFlashed ? "codex-flash" : ""}`}
             >
-              <div onClick={() => activateDay(ymd)} className="flex items-center justify-between cursor-pointer group py-0.5">
-                <div className="flex items-center gap-2">
+              <div
+                onClick={() => {
+                  if (isDayCollapsed) toggleDayCollapse(ymd);
+                  else activateDay(ymd);
+                }}
+                className="flex items-center justify-between cursor-pointer group py-0.5"
+              >
+                <div className="flex items-center gap-1.5">
+                  {hasContent && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleDayCollapse(ymd);
+                      }}
+                      title={isDayCollapsed ? "展开当天全部内容" : "折叠收起当天内容"}
+                      className="w-4 h-4 -ml-1 rounded inline-flex items-center justify-center text-[11px] opacity-45 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 select-none"
+                    >
+                      {isDayCollapsed ? "▸" : "▾"}
+                    </button>
+                  )}
                   <span
                     className={`tabular-nums text-[0.94em] tracking-tight ${
                       isToday ? "font-semibold" : hasContent ? "font-medium opacity-85" : "opacity-42 group-hover:opacity-80"
@@ -2801,9 +2989,17 @@ export default function App() {
                       今天
                     </span>
                   )}
+                  {isDayCollapsed && hasContent && (
+                    <span className="text-[10.5px] px-1.5 py-0.5 rounded-full border border-current/15 opacity-60 font-ui tabular-nums">
+                      {todoCount > 0 ? `${doneTodoCount}/${todoCount} 已完成 · ${nonEmptyCount} 条` : `${nonEmptyCount} 条记录`}
+                    </span>
+                  )}
                 </div>
-                {!showEditor && (
+                {!showEditor && !isDayCollapsed && (
                   <span className="text-[11px] opacity-0 group-hover:opacity-55 transition-opacity font-ui">＋ 记录</span>
+                )}
+                {isDayCollapsed && (
+                  <span className="text-[10.5px] opacity-45 group-hover:opacity-85 transition-opacity font-ui">点击展开</span>
                 )}
               </div>
 
@@ -2825,18 +3021,28 @@ export default function App() {
           );
         })}
 
-        {/* Auto-Archived Past Weeks Section */}
+        {/* Auto-Archived Past Weeks Section (collapsible/hideable entire drawer) */}
         {weekOffset === 0 && archivedWeeks.length > 0 && (
           <div className="pt-3.5 mt-2 border-t border-dashed border-current/15 space-y-2 font-ui">
-            <div className="flex items-center justify-between text-[11px] opacity-55">
+            <button
+              type="button"
+              onClick={() =>
+                updateSettings({ archivesSectionCollapsed: !settings.archivesSectionCollapsed })
+              }
+              className="w-full flex items-center justify-between text-[11px] opacity-60 hover:opacity-100 cursor-pointer transition-opacity"
+            >
               <span className="flex items-center gap-1.5 font-medium">
+                <ChevronRightIcon
+                  size={12}
+                  className={`transition-transform ${settings.archivesSectionCollapsed ? "" : "rotate-90"}`}
+                />
                 <ArchiveIcon size={12} />
-                <span>往周自动折叠归档</span>
+                <span>往周自动折叠归档（{archivedWeeks.length} 周）</span>
               </span>
-              <span>点击展开翻看</span>
-            </div>
+              <span>{settings.archivesSectionCollapsed ? "已隐藏 · 点击展开" : "点击隐藏"}</span>
+            </button>
 
-            {archivedWeeks.map((g) => {
+            {!settings.archivesSectionCollapsed && archivedWeeks.map((g) => {
               const isOpen = Boolean(settings.expandedArchives[g.key]);
               return (
                 <div

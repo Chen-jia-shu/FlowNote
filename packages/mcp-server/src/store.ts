@@ -406,9 +406,16 @@ export class FlowNoteStore {
       }
       if (!includeArchived && archived) continue;
 
-      const logSplit = raw.indexOf("\n## 进展手记");
-      const mainBody = logSplit >= 0 ? raw.slice(0, logSplit) : raw;
-      const logBody = logSplit >= 0 ? raw.slice(logSplit) : "";
+      // Strictly strip off free-form notes section before counting outline todos & logs
+      const notesAnchorIdx = raw.indexOf("<!-- flownote:notes-start -->");
+      const notesHdrIdx = raw.indexOf("\n## 任务笔记\n");
+      const notesSplit =
+        notesAnchorIdx >= 0 ? notesAnchorIdx : notesHdrIdx >= 0 ? notesHdrIdx : -1;
+      const beforeNotes = notesSplit >= 0 ? raw.slice(0, notesSplit) : raw;
+
+      const logSplit = beforeNotes.indexOf("\n## 进展手记");
+      const mainBody = logSplit >= 0 ? beforeNotes.slice(0, logSplit) : beforeNotes;
+      const logBody = logSplit >= 0 ? beforeNotes.slice(logSplit) : "";
 
       let totalTodos = 0;
       let doingCount = 0;
@@ -454,19 +461,49 @@ export class FlowNoteStore {
     const ts = `${String(now.getMonth() + 1).padStart(2, "0")}.${String(now.getDate()).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     const entry = `- \`${ts}\` ${logText.replace(/\r?\n/g, " ").trim()}`;
 
-    let nextRaw: string;
+    const notesAnchor = "<!-- flownote:notes-start -->";
+    const notesAnchorIdx = prevRaw.indexOf(notesAnchor);
+    const notesHdrIdx = prevRaw.indexOf("\n## 任务笔记\n");
+    const notesSplit =
+      notesAnchorIdx >= 0 ? notesAnchorIdx : notesHdrIdx >= 0 ? notesHdrIdx : -1;
+
+    const headSection = notesSplit >= 0 ? prevRaw.slice(0, notesSplit) : prevRaw;
+    const notesSection = notesSplit >= 0 ? prevRaw.slice(notesSplit).replace(/^\r?\n+/, "") : "";
+
+    let nextHead: string;
     const marker = "\n## 进展手记";
-    const idx = prevRaw.indexOf(marker);
+    const idx = headSection.indexOf(marker);
     if (idx >= 0) {
-      const head = prevRaw.slice(0, idx + marker.length);
-      const tail = prevRaw.slice(idx + marker.length).replace(/^\r?\n/, "");
-      nextRaw = `${head}\n${entry}\n${tail}`.trimEnd() + "\n";
+      const head = headSection.slice(0, idx + marker.length);
+      const tail = headSection.slice(idx + marker.length).replace(/^\r?\n/, "");
+      nextHead = `${head}\n${entry}\n${tail}`.trimEnd();
     } else {
-      nextRaw = `${prevRaw.trimEnd()}\n\n## 进展手记\n${entry}\n`;
+      nextHead = `${headSection.trimEnd()}\n\n## 进展手记\n${entry}`;
     }
+
+    const nextRaw = notesSection ? `${nextHead}\n\n${notesSection.trimEnd()}\n` : `${nextHead}\n`;
 
     this.recordHistory("append_project_log", id, prevRaw, nextRaw);
     this.atomicWrite(filePath, nextRaw);
     return { id, entry };
+  }
+
+  public appendProjectNote(idOrKeyword: string, markdown: string): { id: string; appended: string } {
+    const { id, content: prevRaw } = this.getProject(idOrKeyword);
+    const filePath = this.projectPath(id);
+    const body = markdown.replace(/\r\n/g, "\n").trim();
+    if (!body) {
+      throw new Error("Note markdown content cannot be empty.");
+    }
+    const notesAnchor = "<!-- flownote:notes-start -->";
+    let nextRaw: string;
+    if (prevRaw.includes(notesAnchor) || prevRaw.includes("\n## 任务笔记\n")) {
+      nextRaw = `${prevRaw.trimEnd()}\n\n${body}\n`;
+    } else {
+      nextRaw = `${prevRaw.trimEnd()}\n\n${notesAnchor}\n## 任务笔记\n\n${body}\n`;
+    }
+    this.recordHistory("append_project_note", id, prevRaw, nextRaw);
+    this.atomicWrite(filePath, nextRaw);
+    return { id, appended: body };
   }
 }

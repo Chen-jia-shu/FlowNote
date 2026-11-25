@@ -37,7 +37,7 @@ jobs:
       - name: Build & test Codex MCP server
         run: npm run test:mcp
 
-      - name: Build FlowNote Windows installer (NSIS + MSI)
+      - name: Build Timeflow Windows installer (NSIS + MSI)
         run: npm run tauri:build
 
       - name: Package Portable ZIP with Codex MCP server
@@ -53,7 +53,7 @@ jobs:
           $portable = "$stage/portable"
           New-Item -ItemType Directory -Force -Path $portable | Out-Null
 
-          Copy-Item "apps/desktop/src-tauri/target/release/flownote-desktop.exe" "$portable/FlowNote.exe"
+          Copy-Item "apps/desktop/src-tauri/target/release/flownote-desktop.exe" "$portable/Timeflow.exe"
           $wv2 = Get-ChildItem "apps/desktop/src-tauri/target/release" -Recurse -Filter "WebView2Loader.dll" | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
           if ($wv2) {
             Copy-Item $wv2.FullName "$portable/WebView2Loader.dll"
@@ -62,7 +62,7 @@ jobs:
           npx --yes esbuild packages/mcp-server/src/index.ts --bundle --platform=node --format=esm --target=node20 --outfile="$portable/flownote-mcp.mjs"
           Copy-Item "setup-codex-mcp.ps1" "$portable/setup-codex-mcp.ps1"
 
-          $portableZip = "$stage/FlowNote-Portable-win-x64-$tag.zip"
+          $portableZip = "$stage/Timeflow-Portable-win-x64-$tag.zip"
           Compress-Archive -Path "$portable/*" -DestinationPath $portableZip -Force
 
           New-Item -ItemType Directory -Force -Path "$stage/assets" | Out-Null
@@ -75,7 +75,7 @@ jobs:
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: FlowNote-Windows-x64-${{ env.RELEASE_TAG }}
+          name: Timeflow-Windows-x64-${{ env.RELEASE_TAG }}
           path: release-stage/assets/*
 
       - name: Publish assets to GitHub Release
@@ -88,7 +88,7 @@ jobs:
           $files = Get-ChildItem "release-stage/assets" | ForEach-Object { $_.FullName }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag @files --title "FlowNote $tag" --generate-notes
+            gh release create $tag @files --title "Timeflow $tag" --generate-notes
           } else {
             gh release upload $tag @files --clobber
           }

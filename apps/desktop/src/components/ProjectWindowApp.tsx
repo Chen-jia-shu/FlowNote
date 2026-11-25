@@ -6,6 +6,7 @@ import {
   DEFAULT_SETTINGS,
   closeProjectWindow,
   deleteProject,
+  getFlowNoteDir,
   isTauriRuntime,
   listenProjectChanges,
   listenProjectDeleted,
@@ -17,7 +18,7 @@ import {
   startNativeResize
 } from "../storage";
 import { hexToRgba, isLightColor } from "../utils";
-import { computeProjectStats, markdownToProject } from "../projectUtils";
+import { computeProjectStats, markdownToProject, projectToMarkdown } from "../projectUtils";
 import { DoneStampFilterDefs } from "./DoneStamp";
 import { ProjectView } from "./ProjectView";
 import { CloseIcon, PinIcon } from "./Icons";
@@ -30,24 +31,29 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   const [project, setProject] = useState<ProjectTask | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [customFonts, setCustomFonts] = useState<FontProfile[]>([]);
+  const [flowNoteDir, setFlowNoteDir] = useState("");
   const [pinned, setPinned] = useState(true);
   const [statusText, setStatusText] = useState("独立长任务窗");
   const saveTimerRef = useRef<number | null>(null);
   const selfSavedAtRef = useRef<number>(0);
+  const lastSelfContentRef = useRef<string>("");
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const [allProjs, loadedSettings, fonts] = await Promise.all([
+      const [allProjs, loadedSettings, fonts, dir] = await Promise.all([
         loadAllProjects(),
         loadSettings(),
-        loadUserCustomFonts()
+        loadUserCustomFonts(),
+        getFlowNoteDir()
       ]);
       if (!active) return;
       setSettings(loadedSettings);
       setCustomFonts(fonts);
+      setFlowNoteDir(dir);
       if (allProjs[projectId]) {
         setProject(allProjs[projectId]);
+        lastSelfContentRef.current = projectToMarkdown(allProjs[projectId]).trim();
       }
     })();
     return () => {
@@ -60,10 +66,13 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
     listenSettingsSync((next) => setSettings(next)).then((u) => u && cleanups.push(u));
     listenProjectChanges(({ id, content }) => {
       if (id !== projectId) return;
-      if (Date.now() - selfSavedAtRef.current < 550) return;
+      const incomingTrimmed = (content || "").replace(/\r\n/g, "\n").trim();
+      if (incomingTrimmed === lastSelfContentRef.current) return;
+      if (Date.now() - selfSavedAtRef.current < 900) return;
       const extVer = Date.now();
       const parsed = markdownToProject(id, content);
       parsed.lines = parsed.lines.map((l) => ({ ...l, syncVersion: extVer }));
+      lastSelfContentRef.current = incomingTrimmed;
       setProject(parsed);
     }).then((u) => u && cleanups.push(u));
     listenProjectDeleted((id) => {
@@ -85,9 +94,10 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(async () => {
         selfSavedAtRef.current = Date.now();
+        lastSelfContentRef.current = projectToMarkdown(next).trim();
         await saveProject(next);
         setStatusText("已同步落盘");
-      }, 220);
+      }, 240);
       return next;
     });
   }, []);
@@ -221,6 +231,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
         {project ? (
           <ProjectView
             standalone
+            flowNoteDir={flowNoteDir}
             project={project}
             settings={settings}
             bgIsLight={bgIsLight}

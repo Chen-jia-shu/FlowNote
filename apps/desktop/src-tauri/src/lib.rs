@@ -141,6 +141,77 @@ fn atomic_write_file(target: &Path, content: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\r' | b'\n' | b' ' | b'\t' => continue,
+            _ => return Err("Invalid base64 image payload".to_string()),
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn save_image_asset(
+    state: State<'_, AppState>,
+    data_base64: String,
+    ext: Option<String>,
+) -> Result<String, String> {
+    ensure_layout(&state.base_dir)?;
+    let cleaned_ext: String = ext
+        .unwrap_or_else(|| "png".to_string())
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(6)
+        .collect();
+    let safe_ext = match cleaned_ext.as_str() {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" => cleaned_ext,
+        _ => "png".to_string(),
+    };
+    let raw_b64 = match data_base64.find(",") {
+        Some(idx) if data_base64.starts_with("data:") => &data_base64[idx + 1..],
+        _ => data_base64.as_str(),
+    };
+    let bytes = decode_base64(raw_b64)?;
+    if bytes.is_empty() {
+        return Err("Empty image payload".to_string());
+    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut seq: u32 = 0;
+    let file_name = loop {
+        let candidate = if seq == 0 {
+            format!("img_{}.{}", ts, safe_ext)
+        } else {
+            format!("img_{}_{}.{}", ts, seq, safe_ext)
+        };
+        if !state.base_dir.join("assets").join(&candidate).exists() {
+            break candidate;
+        }
+        seq += 1;
+    };
+    let target = state.base_dir.join("assets").join(&file_name);
+    fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+    Ok(format!("assets/{}", file_name))
+}
+
 #[tauri::command]
 fn get_flownote_dir(state: State<'_, AppState>) -> String {
     state.base_dir.to_string_lossy().to_string()
@@ -540,7 +611,7 @@ fn ensure_appearance_window(
     };
 
     let win = WebviewWindowBuilder::new(app, "appearance", WebviewUrl::App(url.into()))
-        .title("FlowNote 外观与调色")
+        .title("Timeflow 外观与调色")
         .inner_size(328.0, 560.0)
         .min_inner_size(292.0, 380.0)
         .resizable(true)
@@ -661,7 +732,7 @@ async fn open_project_window(app: AppHandle, project_id: String) -> Result<(), S
 
     let url = format!("index.html?window=project&id={}", project_id);
     let win = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
-        .title("FlowNote 长任务便签")
+        .title("Timeflow 长任务便签")
         .inner_size(400.0, 560.0)
         .min_inner_size(300.0, 340.0)
         .resizable(true)
@@ -987,15 +1058,15 @@ pub fn run() {
             spawn_edge_dock_settler(handle.clone(), dock.clone());
 
             // 3. Register System Tray icon
-            let show_item = MenuItem::with_id(app, "show", "显示 / 聚焦 FlowNote", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "show", "显示 / 聚焦 Timeflow", true, None::<&str>)?;
             let undock_item = MenuItem::with_id(app, "undock", "取消贴边并居中", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出 FlowNote", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "退出 Timeflow", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &undock_item, &quit_item])?;
 
             let _tray = TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
-                .tooltip("FlowNote - 置顶周便签 (Alt+Shift+N)")
+                .tooltip("Timeflow - 置顶时间工作流 (Alt+Shift+N)")
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(w) = app.get_webview_window("main") {
@@ -1093,6 +1164,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_flownote_dir,
+            save_image_asset,
             load_all_notes,
             save_day_note,
             load_all_projects,

@@ -206,6 +206,8 @@ export function computeProjectStats(lines: NoteLine[]): {
 
 const PROJ_META_LINE_RE = /^<!--\s*project-meta:([^>]*)-->$/;
 const LOG_SECTION_HEADER = "## 进展手记";
+const NOTES_ANCHOR = "<!-- flownote:notes-start -->";
+const NOTES_SECTION_HEADER = "## 任务笔记";
 
 /** Serialize a ProjectTask into a clean, human & Codex readable Markdown file */
 export function projectToMarkdown(proj: ProjectTask): string {
@@ -232,10 +234,17 @@ export function projectToMarkdown(proj: ProjectTask): string {
       parts.push(`- \`${log.ts}\` ${log.text.replace(/\r?\n/g, " ").trim()}`);
     }
   }
+  if (proj.notes && proj.notes.trim().length > 0) {
+    parts.push("");
+    parts.push(NOTES_ANCHOR);
+    parts.push(NOTES_SECTION_HEADER);
+    parts.push("");
+    parts.push(proj.notes.replace(/\r\n/g, "\n").trimEnd());
+  }
   return parts.join("\n") + "\n";
 }
 
-/** Parse a `projects/<id>.md` file back into a ProjectTask */
+/** Parse a `projects/<id>.md` file back into a ProjectTask (strictly isolating notes from outline & logs) */
 export function markdownToProject(id: string, md: string): ProjectTask {
   const raw = (md || "").replace(/\r\n/g, "\n");
   let title = "长任务清单";
@@ -258,10 +267,29 @@ export function markdownToProject(id: string, md: string): ProjectTask {
     if (am) archived = am[1] === "true";
   }
 
-  // Split into outline section vs progress log section
-  const logIdx = raw.indexOf(`\n${LOG_SECTION_HEADER}`);
-  const mainPart = logIdx >= 0 ? raw.slice(0, logIdx) : raw;
-  const logPart = logIdx >= 0 ? raw.slice(logIdx + LOG_SECTION_HEADER.length + 1) : "";
+  // 1. Split off free-form Markdown notes FIRST so headings/todos inside notes never pollute outline or logs
+  let beforeNotes = raw;
+  let notes = "";
+  const anchorIdx = raw.indexOf(NOTES_ANCHOR);
+  if (anchorIdx >= 0) {
+    beforeNotes = raw.slice(0, anchorIdx);
+    let afterAnchor = raw.slice(anchorIdx + NOTES_ANCHOR.length).replace(/^\n+/, "");
+    if (afterAnchor.startsWith(NOTES_SECTION_HEADER)) {
+      afterAnchor = afterAnchor.slice(NOTES_SECTION_HEADER.length).replace(/^\n+/, "");
+    }
+    notes = afterAnchor.trimEnd();
+  } else {
+    const notesHdrIdx = raw.indexOf(`\n${NOTES_SECTION_HEADER}\n`);
+    if (notesHdrIdx >= 0) {
+      beforeNotes = raw.slice(0, notesHdrIdx);
+      notes = raw.slice(notesHdrIdx + NOTES_SECTION_HEADER.length + 2).replace(/^\n+/, "").trimEnd();
+    }
+  }
+
+  // 2. Split remaining top section into outline vs progress log
+  const logIdx = beforeNotes.indexOf(`\n${LOG_SECTION_HEADER}`);
+  const mainPart = logIdx >= 0 ? beforeNotes.slice(0, logIdx) : beforeNotes;
+  const logPart = logIdx >= 0 ? beforeNotes.slice(logIdx + LOG_SECTION_HEADER.length + 1) : "";
 
   // Remove header / meta / section heading lines before parsing outline items
   const outlineBody = mainPart
@@ -286,7 +314,7 @@ export function markdownToProject(id: string, md: string): ProjectTask {
     }
   }
 
-  return { id, title, createdAt, updatedAt, archived, lines, logs };
+  return { id, title, createdAt, updatedAt, archived, lines, logs, notes };
 }
 
 export interface AutoMatrixCell {

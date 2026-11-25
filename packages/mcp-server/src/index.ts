@@ -204,6 +204,21 @@ if (!readOnly) {
       };
     }
   );
+
+  server.tool(
+    "append_project_note",
+    "Append Markdown notes (formulas, code snippets, tables, analysis) to the '## 任务笔记' section of a Long-Term Task page.",
+    {
+      project_id_or_title: z.string().min(1).describe("Project ID or title keyword"),
+      markdown: z.string().min(1).describe("Markdown content to append to the project's notes")
+    },
+    async ({ project_id_or_title, markdown }) => {
+      const res = store.appendProjectNote(project_id_or_title, markdown);
+      return {
+        content: [{ type: "text", text: `已追加到长任务 (${res.id}) 任务笔记：\n${res.appended}` }]
+      };
+    }
+  );
 }
 
 server.tool(

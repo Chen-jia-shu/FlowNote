@@ -106,6 +106,8 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
       "utf8"
     );
     store.appendProjectLog("rebuild", "结构4 G0W0 子阶段日志推进到 32%");
+    store.appendProjectNote("束缚激子", "### 展宽公式\n\n- [ ] 笔记里的临时待办不应计入大纲总数\n\n$$L(\\omega) = \\frac{\\eta}{\\pi(\\omega^2 + \\eta^2)}$$");
+    store.appendProjectLog("p_optics", "确认 Lorentz 展宽系数 eta=0.05 eV");
     const projs = store.listProjects();
     assert.equal(projs.length, 2);
     const rebuildProj = projs.find((p) => p.id === "p_rebuild")!;
@@ -117,7 +119,11 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
     const opticsProj = projs.find((p) => p.id === "p_optics")!;
     assert.equal(opticsProj.createdAt, "2026-11-25 14:20");
     assert.equal(opticsProj.updatedAt, "2026-11-25 16:45");
+    assert.equal(opticsProj.totalTodos, 1);
     assert.equal(opticsProj.doingCount, 1);
+    assert.equal(opticsProj.logCount, 1);
+    const opticsRaw = store.getProject("p_optics").content;
+    assert.ok(opticsRaw.indexOf("## 进展手记") < opticsRaw.indexOf("<!-- flownote:notes-start -->"));
     assert.match(store.getProject("rebuild").content, /G0W0 子阶段日志推进到 32%/);
 
     // 9. History log exists and recorded writes

@@ -174,3 +174,177 @@ input[type="range"].slim-range::-webkit-slider-thumb {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
   cursor: pointer;
 }
+
+/* ---- Research Markdown Prose (Project Notes A1 Preview) ---- */
+.flownote-md-prose {
+  font-size: 0.94em;
+  line-height: 1.72;
+  word-break: break-word;
+}
+.flownote-md-prose > *:first-child {
+  margin-top: 0;
+}
+.flownote-md-prose > *:last-child {
+  margin-bottom: 0;
+}
+.flownote-md-prose h1 {
+  font-size: 1.38em;
+  font-weight: 700;
+  margin: 0.9em 0 0.45em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid currentColor;
+  border-bottom-color: color-mix(in srgb, currentColor 14%, transparent);
+}
+.flownote-md-prose h2 {
+  font-size: 1.18em;
+  font-weight: 700;
+  margin: 0.85em 0 0.35em;
+}
+.flownote-md-prose h3 {
+  font-size: 1.04em;
+  font-weight: 600;
+  margin: 0.7em 0 0.28em;
+}
+.flownote-md-prose p {
+  margin: 0.48em 0;
+}
+.flownote-md-prose ul,
+.flownote-md-prose ol {
+  margin: 0.45em 0;
+  padding-left: 1.45em;
+}
+.flownote-md-prose ul {
+  list-style-type: disc;
+}
+.flownote-md-prose ol {
+  list-style-type: decimal;
+}
+.flownote-md-prose li {
+  margin: 0.2em 0;
+}
+.flownote-md-prose blockquote {
+  margin: 0.6em 0;
+  padding: 0.35em 0.85em;
+  border-left: 3px solid color-mix(in srgb, currentColor 35%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  border-radius: 0 6px 6px 0;
+  opacity: 0.92;
+}
+.flownote-md-prose hr {
+  border: none;
+  border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  margin: 0.9em 0;
+}
+.flownote-md-prose a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  opacity: 0.9;
+}
+.flownote-md-prose :not(pre) > code {
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  font-size: 0.86em;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.flownote-md-prose .fn-code-wrap {
+  margin: 0.65em 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.flownote-md-prose .fn-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 10px;
+  font-size: 10.5px;
+  font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.flownote-md-prose .fn-code-lang {
+  opacity: 0.6;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.flownote-md-prose .fn-code-copy {
+  cursor: pointer;
+  padding: 1px 7px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+.flownote-md-prose .fn-code-copy:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.flownote-md-prose pre {
+  margin: 0;
+  padding: 9px 11px;
+  overflow-x: auto;
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  font-size: 0.85em;
+  line-height: 1.55;
+}
+.flownote-md-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.65em 0;
+  font-size: 0.88em;
+}
+.flownote-md-prose th,
+.flownote-md-prose td {
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  padding: 5px 8px;
+  text-align: left;
+}
+.flownote-md-prose th {
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.flownote-md-prose .fn-math-block {
+  margin: 0.65em 0;
+  padding: 0.35em 0.5em;
+  overflow-x: auto;
+  text-align: center;
+}
+.flownote-md-prose .fn-md-img {
+  max-width: 100%;
+  max-height: 360px;
+  border-radius: 8px;
+  margin: 0.5em 0;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+/* Highlight.js balanced light & dark syntax colors */
+.fn-prose-dark .hljs-keyword,
+.fn-prose-dark .hljs-selector-tag { color: #c792ea; }
+.fn-prose-dark .hljs-string,
+.fn-prose-dark .hljs-addition { color: #a5e075; }
+.fn-prose-dark .hljs-number,
+.fn-prose-dark .hljs-literal { color: #f78c6c; }
+.fn-prose-dark .hljs-title,
+.fn-prose-dark .hljs-function { color: #82aaff; }
+.fn-prose-dark .hljs-comment,
+.fn-prose-dark .hljs-quote { color: #7c8798; font-style: italic; }
+.fn-prose-dark .hljs-built_in,
+.fn-prose-dark .hljs-type { color: #ffcb6b; }
+
+.fn-prose-light .hljs-keyword,
+.fn-prose-light .hljs-selector-tag { color: #7c3aed; }
+.fn-prose-light .hljs-string,
+.fn-prose-light .hljs-addition { color: #16794b; }
+.fn-prose-light .hljs-number,
+.fn-prose-light .hljs-literal { color: #b45309; }
+.fn-prose-light .hljs-title,
+.fn-prose-light .hljs-function { color: #1d4ed8; }
+.fn-prose-light .hljs-comment,
+.fn-prose-light .hljs-quote { color: #6b7280; font-style: italic; }
+.fn-prose-light .hljs-built_in,
+.fn-prose-light .hljs-type { color: #9a3412; }
+

@@ -7,8 +7,10 @@ import {
   formatProjectHeaderTimeline,
   formatProjectItemTimeline,
   isMeaningfulUpdate,
-  nowProjectStamp
+  nowProjectStamp,
+  projectToMarkdown
 } from "../projectUtils";
+import { resolveAssetUrl, saveImageAsset } from "../storage";
 import {
   applySameListDrop,
   collectRowKeyRange,
@@ -42,6 +44,7 @@ import {
   type ActiveDragVisualState
 } from "./DragOverlay";
 import { SelectionActionBar } from "./SelectionActionBar";
+import { ProjectNotesEditor } from "./ProjectNotesEditor";
 import { PlusIcon } from "./Icons";
 
 interface ProjectViewProps {
@@ -50,6 +53,7 @@ interface ProjectViewProps {
   bgIsLight: boolean;
   headerIsLight: boolean;
   standalone?: boolean;
+  flowNoteDir?: string;
   allProjects?: ProjectTask[];
   weekDates?: string[];
   todayYMD?: string;
@@ -73,6 +77,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   bgIsLight,
   headerIsLight,
   standalone = false,
+  flowNoteDir,
   allProjects = [],
   weekDates,
   todayYMD,
@@ -90,6 +95,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [logDraft, setLogDraft] = useState("");
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [notesFocusMode, setNotesFocusMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [localKeepOriginal, setLocalKeepOriginal] = useState(false);
   const lastSelectAnchorRef = useRef<string | null>(null);
@@ -339,21 +345,18 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     }
   };
 
-  const handlePasteImage = (_ymd: string, file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const imgLine: NoteLine = {
-        id: uid(),
-        type: "image",
-        done: false,
-        html: "",
-        indent: 0,
-        name: file.name || "screenshot.png",
-        src: String(reader.result || "")
-      };
-      mutateLines((prev) => [...prev, imgLine]);
+  const handlePasteImage = async (_ymd: string, file: File) => {
+    const assetSrc = await saveImageAsset(file);
+    const imgLine: NoteLine = {
+      id: uid(),
+      type: "image",
+      done: false,
+      html: "",
+      indent: 0,
+      name: file.name || "screenshot.png",
+      src: assetSrc
     };
-    reader.readAsDataURL(file);
+    mutateLines((prev) => [...prev, imgLine]);
   };
 
   const handleAddLog = () => {
@@ -565,9 +568,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     return () => setActiveDrag(null);
   }, []);
 
-  // Reset block selection when switching projects or pressing Escape
+  // Reset block selection & focus mode when switching projects or pressing Escape
   useEffect(() => {
     setSelectedIds([]);
+    setNotesFocusMode(false);
     lastSelectAnchorRef.current = null;
   }, [project.id]);
 
@@ -763,13 +767,15 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const runningAmber = bgIsLight ? "#b86e0c" : "#f0ad4e";
 
   return (
-    <div className="space-y-3">
+    <div className={notesFocusMode ? "h-full flex flex-col" : "space-y-3"}>
       <NotionDragOverlay
         dragState={activeDrag?.visual || null}
         accentColor={settings.headerColor}
         bgIsLight={bgIsLight}
       />
 
+      {!notesFocusMode && (
+        <>
       {/* 1. Project Header Card (Title + Start/Update Timestamps + Progress Bar + Mode Toggles) */}
       <div
         className="rounded-xl p-3 border space-y-2"
@@ -1007,7 +1013,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     <DragGrip onPointerDown={(e) => startRowDrag(e, idx)} />
                     <div className="relative group inline-block max-w-full">
                       <img
-                        src={line.src}
+                        src={resolveAssetUrl(line.src, flowNoteDir)}
                         alt={line.name || "长任务图片"}
                         className="max-h-40 rounded-lg border border-current/15 shadow-sm"
                       />
@@ -1314,8 +1320,34 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           </div>
         )}
       </div>
+        </>
+      )}
 
-      {/* 4. Quiet Project Lifecycle Footer (Archive / Delete) */}
+      {/* 4. Notion-Style Markdown Research Notes (A1: Edit / Split / Preview + Slash Menu + KaTeX + Code Copy + Paste Image) */}
+      <ProjectNotesEditor
+        projectId={project.id}
+        projectTitle={project.title}
+        value={project.notes || ""}
+        onChange={(nextNotes) =>
+          onUpdateProject((prev) => ({
+            ...prev,
+            updatedAt: nowProjectStamp(),
+            notes: nextNotes
+          }))
+        }
+        flowNoteDir={flowNoteDir}
+        accentColor={settings.headerColor}
+        bgIsLight={bgIsLight}
+        focusMode={notesFocusMode}
+        onToggleFocusMode={() => setNotesFocusMode((v) => !v)}
+        onExportProjectMd={() => {
+          const md = projectToMarkdown(project);
+          navigator.clipboard?.writeText(md).catch(() => {});
+        }}
+      />
+
+      {/* 5. Quiet Project Lifecycle Footer (Archive / Delete) */}
+      {!notesFocusMode && (
       <div className="pt-2 border-t border-current/10 flex items-center justify-between text-[10.5px] font-ui opacity-65 select-none">
         <button
           type="button"
@@ -1359,6 +1391,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           </div>
         )}
       </div>
+      )}
       {projectSelectionInfo.items.length > 0 && (
         <div className="sticky bottom-1 -mx-2.5 z-30">
           <SelectionActionBar

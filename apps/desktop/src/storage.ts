@@ -35,8 +35,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   edgeAutoFold: true,
   reminderLeadMinutes: 15,
   showUpcomingBar: true,
-  expandedArchives: {}
+  expandedArchives: {},
+  collapsedDays: {},
+  collapsedParents: {},
+  archivesSectionCollapsed: false,
+  locationCoords: null
 };
+
+let cachedFlowNoteDir = "";
 
 function createStarterNotes(): Record<string, NoteLine[]> {
   const today = getTodayYMD();
@@ -118,9 +124,65 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
 
 export async function getFlowNoteDir(): Promise<string> {
   if (isTauriRuntime()) {
-    return invoke<string>("get_flownote_dir");
+    const dir = await invoke<string>("get_flownote_dir");
+    cachedFlowNoteDir = dir;
+    return dir;
   }
   return "~/FlowNote (Web 预览模式)";
+}
+
+/**
+ * Save a pasted/uploaded image file to `%USERPROFILE%/FlowNote/assets/img_xxx.png`
+ * in Tauri mode (returning clean relative path `assets/img_xxx.png`), or data URL in web preview.
+ */
+export async function saveImageAsset(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("Failed to read image"));
+    reader.readAsDataURL(file);
+  });
+  if (!isTauriRuntime()) {
+    return dataUrl;
+  }
+  const mimeExt = file.type.split("/")[1]?.replace("jpeg", "jpg") || "";
+  const nameExt = file.name.includes(".") ? file.name.split(".").pop() || "" : "";
+  const ext = (mimeExt || nameExt || "png").toLowerCase();
+  try {
+    if (!cachedFlowNoteDir) {
+      await getFlowNoteDir();
+    }
+    const relPath = await invoke<string>("save_image_asset", {
+      dataBase64: dataUrl,
+      ext
+    });
+    return relPath;
+  } catch {
+    return dataUrl;
+  }
+}
+
+/** Resolve relative `assets/img_xxx.png` paths to Tauri asset protocol URLs while keeping data/http URLs intact */
+export function resolveAssetUrl(src: string | undefined, baseDir?: string): string {
+  if (!src) return "";
+  const trimmed = src.trim();
+  if (
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("asset:") ||
+    trimmed.startsWith("blob:")
+  ) {
+    return trimmed;
+  }
+  const cleanRel = trimmed.replace(/^\.\/+/, "").replace(/^\\+/, "");
+  const dir = baseDir || cachedFlowNoteDir;
+  if (isTauriRuntime() && dir && !dir.startsWith("~")) {
+    const sep = dir.includes("\\") ? "\\" : "/";
+    const full = `${dir.replace(/[\\/]+$/, "")}${sep}${cleanRel.replace(/[\\/]/g, sep)}`;
+    return convertFileSrc(full);
+  }
+  return trimmed;
 }
 
 /**

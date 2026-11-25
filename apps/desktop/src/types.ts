@@ -50,6 +50,8 @@ export interface ProjectTask {
   archived: boolean;
   lines: NoteLine[];
   logs: ProjectLogEntry[];
+  /** Free-form Notion-style Markdown research/project notes stored under `## 任务笔记` */
+  notes?: string;
 }
 
 export interface FontProfile {
@@ -71,6 +73,12 @@ export interface ThemePreset {
   bgColor: string;
   bgOpacity: number;
   recommendedFont?: string;
+}
+
+export interface LocationCoords {
+  lat: number;
+  lon: number;
+  label?: string;
 }
 
 export interface AppSettings {
@@ -95,6 +103,14 @@ export interface AppSettings {
   reminderLeadMinutes: number;
   showUpcomingBar: boolean;
   expandedArchives: Record<string, boolean>;
+  /** Persisted folded days in Time Flow (YYYY-MM-DD -> true) */
+  collapsedDays: Record<string, boolean>;
+  /** Persisted folded parent task trees (`${ymd}:${lineId}` -> true) */
+  collapsedParents: Record<string, boolean>;
+  /** True when the entire past-weeks archive drawer is collapsed/hidden */
+  archivesSectionCollapsed: boolean;
+  /** Cached or custom local coordinates displayed in the header clock bar */
+  locationCoords: LocationCoords | null;
 }
 
 export interface ArchivedWeekGroup {

@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { AppearanceWindowApp } from "./components/AppearanceWindowApp";
 import { ProjectWindowApp } from "./components/ProjectWindowApp";
+import "katex/dist/katex.min.css";
 import "./index.css";
 
 const params =
