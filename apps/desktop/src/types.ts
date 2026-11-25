@@ -20,6 +20,10 @@ export interface NoteLine {
   indent?: number;
   /** Original draft/source timestamp "YYYY-MM-DD HH:mm" shown as an independent visual stamp */
   origin?: string;
+  /** Item creation/draft timestamp "YYYY-MM-DD HH:mm" (used on Long-Term Task items) */
+  createdAt?: string;
+  /** Item last update timestamp "YYYY-MM-DD HH:mm" (used on Long-Term Task items) */
+  updatedAt?: string;
   /** Completion timestamp "YYYY-MM-DD HH:mm" recorded when a todo is checked off */
   doneAt?: string;
   src?: string;
@@ -37,7 +41,10 @@ export interface ProjectLogEntry {
 export interface ProjectTask {
   id: string;
   title: string;
+  /** Project creation timestamp "YYYY-MM-DD HH:mm" (backward-compatible with "YYYY-MM-DD") */
   createdAt: string;
+  /** Project last update timestamp "YYYY-MM-DD HH:mm" */
+  updatedAt?: string;
   archived: boolean;
   lines: NoteLine[];
   logs: ProjectLogEntry[];

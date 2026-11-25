@@ -78,7 +78,7 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
     assert.equal(archives[0].label, "11.15 - 11.21 一周零碎记录");
     assert.equal(archives[0].openTodos, 1);
 
-    // 8. Long-term task projects (tri-state [-] doing / [x] done + progress journal)
+    // 8. Long-term task projects (tri-state [-] doing / [x] done + progress journal + v1.5.0 created/updated timestamps)
     fs.writeFileSync(
       path.join(store.projectsDir, "p_rebuild.md"),
       [
@@ -93,13 +93,31 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
       ].join("\n"),
       "utf8"
     );
+    fs.writeFileSync(
+      path.join(store.projectsDir, "p_optics.md"),
+      [
+        "# 束缚激子光谱分析",
+        "<!-- project-meta: created=2026-11-25T14:20 updated=2026-11-25T16:45 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [-] S2 激子组分分析 <!-- created:2026-11-25 14:22 --> <!-- updated:2026-11-25 16:45 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
     store.appendProjectLog("rebuild", "结构4 G0W0 子阶段日志推进到 32%");
     const projs = store.listProjects();
-    assert.equal(projs.length, 1);
-    assert.equal(projs[0].totalTodos, 3);
-    assert.equal(projs[0].doingCount, 1);
-    assert.equal(projs[0].doneCount, 1);
-    assert.equal(projs[0].logCount, 1);
+    assert.equal(projs.length, 2);
+    const rebuildProj = projs.find((p) => p.id === "p_rebuild")!;
+    assert.equal(rebuildProj.createdAt, "2026-11-24");
+    assert.equal(rebuildProj.totalTodos, 3);
+    assert.equal(rebuildProj.doingCount, 1);
+    assert.equal(rebuildProj.doneCount, 1);
+    assert.equal(rebuildProj.logCount, 1);
+    const opticsProj = projs.find((p) => p.id === "p_optics")!;
+    assert.equal(opticsProj.createdAt, "2026-11-25 14:20");
+    assert.equal(opticsProj.updatedAt, "2026-11-25 16:45");
+    assert.equal(opticsProj.doingCount, 1);
     assert.match(store.getProject("rebuild").content, /G0W0 子阶段日志推进到 32%/);
 
     // 9. History log exists and recorded writes

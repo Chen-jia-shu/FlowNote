@@ -55,8 +55,18 @@ import {
   computeProjectStats,
   cycleTodoLineState,
   markdownToProject,
+  nowProjectStamp,
   projectUid
 } from "./projectUtils";
+import {
+  applySameListDrop,
+  computeListDropPlacement,
+  getDragSliceRange,
+  moveBlockByKeyboard,
+  removeDragSlice,
+  shiftSliceToIndent,
+  type DropPlacement
+} from "./outlineDrag";
 import {
   WEEKDAYS_SHORT,
   computeArchivedWeeks,
@@ -106,6 +116,11 @@ import { DoneStamp, DoneStampFilterDefs, DoneTimeStamp } from "./components/Done
 import { OriginStamp } from "./components/OriginStamp";
 import { TriStateCheckbox } from "./components/TriStateCheckbox";
 import { ProjectView } from "./components/ProjectView";
+import {
+  DragGrip,
+  NotionDragOverlay,
+  type ActiveDragVisualState
+} from "./components/DragOverlay";
 
 export default function App() {
   const todayYMD = useMemo(() => getTodayYMD(), []);
@@ -136,6 +151,12 @@ export default function App() {
   const [projects, setProjects] = useState<Record<string, ProjectTask>>({});
   const [activePageTab, setActivePageTab] = useState<string>("weekly");
   const [showArchivedProjects, setShowArchivedProjects] = useState(false);
+  const [weeklyDrag, setWeeklyDrag] = useState<{
+    sourceYmd: string;
+    rootLineId: string;
+    singleOnly: boolean;
+    visual: ActiveDragVisualState;
+  } | null>(null);
 
   const saveTimersRef = useRef<Record<string, number>>({});
   const projSaveTimersRef = useRef<Record<string, number>>({});
@@ -144,9 +165,14 @@ export default function App() {
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const imageInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const mainScrollRef = useRef<HTMLElement>(null);
   const savedSelectionRef = useRef<SavedTextSelection | null>(null);
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   settingsRef.current = settings;
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
+  const collapsedParentsRef = useRef(collapsedParents);
+  collapsedParentsRef.current = collapsedParents;
 
   const allFonts = useMemo(() => [...userFonts, ...BUILTIN_FONTS], [userFonts]);
 
@@ -316,14 +342,19 @@ export default function App() {
   const createNewProject = useCallback(
     (initialTitle = "新建长任务", initialLines?: NoteLine[]) => {
       const id = projectUid();
+      const stamp = nowProjectStamp();
       const lines: NoteLine[] =
         initialLines && initialLines.length > 0
-          ? initialLines
+          ? initialLines.map((l) =>
+              l.type !== "image" && stripHtml(l.html) !== ""
+                ? { ...l, createdAt: l.createdAt || l.origin || stamp }
+                : l
+            )
           : [{ id: uid(), type: "todo", done: false, doing: false, html: "", indent: 0, syncVersion: 1 }];
       const created: ProjectTask = {
         id,
         title: initialTitle,
-        createdAt: todayYMD,
+        createdAt: stamp,
         archived: false,
         lines: normalizeLineIndents(lines),
         logs: []
@@ -334,7 +365,7 @@ export default function App() {
       setActivePageTab(id);
       return id;
     },
-    [todayYMD]
+    []
   );
 
   const handleDeleteProject = useCallback(async (id: string) => {
@@ -443,8 +474,10 @@ export default function App() {
     (ymd: string, lineId: string, html: string) => {
       if (ymd.startsWith("proj:")) {
         const projId = ymd.slice(5);
+        const nowStamp = nowProjectStamp();
         mutateProject(projId, (prev) => ({
           ...prev,
+          updatedAt: nowStamp,
           lines: prev.lines.map((l) => (l.id === lineId ? { ...l, html } : l))
         }));
         return;
@@ -1051,6 +1084,326 @@ export default function App() {
     [notes, createNewProject, scheduleDaySave]
   );
 
+  // ---- Notion-style 2D block drag & drop for weekly notes ----
+  const handleWeeklyMoveBlock = useCallback(
+    (ymd: string, lineId: string, dir: "up" | "down") => {
+      mutateDay(ymd, (prev) => moveBlockByKeyboard(prev, lineId, dir) || prev);
+      focusLineEl(lineId, "end");
+    },
+    [mutateDay, focusLineEl]
+  );
+
+  const resolveWeeklyDropPlacement = (
+    cx: number,
+    cy: number,
+    sourceYmd: string,
+    rootLineId: string,
+    singleOnly: boolean,
+    desiredIndent: number
+  ): DropPlacement | null => {
+    const hit = document.elementFromPoint(cx, cy) as HTMLElement | null;
+    if (!hit) return null;
+    const allNotes = notesRef.current;
+    const srcLines = allNotes[sourceYmd] || [];
+    const rootIdx = srcLines.findIndex((l) => l.id === rootLineId);
+    if (rootIdx === -1) return null;
+    const rootLine = srcLines[rootIdx];
+    const range = getDragSliceRange(srcLines, rootIdx, singleOnly);
+
+    // 1. Top long-term task tabs (merge into project / create new project)
+    const tabEl = hit.closest<HTMLElement>("[data-project-tab]");
+    if (tabEl) {
+      const pid = tabEl.dataset.projectTab || "";
+      const title = tabEl.dataset.projectTitle || "长任务";
+      const r = tabEl.getBoundingClientRect();
+      return {
+        kind: "project-tab",
+        targetId: pid,
+        label: pid === "__new__" ? "松手 → 独立为新长任务页" : `松手 → 并入长任务「${title.slice(0, 10)}」`,
+        rect: { top: r.top, left: r.left, width: r.width, height: r.height }
+      };
+    }
+
+    // 2. Day sections (same-day or cross-day)
+    const sec = hit.closest<HTMLElement>("[data-day-section]");
+    if (!sec) return null;
+    const targetYmd = sec.dataset.daySection || "";
+    if (!targetYmd) return null;
+    const listEl = sec.querySelector<HTMLElement>("[data-outline-list]");
+    const hasRows = Boolean(listEl && listEl.querySelector("[data-outline-row-id]"));
+    if (!listEl || !hasRows) {
+      if (targetYmd === sourceYmd) return null;
+      const r = sec.getBoundingClientRect();
+      return {
+        kind: "empty-day",
+        targetId: targetYmd,
+        label: `松手 → 移至 ${formatMoveBadgeLabel(targetYmd)}`,
+        rect: { top: r.top, left: r.left, width: r.width, height: r.height }
+      };
+    }
+    const prefix = `${targetYmd}:`;
+    const collapsedIds = new Set(
+      Object.entries(collapsedParentsRef.current)
+        .filter(([k, v]) => v && k.startsWith(prefix))
+        .map(([k]) => k.slice(prefix.length))
+    );
+    return computeListDropPlacement({
+      containerKey: targetYmd,
+      containerType: "day",
+      targetId: targetYmd,
+      lines: allNotes[targetYmd] || [],
+      collapsedIds,
+      excludeRange: targetYmd === sourceYmd ? range : null,
+      isDraggingImage: rootLine.type === "image",
+      singleOnly,
+      listEl,
+      clientX: cx,
+      clientY: cy,
+      desiredIndent,
+      crossDayLabel: targetYmd !== sourceYmd ? `移至 ${formatMoveBadgeLabel(targetYmd)}` : undefined
+    });
+  };
+
+  const applyWeeklyDrop = (
+    sourceYmd: string,
+    rootLineId: string,
+    singleOnly: boolean,
+    placement: DropPlacement
+  ) => {
+    const allNotes = notesRef.current;
+    const srcLines = allNotes[sourceYmd] || [];
+    const rootIdx = srcLines.findIndex((l) => l.id === rootLineId);
+    if (rootIdx === -1) return;
+    const range = getDragSliceRange(srcLines, rootIdx, singleOnly);
+    const slice = srcLines.slice(range[0], range[1]);
+    const rootLine = slice[0];
+    const rootText = rootLine.type === "image" ? "" : stripOriginTag(stripHtml(rootLine.html)).trim();
+
+    const flashStatus = (txt: string) => {
+      setStatusText(txt);
+      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1600);
+    };
+
+    // A. Same-day reorder / re-level
+    if (placement.kind === "lines" && placement.targetId === sourceYmd) {
+      if (placement.uncollapseLineId) {
+        const key = `${sourceYmd}:${placement.uncollapseLineId}`;
+        setCollapsedParents((prev) => ({ ...prev, [key]: false }));
+      }
+      mutateDay(sourceYmd, (prev) => {
+        const i = prev.findIndex((l) => l.id === rootLineId);
+        if (i === -1) return prev;
+        return applySameListDrop(
+          prev,
+          getDragSliceRange(prev, i, singleOnly),
+          singleOnly,
+          placement.effectiveRemGap,
+          placement.targetIndent
+        );
+      });
+      return;
+    }
+
+    // B. Drop onto a long-term task tab
+    if (placement.kind === "project-tab") {
+      const nextSource = removeDragSlice(srcLines, range, singleOnly);
+      setNotes((prev) => ({ ...prev, [sourceYmd]: nextSource }));
+      scheduleDaySave(sourceYmd, nextSource);
+      if (placement.targetId === "__new__") {
+        const children = slice.slice(1);
+        const title = rootText || "长期任务清单";
+        const initLines =
+          children.length > 0
+            ? shiftSliceToIndent(children, 0)
+            : [{ ...rootLine, indent: 0, syncVersion: (rootLine.syncVersion ?? 0) + 1 }];
+        createNewProject(title, initLines);
+        flashStatus(`已独立为长任务「${title.slice(0, 12)}」✓`);
+      } else {
+        const stamp = nowProjectStamp();
+        const originVal = formatOriginValue(sourceYmd);
+        const moved = shiftSliceToIndent(slice, 0).map((l) =>
+          l.type !== "image" && stripHtml(l.html) !== ""
+            ? { ...l, createdAt: l.createdAt || l.origin || originVal }
+            : l
+        );
+        mutateProject(placement.targetId, (prev) => ({
+          ...prev,
+          updatedAt: stamp,
+          lines: normalizeLineIndents([...prev.lines, ...moved])
+        }));
+        flashStatus(`已并入长任务「${(projects[placement.targetId]?.title || "").slice(0, 10)}」✓`);
+      }
+      return;
+    }
+
+    // C. Cross-day move (into a specific slot/level, or appended to an empty day)
+    const targetYmd = placement.targetId;
+    if (targetYmd === sourceYmd) return;
+    const originVal = formatOriginValue(sourceYmd);
+    const targetIndent = placement.kind === "lines" ? placement.targetIndent : 0;
+    const moved = shiftSliceToIndent(slice, targetIndent).map((l, i) =>
+      i === 0 && l.type !== "image" ? { ...l, origin: l.origin || originVal } : l
+    );
+    const nextSource = removeDragSlice(srcLines, range, singleOnly);
+    const tgt = [...(allNotes[targetYmd] || [])];
+    const gap = placement.kind === "lines" ? Math.min(tgt.length, placement.effectiveRemGap) : tgt.length;
+    tgt.splice(gap, 0, ...moved);
+    const nextTarget = normalizeLineIndents(tgt);
+    if (placement.kind === "lines" && placement.uncollapseLineId) {
+      const key = `${targetYmd}:${placement.uncollapseLineId}`;
+      setCollapsedParents((prev) => ({ ...prev, [key]: false }));
+    }
+    setNotes((prev) => ({ ...prev, [sourceYmd]: nextSource, [targetYmd]: nextTarget }));
+    scheduleDaySave(sourceYmd, nextSource);
+    scheduleDaySave(targetYmd, nextTarget);
+    setFlashedDay(targetYmd);
+    window.setTimeout(() => setFlashedDay(null), 1300);
+    const subCount = moved.length - 1;
+    flashStatus(
+      subCount > 0
+        ? `已连同 ${subCount} 条子项移至 ${shortMD(targetYmd)} ✓`
+        : `已移至 ${shortMD(targetYmd)} ✓`
+    );
+  };
+
+  const startWeeklyDrag = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    sourceYmd: string,
+    rootLineId: string
+  ) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startLine = (notesRef.current[sourceYmd] || []).find((l) => l.id === rootLineId);
+    const startIndent = startLine?.indent ?? 0;
+    let started = false;
+    let placement: DropPlacement | null = null;
+    let singleOnly = e.altKey;
+    let hoverTimer: number | null = null;
+    let lastHoverKey: string | null = null;
+    let raf: number | null = null;
+    let lastX = startX;
+    let lastY = startY;
+    const prevUserSelect = document.body.style.userSelect;
+
+    const clearHover = () => {
+      if (hoverTimer !== null) window.clearTimeout(hoverTimer);
+      hoverTimer = null;
+      lastHoverKey = null;
+    };
+
+    const recompute = (cx: number, cy: number, alt: boolean) => {
+      singleOnly = alt;
+      const desired = startIndent + Math.round((cx - startX) / 15);
+      const p = resolveWeeklyDropPlacement(cx, cy, sourceYmd, rootLineId, singleOnly, desired);
+      if (p) placement = p;
+
+      // 450ms hover over a collapsed parent auto-expands it
+      const hoverKey =
+        placement && placement.kind === "lines" && placement.hoverCollapsedLineId
+          ? `${placement.targetId}:${placement.hoverCollapsedLineId}`
+          : null;
+      if (hoverKey !== lastHoverKey) {
+        clearHover();
+        if (hoverKey) {
+          lastHoverKey = hoverKey;
+          hoverTimer = window.setTimeout(() => {
+            setCollapsedParents((prev) => ({ ...prev, [hoverKey]: false }));
+            window.setTimeout(() => recompute(lastX, lastY, singleOnly), 30);
+          }, 450);
+        }
+      }
+
+      const srcLines = notesRef.current[sourceYmd] || [];
+      const idx = srcLines.findIndex((l) => l.id === rootLineId);
+      if (idx === -1) return;
+      const root = srcLines[idx];
+      const range = getDragSliceRange(srcLines, idx, singleOnly);
+      const preview =
+        root.type === "image" ? `[图片] ${root.name || "截图"}` : stripHtml(root.html) || "空条目";
+      setWeeklyDrag({
+        sourceYmd,
+        rootLineId,
+        singleOnly,
+        visual: {
+          pointerX: cx,
+          pointerY: cy,
+          titlePreview: preview.slice(0, 22),
+          childCount: Math.max(0, range[1] - range[0] - 1),
+          singleOnly,
+          placement
+        }
+      });
+    };
+
+    const autoScroll = () => {
+      const scrollEl = mainScrollRef.current;
+      if (scrollEl && started) {
+        const r = scrollEl.getBoundingClientRect();
+        const edge = 40;
+        let delta = 0;
+        if (lastY < r.top + edge) delta = -Math.ceil(((r.top + edge - lastY) / edge) * 8);
+        else if (lastY > r.bottom - edge) delta = Math.ceil(((lastY - (r.bottom - edge)) / edge) * 8);
+        if (delta !== 0) {
+          scrollEl.scrollTop += delta;
+          recompute(lastX, lastY, singleOnly);
+        }
+      }
+      raf = window.requestAnimationFrame(autoScroll);
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      if (!started) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 3) return;
+        started = true;
+        document.body.style.userSelect = "none";
+        raf = window.requestAnimationFrame(autoScroll);
+      }
+      recompute(ev.clientX, ev.clientY, ev.altKey);
+    };
+
+    const cleanup = () => {
+      clearHover();
+      if (raf !== null) window.cancelAnimationFrame(raf);
+      raf = null;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+      setWeeklyDrag(null);
+    };
+
+    const onKey = (ke: KeyboardEvent) => {
+      if (ke.key === "Escape") cleanup();
+      else if (ke.key === "Alt" && started) recompute(lastX, lastY, true);
+    };
+
+    const onKeyUp = (ke: KeyboardEvent) => {
+      if (ke.key === "Alt" && started) recompute(lastX, lastY, false);
+    };
+
+    const onUp = () => {
+      const finalPlacement = placement;
+      const finalSingle = singleOnly;
+      const wasStarted = started;
+      cleanup();
+      if (wasStarted && finalPlacement) {
+        applyWeeklyDrop(sourceYmd, rootLineId, finalSingle, finalPlacement);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+  };
+
   // Debounced hover-leave for edge-docked peeking window (prevents flicker!)
   const handleWindowMouseEnter = () => {
     if (unpeekTimerRef.current) {
@@ -1146,18 +1499,46 @@ export default function App() {
       });
     });
 
+    const draggedIds = new Set<string>();
+    if (weeklyDrag && weeklyDrag.sourceYmd === ymd) {
+      const rootIdx = lines.findIndex((l) => l.id === weeklyDrag.rootLineId);
+      if (rootIdx !== -1) {
+        const [s, e] = getDragSliceRange(lines, rootIdx, weeklyDrag.singleOnly);
+        for (let k = s; k < e; k++) {
+          draggedIds.add(lines[k].id);
+        }
+      }
+    }
+    const targetParentHighlightId =
+      weeklyDrag?.visual.placement?.kind === "lines" &&
+      weeklyDrag.visual.placement.targetId === ymd
+        ? weeklyDrag.visual.placement.targetParentId
+        : null;
+
     return lines.map((line, idx) => {
+      const isBeingDragged = draggedIds.has(line.id);
+      const isTargetParent = targetParentHighlightId === line.id;
+
       if (line.type === "image") {
         return (
-          <div key={line.id} className="relative group inline-block max-w-full my-1">
-            <img src={line.src} alt={line.name || "便签图片"} className="max-h-40 rounded-lg border border-current/15 shadow-sm" />
-            <button
-              type="button"
-              onClick={() => mutateDay(ymd, (prev) => prev.filter((l) => l.id !== line.id))}
-              className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 bg-black/75 text-white text-[11px] w-5 h-5 rounded-full cursor-pointer"
-            >
-              ✕
-            </button>
+          <div
+            key={line.id}
+            data-outline-row-id={line.id}
+            className={`relative flex items-start gap-1.5 group/line my-1 ${
+              isBeingDragged ? "opacity-30" : ""
+            }`}
+          >
+            <DragGrip onPointerDown={(e) => startWeeklyDrag(e, ymd, line.id)} />
+            <div className="relative group inline-block max-w-full">
+              <img src={line.src} alt={line.name || "便签图片"} className="max-h-40 rounded-lg border border-current/15 shadow-sm" />
+              <button
+                type="button"
+                onClick={() => mutateDay(ymd, (prev) => prev.filter((l) => l.id !== line.id))}
+                className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 bg-black/75 text-white text-[11px] w-5 h-5 rounded-full cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
           </div>
         );
       }
@@ -1178,18 +1559,27 @@ export default function App() {
       return (
         <div
           key={line.id}
-          style={
-            isChild
+          data-outline-row-id={line.id}
+          style={{
+            ...(isChild
               ? {
                   marginLeft: `${depth * 14}px`,
                   fontSize: depth === 1 ? "0.94em" : "0.90em"
                 }
-              : undefined
-          }
-          className={`flex items-start gap-2 group/line ${
+              : undefined),
+            ...(isTargetParent
+              ? {
+                  backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.12 : 0.2),
+                  boxShadow: `0 0 0 1px ${hexToRgba(settings.headerColor, 0.55)}`
+                }
+              : undefined)
+          }}
+          className={`relative flex items-start gap-2 rounded-md pr-1 py-[1px] transition-colors group/line ${
             isChild ? "pl-2.5 border-l border-current/15" : ""
-          }`}
+          } ${isBeingDragged ? "opacity-30" : ""}`}
         >
+          <DragGrip onPointerDown={(e) => startWeeklyDrag(e, ymd, line.id)} />
+
           {line.type === "todo" ? (
             <TriStateCheckbox
               line={line}
@@ -1226,6 +1616,7 @@ export default function App() {
                 onSplitEnter={handleSplitEnter}
                 onBackspaceEmptyOrStart={handleBackspaceEmptyOrStart}
                 onNavigateArrow={handleNavigateArrow}
+                onMoveBlock={handleWeeklyMoveBlock}
                 onPasteImage={insertImageFile}
               />
 
@@ -1688,6 +2079,8 @@ export default function App() {
             return (
               <div
                 key={proj.id}
+                data-project-tab={proj.id}
+                data-project-title={proj.title || "未命名"}
                 draggable={isTauriRuntime()}
                 onDragEnd={(e) => {
                   // Dragging the tab outside the main window bounds pops it out as a standalone sticky window!
@@ -1700,7 +2093,7 @@ export default function App() {
                     handleDetachProjectWindow(proj.id);
                   }
                 }}
-                title={`${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 拖出窗外或点 ↗ 可独立成置顶小窗）`}
+                title={`${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 拖出窗外或点 ↗ 可独立成置顶小窗 · 也可把周待办直接拖到此标签并入）`}
                 className={`group/ptab inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 rounded-md cursor-pointer transition-colors shrink-0 ${
                   active ? "font-semibold shadow-xs" : "opacity-70 hover:opacity-100"
                 }`}
@@ -1737,8 +2130,9 @@ export default function App() {
 
         <button
           type="button"
+          data-project-tab="__new__"
           onClick={() => createNewProject("新建长任务")}
-          title="新增一个独立的长期任务进度记录页（一页记一件事，不随周归档）"
+          title="新增一个独立的长期任务进度记录页（一页记一件事，不随周归档；也可把周待办拖到此按钮直接独立成页）"
           className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md border border-dashed border-current/25 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
         >
           <PlusIcon size={11} />
@@ -1819,6 +2213,7 @@ export default function App() {
 
       {/* 2. Main Editing Stream: Either Selected Long-Term Task Page OR Weekly 7-Day View */}
       <main
+        ref={mainScrollRef}
         onClick={() => setPopover(null)}
         className="relative z-10 flex-1 overflow-y-auto fine-scroll px-4 py-3.5 space-y-3.5"
         style={{
@@ -1855,6 +2250,7 @@ export default function App() {
             <section
               key={ymd}
               id={`day-block-${ymd}`}
+              data-day-section={ymd}
               className={`pb-3 border-b border-current/8 last:border-b-0 ${isFlashed ? "codex-flash" : ""}`}
             >
               <div onClick={() => activateDay(ymd)} className="flex items-center justify-between cursor-pointer group py-0.5">
@@ -1885,7 +2281,7 @@ export default function App() {
               </div>
 
               {showEditor && (
-                <div className="mt-2 space-y-1.5">
+                <div data-outline-list={ymd} className="mt-2 space-y-1.5">
                   {renderDayLines(ymd, lines)}
                   {lines.length === 0 && (
                     <button
@@ -1962,11 +2358,13 @@ export default function App() {
                         const wd = WEEKDAYS_SHORT[parseYMD(d).getDay()];
                         const dLines = (notes[d] || []).filter((l) => l.type === "image" || stripHtml(l.html) !== "");
                         return (
-                          <div key={d} className="space-y-1">
+                          <div key={d} data-day-section={d} className="space-y-1">
                             <div className="text-[11px] opacity-55 font-medium tabular-nums">
                               {d.replace(/-/g, ".")} {wd}
                             </div>
-                            {renderDayLines(d, dLines)}
+                            <div data-outline-list={d} className="space-y-1">
+                              {renderDayLines(d, dLines)}
+                            </div>
                           </div>
                         );
                       })}
@@ -2199,6 +2597,12 @@ export default function App() {
           onClose={() => setShowExport(false)}
         />
       )}
+
+      <NotionDragOverlay
+        dragState={weeklyDrag?.visual || null}
+        accentColor={settings.headerColor}
+        bgIsLight={bgIsLight}
+      />
     </div>
   );
 }

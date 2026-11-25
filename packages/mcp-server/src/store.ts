@@ -81,6 +81,7 @@ export interface ProjectSummary {
   id: string;
   title: string;
   createdAt: string;
+  updatedAt?: string;
   archived: boolean;
   totalTodos: number;
   doingCount: number;
@@ -389,10 +390,20 @@ export class FlowNoteStore {
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) continue;
       const raw = fs.readFileSync(path.join(this.projectsDir, file), "utf8");
       const titleMatch = raw.match(/^#\s+(.+)$/m);
-      const metaMatch = raw.match(/<!--\s*project-meta:\s*created=(\d{4}-\d{2}-\d{2})(?:\s+archived=(true|false))?\s*-->/);
+      const metaBlock = raw.match(/<!--\s*project-meta:([^>]*)-->/);
       const title = titleMatch ? titleMatch[1].trim() : id;
-      const createdAt = metaMatch ? metaMatch[1] : formatYMD(new Date());
-      const archived = metaMatch ? metaMatch[2] === "true" : false;
+      let createdAt = formatYMD(new Date());
+      let updatedAt: string | undefined;
+      let archived = false;
+      if (metaBlock) {
+        const body = metaBlock[1];
+        const cm = body.match(/created=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
+        const um = body.match(/updated=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
+        const am = body.match(/archived=(true|false)/);
+        if (cm) createdAt = cm[1].replace("T", " ");
+        if (um) updatedAt = um[1].replace("T", " ");
+        if (am) archived = am[1] === "true";
+      }
       if (!includeArchived && archived) continue;
 
       const logSplit = raw.indexOf("\n## 进展手记");
@@ -415,7 +426,7 @@ export class FlowNoteStore {
         .split(/\r?\n/)
         .filter((l) => l.trim().startsWith("- `")).length;
 
-      out.push({ id, title, createdAt, archived, totalTodos, doingCount, doneCount, logCount });
+      out.push({ id, title, createdAt, updatedAt, archived, totalTodos, doingCount, doneCount, logCount });
     }
     return out;
   }

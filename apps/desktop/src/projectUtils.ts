@@ -1,8 +1,160 @@
 import type { NoteLine, ProjectLogEntry, ProjectTask, TodoStatus } from "./types";
-import { getTodayYMD, linesToMarkdown, markdownToLines, stripHtml, uid } from "./utils";
+import {
+  WEEKDAYS_SHORT,
+  formatYMD,
+  getTodayYMD,
+  linesToMarkdown,
+  markdownToLines,
+  parseYMD,
+  shortMD,
+  stripHtml,
+  uid
+} from "./utils";
 
 export function projectUid(): string {
   return "p_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+}
+
+/** Current local timestamp in "YYYY-MM-DD HH:mm" format */
+export function nowProjectStamp(now: Date = new Date()): string {
+  const ymd = formatYMD(now);
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  return `${ymd} ${hh}:${mm}`;
+}
+
+function splitStamp(raw?: string): { ymd: string; hhmm: string } | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace("T", " ");
+  const m = cleaned.match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?$/);
+  if (!m) return null;
+  return { ymd: m[1], hhmm: m[2] || "" };
+}
+
+function stampToMs(raw?: string): number | null {
+  const p = splitStamp(raw);
+  if (!p) return null;
+  const dt = parseYMD(p.ymd);
+  if (p.hhmm) {
+    const [hh, mm] = p.hhmm.split(":").map(Number);
+    dt.setHours(hh, mm, 0, 0);
+  }
+  return dt.getTime();
+}
+
+/** An edit counts as a later "update" only if it happens ≥ 10 minutes after the item was drafted */
+export function isMeaningfulUpdate(createdAt: string | undefined, nowStamp: string): boolean {
+  const c = stampToMs(createdAt);
+  const n = stampToMs(nowStamp);
+  if (c === null || n === null) return true;
+  return n - c >= 10 * 60 * 1000;
+}
+
+function formatShortDatePart(ymd: string, nowYear: number): string {
+  const yr = Number(ymd.slice(0, 4));
+  const md = shortMD(ymd);
+  return yr !== nowYear ? `${String(yr).slice(2)}.${md}` : md;
+}
+
+function formatFullReadableStamp(parts: { ymd: string; hhmm: string }): string {
+  const wd = WEEKDAYS_SHORT[parseYMD(parts.ymd).getDay()];
+  return `${parts.ymd.replace(/-/g, ".")} ${wd}${parts.hhmm ? ` ${parts.hhmm}` : ""}`;
+}
+
+/** Format project header start & last-updated summary */
+export function formatProjectHeaderTimeline(proj: ProjectTask): {
+  startLabel: string;
+  updateLabel: string | null;
+  tooltip: string;
+} {
+  const nowYear = new Date().getFullYear();
+  const c = splitStamp(proj.createdAt);
+  const u = splitStamp(proj.updatedAt);
+
+  if (!c) {
+    return {
+      startLabel: `始于 ${proj.createdAt || getTodayYMD()}`,
+      updateLabel: null,
+      tooltip: `立项时间：${proj.createdAt}`
+    };
+  }
+
+  const startDateStr =
+    Number(c.ymd.slice(0, 4)) === nowYear ? shortMD(c.ymd) : c.ymd.replace(/-/g, ".");
+  const startLabel = `始于 ${startDateStr}${c.hhmm ? ` ${c.hhmm}` : ""}`;
+
+  const hasUpdate = Boolean(
+    u && `${u.ymd} ${u.hhmm}`.trim() !== `${c.ymd} ${c.hhmm}`.trim()
+  );
+  let updateLabel: string | null = null;
+  if (hasUpdate && u) {
+    if (u.ymd === c.ymd && u.hhmm) {
+      updateLabel = `更新 ${u.hhmm}`;
+    } else {
+      updateLabel = `更新 ${formatShortDatePart(u.ymd, nowYear)}${u.hhmm ? ` ${u.hhmm}` : ""}`;
+    }
+  }
+
+  const tooltipLines = [`标题立项开始：${formatFullReadableStamp(c)}`];
+  if (hasUpdate && u) {
+    tooltipLines.push(`最近一次更新：${formatFullReadableStamp(u)}`);
+  }
+  return { startLabel, updateLabel, tooltip: tooltipLines.join("\n") };
+}
+
+/** Format per-item start & last-updated badge shown after every Long-Term Task item */
+export function formatProjectItemTimeline(
+  line: NoteLine,
+  fallbackProjectCreated?: string
+): { shortText: string; isUpdated: boolean; tooltip: string } | null {
+  if (line.type === "image" || stripHtml(line.html) === "") return null;
+  const nowYear = new Date().getFullYear();
+  const c = splitStamp(line.createdAt || line.origin || fallbackProjectCreated);
+  const u = splitStamp(line.updatedAt);
+  if (!c) return null;
+
+  const cShortDate = formatShortDatePart(c.ymd, nowYear);
+  const hasDistinctUpdate = Boolean(
+    u && `${u.ymd} ${u.hhmm}`.trim() !== `${c.ymd} ${c.hhmm}`.trim()
+  );
+
+  const tooltipLines = [`拟定开始：${formatFullReadableStamp(c)}`];
+  if (hasDistinctUpdate && u) {
+    tooltipLines.push(`最近更新：${formatFullReadableStamp(u)}`);
+  }
+  if (line.done && line.doneAt) {
+    const d = splitStamp(line.doneAt);
+    if (d) tooltipLines.push(`完成时间：${formatFullReadableStamp(d)}`);
+  }
+
+  // If the item is already marked done (so DoneStamp already displays completion time),
+  // keep the item's start time concise ("始 MM.DD HH:mm" or "始 MM.DD") so there is zero duplicate clutter
+  if (line.type === "todo" && line.done) {
+    return {
+      shortText: `始 ${cShortDate}${c.hhmm ? ` ${c.hhmm}` : ""}`,
+      isUpdated: false,
+      tooltip: tooltipLines.join("\n")
+    };
+  }
+
+  if (hasDistinctUpdate && u) {
+    const uShortDate = formatShortDatePart(u.ymd, nowYear);
+    const shortText =
+      u.ymd === c.ymd && u.hhmm
+        ? `始 ${cShortDate}${c.hhmm ? ` ${c.hhmm}` : ""} · 更 ${u.hhmm}`
+        : `始 ${cShortDate} · 更 ${uShortDate}${u.hhmm ? ` ${u.hhmm}` : ""}`;
+    return {
+      shortText,
+      isUpdated: true,
+      tooltip: tooltipLines.join("\n")
+    };
+  }
+
+  return {
+    shortText: `始 ${cShortDate}${c.hhmm ? ` ${c.hhmm}` : ""}`,
+    isUpdated: false,
+    tooltip: tooltipLines.join("\n")
+  };
 }
 
 /**
@@ -11,15 +163,25 @@ export function projectUid(): string {
  * - Click 2: doing [-] -> done [x] (已完成 + timestamp)
  * - Click 3: done [x] -> todo [ ] (取消重来)
  */
-export function cycleTodoLineState(line: NoteLine, nowStamp: string): NoteLine {
+export function cycleTodoLineState(
+  line: NoteLine,
+  nowStamp: string,
+  trackLifecycle = false
+): NoteLine {
   if (line.type !== "todo") return line;
+  const lifecyclePatch = trackLifecycle
+    ? {
+        createdAt: line.createdAt || line.origin || nowStamp,
+        updatedAt: nowStamp
+      }
+    : {};
   if (!line.done && !line.doing) {
-    return { ...line, doing: true, done: false, doneAt: undefined };
+    return { ...line, ...lifecyclePatch, doing: true, done: false, doneAt: undefined };
   }
   if (line.doing && !line.done) {
-    return { ...line, doing: false, done: true, doneAt: nowStamp };
+    return { ...line, ...lifecyclePatch, doing: false, done: true, doneAt: nowStamp };
   }
-  return { ...line, doing: false, done: false, doneAt: undefined };
+  return { ...line, ...lifecyclePatch, doing: false, done: false, doneAt: undefined };
 }
 
 export function computeProjectStats(lines: NoteLine[]): {
@@ -42,14 +204,21 @@ export function computeProjectStats(lines: NoteLine[]): {
   return { totalTodos, doingCount, doneCount, percent };
 }
 
-const PROJ_META_RE = /<!--\s*project-meta:\s*created=(\d{4}-\d{2}-\d{2})(?:\s+archived=(true|false))?\s*-->/;
+const PROJ_META_LINE_RE = /^<!--\s*project-meta:([^>]*)-->$/;
 const LOG_SECTION_HEADER = "## 进展手记";
 
 /** Serialize a ProjectTask into a clean, human & Codex readable Markdown file */
 export function projectToMarkdown(proj: ProjectTask): string {
   const parts: string[] = [];
   parts.push(`# ${(proj.title || "未命名长任务").trim()}`);
-  parts.push(`<!-- project-meta: created=${proj.createdAt || getTodayYMD()} archived=${proj.archived ? "true" : "false"} -->`);
+  const createdToken = (proj.createdAt || nowProjectStamp()).trim().replace(/\s+/g, "T");
+  const updatedToken =
+    proj.updatedAt && proj.updatedAt !== proj.createdAt
+      ? ` updated=${proj.updatedAt.trim().replace(/\s+/g, "T")}`
+      : "";
+  parts.push(
+    `<!-- project-meta: created=${createdToken}${updatedToken} archived=${proj.archived ? "true" : "false"} -->`
+  );
   parts.push("");
   parts.push("## 任务大纲");
   const outlineMd = linesToMarkdown(proj.lines);
@@ -71,16 +240,22 @@ export function markdownToProject(id: string, md: string): ProjectTask {
   const raw = (md || "").replace(/\r\n/g, "\n");
   let title = "长任务清单";
   let createdAt = getTodayYMD();
+  let updatedAt: string | undefined;
   let archived = false;
 
   const titleMatch = raw.match(/^#\s+(.+)$/m);
   if (titleMatch) {
     title = titleMatch[1].trim() || title;
   }
-  const metaMatch = raw.match(PROJ_META_RE);
-  if (metaMatch) {
-    createdAt = metaMatch[1];
-    archived = metaMatch[2] === "true";
+  const metaBlockMatch = raw.match(/<!--\s*project-meta:([^>]*)-->/);
+  if (metaBlockMatch) {
+    const body = metaBlockMatch[1];
+    const cm = body.match(/created=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
+    const um = body.match(/updated=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
+    const am = body.match(/archived=(true|false)/);
+    if (cm) createdAt = cm[1].replace("T", " ");
+    if (um) updatedAt = um[1].replace("T", " ");
+    if (am) archived = am[1] === "true";
   }
 
   // Split into outline section vs progress log section
@@ -95,7 +270,7 @@ export function markdownToProject(id: string, md: string): ProjectTask {
       const t = ln.trim();
       if (!t) return false;
       if (t.startsWith("# ") || t.startsWith("## ")) return false;
-      if (PROJ_META_RE.test(t)) return false;
+      if (PROJ_META_LINE_RE.test(t)) return false;
       return true;
     })
     .join("\n");
@@ -111,7 +286,7 @@ export function markdownToProject(id: string, md: string): ProjectTask {
     }
   }
 
-  return { id, title, createdAt, archived, lines, logs };
+  return { id, title, createdAt, updatedAt, archived, lines, logs };
 }
 
 export interface AutoMatrixCell {

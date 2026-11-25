@@ -13,6 +13,7 @@ interface EditableLineProps {
   onBackspaceEmptyOrStart: (ymd: string, lineId: string, isEmpty: boolean, remainingHtml: string) => void;
   onNavigateArrow: (ymd: string, lineId: string, dir: "up" | "down") => void;
   onPasteImage: (ymd: string, file: File) => void;
+  onMoveBlock?: (ymd: string, lineId: string, dir: "up" | "down") => void;
 }
 
 function escapeHtml(str: string): string {
@@ -74,7 +75,8 @@ export const EditableLine: React.FC<EditableLineProps> = ({
   onSplitEnter,
   onBackspaceEmptyOrStart,
   onNavigateArrow,
-  onPasteImage
+  onPasteImage,
+  onMoveBlock
 }) => {
   const elRef = useRef<HTMLDivElement>(null);
   const isComposingRef = useRef(false);
@@ -186,6 +188,14 @@ export const EditableLine: React.FC<EditableLineProps> = ({
             return;
           }
           return;
+        }
+
+        if (e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          if (onMoveBlock) {
+            e.preventDefault();
+            onMoveBlock(ymd, line.id, e.key === "ArrowUp" ? "up" : "down");
+            return;
+          }
         }
 
         if (e.key === "ArrowUp" && isCaretAtStart(el)) {

@@ -1,12 +1,34 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MAX_INDENT, type AppSettings, type NoteLine, type ProjectTask } from "../types";
-import { formatOriginValue } from "../dateParser";
-import { buildAutoMatrix, computeProjectStats, cycleTodoLineState } from "../projectUtils";
+import {
+  buildAutoMatrix,
+  computeProjectStats,
+  cycleTodoLineState,
+  formatProjectHeaderTimeline,
+  formatProjectItemTimeline,
+  isMeaningfulUpdate,
+  nowProjectStamp
+} from "../projectUtils";
+import {
+  applySameListDrop,
+  computeListDropPlacement,
+  DRAG_INDENT_STEP_PX,
+  getDragSliceRange,
+  getSubtreeEndIndex,
+  moveBlockByKeyboard,
+  type LineDropPlacement
+} from "../outlineDrag";
 import { escapeHtml, getTodayYMD, hexToRgba, normalizeLineIndents, stripHtml, uid } from "../utils";
 import { EditableLine } from "./EditableLine";
 import { TriStateCheckbox } from "./TriStateCheckbox";
 import { DoneStamp, DoneTimeStamp } from "./DoneStamp";
 import { OriginStamp } from "./OriginStamp";
+import {
+  DragGrip,
+  NotionDragOverlay,
+  ProjectItemTimeTag,
+  type ActiveDragVisualState
+} from "./DragOverlay";
 import { PlusIcon } from "./Icons";
 
 interface ProjectViewProps {
@@ -38,8 +60,22 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  // Notion-style 2D Drag & Drop state
+  const listRef = useRef<HTMLDivElement>(null);
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const collapsedRef = useRef(collapsedParents);
+  collapsedRef.current = collapsedParents;
+
+  const [activeDrag, setActiveDrag] = useState<{
+    rootIdx: number;
+    singleOnly: boolean;
+    visual: ActiveDragVisualState;
+  } | null>(null);
+
   const stats = useMemo(() => computeProjectStats(project.lines), [project.lines]);
   const matrix = useMemo(() => buildAutoMatrix(project.lines), [project.lines]);
+  const headerTimeline = useMemo(() => formatProjectHeaderTimeline(project), [project]);
 
   const focusLineEl = (lineId: string, toEnd = true) => {
     window.setTimeout(() => {
@@ -57,9 +93,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     }, 15);
   };
 
-  const mutateLines = (updater: (prev: NoteLine[]) => NoteLine[]) => {
+  const mutateLines = (
+    updater: (prev: NoteLine[]) => NoteLine[],
+    touchProjectUpdated = true
+  ) => {
+    const stamp = nowProjectStamp();
     onUpdateProject((prev) => ({
       ...prev,
+      updatedAt: touchProjectUpdated ? stamp : prev.updatedAt,
       lines: normalizeLineIndents(updater(prev.lines))
     }));
   };
@@ -74,19 +115,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       indent: 0,
       syncVersion: 1
     };
-    mutateLines((prev) => [...prev, newLine]);
+    mutateLines((prev) => [...prev, newLine], false);
     focusLineEl(newLine.id);
-  };
-
-  const getSubtreeEnd = (list: NoteLine[], idx: number): number => {
-    const baseIndent = list[idx]?.indent ?? 0;
-    let end = idx + 1;
-    while (end < list.length) {
-      if (list[end].type === "image") break;
-      if ((list[end].indent ?? 0) <= baseIndent) break;
-      end += 1;
-    }
-    return end;
   };
 
   const addSubtaskUnder = (parentId: string) => {
@@ -96,7 +126,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       if (idx === -1) return prev;
       const parentIndent = Math.max(0, Math.min(MAX_INDENT, prev[idx].indent ?? 0));
       if (parentIndent >= MAX_INDENT) return prev;
-      const insertAt = getSubtreeEnd(prev, idx);
+      const insertAt = getSubtreeEndIndex(prev, idx);
       const child: NoteLine = {
         id: uid(),
         type: "todo",
@@ -111,53 +141,102 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       const next = [...prev];
       next.splice(insertAt, 0, child);
       return next;
-    });
+    }, false);
     if (createdId) focusLineEl(createdId);
   };
 
   const handleCycleLine = (lineId: string) => {
-    const nowStamp = formatOriginValue(getTodayYMD());
-    mutateLines((prev) => prev.map((l) => (l.id === lineId ? cycleTodoLineState(l, nowStamp) : l)));
+    const nowStamp = nowProjectStamp();
+    mutateLines((prev) =>
+      prev.map((l) =>
+        l.id === lineId
+          ? cycleTodoLineState(
+              { ...l, createdAt: l.createdAt || l.origin || project.createdAt || nowStamp },
+              nowStamp,
+              true
+            )
+          : l
+      )
+    );
   };
 
   const handleIndentChange = (_ymd: string, lineId: string, delta: 1 | -1) => {
+    const nowStamp = nowProjectStamp();
     mutateLines((prev) => {
       const idx = prev.findIndex((l) => l.id === lineId);
       if (idx === -1) return prev;
       const cur = prev[idx].indent ?? 0;
-      const prevIndent = idx > 0 ? (prev[idx - 1].indent ?? 0) : -1;
+      let prevIndent = -1;
+      for (let p = idx - 1; p >= 0; p--) {
+        if (prev[p].type !== "image") {
+          prevIndent = prev[p].indent ?? 0;
+          break;
+        }
+      }
       const maxAllowed = prevIndent < 0 ? 0 : Math.min(MAX_INDENT, prevIndent + 1);
       const nextIndent = Math.max(0, Math.min(maxAllowed, cur + delta));
       if (nextIndent === cur) return prev;
+      if (delta === 1) {
+        // Ensure new parent is expanded so the indented item remains visible
+        for (let p = idx - 1; p >= 0; p--) {
+          if (prev[p].type !== "image" && (prev[p].indent ?? 0) === cur) {
+            const pid = prev[p].id;
+            setCollapsedParents((cp) => (cp[pid] ? { ...cp, [pid]: false } : cp));
+            break;
+          }
+        }
+      }
       const diff = nextIndent - cur;
-      const end = getSubtreeEnd(prev, idx);
+      const end = getSubtreeEndIndex(prev, idx);
       return prev.map((l, i) =>
         i >= idx && i < end
-          ? { ...l, indent: Math.max(0, Math.min(MAX_INDENT, (l.indent ?? 0) + diff)) }
+          ? {
+              ...l,
+              indent: Math.max(0, Math.min(MAX_INDENT, (l.indent ?? 0) + diff)),
+              updatedAt: i === idx && stripHtml(l.html) !== "" ? nowStamp : l.updatedAt
+            }
           : l
       );
     });
   };
 
+  const handleMoveBlock = (_ymd: string, lineId: string, dir: "up" | "down") => {
+    mutateLines((prev) => moveBlockByKeyboard(prev, lineId, dir) || prev);
+    focusLineEl(lineId);
+  };
+
   const handleSplitEnter = (_ymd: string, lineId: string, beforeHtml: string, afterHtml: string) => {
     let newId = "";
+    const nowStamp = nowProjectStamp();
     mutateLines((prev) => {
       const idx = prev.findIndex((l) => l.id === lineId);
       if (idx === -1) return prev;
       const cur = prev[idx];
+      const curIndent = Math.max(0, Math.min(MAX_INDENT, cur.indent ?? 0));
+      const hasAfter = stripHtml(afterHtml) !== "";
       const nextLine: NoteLine = {
         id: uid(),
         type: cur.type === "image" ? "todo" : cur.type,
         done: false,
         doing: false,
         html: afterHtml,
-        indent: cur.indent ?? 0,
+        indent: curIndent,
+        createdAt: hasAfter ? nowStamp : undefined,
         syncVersion: 1
       };
       newId = nextLine.id;
       const next = [...prev];
-      next[idx] = { ...cur, html: beforeHtml, syncVersion: (cur.syncVersion ?? 0) + 1 };
-      next.splice(idx + 1, 0, nextLine);
+      next[idx] = {
+        ...cur,
+        html: beforeHtml,
+        createdAt: cur.createdAt || (stripHtml(beforeHtml) !== "" ? nowStamp : undefined),
+        syncVersion: (cur.syncVersion ?? 0) + 1
+      };
+      let insertAt = idx + 1;
+      if (!hasAfter && next[insertAt] && next[insertAt].type !== "image" && (next[insertAt].indent ?? 0) > curIndent) {
+        insertAt = getSubtreeEndIndex(next, idx);
+      }
+      next.splice(insertAt, 0, nextLine);
       return next;
     });
     if (newId) focusLineEl(newId, false);
@@ -170,7 +249,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       if (idx === -1) return prev;
       const cur = prev[idx];
       if ((cur.indent ?? 0) > 0) {
-        return prev.map((l, i) => (i === idx ? { ...l, indent: (l.indent ?? 0) - 1 } : l));
+        const subEnd = getSubtreeEndIndex(prev, idx);
+        return prev.map((l, i) =>
+          i >= idx && i < subEnd ? { ...l, indent: Math.max(0, (l.indent ?? 0) - 1) } : l
+        );
       }
       if (cur.type !== "plain" && isEmpty) {
         return prev.map((l, i) => (i === idx ? { ...l, type: "plain", done: false, doing: false } : l));
@@ -178,7 +260,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       if (prev.length <= 1 && isEmpty) {
         return prev;
       }
-      if (idx === 0) return prev;
+      if (isEmpty) {
+        const neighbor = idx > 0 ? prev[idx - 1] : prev[idx + 1];
+        if (neighbor && neighbor.type !== "image") focusTarget = neighbor.id;
+        const subEnd = getSubtreeEndIndex(prev, idx);
+        const promoted = prev.map((l, k) =>
+          k > idx && k < subEnd ? { ...l, indent: Math.max(0, (l.indent ?? 0) - 1) } : l
+        );
+        promoted.splice(idx, 1);
+        return promoted;
+      }
+      if (idx === 0 || prev[idx - 1].type === "image") return prev;
       const prevLine = prev[idx - 1];
       focusTarget = prevLine.id;
       const mergedHtml = (prevLine.html || "") + (remainingHtml || "");
@@ -186,6 +278,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       next[idx - 1] = {
         ...prevLine,
         html: mergedHtml,
+        updatedAt: nowProjectStamp(),
         syncVersion: (prevLine.syncVersion ?? 0) + 1
       };
       next.splice(idx, 1);
@@ -195,10 +288,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   };
 
   const handleNavigateArrow = (_ymd: string, lineId: string, dir: "up" | "down") => {
-    const idx = project.lines.findIndex((l) => l.id === lineId);
+    const visible = project.lines.filter((l, i) => l.type !== "image" && !hiddenIndices.has(i));
+    const idx = visible.findIndex((l) => l.id === lineId);
     if (idx === -1) return;
-    const target = project.lines[dir === "up" ? idx - 1 : idx + 1];
-    if (target && target.type !== "image") {
+    const target = visible[dir === "up" ? idx - 1 : idx + 1];
+    if (target) {
       focusLineEl(target.id, dir === "up");
     }
   };
@@ -223,13 +317,206 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const handleAddLog = () => {
     const txt = logDraft.trim();
     if (!txt) return;
-    const ts = formatOriginValue(getTodayYMD()).slice(5).replace("-", ".");
+    const stamp = nowProjectStamp();
+    const ts = stamp.slice(5).replace("-", ".");
     onUpdateProject((prev) => ({
       ...prev,
+      updatedAt: stamp,
       logs: [{ id: uid(), ts, text: txt }, ...prev.logs]
     }));
     setLogDraft("");
   };
+
+  // Start Notion-style 2D pointer drag on any row grip `⋮⋮`
+  const startRowDrag = (e: React.PointerEvent<HTMLButtonElement>, rootIdx: number) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let started = false;
+    let currentPlacement: LineDropPlacement | null = null;
+    let currentSingleOnly = e.altKey;
+    let hoverExpandTimer: number | null = null;
+    let lastHoverCollapsedId: string | null = null;
+    let autoScrollRaf: number | null = null;
+    let lastPointerX = startX;
+    let lastPointerY = startY;
+
+    const clearHoverTimer = () => {
+      if (hoverExpandTimer !== null) {
+        window.clearTimeout(hoverExpandTimer);
+        hoverExpandTimer = null;
+      }
+      lastHoverCollapsedId = null;
+    };
+
+    const stopAutoScroll = () => {
+      if (autoScrollRaf !== null) {
+        window.cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = null;
+      }
+    };
+
+    const recompute = (cx: number, cy: number, altKey: boolean) => {
+      const curProj = projectRef.current;
+      const listEl = listRef.current;
+      if (!listEl || rootIdx >= curProj.lines.length) return;
+
+      currentSingleOnly = altKey;
+      const range = getDragSliceRange(curProj.lines, rootIdx, currentSingleOnly);
+      const rootLine = curProj.lines[rootIdx];
+      const collapsedSet = new Set(
+        Object.entries(collapsedRef.current)
+          .filter(([, v]) => v)
+          .map(([k]) => k)
+      );
+
+      const placement = computeListDropPlacement({
+        containerKey: `proj:${curProj.id}`,
+        containerType: "project",
+        targetId: curProj.id,
+        lines: curProj.lines,
+        collapsedIds: collapsedSet,
+        excludeRange: range,
+        isDraggingImage: rootLine.type === "image",
+        singleOnly: currentSingleOnly,
+        listEl,
+        clientX: cx,
+        clientY: cy,
+        desiredIndent:
+          (rootLine.indent ?? 0) + Math.round((cx - startX) / DRAG_INDENT_STEP_PX)
+      });
+      currentPlacement = placement;
+
+      // 450ms hover-to-expand collapsed parent
+      if (placement.hoverCollapsedLineId !== lastHoverCollapsedId) {
+        clearHoverTimer();
+        if (placement.hoverCollapsedLineId) {
+          const targetCollapseId = placement.hoverCollapsedLineId;
+          lastHoverCollapsedId = targetCollapseId;
+          hoverExpandTimer = window.setTimeout(() => {
+            setCollapsedParents((prev) => ({ ...prev, [targetCollapseId]: false }));
+            window.setTimeout(() => recompute(lastPointerX, lastPointerY, currentSingleOnly), 20);
+          }, 450);
+        }
+      }
+
+      const rawText =
+        rootLine.type === "image"
+          ? `[图片] ${rootLine.name || "截图"}`
+          : stripHtml(rootLine.html) || "空条目";
+      const childCount = Math.max(0, range[1] - range[0] - 1);
+
+      setActiveDrag({
+        rootIdx,
+        singleOnly: currentSingleOnly,
+        visual: {
+          pointerX: cx,
+          pointerY: cy,
+          titlePreview: rawText.slice(0, 22),
+          childCount,
+          singleOnly: currentSingleOnly,
+          placement
+        }
+      });
+    };
+
+    const runAutoScroll = () => {
+      const scrollEl = listRef.current?.closest("main");
+      if (scrollEl && started) {
+        const r = scrollEl.getBoundingClientRect();
+        const edge = 38;
+        let delta = 0;
+        if (lastPointerY < r.top + edge) {
+          delta = -Math.ceil(((r.top + edge - lastPointerY) / edge) * 7);
+        } else if (lastPointerY > r.bottom - edge) {
+          delta = Math.ceil(((lastPointerY - (r.bottom - edge)) / edge) * 7);
+        }
+        if (delta !== 0) {
+          scrollEl.scrollTop += delta;
+          recompute(lastPointerX, lastPointerY, currentSingleOnly);
+        }
+      }
+      autoScrollRaf = window.requestAnimationFrame(runAutoScroll);
+    };
+
+    const prevUserSelect = document.body.style.userSelect;
+
+    const onMove = (ev: PointerEvent) => {
+      lastPointerX = ev.clientX;
+      lastPointerY = ev.clientY;
+      if (!started) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 3) return;
+        started = true;
+        document.body.style.userSelect = "none";
+        autoScrollRaf = window.requestAnimationFrame(runAutoScroll);
+      }
+      recompute(ev.clientX, ev.clientY, ev.altKey);
+    };
+
+    const cleanup = () => {
+      clearHoverTimer();
+      stopAutoScroll();
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("keydown", onKeyCancel);
+      window.removeEventListener("keyup", onKeyMod);
+      setActiveDrag(null);
+    };
+
+    const onKeyCancel = (ke: KeyboardEvent) => {
+      if (ke.key === "Escape") {
+        cleanup();
+      } else if (ke.key === "Alt" && started) {
+        recompute(lastPointerX, lastPointerY, true);
+      }
+    };
+
+    const onKeyMod = (ke: KeyboardEvent) => {
+      if (ke.key === "Alt" && started) {
+        recompute(lastPointerX, lastPointerY, false);
+      }
+    };
+
+    const onUp = () => {
+      const finalPlacement = currentPlacement;
+      const finalSingle = currentSingleOnly;
+      const wasStarted = started;
+      cleanup();
+      if (!wasStarted || !finalPlacement) return;
+
+      if (finalPlacement.uncollapseLineId) {
+        const uidToOpen = finalPlacement.uncollapseLineId;
+        setCollapsedParents((prev) => ({ ...prev, [uidToOpen]: false }));
+      }
+
+      const stamp = nowProjectStamp();
+      mutateLines((prev) => {
+        const range = getDragSliceRange(prev, rootIdx, finalSingle);
+        return applySameListDrop(
+          prev,
+          range,
+          finalSingle,
+          finalPlacement.effectiveRemGap,
+          finalPlacement.targetIndent,
+          stamp
+        );
+      });
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("keydown", onKeyCancel);
+    window.addEventListener("keyup", onKeyMod);
+  };
+
+  // Cleanup any stray listeners if component unmounts mid-drag
+  useEffect(() => {
+    return () => setActiveDrag(null);
+  }, []);
 
   // Compute parent subtree progress & collapsed visibility
   const { parentStats, hiddenIndices } = useMemo(() => {
@@ -262,12 +549,37 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     return { parentStats: pStats, hiddenIndices: hidden };
   }, [project.lines, collapsedParents]);
 
+  const draggedSliceSet = useMemo(() => {
+    const s = new Set<string>();
+    if (!activeDrag) return s;
+    const [start, end] = getDragSliceRange(
+      project.lines,
+      activeDrag.rootIdx,
+      activeDrag.singleOnly
+    );
+    for (let i = start; i < end; i++) {
+      if (project.lines[i]) s.add(project.lines[i].id);
+    }
+    return s;
+  }, [activeDrag, project.lines]);
+
+  const targetParentHighlightId =
+    activeDrag?.visual.placement?.kind === "lines"
+      ? activeDrag.visual.placement.targetParentId
+      : null;
+
   const progressGreen = bgIsLight ? "#2d7d53" : "#5cc982";
   const runningAmber = bgIsLight ? "#b86e0c" : "#f0ad4e";
 
   return (
     <div className="space-y-3">
-      {/* 1. Project Header Card (Title + Progress Bar + Mode Toggles) */}
+      <NotionDragOverlay
+        dragState={activeDrag?.visual || null}
+        accentColor={settings.headerColor}
+        bgIsLight={bgIsLight}
+      />
+
+      {/* 1. Project Header Card (Title + Start/Update Timestamps + Progress Bar + Mode Toggles) */}
       <div
         className="rounded-xl p-3 border space-y-2"
         style={{
@@ -276,15 +588,29 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         }}
       >
         <div className="flex items-start justify-between gap-2">
-          <input
-            type="text"
-            value={project.title}
-            onChange={(e) =>
-              onUpdateProject((prev) => ({ ...prev, title: e.target.value }))
-            }
-            placeholder="输入长期任务名称…"
-            className="flex-1 min-w-0 bg-transparent font-semibold text-[15px] outline-none border-b border-transparent focus:border-current/25 pb-0.5"
-          />
+          <div className="flex-1 min-w-0">
+            <input
+              type="text"
+              value={project.title}
+              onChange={(e) => {
+                const nextTitle = e.target.value;
+                const stamp = nowProjectStamp();
+                onUpdateProject((prev) => {
+                  const isFirstNaming =
+                    prev.title === "新建长任务" &&
+                    prev.lines.every((l) => l.type !== "image" && stripHtml(l.html) === "");
+                  return {
+                    ...prev,
+                    title: nextTitle,
+                    createdAt: isFirstNaming ? stamp : prev.createdAt,
+                    updatedAt: isFirstNaming ? prev.updatedAt : stamp
+                  };
+                });
+              }}
+              placeholder="输入长期任务名称…"
+              className="w-full bg-transparent font-semibold text-[15px] outline-none border-b border-transparent focus:border-current/25 pb-0.5"
+            />
+          </div>
           <div className="flex items-center gap-1 shrink-0 font-ui text-[10.5px] select-none">
             <button
               type="button"
@@ -319,14 +645,28 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           </div>
         </div>
 
-        {/* Overall Progress Strip */}
+        {/* Overall Progress Strip + Title Start / Last Update Timestamps */}
         <div className="space-y-1 font-ui text-[11px] select-none">
-          <div className="flex items-center justify-between gap-2 opacity-75 tabular-nums">
-            <span>
-              立项 {project.createdAt.replace(/-/g, ".")} · 已完成 {stats.doneCount}/{stats.totalTodos}
+          <div
+            className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 opacity-80 tabular-nums"
+            title={headerTimeline.tooltip}
+          >
+            <span className="inline-flex flex-wrap items-center gap-x-1.5">
+              <span>{headerTimeline.startLabel}</span>
+              {headerTimeline.updateLabel && (
+                <span
+                  style={{ color: bgIsLight ? "#2b6cb0" : "#7ec0f8" }}
+                  className="font-medium"
+                >
+                  · {headerTimeline.updateLabel}
+                </span>
+              )}
+              <span>
+                · 已完成 {stats.doneCount}/{stats.totalTodos}
+              </span>
               {stats.doingCount > 0 && (
-                <span style={{ color: runningAmber }} className="ml-1.5 font-medium">
-                  ● 运行中 {stats.doingCount}
+                <span style={{ color: runningAmber }} className="font-medium">
+                  · ● 运行中 {stats.doingCount}
                 </span>
               )}
             </span>
@@ -412,23 +752,23 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               </div>
             ) : (
               <div className="text-[11px] opacity-60 py-1.5 px-2 rounded bg-current/5">
-                按「一级标题（如 结构0）→ Tab 缩进二级步骤（如 GW：99451 / BSE01：...）」书写后，此处会自动生成交互式状态矩阵表。
+                按「一级标题（如 结构0）→ Tab 或拖拽缩进二级步骤（如 GW：99451 / BSE01：...）」书写后，此处会自动生成交互式状态矩阵表。
               </div>
             )}
           </div>
         )}
       </div>
 
-      {/* 2. Form A: 10-Level Tri-State Task Outline */}
+      {/* 2. Form A: 10-Level Tri-State Task Outline with Notion 2D Drag & Per-Item Timestamps */}
       <div className="space-y-1">
         <div className="flex items-center justify-between px-0.5 font-ui text-[11px] select-none">
           <span className="opacity-60 font-medium">
-            任务大纲（点1下勾选框=运行中 · 点2下=已完成 · 再点重置）
+            任务大纲（按住左侧 ⋮⋮ 上下左右拖动改序/改层级 · 点框切换运行中/已完成）
           </span>
           <button
             type="button"
             onClick={addRootTodo}
-            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer"
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer shrink-0"
           >
             <PlusIcon size={11} />
             <span>新增项</span>
@@ -441,26 +781,42 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             onClick={addRootTodo}
             className="w-full text-left px-3 py-2.5 rounded-lg border border-dashed border-current/20 opacity-60 hover:opacity-90 text-xs cursor-pointer"
           >
-            + 点击开始记录第一条长任务步骤（支持 Tab 最高 10 级子项）…
+            + 点击开始记录第一条长任务步骤（支持 ⋮⋮ 拖拽调层级，最高 10 级）…
           </button>
         ) : (
-          <div className="space-y-1">
+          <div
+            ref={listRef}
+            data-outline-list={`proj:${project.id}`}
+            className="space-y-1"
+          >
             {project.lines.map((line, idx) => {
+              const isBeingDragged = draggedSliceSet.has(line.id);
+              const isTargetParent = targetParentHighlightId === line.id;
+
               if (line.type === "image") {
                 return (
-                  <div key={line.id} className="relative group inline-block max-w-full my-1">
-                    <img
-                      src={line.src}
-                      alt={line.name || "长任务图片"}
-                      className="max-h-40 rounded-lg border border-current/15 shadow-sm"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => mutateLines((prev) => prev.filter((l) => l.id !== line.id))}
-                      className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 bg-black/75 text-white text-[11px] w-5 h-5 rounded-full cursor-pointer"
-                    >
-                      ✕
-                    </button>
+                  <div
+                    key={line.id}
+                    data-outline-row-id={line.id}
+                    className={`relative flex items-start gap-1.5 group/line my-1 ${
+                      isBeingDragged ? "opacity-30" : ""
+                    }`}
+                  >
+                    <DragGrip onPointerDown={(e) => startRowDrag(e, idx)} />
+                    <div className="relative group inline-block max-w-full">
+                      <img
+                        src={line.src}
+                        alt={line.name || "长任务图片"}
+                        className="max-h-40 rounded-lg border border-current/15 shadow-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => mutateLines((prev) => prev.filter((l) => l.id !== line.id))}
+                        className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 bg-black/75 text-white text-[11px] w-5 h-5 rounded-full cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </div>
                   </div>
                 );
               }
@@ -472,22 +828,35 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               const canAddSubtask = depth < MAX_INDENT;
               const stat = parentStats.get(line.id);
               const isCollapsed = Boolean(collapsedParents[line.id]);
+              const itemTimeline = formatProjectItemTimeline(line, project.createdAt);
 
               return (
                 <div
                   key={line.id}
-                  style={
-                    isChild
+                  data-outline-row-id={line.id}
+                  style={{
+                    ...(isChild
                       ? {
                           marginLeft: `${depth * 14}px`,
                           fontSize: depth === 1 ? "0.94em" : "0.90em"
                         }
-                      : undefined
-                  }
-                  className={`flex items-start gap-2 group/line ${
+                      : undefined),
+                    ...(isTargetParent
+                      ? {
+                          backgroundColor: hexToRgba(
+                            settings.headerColor,
+                            bgIsLight ? 0.12 : 0.2
+                          ),
+                          boxShadow: `0 0 0 1px ${hexToRgba(settings.headerColor, 0.55)}`
+                        }
+                      : undefined)
+                  }}
+                  className={`relative flex items-start gap-2 rounded-md pr-1 py-[1px] transition-colors group/line ${
                     isChild ? "pl-2.5 border-l border-current/15" : ""
-                  }`}
+                  } ${isBeingDragged ? "opacity-30" : ""}`}
                 >
+                  <DragGrip onPointerDown={(e) => startRowDrag(e, idx)} />
+
                   {line.type === "todo" ? (
                     <TriStateCheckbox
                       line={line}
@@ -520,10 +889,32 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         line={line}
                         placeholder={isChild ? "写一条子步骤（如目录、作业号）…" : "写一条主阶段/构型…"}
                         onFocusLine={(_y, lid) => onFocusLine?.(lid)}
-                        onCommitHtml={(_y, lid, html) =>
-                          mutateLines((prev) => prev.map((l) => (l.id === lid ? { ...l, html } : l)))
-                        }
+                        onCommitHtml={(_y, lid, html) => {
+                          const nowStamp = nowProjectStamp();
+                          mutateLines((prev) =>
+                            prev.map((l) => {
+                              if (l.id !== lid) return l;
+                              if (l.html === html) return l;
+                              if (stripHtml(html) === "") {
+                                return { ...l, html };
+                              }
+                              // Brand-new item: record its own draft/start time
+                              if (stripHtml(l.html) === "") {
+                                return { ...l, html, createdAt: l.createdAt || nowStamp };
+                              }
+                              // Existing item edited: keep start time, record update time (≥10 min later)
+                              const baseCreated = l.createdAt || l.origin || project.createdAt || nowStamp;
+                              return {
+                                ...l,
+                                html,
+                                createdAt: baseCreated,
+                                updatedAt: isMeaningfulUpdate(baseCreated, nowStamp) ? nowStamp : l.updatedAt
+                              };
+                            })
+                          );
+                        }}
                         onConvertPrefix={(_y, lid, newType, cleaned) => {
+                          const nowStamp = nowProjectStamp();
                           mutateLines((prev) =>
                             prev.map((l) =>
                               l.id === lid
@@ -533,6 +924,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                     done: false,
                                     doing: false,
                                     html: escapeHtml(cleaned),
+                                    createdAt: l.createdAt || (cleaned.trim() ? nowStamp : undefined),
                                     syncVersion: (l.syncVersion ?? 0) + 1
                                   }
                                 : l
@@ -545,59 +937,66 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         onBackspaceEmptyOrStart={handleBackspace}
                         onNavigateArrow={handleNavigateArrow}
                         onPasteImage={handlePasteImage}
+                        onMoveBlock={handleMoveBlock}
                       />
 
-                      {(line.type === "todo" && (line.done || line.doing) || canAddSubtask || (stat && stat.total > 0)) && (
-                        <div className="shrink-0 flex items-center gap-1 pt-[1.5px] font-ui select-none">
-                          {line.type === "todo" && line.doing && !line.done && (
-                            <span
-                              className="inline-flex items-center gap-1 px-1.5 h-[18px] rounded-full text-[10px] font-medium leading-none"
-                              style={{
-                                color: runningAmber,
-                                backgroundColor: bgIsLight
-                                  ? "rgba(198, 122, 18, 0.13)"
-                                  : "rgba(240, 173, 78, 0.18)"
-                              }}
-                            >
-                              <span>●</span>
-                              <span>运行中</span>
+                      <div className="shrink-0 flex flex-wrap items-center justify-end gap-1 pt-[1.5px] font-ui select-none">
+                        {itemTimeline && (
+                          <ProjectItemTimeTag
+                            shortText={itemTimeline.shortText}
+                            isUpdated={itemTimeline.isUpdated}
+                            tooltip={itemTimeline.tooltip}
+                            bgIsLight={bgIsLight}
+                          />
+                        )}
+                        {line.type === "todo" && line.doing && !line.done && (
+                          <span
+                            className="inline-flex items-center gap-1 px-1.5 h-[18px] rounded-full text-[10px] font-medium leading-none"
+                            style={{
+                              color: runningAmber,
+                              backgroundColor: bgIsLight
+                                ? "rgba(198, 122, 18, 0.13)"
+                                : "rgba(240, 173, 78, 0.18)"
+                            }}
+                          >
+                            <span>●</span>
+                            <span>运行中</span>
+                          </span>
+                        )}
+                        {line.type === "todo" && line.done && (
+                          <DoneStamp
+                            styleType={settings.doneStampStyle}
+                            colorKey={settings.doneStampColor}
+                            bgIsLight={bgIsLight}
+                            doneAt={line.doneAt}
+                            dayYmd={getTodayYMD()}
+                            layout={settings.doneTimeLayout}
+                          />
+                        )}
+                        {stat && stat.total > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCollapsedParents((prev) => ({ ...prev, [line.id]: !prev[line.id] }))
+                            }
+                            className="inline-flex items-center gap-0.5 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border border-current/15 opacity-60 hover:opacity-100 tabular-nums cursor-pointer"
+                          >
+                            <span>{isCollapsed ? "▸" : "▾"}</span>
+                            <span>
+                              {stat.todoTotal > 0 ? `${stat.todoDone}/${stat.todoTotal}` : `${stat.total}项`}
                             </span>
-                          )}
-                          {line.type === "todo" && line.done && (
-                            <DoneStamp
-                              styleType={settings.doneStampStyle}
-                              colorKey={settings.doneStampColor}
-                              bgIsLight={bgIsLight}
-                              doneAt={line.doneAt}
-                              dayYmd={getTodayYMD()}
-                              layout={settings.doneTimeLayout}
-                            />
-                          )}
-                          {stat && stat.total > 0 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCollapsedParents((prev) => ({ ...prev, [line.id]: !prev[line.id] }))
-                              }
-                              className="inline-flex items-center gap-0.5 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border border-current/15 opacity-60 hover:opacity-100 tabular-nums cursor-pointer"
-                            >
-                              <span>{isCollapsed ? "▸" : "▾"}</span>
-                              <span>
-                                {stat.todoTotal > 0 ? `${stat.todoDone}/${stat.todoTotal}` : `${stat.total}项`}
-                              </span>
-                            </button>
-                          )}
-                          {canAddSubtask && (
-                            <button
-                              type="button"
-                              onClick={() => addSubtaskUnder(line.id)}
-                              className="opacity-0 group-hover/line:opacity-65 hover:!opacity-100 text-[10.5px] leading-none px-1.5 py-0.5 rounded-md hover:bg-current/10 cursor-pointer transition-opacity"
-                            >
-                              +子项
-                            </button>
-                          )}
-                        </div>
-                      )}
+                          </button>
+                        )}
+                        {canAddSubtask && (
+                          <button
+                            type="button"
+                            onClick={() => addSubtaskUnder(line.id)}
+                            className="opacity-0 group-hover/line:opacity-65 hover:!opacity-100 text-[10.5px] leading-none px-1.5 py-0.5 rounded-md hover:bg-current/10 cursor-pointer transition-opacity"
+                          >
+                            +子项
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {(line.origin ||
@@ -690,6 +1089,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       onClick={() =>
                         onUpdateProject((prev) => ({
                           ...prev,
+                          updatedAt: nowProjectStamp(),
                           logs: prev.logs.filter((x) => x.id !== entry.id)
                         }))
                       }
@@ -711,7 +1111,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         <button
           type="button"
           onClick={() =>
-            onUpdateProject((prev) => ({ ...prev, archived: !prev.archived }))
+            onUpdateProject((prev) => ({
+              ...prev,
+              updatedAt: nowProjectStamp(),
+              archived: !prev.archived
+            }))
           }
           className="px-2 py-0.5 rounded border border-current/20 hover:opacity-100 cursor-pointer"
         >

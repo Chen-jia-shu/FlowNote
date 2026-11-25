@@ -88,7 +88,8 @@ export function normalizeLineIndents(lines: NoteLine[]): NoteLine[] {
   });
 }
 
-const TRAILING_META_COMMENT_RE = /\s*<!--\s*(origin|done):(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s*-->\s*$/;
+const TRAILING_META_COMMENT_RE =
+  /\s*<!--\s*(origin|created|updated|done):(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s*-->\s*$/;
 
 /** Serialize NoteLine[] into clean standard Markdown compatible with Codex MCP (2 spaces per level, up to 10 levels) */
 export function linesToMarkdown(lines: NoteLine[]): string {
@@ -101,13 +102,17 @@ export function linesToMarkdown(lines: NoteLine[]): string {
       const prefix = "  ".repeat(Math.max(0, Math.min(9, l.indent ?? 0)));
       const text = htmlToInlineMarkdown(l.html);
       const originMeta = l.origin ? ` <!-- origin:${l.origin} -->` : "";
+      const createdMeta = l.createdAt ? ` <!-- created:${l.createdAt} -->` : "";
+      const updatedMeta =
+        l.updatedAt && l.updatedAt !== l.createdAt ? ` <!-- updated:${l.updatedAt} -->` : "";
       const doneMeta = l.type === "todo" && l.done && l.doneAt ? ` <!-- done:${l.doneAt} -->` : "";
+      const tailMeta = `${originMeta}${createdMeta}${updatedMeta}${doneMeta}`;
       if (l.type === "todo") {
         const mark = l.done ? "x" : l.doing ? "-" : " ";
-        return `${prefix}- [${mark}] ${text}${originMeta}${doneMeta}`;
+        return `${prefix}- [${mark}] ${text}${tailMeta}`;
       }
-      if (l.type === "bullet") return `${prefix}- ${text}${originMeta}`;
-      return `${prefix}${text}${originMeta}`;
+      if (l.type === "bullet") return `${prefix}- ${text}${tailMeta}`;
+      return `${prefix}${text}${tailMeta}`;
     })
     .join("\n");
 }
@@ -126,14 +131,22 @@ export function markdownToLines(md: string): NoteLine[] {
       let trimmed = raw.trimStart();
 
       let origin: string | undefined;
+      let createdAt: string | undefined;
+      let updatedAt: string | undefined;
       let doneAt: string | undefined;
       while (true) {
         const metaMatch = trimmed.match(TRAILING_META_COMMENT_RE);
         if (!metaMatch) break;
-        if (metaMatch[1] === "origin" && !origin) {
-          origin = metaMatch[2].trim();
-        } else if (metaMatch[1] === "done" && !doneAt) {
-          doneAt = metaMatch[2].trim();
+        const kind = metaMatch[1];
+        const val = metaMatch[2].trim();
+        if (kind === "origin" && !origin) {
+          origin = val;
+        } else if (kind === "created" && !createdAt) {
+          createdAt = val;
+        } else if (kind === "updated" && !updatedAt) {
+          updatedAt = val;
+        } else if (kind === "done" && !doneAt) {
+          doneAt = val;
         }
         trimmed = trimmed.slice(0, metaMatch.index).trimEnd();
       }
@@ -163,6 +176,8 @@ export function markdownToLines(md: string): NoteLine[] {
           html: inlineMarkdownToHtml(todoMatch[2]),
           indent,
           origin,
+          createdAt,
+          updatedAt,
           doneAt: done ? doneAt : undefined
         };
       }
@@ -174,10 +189,21 @@ export function markdownToLines(md: string): NoteLine[] {
           done: false,
           html: inlineMarkdownToHtml(bulletMatch[1]),
           indent,
-          origin
+          origin,
+          createdAt,
+          updatedAt
         };
       }
-      return { id: uid(), type: "plain", done: false, html: inlineMarkdownToHtml(trimmed), indent, origin };
+      return {
+        id: uid(),
+        type: "plain",
+        done: false,
+        html: inlineMarkdownToHtml(trimmed),
+        indent,
+        origin,
+        createdAt,
+        updatedAt
+      };
     });
   return normalizeLineIndents(rawLines);
 }
