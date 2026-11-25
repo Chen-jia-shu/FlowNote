@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import type { NoteLine } from "../types";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { NoteLine, ProjectTask } from "../types";
 import {
   WEEKDAYS_SHORT,
   formatYMD,
@@ -9,7 +9,13 @@ import {
   stripHtml
 } from "../utils";
 import { stripOriginTag } from "../dateParser";
+import {
+  buildCompactDayLabel,
+  getProjectDayActivities,
+  type ProjectDayActivity
+} from "../dailyDigest";
 import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
+import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 
 type TimelineRangeMode = "month" | "14d" | "30d" | "all";
 
@@ -17,10 +23,22 @@ interface TimelineOverviewViewProps {
   todayYMD: string;
   notes: Record<string, NoteLine[]>;
   dailyNotes: Record<string, string>;
+  projects: ProjectTask[];
+  customLabels: Record<string, string>;
+  onUpdateCustomLabel: (ymd: string, label: string | null) => void;
   accentColor: string;
   bgIsLight: boolean;
   onOpenDailyNote: (ymd: string) => void;
   onJumpToTimeFlowDate: (ymd: string) => void;
+}
+
+interface PreviewLineItem {
+  id: string;
+  text: string;
+  type: NoteLine["type"];
+  done: boolean;
+  doing: boolean;
+  indent: number;
 }
 
 interface DaySummaryRow {
@@ -31,14 +49,26 @@ interface DaySummaryRow {
   todoDone: number;
   todoDoing: number;
   noteChars: number;
-  previews: string[];
+  noteExcerpt: string[];
+  previewItems: PreviewLineItem[];
+  projectActivities: ProjectDayActivity[];
+  autoLabel: string;
+  displayLabel: string;
+  isCustomLabel: boolean;
+  isRest: boolean;
+  isFutureEmpty: boolean;
   hasContent: boolean;
 }
 
+const QUICK_CARD_PRESETS = ["休息", "开会", "计算", "画图", "写论文", "读文献", "调试", "复盘"];
+
 function summarizeDay(
   ymd: string,
+  todayYMD: string,
   lines: NoteLine[] | undefined,
-  dailyNote: string | undefined
+  dailyNote: string | undefined,
+  projects: ProjectTask[],
+  customLabels: Record<string, string>
 ): DaySummaryRow {
   const valid = (lines || []).filter(
     (l) => l.type !== "image" && stripOriginTag(stripHtml(l.html)).trim().length > 0
@@ -46,37 +76,49 @@ function summarizeDay(
   let todoTotal = 0;
   let todoDone = 0;
   let todoDoing = 0;
+  const previewItems: PreviewLineItem[] = [];
   for (const l of valid) {
+    const text = stripOriginTag(stripHtml(l.html)).trim();
     if (l.type === "todo") {
       todoTotal += 1;
       if (l.done) todoDone += 1;
       else if (l.doing) todoDoing += 1;
     }
+    if (text && previewItems.length < 7) {
+      previewItems.push({
+        id: l.id,
+        text,
+        type: l.type,
+        done: Boolean(l.done),
+        doing: Boolean(l.doing && !l.done),
+        indent: Math.min(2, l.indent ?? 0)
+      });
+    }
   }
+
   const noteTrimmed = (dailyNote || "").trim();
   const noteChars = noteTrimmed.length;
-
-  const previews: string[] = [];
-  for (const l of valid) {
-    if ((l.indent ?? 0) === 0) {
-      const txt = stripOriginTag(stripHtml(l.html)).trim();
-      if (txt) previews.push(txt);
-    }
-    if (previews.length >= 2) break;
-  }
-  if (previews.length < 2 && noteTrimmed) {
+  const noteExcerpt: string[] = [];
+  if (noteTrimmed) {
     for (const rawLn of noteTrimmed.split("\n")) {
       const clean = rawLn
         .replace(/^#+\s*/, "")
         .replace(/^>\s*(\[![A-Z]+\]\s*)?/, "")
         .replace(/^[-*]\s+/, "")
         .trim();
-      if (clean && !previews.includes(clean)) {
-        previews.push(clean);
-        break;
+      if (clean) {
+        noteExcerpt.push(clean);
+        if (noteExcerpt.length >= 3) break;
       }
     }
   }
+
+  const projectActivities = getProjectDayActivities(ymd, projects);
+  const compact = buildCompactDayLabel(ymd, todayYMD, lines, dailyNote, projectActivities);
+  const rawCustom = (customLabels[ymd] || "").trim();
+  const isCustomLabel = rawCustom.length > 0;
+  const displayLabel = isCustomLabel ? rawCustom : compact.label;
+  const isRest = isCustomLabel ? rawCustom === "休息" : compact.isRest;
 
   return {
     ymd,
@@ -86,15 +128,209 @@ function summarizeDay(
     todoDone,
     todoDoing,
     noteChars,
-    previews,
-    hasContent: valid.length > 0 || noteChars > 0
+    noteExcerpt,
+    previewItems,
+    projectActivities,
+    autoLabel: compact.label,
+    displayLabel,
+    isCustomLabel,
+    isRest,
+    isFutureEmpty: !isCustomLabel && compact.isFutureEmpty,
+    hasContent: valid.length > 0 || noteChars > 0 || projectActivities.length > 0
   };
 }
+
+interface HoverPreviewPopoverProps {
+  row: DaySummaryRow;
+  anchorRect: DOMRect;
+  accentColor: string;
+  bgIsLight: boolean;
+}
+
+const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
+  row,
+  anchorRect,
+  accentColor,
+  bgIsLight
+}) => {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; ready: boolean }>({
+    left: anchorRect.left,
+    top: anchorRect.bottom + 6,
+    ready: false
+  });
+
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const pad = 10;
+    const gap = 8;
+
+    let left = anchorRect.left + anchorRect.width / 2 - rect.width / 2;
+    left = Math.max(pad, Math.min(left, window.innerWidth - rect.width - pad));
+
+    const spaceBelow = window.innerHeight - anchorRect.bottom - gap - pad;
+    const spaceAbove = anchorRect.top - gap - pad;
+    let top: number;
+    if (spaceBelow >= rect.height || spaceBelow >= spaceAbove) {
+      top = Math.min(anchorRect.bottom + gap, window.innerHeight - rect.height - pad);
+    } else {
+      top = Math.max(pad, anchorRect.top - rect.height - gap);
+    }
+
+    setPos({ left, top, ready: true });
+  }, [anchorRect, row.ymd]);
+
+  const surfaceBg = bgIsLight ? "rgba(253, 252, 248, 0.98)" : "rgba(24, 27, 33, 0.98)";
+  const borderColor = bgIsLight ? "rgba(0,0,0,0.14)" : "rgba(255,255,255,0.16)";
+  const textColor = bgIsLight ? "#1e2022" : "#eceef0";
+
+  return (
+    <div
+      ref={cardRef}
+      className="fixed z-[95] w-[268px] max-w-[calc(100vw-20px)] rounded-xl p-2.5 font-ui text-[11px] pointer-events-none backdrop-blur-md space-y-2 transition-opacity duration-100"
+      style={{
+        left: `${pos.left}px`,
+        top: `${pos.top}px`,
+        opacity: pos.ready ? 1 : 0,
+        backgroundColor: surfaceBg,
+        color: textColor,
+        border: `1px solid ${borderColor}`,
+        boxShadow: bgIsLight
+          ? "0 12px 30px rgba(0,0,0,0.15), 0 2px 6px rgba(0,0,0,0.06)"
+          : "0 14px 36px rgba(0,0,0,0.58), 0 2px 8px rgba(0,0,0,0.3)"
+      }}
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-current/10">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="font-semibold text-[11.5px] tabular-nums">
+            {shortMD(row.ymd)} {row.weekday}
+          </span>
+          {row.displayLabel && (
+            <span
+              className="px-1.5 py-0.5 rounded-md text-[10px] font-medium truncate max-w-[110px]"
+              style={{
+                backgroundColor: row.isCustomLabel
+                  ? hexToRgba(accentColor, bgIsLight ? 0.2 : 0.3)
+                  : "color-mix(in srgb, currentColor 9%, transparent)"
+              }}
+            >
+              {row.displayLabel}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1 text-[10px] opacity-70 tabular-nums shrink-0">
+          {row.todoTotal > 0 && (
+            <span>
+              待办 {row.todoDone}/{row.todoTotal}
+            </span>
+          )}
+          {row.noteChars > 0 && <span>· 随记{row.noteChars}字</span>}
+        </div>
+      </div>
+
+      {/* Body */}
+      {!row.hasContent ? (
+        <div className="text-[10.5px] opacity-60 leading-relaxed py-0.5">
+          {row.isFutureEmpty
+            ? "尚未到达该日期，点击卡片可提前规划当日随记或待办。"
+            : "当天暂无待办或随记记录，点击卡片可补写随记，右键或点 ✎ 可自定义卡片内容。"}
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          {row.previewItems.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-[10px] font-medium opacity-55">当日事项</div>
+              <div className="space-y-0.5">
+                {row.previewItems.slice(0, 5).map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-start gap-1.5 leading-snug"
+                    style={item.indent > 0 ? { paddingLeft: `${item.indent * 10}px` } : undefined}
+                  >
+                    <span
+                      className="shrink-0 mt-[1px] text-[10px]"
+                      style={
+                        item.done
+                          ? { color: accentColor, fontWeight: 700 }
+                          : item.doing
+                            ? { color: bgIsLight ? "#b86e0c" : "#f0ad4e", fontWeight: 700 }
+                            : { opacity: 0.5 }
+                      }
+                    >
+                      {item.type === "todo"
+                        ? item.done
+                          ? "✓"
+                          : item.doing
+                            ? "◐"
+                            : "○"
+                        : "•"}
+                    </span>
+                    <span
+                      className={`line-clamp-2 break-words ${
+                        item.done ? "opacity-60 line-through" : "opacity-90"
+                      }`}
+                    >
+                      {item.text}
+                    </span>
+                  </div>
+                ))}
+                {row.totalItems > 5 && (
+                  <div className="text-[10px] opacity-50 pl-3.5">
+                    另有 {row.totalItems - 5} 条记录…
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {row.projectActivities.length > 0 && (
+            <div className="space-y-0.5 pt-1 border-t border-current/8">
+              <div className="text-[10px] font-medium opacity-55">长任务进展</div>
+              {row.projectActivities.slice(0, 2).map((pa) => (
+                <div key={pa.projectId} className="text-[10.5px] opacity-85 truncate">
+                  <span className="font-medium">「{pa.title}」</span>
+                  {pa.doneToday.length > 0
+                    ? ` 完成 ${pa.doneToday.length} 项`
+                    : pa.logsToday.length > 0
+                      ? ` ${pa.logsToday[0].text}`
+                      : " 有更新"}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {row.noteExcerpt.length > 0 && (
+            <div className="space-y-0.5 pt-1 border-t border-current/8">
+              <div className="text-[10px] font-medium opacity-55">随记摘录</div>
+              {row.noteExcerpt.slice(0, 2).map((ln, idx) => (
+                <div key={idx} className="text-[10.5px] opacity-80 line-clamp-2 break-words">
+                  {ln}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Subtle footer tip */}
+      <div className="pt-1 border-t border-current/8 flex items-center justify-between text-[9.5px] opacity-50">
+        <span>单击打开每日笔记</span>
+        <span>右键 / ✎ 自定义卡片</span>
+      </div>
+    </div>
+  );
+};
 
 export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
   todayYMD,
   notes,
   dailyNotes,
+  projects,
+  customLabels,
+  onUpdateCustomLabel,
   accentColor,
   bgIsLight,
   onOpenDailyNote,
@@ -105,13 +341,56 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
   const [viewYear, setViewYear] = useState(() => todayDate.getFullYear());
   const [viewMonth, setViewMonth] = useState(() => todayDate.getMonth()); // 0..11
 
+  // Hover preview state (delayed enter for smooth non-flickering sweep)
+  const [hoveredCell, setHoveredCell] = useState<{ ymd: string; rect: DOMRect } | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+
+  // Right-click menu & custom card label editor state
+  const [cardContextMenu, setCardContextMenu] = useState<{
+    x: number;
+    y: number;
+    row: DaySummaryRow;
+  } | null>(null);
+  const [editingCard, setEditingCard] = useState<{
+    row: DaySummaryRow;
+    draft: string;
+  } | null>(null);
+  const editInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editingCard) {
+      window.setTimeout(() => {
+        editInputRef.current?.focus();
+        editInputRef.current?.select();
+      }, 15);
+    }
+  }, [editingCard?.row.ymd]);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    };
+  }, []);
+
+  // Dismiss hover preview on scroll or when opening menus/editors
+  useEffect(() => {
+    const clearHover = () => {
+      if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+      setHoveredCell(null);
+    };
+    window.addEventListener("scroll", clearHover, true);
+    return () => window.removeEventListener("scroll", clearHover, true);
+  }, []);
+
   const shiftMonth = (delta: number) => {
+    setHoveredCell(null);
     const next = new Date(viewYear, viewMonth + delta, 1);
     setViewYear(next.getFullYear());
     setViewMonth(next.getMonth());
   };
 
   const resetToCurrentMonth = () => {
+    setHoveredCell(null);
     setViewYear(todayDate.getFullYear());
     setViewMonth(todayDate.getMonth());
   };
@@ -127,11 +406,11 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
     for (let i = 0; i < leadingBlanks; i++) cells.push(null);
     for (let day = 1; day <= daysInMonth; day++) {
       const ymd = formatYMD(new Date(viewYear, viewMonth, day));
-      cells.push(summarizeDay(ymd, notes[ymd], dailyNotes[ymd]));
+      cells.push(summarizeDay(ymd, todayYMD, notes[ymd], dailyNotes[ymd], projects, customLabels));
     }
     while (cells.length % 7 !== 0) cells.push(null);
     return cells;
-  }, [viewYear, viewMonth, notes, dailyNotes]);
+  }, [viewYear, viewMonth, todayYMD, notes, dailyNotes, projects, customLabels]);
 
   const monthStats = useMemo(() => {
     let activeDays = 0;
@@ -158,18 +437,74 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
         const dt = parseYMD(todayYMD);
         dt.setDate(dt.getDate() - i);
         const ymd = formatYMD(dt);
-        out.push(summarizeDay(ymd, notes[ymd], dailyNotes[ymd]));
+        out.push(summarizeDay(ymd, todayYMD, notes[ymd], dailyNotes[ymd], projects, customLabels));
       }
       return out;
     }
-    // "all": all dates that have either Time Flow content or daily notes, descending
-    const dateSet = new Set<string>([...Object.keys(notes), ...Object.keys(dailyNotes), todayYMD]);
+    // "all": all dates that have Time Flow content, daily notes, or custom labels, descending
+    const dateSet = new Set<string>([
+      ...Object.keys(notes),
+      ...Object.keys(dailyNotes),
+      ...Object.keys(customLabels),
+      todayYMD
+    ]);
     return Array.from(dateSet)
       .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
       .sort((a, b) => b.localeCompare(a))
-      .map((ymd) => summarizeDay(ymd, notes[ymd], dailyNotes[ymd]))
-      .filter((r) => r.hasContent || r.ymd === todayYMD);
-  }, [rangeMode, todayYMD, notes, dailyNotes]);
+      .map((ymd) => summarizeDay(ymd, todayYMD, notes[ymd], dailyNotes[ymd], projects, customLabels))
+      .filter((r) => r.hasContent || r.isCustomLabel || r.ymd === todayYMD);
+  }, [rangeMode, todayYMD, notes, dailyNotes, projects, customLabels]);
+
+  const hoveredRow = useMemo(() => {
+    if (!hoveredCell) return null;
+    if (rangeMode === "month") {
+      return monthGrid.find((c) => c && c.ymd === hoveredCell.ymd) || null;
+    }
+    return listRows.find((r) => r.ymd === hoveredCell.ymd) || null;
+  }, [hoveredCell, rangeMode, monthGrid, listRows]);
+
+  const scheduleHoverOpen = (ymd: string, el: HTMLElement) => {
+    if (cardContextMenu || editingCard) return;
+    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    const rect = el.getBoundingClientRect();
+    // Instant switch when already hovering another card; slight 130ms delay for initial enter
+    const delay = hoveredCell ? 35 : 130;
+    hoverTimerRef.current = window.setTimeout(() => {
+      setHoveredCell({ ymd, rect });
+    }, delay);
+  };
+
+  const cancelHover = () => {
+    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    setHoveredCell(null);
+  };
+
+  const openCardEditor = (row: DaySummaryRow) => {
+    cancelHover();
+    setCardContextMenu(null);
+    setEditingCard({
+      row,
+      draft: row.isCustomLabel ? row.displayLabel : row.autoLabel
+    });
+  };
+
+  const openCardContextMenu = (e: React.MouseEvent, row: DaySummaryRow) => {
+    e.preventDefault();
+    e.stopPropagation();
+    cancelHover();
+    setCardContextMenu({ x: e.clientX, y: e.clientY, row });
+  };
+
+  const commitCardEdit = () => {
+    if (!editingCard) return;
+    const trimmed = editingCard.draft.trim();
+    if (!trimmed || trimmed === editingCard.row.autoLabel) {
+      onUpdateCustomLabel(editingCard.row.ymd, null);
+    } else {
+      onUpdateCustomLabel(editingCard.row.ymd, trimmed);
+    }
+    setEditingCard(null);
+  };
 
   const isCurrentMonth =
     viewYear === todayDate.getFullYear() && viewMonth === todayDate.getMonth();
@@ -248,7 +583,10 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setRangeMode(opt.id)}
+                onClick={() => {
+                  cancelHover();
+                  setRangeMode(opt.id);
+                }}
                 className={`px-2 py-0.5 rounded cursor-pointer transition-colors ${
                   rangeMode === opt.id ? "font-semibold" : "opacity-65 hover:opacity-100"
                 }`}
@@ -265,7 +603,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
         </div>
       </div>
 
-      {/* Mode 1: Default Monthly Calendar Table Grid */}
+      {/* Mode 1: Clean Monthly Calendar Grid (Compact ~4-char Summary + Hover Preview + Custom Label) */}
       {rangeMode === "month" && (
         <div className="space-y-1.5">
           <div className="grid grid-cols-7 gap-1.5 text-center text-[10.5px] opacity-55 select-none">
@@ -279,40 +617,43 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
           <div className="grid grid-cols-7 gap-1.5">
             {monthGrid.map((cell, idx) => {
               if (!cell) {
-                return <div key={`blank-${idx}`} className="min-h-[68px] rounded-lg opacity-15" />;
+                return <div key={`blank-${idx}`} className="min-h-[72px] rounded-lg opacity-15" />;
               }
               const dayNum = Number(cell.ymd.slice(8));
               const isToday = cell.ymd === todayYMD;
               const allDone = cell.todoTotal > 0 && cell.todoDone === cell.todoTotal;
+              const isActiveCard = cell.hasContent || (cell.isCustomLabel && !cell.isRest);
 
               return (
                 <div
                   key={cell.ymd}
                   onClick={() => onOpenDailyNote(cell.ymd)}
-                  title={`点击打开 ${cell.ymd} 每日笔记`}
-                  className="group/cell relative min-h-[76px] rounded-lg border p-1.5 flex flex-col justify-between cursor-pointer transition-colors overflow-hidden"
+                  onContextMenu={(e) => openCardContextMenu(e, cell)}
+                  onMouseEnter={(e) => scheduleHoverOpen(cell.ymd, e.currentTarget)}
+                  onMouseLeave={cancelHover}
+                  className="group/cell relative min-h-[76px] rounded-lg border p-1.5 flex flex-col justify-between cursor-pointer transition-all overflow-hidden select-none"
                   style={{
                     borderColor: isToday
                       ? hexToRgba(accentColor, 0.72)
-                      : cell.hasContent
-                        ? "color-mix(in srgb, currentColor 18%, transparent)"
+                      : isActiveCard
+                        ? "color-mix(in srgb, currentColor 20%, transparent)"
                         : "color-mix(in srgb, currentColor 9%, transparent)",
                     backgroundColor: isToday
                       ? hexToRgba(accentColor, bgIsLight ? 0.14 : 0.2)
-                      : cell.hasContent
+                      : isActiveCard
                         ? bgIsLight
-                          ? "rgba(255,255,255,0.52)"
-                          : "rgba(255,255,255,0.045)"
+                          ? "rgba(255,255,255,0.58)"
+                          : "rgba(255,255,255,0.055)"
                         : bgIsLight
                           ? "rgba(0,0,0,0.015)"
                           : "rgba(0,0,0,0.12)"
                   }}
                 >
-                  {/* Cell Header: day number + todo progress badge */}
+                  {/* Cell Header: day number + progress badge + hover customize button */}
                   <div className="flex items-center justify-between gap-1">
                     <span
                       className={`text-[11px] tabular-nums leading-none ${
-                        isToday ? "font-bold" : cell.hasContent ? "font-medium opacity-90" : "opacity-45"
+                        isToday ? "font-bold" : isActiveCard ? "font-medium opacity-90" : "opacity-45"
                       }`}
                     >
                       {dayNum}
@@ -333,25 +674,57 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                       )}
                       {cell.noteChars > 0 && (
                         <span
-                          title={`每日随记 ${cell.noteChars} 字`}
                           className="w-1.5 h-1.5 rounded-full shrink-0"
                           style={{ backgroundColor: accentColor }}
                         />
                       )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openCardEditor(cell);
+                        }}
+                        title="自定义卡片显示内容"
+                        className="opacity-0 group-hover/cell:opacity-75 hover:!opacity-100 w-4 h-4 rounded inline-flex items-center justify-center text-[10px] hover:bg-current/12 cursor-pointer transition-opacity"
+                      >
+                        ✎
+                      </button>
                     </div>
                   </div>
 
-                  {/* Preview snippets */}
-                  <div className="mt-1 space-y-0.5 min-h-[28px]">
-                    {cell.previews.map((line, i) => (
-                      <div key={i} className="text-[10px] leading-tight opacity-75 truncate">
-                        {line}
-                      </div>
-                    ))}
+                  {/* Center: Crisp ~4-char summary label (auto or custom) */}
+                  <div className="flex-1 flex items-center justify-center px-0.5 my-1 min-h-[26px]">
+                    {cell.displayLabel ? (
+                      <span
+                        className={`max-w-full truncate text-center leading-tight rounded-md px-1.5 py-0.5 transition-colors ${
+                          cell.isRest
+                            ? "text-[10.5px] opacity-38 font-normal"
+                            : cell.isCustomLabel
+                              ? "text-[11.5px] font-semibold"
+                              : "text-[11.5px] font-medium opacity-88"
+                        }`}
+                        style={
+                          cell.isCustomLabel && !cell.isRest
+                            ? {
+                                backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.14 : 0.22),
+                                border: `1px solid ${hexToRgba(accentColor, 0.3)}`
+                              }
+                            : !cell.isRest
+                              ? {
+                                  backgroundColor: bgIsLight
+                                    ? "rgba(0,0,0,0.035)"
+                                    : "rgba(255,255,255,0.06)"
+                                }
+                              : undefined
+                        }
+                      >
+                        {cell.displayLabel}
+                      </span>
+                    ) : null}
                   </div>
 
-                  {/* Hover quick jump to Time Flow */}
-                  <div className="mt-1 flex items-center justify-between text-[9.5px] opacity-0 group-hover/cell:opacity-90 transition-opacity">
+                  {/* Bottom hover quick jump */}
+                  <div className="flex items-center justify-between text-[9.5px] opacity-0 group-hover/cell:opacity-85 transition-opacity">
                     <span className="opacity-65">随记</span>
                     <button
                       type="button"
@@ -389,7 +762,10 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                 <div
                   key={row.ymd}
                   onClick={() => onOpenDailyNote(row.ymd)}
-                  className="px-3 py-2 flex items-center gap-3 hover:bg-current/6 cursor-pointer transition-colors"
+                  onContextMenu={(e) => openCardContextMenu(e, row)}
+                  onMouseEnter={(e) => scheduleHoverOpen(row.ymd, e.currentTarget)}
+                  onMouseLeave={cancelHover}
+                  className="group/row px-3 py-2 flex items-center gap-3 hover:bg-current/6 cursor-pointer transition-colors"
                   style={
                     isToday
                       ? { backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.1 : 0.14) }
@@ -397,7 +773,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                   }
                 >
                   {/* Date & weekday */}
-                  <div className="w-[82px] shrink-0">
+                  <div className="w-[78px] shrink-0">
                     <div className="flex items-center gap-1">
                       <span className={`text-xs tabular-nums ${isToday ? "font-bold" : "font-medium"}`}>
                         {shortMD(row.ymd)}
@@ -407,9 +783,42 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                     <div className="text-[9.5px] opacity-45 tabular-nums">{row.ymd.slice(0, 4)}</div>
                   </div>
 
+                  {/* Compact ~4-char summary pill */}
+                  <div className="w-[84px] shrink-0 flex items-center gap-1">
+                    {row.displayLabel ? (
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[11px] truncate max-w-full ${
+                          row.isRest
+                            ? "opacity-45"
+                            : row.isCustomLabel
+                              ? "font-semibold"
+                              : "font-medium opacity-88"
+                        }`}
+                        style={
+                          row.isCustomLabel && !row.isRest
+                            ? {
+                                backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.25),
+                                border: `1px solid ${hexToRgba(accentColor, 0.32)}`
+                              }
+                            : !row.isRest
+                              ? {
+                                  backgroundColor: bgIsLight
+                                    ? "rgba(0,0,0,0.045)"
+                                    : "rgba(255,255,255,0.07)"
+                                }
+                              : undefined
+                        }
+                      >
+                        {row.displayLabel}
+                      </span>
+                    ) : (
+                      <span className="opacity-30 text-[11px]">—</span>
+                    )}
+                  </div>
+
                   {/* Badges */}
-                  <div className="w-[104px] shrink-0 flex flex-wrap items-center gap-1 text-[10px]">
-                    {row.todoTotal > 0 ? (
+                  <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5 text-[10px]">
+                    {row.todoTotal > 0 && (
                       <span
                         className="px-1.5 py-0.5 rounded-full tabular-nums border border-current/12"
                         style={
@@ -420,12 +829,6 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                       >
                         {allDone ? `✓ ${row.todoDone}/${row.todoTotal}` : `待办 ${row.todoDone}/${row.todoTotal}`}
                       </span>
-                    ) : row.totalItems > 0 ? (
-                      <span className="px-1.5 py-0.5 rounded-full border border-current/12 opacity-70 tabular-nums">
-                        {row.totalItems} 条记录
-                      </span>
-                    ) : (
-                      <span className="opacity-35">—</span>
                     )}
                     {row.noteChars > 0 && (
                       <span
@@ -437,31 +840,206 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                         随记 {row.noteChars}字
                       </span>
                     )}
-                  </div>
-
-                  {/* Topic previews */}
-                  <div className="flex-1 min-w-0 text-[11.5px] opacity-80 truncate">
-                    {row.previews.length > 0 ? (
-                      row.previews.join(" · ")
-                    ) : (
-                      <span className="opacity-40">暂无记录，点击写随记…</span>
+                    {row.projectActivities.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full border border-current/12 opacity-75 truncate max-w-[140px]">
+                        长任务: {row.projectActivities[0].title}
+                      </span>
+                    )}
+                    {!row.hasContent && (
+                      <span className="opacity-40 text-[10.5px]">悬浮预览 · 点击写随记</span>
                     )}
                   </div>
 
-                  {/* Quick action */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onJumpToTimeFlowDate(row.ymd);
-                    }}
-                    className="shrink-0 text-[10.5px] px-2 py-0.5 rounded border border-current/15 opacity-65 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                  >
-                    → 待办
-                  </button>
+                  {/* Quick edit + jump */}
+                  <div className="shrink-0 flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openCardEditor(row);
+                      }}
+                      title="自定义卡片内容"
+                      className="opacity-0 group-hover/row:opacity-75 hover:!opacity-100 px-1.5 py-0.5 rounded text-[10.5px] hover:bg-current/10 cursor-pointer"
+                    >
+                      ✎
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onJumpToTimeFlowDate(row.ymd);
+                      }}
+                      className="text-[10.5px] px-2 py-0.5 rounded border border-current/15 opacity-65 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                    >
+                      → 待办
+                    </button>
+                  </div>
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Floating Hover Preview Card */}
+      {hoveredCell && hoveredRow && !cardContextMenu && !editingCard && (
+        <HoverPreviewPopover
+          row={hoveredRow}
+          anchorRect={hoveredCell.rect}
+          accentColor={accentColor}
+          bgIsLight={bgIsLight}
+        />
+      )}
+
+      {/* Right-click Context Menu for Date Cards */}
+      {cardContextMenu && (
+        <ContextMenu
+          x={cardContextMenu.x}
+          y={cardContextMenu.y}
+          header={`${shortMD(cardContextMenu.row.ymd)} ${cardContextMenu.row.weekday}${
+            cardContextMenu.row.displayLabel ? ` · ${cardContextMenu.row.displayLabel}` : ""
+          }`}
+          accentColor={accentColor}
+          bgIsLight={bgIsLight}
+          onClose={() => setCardContextMenu(null)}
+          items={(() => {
+            const r = cardContextMenu.row;
+            const menuItems: ContextMenuItem[] = [
+              {
+                id: "edit-card",
+                label: "✎ 自定义卡片内容",
+                onClick: () => openCardEditor(r)
+              }
+            ];
+            if (r.isCustomLabel) {
+              menuItems.push({
+                id: "reset-auto",
+                label: `↺ 恢复自动总结`,
+                hint: r.autoLabel || "留空",
+                onClick: () => onUpdateCustomLabel(r.ymd, null)
+              });
+            }
+            menuItems.push(
+              { id: "div-1", divider: true },
+              {
+                id: "open-note",
+                label: "打开当日随记",
+                onClick: () => onOpenDailyNote(r.ymd)
+              },
+              {
+                id: "jump-todo",
+                label: "跳转到 Time Flow 待办",
+                onClick: () => onJumpToTimeFlowDate(r.ymd)
+              }
+            );
+            return menuItems;
+          })()}
+        />
+      )}
+
+      {/* Lightweight Modal for Customizing a Date Card Label */}
+      {editingCard && (
+        <div
+          onClick={() => setEditingCard(null)}
+          onMouseDown={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[115] flex items-center justify-center bg-black/30 backdrop-blur-[1px] px-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[300px] rounded-xl p-3.5 font-ui text-xs space-y-2.5 shadow-2xl"
+            style={{
+              backgroundColor: bgIsLight ? "#fbfaf6" : "#22252b",
+              color: bgIsLight ? "#1e2022" : "#eceef0",
+              border: bgIsLight ? "1px solid rgba(0,0,0,0.14)" : "1px solid rgba(255,255,255,0.16)"
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-[12px]">
+                自定义卡片 · {shortMD(editingCard.row.ymd)} {editingCard.row.weekday}
+              </span>
+              <button
+                type="button"
+                onClick={() => setEditingCard(null)}
+                className="opacity-60 hover:opacity-100 cursor-pointer px-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="text-[10.5px] opacity-65">
+              自动提炼结果：<span className="font-medium opacity-90">{editingCard.row.autoLabel || "（留空）"}</span>
+            </div>
+
+            <input
+              ref={editInputRef}
+              type="text"
+              maxLength={16}
+              value={editingCard.draft}
+              onChange={(e) => setEditingCard({ ...editingCard, draft: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitCardEdit();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setEditingCard(null);
+                }
+              }}
+              placeholder="建议 2~6 字，如：计算光谱、开会、休息"
+              className="w-full px-2.5 py-1.5 rounded-lg border border-current/22 bg-transparent text-[12px] outline-none focus:border-current/45"
+            />
+
+            {/* Quick 1-click presets */}
+            <div className="flex flex-wrap gap-1">
+              {QUICK_CARD_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setEditingCard({ ...editingCard, draft: preset })}
+                  className="px-2 py-0.5 rounded-md text-[10.5px] border border-current/15 opacity-75 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-colors"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-current/10">
+              {editingCard.row.isCustomLabel ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateCustomLabel(editingCard.row.ymd, null);
+                    setEditingCard(null);
+                  }}
+                  className="text-[10.5px] opacity-70 hover:opacity-100 underline cursor-pointer"
+                >
+                  恢复自动总结
+                </button>
+              ) : (
+                <span className="text-[10px] opacity-45">留空即恢复自动</span>
+              )}
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setEditingCard(null)}
+                  className="px-2.5 py-1 rounded-md text-[11px] border border-current/18 opacity-75 hover:opacity-100 cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={commitCardEdit}
+                  className="px-3 py-1 rounded-md text-[11px] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.22 : 0.34),
+                    border: `1px solid ${hexToRgba(accentColor, 0.5)}`
+                  }}
+                >
+                  保存
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

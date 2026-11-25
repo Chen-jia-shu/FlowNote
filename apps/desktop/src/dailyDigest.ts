@@ -81,17 +81,37 @@ function extractMarkdownHeadings(md: string | undefined, maxCount = 3): string[]
   return out;
 }
 
+function humanizeTaskPhrase(raw: string, maxLen = 30): string {
+  let s = raw
+    .replace(/^[•\-*\s]+/, "")
+    .replace(/^(?:现)?将于\s*/g, "")
+    .replace(/^\d{4}[./-]\d{1,2}[./-]\d{1,2}\s*/g, "")
+    .replace(/^\d{1,2}[./月]\d{1,2}日?\s*/g, "")
+    .replace(/^[（(]\s*(?:本周|下周|周|星期)[一二三四五六日天]\s*[）)]\s*/g, "")
+    .replace(/^(?:本周|下周|周|星期)[一二三四五六日天]\s*/g, "")
+    .replace(/^(?:上午|下午|晚上|中午)\s*\d{1,2}\s*(?:[:：]\d{2}|点半?|时)\s*/g, "")
+    .replace(/^在(?=[一-龥A-Za-z0-9]{2,}(?:开会|会议|讨论|汇报))/, "")
+    .replace(/^[，,、：:；;\s]+/, "")
+    .trim();
+  if (!s) s = raw.replace(/^[•\-*\s]+/, "").trim();
+  return conciseLabel(s, maxLen);
+}
+
 /**
  * Synthesize a non-mechanical daily narrative & semantic summary from:
  * 1) That day's Time Flow outline/todos (`dayLines`)
  * 2) Any Long-Term Tasks touched on `ymd` (completed items, created/updated items, progress logs, or notes edits)
+ *
+ * `variant` (0, 1, 2, ...) rotates through distinct non-mechanical narrative styles when user clicks "重新提炼".
  */
 export function buildDailyDigest(
   ymd: string,
   dayLines: NoteLine[],
   projects: ProjectTask[],
-  todayYMD?: string
+  todayYMD?: string,
+  variant = 0
 ): DailyDigest {
+  const styleIdx = ((variant % 3) + 3) % 3;
   const weekday = WEEKDAYS_SHORT[parseYMD(ymd).getDay()];
   const dayLabel = ymd === todayYMD ? "今天" : `${shortMD(ymd)}（${weekday}）`;
 
@@ -130,6 +150,7 @@ export function buildDailyDigest(
     const line = validLines[i];
     const depth = line.indent ?? 0;
     const txt = cleanText(line.html);
+    const niceTxt = humanizeTaskPhrase(txt, 32);
 
     // Collect children under a top-level item
     if (depth === 0) {
@@ -144,42 +165,41 @@ export function buildDailyDigest(
 
       if (line.type === "todo" && line.done) {
         const suffix = childTodos.length > 0 ? `（含 ${childDoneCount}/${childTodos.length} 子项）` : "";
-        completedHighlights.push(`${conciseLabel(txt, 34)}${suffix}`);
+        completedHighlights.push(`${niceTxt}${suffix}`);
       } else if (childTodos.length > 0 && childDoneCount === childTodos.length && line.type !== "todo") {
-        completedHighlights.push(`${conciseLabel(txt, 32)}（子任务 ${childDoneCount}/${childTodos.length} 已全部完成）`);
+        completedHighlights.push(`${niceTxt}（子任务 ${childDoneCount}/${childTodos.length} 已全部完成）`);
       } else if (PAUSE_RE.test(txt)) {
-        pausedHighlights.push(conciseLabel(txt, 36));
+        pausedHighlights.push(humanizeTaskPhrase(txt, 34));
       } else if (line.doing || childDoingCount > 0 || RUNNING_RE.test(txt)) {
         const suffix =
           childTodos.length > 0
             ? `（已完成 ${childDoneCount}/${childTodos.length}${childDoingCount > 0 ? `，${childDoingCount} 项进行中` : ""}）`
             : "";
-        runningHighlights.push(`${conciseLabel(txt, 34)}${suffix}`);
+        runningHighlights.push(`${niceTxt}${suffix}`);
       } else if (line.type === "todo" && !line.done) {
         const suffix =
           childDoneCount > 0 ? `（已完成 ${childDoneCount}/${childTodos.length} 子项）` : "";
-        openHighlights.push(`${conciseLabel(txt, 34)}${suffix}`);
+        openHighlights.push(`${niceTxt}${suffix}`);
       } else {
-        // Bullet/plain note with partial child progress or standalone memo
         if (childDoneCount > 0) {
-          completedHighlights.push(`${conciseLabel(txt, 30)}（完成 ${childDoneCount}/${childTodos.length} 项）`);
+          completedHighlights.push(`${niceTxt}（完成 ${childDoneCount}/${childTodos.length} 项）`);
         } else {
-          openHighlights.push(conciseLabel(txt, 34));
+          openHighlights.push(niceTxt);
         }
       }
       continue;
     }
 
-    // Also surface individually completed or running sub-items whose parent is still open
+    // Also surface individually completed sub-items whose parent is still open
     if (line.type === "todo" && line.done) {
-      // Find its root parent
       let p = i - 1;
       while (p >= 0 && (validLines[p].indent ?? 0) > 0) p--;
       const parentLine = p >= 0 ? validLines[p] : null;
       if (parentLine && !parentLine.done) {
-        const pLabel = conciseLabel(cleanText(parentLine.html), 14);
-        const entry = `${pLabel} → ${conciseLabel(txt, 26)}`;
-        if (!completedHighlights.some((h) => h.includes(conciseLabel(txt, 20)))) {
+        const pLabel = humanizeTaskPhrase(cleanText(parentLine.html), 14);
+        const childNice = humanizeTaskPhrase(txt, 24);
+        const entry = `${pLabel} → ${childNice}`;
+        if (!completedHighlights.some((h) => h.includes(childNice.slice(0, 16)))) {
           completedHighlights.push(entry);
         }
       }
@@ -187,6 +207,246 @@ export function buildDailyDigest(
   }
 
   // Scan Long-Term Tasks for activity on `ymd`
+  const projectActivities = getProjectDayActivities(ymd, projects);
+  const hasAnyActivity = validLines.length > 0 || projectActivities.length > 0;
+
+  // Build main themes cleanly
+  const mainThemes: string[] = [];
+  for (const pa of projectActivities.slice(0, 2)) {
+    mainThemes.push(`「${conciseLabel(pa.title, 16)}」`);
+  }
+  const topDailyRoots = validLines
+    .filter((l) => (l.indent ?? 0) === 0)
+    .map((l) => humanizeTaskPhrase(cleanText(l.html), 16));
+  for (const r of topDailyRoots) {
+    if (mainThemes.length >= 2) break;
+    const wrapped = `「${r}」`;
+    if (!mainThemes.includes(wrapped)) mainThemes.push(wrapped);
+  }
+
+  const totalDoneAcross =
+    todoDone + projectActivities.reduce((acc, pa) => acc + pa.doneToday.length, 0);
+  const logTotal = projectActivities.reduce((acc, pa) => acc + pa.logsToday.length, 0);
+  const doneSample =
+    completedHighlights[0] || projectActivities.find((p) => p.doneToday.length)?.doneToday[0];
+  const runSample = runningHighlights[0] || openHighlights[0];
+
+  // Build natural, non-mechanical Chinese narrative summary across 3 distinct styles
+  let summarySentence = "";
+  if (!hasAnyActivity) {
+    summarySentence = `${dayLabel}的时间流和长任务暂无自动变动记录，可以直接在下方随记区自由写下思考、文献摘录或实验记录。`;
+  } else if (styleIdx === 0) {
+    // Style 0: 脉络复盘视角（主线 + 阶段收尾 + 衔接）
+    const clauses: string[] = [];
+    if (mainThemes.length > 0) {
+      clauses.push(`${dayLabel}主要围绕${mainThemes.join("与")}展开推进`);
+    }
+    if (totalDoneAcross > 0) {
+      clauses.push(
+        doneSample
+          ? `顺利收尾 ${totalDoneAcross} 项任务，重点完成了「${humanizeTaskPhrase(doneSample, 20)}」`
+          : `共收尾了 ${totalDoneAcross} 项待办`
+      );
+    } else if (validLines.length > 0 && todoTotal === 0) {
+      clauses.push(`梳理并记录了 ${validLines.length} 条事项`);
+    }
+    if (runningHighlights.length > 0) {
+      clauses.push(`「${humanizeTaskPhrase(runningHighlights[0], 20)}」等 ${runningHighlights.length} 项仍在持续推进中`);
+    } else if (todoTotal > todoDone) {
+      clauses.push(`尚余 ${todoTotal - todoDone} 项待续跟进`);
+    }
+    if (pausedHighlights.length > 0) {
+      clauses.push(`其中「${humanizeTaskPhrase(pausedHighlights[0], 16)}」暂作停顿留待排查`);
+    }
+    if (logTotal > 0) {
+      clauses.push(`并在长任务中沉淀了 ${logTotal} 条进展手记`);
+    }
+    summarySentence = clauses.join("，") + "。";
+  } else if (styleIdx === 1) {
+    // Style 1: 科研产出与问题视角（成果优先 + 瓶颈/下一步）
+    const clauses: string[] = [];
+    if (totalDoneAcross > 0) {
+      clauses.push(
+        `${dayLabel}累计拿下 ${totalDoneAcross} 项进展${
+          mainThemes.length > 0 ? `，集中在${mainThemes.join("、")}方向` : ""
+        }`
+      );
+    } else if (mainThemes.length > 0) {
+      clauses.push(`${dayLabel}聚焦在${mainThemes.join("与")}的梳理与探索`);
+    }
+    if (projectActivities.length > 0) {
+      const pNames = projectActivities.slice(0, 3).map((p) => `「${conciseLabel(p.title, 14)}」`);
+      clauses.push(`联动更新了${pNames.join("、")}等 ${projectActivities.length} 个长任务`);
+    }
+    if (pausedHighlights.length > 0) {
+      clauses.push(`当前卡点在「${humanizeTaskPhrase(pausedHighlights[0], 18)}」`);
+    } else if (runSample) {
+      clauses.push(`下一步重点承接「${humanizeTaskPhrase(runSample, 20)}」`);
+    }
+    summarySentence = clauses.join("；") + "。";
+  } else {
+    // Style 2: 凝练日志手记视角（第一人称科研日志口吻）
+    const clauses: string[] = [];
+    if (mainThemes.length > 0) {
+      clauses.push(`${dayLabel}主线放在${mainThemes.join("和")}`);
+    }
+    if (doneSample) {
+      clauses.push(`把「${humanizeTaskPhrase(doneSample, 20)}」${totalDoneAcross > 1 ? `等 ${totalDoneAcross} 件事` : ""}落了地`);
+    } else if (totalDoneAcross > 0) {
+      clauses.push(`完成了 ${totalDoneAcross} 项安排`);
+    }
+    if (runningHighlights.length > 0) {
+      clauses.push(`「${humanizeTaskPhrase(runningHighlights[0], 18)}」还在跑/继续细化`);
+    } else if (openHighlights.length > 0) {
+      clauses.push(`留出「${humanizeTaskPhrase(openHighlights[0], 18)}」待后续接上`);
+    }
+    if (logTotal > 0) {
+      clauses.push(`顺手记下了 ${logTotal} 条实验与思路备忘`);
+    }
+    summarySentence = clauses.join("，") + "。";
+  }
+
+  // Build clean, non-robotic Markdown draft matching the chosen narrative variant
+  const mdParts: string[] = [];
+  if (styleIdx === 0) {
+    mdParts.push(`> [!NOTE] ${shortMD(ymd)}（${weekday}）当日脉络`);
+    mdParts.push(`> ${summarySentence}`);
+
+    if (completedHighlights.length > 0) {
+      mdParts.push("");
+      mdParts.push("### 阶段收尾");
+      for (const h of completedHighlights.slice(0, 6)) {
+        mdParts.push(`- ${h}`);
+      }
+    }
+
+    if (runningHighlights.length > 0 || pausedHighlights.length > 0) {
+      mdParts.push("");
+      mdParts.push("### 进行与留待跟进");
+      for (const h of runningHighlights.slice(0, 4)) {
+        mdParts.push(`- 推进中：${h}`);
+      }
+      for (const h of pausedHighlights.slice(0, 3)) {
+        mdParts.push(`- 暂缓/瓶颈：${h}`);
+      }
+    }
+
+    if (projectActivities.length > 0) {
+      mdParts.push("");
+      mdParts.push("### 长任务联动");
+      for (const pa of projectActivities) {
+        const pieces: string[] = [];
+        if (pa.doneToday.length > 0) pieces.push(`完成 ${pa.doneToday.slice(0, 3).join("、")}`);
+        if (pa.updatedToday.length > 0) pieces.push(`更新 ${pa.updatedToday.slice(0, 2).join("、")}`);
+        if (pa.logsToday.length > 0) {
+          pieces.push(`手记：${pa.logsToday.slice(0, 2).map((l) => l.text).join("；")}`);
+        }
+        if (pa.notesHeadings.length > 0) {
+          pieces.push(`笔记涉及「${pa.notesHeadings.join(" / ")}」`);
+        } else if (pa.notesUpdatedToday && pieces.length === 0) {
+          pieces.push("更新了任务笔记");
+        }
+        mdParts.push(`- **${pa.title}**：${pieces.join("；")}`);
+      }
+    }
+  } else if (styleIdx === 1) {
+    mdParts.push(`## ${shortMD(ymd)}（${weekday}）科研进展复盘`);
+    mdParts.push("");
+    mdParts.push(`> [!TIP] 核心概览`);
+    mdParts.push(`> ${summarySentence}`);
+
+    const outputs: string[] = [
+      ...completedHighlights.slice(0, 5),
+      ...projectActivities
+        .filter((pa) => pa.doneToday.length > 0)
+        .map((pa) => `**${pa.title}**：完成 ${pa.doneToday.slice(0, 2).join("、")}`)
+    ];
+    if (outputs.length > 0) {
+      mdParts.push("");
+      mdParts.push("### 今日产出");
+      for (const item of outputs.slice(0, 6)) {
+        mdParts.push(`- ${item}`);
+      }
+    }
+
+    const nextSteps: string[] = [
+      ...runningHighlights.slice(0, 3).map((h) => `继续推进：${h}`),
+      ...pausedHighlights.slice(0, 2).map((h) => `待破卡点：${h}`),
+      ...openHighlights.slice(0, 3).map((h) => `后续跟进：${h}`)
+    ];
+    if (nextSteps.length > 0) {
+      mdParts.push("");
+      mdParts.push("### 下一步衔接");
+      for (const s of nextSteps.slice(0, 5)) {
+        mdParts.push(`- ${s}`);
+      }
+    }
+
+    const logNotes = projectActivities.flatMap((pa) =>
+      pa.logsToday.map((l) => `- **${pa.title}**：${l.text}`)
+    );
+    if (logNotes.length > 0) {
+      mdParts.push("");
+      mdParts.push("### 手记与思路沉淀");
+      mdParts.push(...logNotes.slice(0, 4));
+    }
+  } else {
+    mdParts.push(`> [!SUMMARY] ${shortMD(ymd)}（${weekday}）日结手记`);
+    mdParts.push(`> ${summarySentence}`);
+
+    const keyPoints: string[] = [];
+    if (completedHighlights.length > 0) {
+      keyPoints.push(`**已完成**：${completedHighlights.slice(0, 3).join("；")}`);
+    }
+    if (runningHighlights.length > 0) {
+      keyPoints.push(`**推进中**：${runningHighlights.slice(0, 2).join("；")}`);
+    }
+    if (pausedHighlights.length > 0) {
+      keyPoints.push(`**待排查**：${pausedHighlights.slice(0, 2).join("；")}`);
+    }
+    for (const pa of projectActivities.slice(0, 3)) {
+      const detail =
+        pa.logsToday[0]?.text ||
+        (pa.doneToday.length > 0 ? `完成 ${pa.doneToday.length} 项` : pa.notesUpdatedToday ? "更新笔记" : "有进展");
+      keyPoints.push(`**${pa.title}**：${detail}`);
+    }
+
+    if (keyPoints.length > 0) {
+      mdParts.push("");
+      for (const kp of keyPoints) {
+        mdParts.push(`- ${kp}`);
+      }
+    }
+
+    mdParts.push("");
+    mdParts.push("### 思考与备忘");
+    mdParts.push("- ");
+  }
+
+  return {
+    ymd,
+    weekday,
+    totalItems: validLines.length,
+    todoTotal,
+    todoDone,
+    todoDoing,
+    summarySentence,
+    completedHighlights,
+    runningHighlights,
+    pausedHighlights,
+    openHighlights,
+    projectActivities,
+    todoSummaryItems,
+    hasAnyActivity,
+    markdownDraft: mdParts.join("\n")
+  };
+}
+
+/** Collect all Long-Term Task activities that occurred on a given YYYY-MM-DD */
+export function getProjectDayActivities(
+  ymd: string,
+  projects: ProjectTask[]
+): ProjectDayActivity[] {
   const projectActivities: ProjectDayActivity[] = [];
   for (const proj of projects) {
     const doneToday: string[] = [];
@@ -226,125 +486,218 @@ export function buildDailyDigest(
       });
     }
   }
+  return projectActivities;
+}
 
-  const hasAnyActivity = validLines.length > 0 || projectActivities.length > 0;
+export interface CompactDaySummary {
+  label: string;
+  isRest: boolean;
+  isFutureEmpty: boolean;
+}
 
-  // Build natural, non-mechanical Chinese narrative summary
-  let summarySentence = "";
-  if (!hasAnyActivity) {
-    summarySentence = `${dayLabel}的时间流和长任务暂无自动变动记录，可以直接在下方随记区自由写下思考、文献摘录或实验记录。`;
-  } else {
-    const clauses: string[] = [];
+function stripNoiseForCompact(raw: string): string {
+  let s = raw
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/[A-Za-z]:\\[^\s]+/g, "")
+    .replace(/\/[\w.-]+\/[\w./-]+/g, "")
+    .replace(/^#+\s*/, "")
+    .replace(/^>\s*(\[![A-Z]+\]\s*)?/, "")
+    .replace(/^[-*•]\s*/, "")
+    .replace(/^\[[ xX-]\]\s*/, "")
+    // Strip leading date/time announcements like "11.24 (周二) 下午2:30", "现将于11月25日（本周三）", "周三11点"
+    .replace(/^(?:现)?将于\s*/g, "")
+    .replace(/^\d{4}[./-]\d{1,2}[./-]\d{1,2}\s*/g, "")
+    .replace(/^\d{1,2}[./月]\d{1,2}日?\s*/g, "")
+    .replace(/^[（(]\s*(?:本周|下周|周|星期)[一二三四五六日天]\s*[）)]\s*/g, "")
+    .replace(/^(?:本周|下周|周|星期)[一二三四五六日天]\s*/g, "")
+    .replace(/^(?:今天|今日|明天|明日|上午|下午|晚上|中午|凌晨)?\s*\d{1,2}\s*(?:[:：]\d{2}|点半?|时)\s*/g, "")
+    .replace(/^[，,、：:；;。.\s-]+/, "")
+    .trim();
 
-    // Focus themes
-    const mainThemes: string[] = [];
-    for (const pa of projectActivities.slice(0, 2)) {
-      mainThemes.push(`「${conciseLabel(pa.title, 16)}」`);
+  // Strip common conversational filler prefixes repeatedly
+  const fillerPrefixes = [
+    /^目前的?(?:主线)?进度(?:停留在|在|为)?/,
+    /^目前(?:主要)?/,
+    /^(?:今天|今日)(?:主要)?/,
+    /^(?:需要|准备|计划|打算|继续|开始|尝试|手动使用|使用|利用|通过)/,
+    /^(?:进行|完成|做一下|搞一下|处理一下|看一下|检查一下)/,
+    /^(?:关于|针对|对于|对|把|将|给|让)/,
+    /^(?:再加一个|重新|初步|简单|大致|主要是|主要|先)/
+  ];
+  for (let pass = 0; pass < 3; pass++) {
+    const before = s;
+    for (const re of fillerPrefixes) {
+      s = s.replace(re, "").replace(/^[，,、：:；;\s]+/, "").trim();
     }
-    const topDailyRoots = validLines
-      .filter((l) => (l.indent ?? 0) === 0)
-      .map((l) => conciseLabel(cleanText(l.html), 16));
-    for (const r of topDailyRoots) {
-      if (mainThemes.length >= 2) break;
-      const wrapped = `「${r}」`;
-      if (!mainThemes.includes(wrapped)) mainThemes.push(wrapped);
+    if (s === before) break;
+  }
+  return s;
+}
+
+function compactFallbackPhrase(raw: string): string {
+  const cleaned = stripNoiseForCompact(raw);
+  if (!cleaned) return "";
+
+  const firstClause = cleaned
+    .split(/[，,。；;：:！？!?\n（(【\[]/)
+    .map((p) => p.trim())
+    .find((p) => p.length >= 2) || cleaned;
+
+  const trimmed = firstClause
+    .replace(/(?:一下|完成|进行|初步|已经|正在|可以|需要|然后|之后)$/g, "")
+    .replace(/[的了呢吧吗和与在把将及并]+$/g, "")
+    .trim();
+
+  const src = trimmed || firstClause;
+  // Cap to ~4 CJK visual units (ASCII letters count as 0.55 unit so short English tokens stay readable)
+  let units = 0;
+  let out = "";
+  for (const ch of src) {
+    if (/\s/.test(ch)) continue;
+    const isAscii = ch.charCodeAt(0) < 128;
+    const cost = isAscii ? 0.55 : 1;
+    if (units + cost > 4.6) break;
+    out += ch;
+    units += cost;
+  }
+  return out.replace(/[的了和与在把将及并-]+$/g, "") || src.slice(0, 4);
+}
+
+function extractSemanticCompactLabel(candidates: string[]): string | null {
+  const cleanedList = candidates.map(stripNoiseForCompact).filter(Boolean);
+  const fullJoined = candidates.join(" ");
+  const cleanedJoined = cleanedList.join(" ");
+
+  // 1. Specific research / engineering / daily semantic patterns (evaluated on prioritized candidates first)
+  for (const text of [...cleanedList, cleanedJoined, fullJoined]) {
+    if (!text) continue;
+
+    // Spectrum / Exciton / DFT / Yambo / VASP scientific calculations & plotting
+    if (/吸收谱/.test(text) && /绘|画|图|origin/i.test(text)) return "绘吸收谱";
+    if (/光谱/.test(text) && /重建/.test(text)) return "光谱重建";
+    if (/光谱/.test(text) && /展宽/.test(text)) return "光谱展宽";
+    if (/束缚能/.test(text)) return "算束缚能";
+    if (/激子/.test(text) && /脚本|分析/.test(text)) return "激子分析";
+    if (/激子/.test(text) && /计算|算|能区|吸收|谱/.test(text)) return "激子计算";
+    if (/激子/.test(text)) return "激子研究";
+    if (/(?:安装|重装|编译|rebuild|配置|搭建)/i.test(text) && /yambo/i.test(text)) return "装Yambo";
+    if (/(?:安装|重装|编译|配置|搭建)/i.test(text) && /vasp/i.test(text)) return "配VASP";
+    if (/yambo/i.test(text) && /计算|算|跑|谱/.test(text)) return "算Yambo";
+    if (/vasp/i.test(text) && /计算|算|跑|优化/.test(text)) return "算VASP";
+    if (/结构优化|弛豫|驰豫/.test(text)) return "结构优化";
+    if (/收敛测试|收敛/.test(text)) return "收敛测试";
+    if (/能带/.test(text) && /计算|算|画|绘/.test(text)) return "计算能带";
+    if (/态密度|\bDOS\b/i.test(text)) return "算态密度";
+    if (/声子/.test(text)) return "计算声子";
+
+    // Explicit "计算XXX" extraction
+    const calcMatch = text.match(/计算\s*([一-龥A-Za-z0-9]{1,3})/);
+    if (calcMatch && calcMatch[1] && !/^(一下|结果|完成|过程|方法)$/.test(calcMatch[1])) {
+      return `计算${calcMatch[1]}`;
     }
 
-    if (mainThemes.length > 0) {
-      clauses.push(`${dayLabel}重心落在${mainThemes.join("与")}`);
-    }
+    // Plotting & scripting
+    if (/脚本/.test(text) && /绘|画|图/.test(text)) return "脚本绘图";
+    if (/origin/i.test(text) && /绘|画|图/.test(text)) return "手绘出图";
+    if (/绘图|画图|出图/.test(text)) return "绘图调优";
 
-    const totalDoneAcross =
-      todoDone + projectActivities.reduce((acc, pa) => acc + pa.doneToday.length, 0);
-    if (totalDoneAcross > 0) {
-      const sample = completedHighlights[0] || projectActivities.find((p) => p.doneToday.length)?.doneToday[0];
-      clauses.push(
-        sample
-          ? `共收尾了 ${totalDoneAcross} 项任务（如「${conciseLabel(sample, 18)}」）`
-          : `共完成了 ${totalDoneAcross} 项待办`
-      );
-    } else if (validLines.length > 0 && todoTotal === 0) {
-      clauses.push(`记下了 ${validLines.length} 条随手事项`);
-    }
+    // Meetings & progress sync
+    if (/梳理.{0,5}进度/.test(text)) return "梳理进度";
+    if (/组会/.test(text)) return "开组会";
+    if (/答辩/.test(text)) return "准备答辩";
+    if (/汇报/.test(text)) return "进度汇报";
+    if (/开会|例会|周会|会议/.test(text)) return "开会";
+    if (/讨论|交流|对接|面谈/.test(text)) return "讨论交流";
 
-    if (runningHighlights.length > 0) {
-      clauses.push(
-        `另有 ${runningHighlights.length} 项正在推进（如「${conciseLabel(runningHighlights[0], 18)}」）`
-      );
-    } else if (todoTotal > todoDone) {
-      clauses.push(`尚余 ${todoTotal - todoDone} 项待办待继续跟进`);
-    }
+    // Coding / debugging / environment
+    if (/安装|配置|搭建|部署/.test(text) && /环境|集群|账号|依赖|mcp/i.test(text)) return "配置环境";
+    if (/脚本|代码|程序|插件|功能/.test(text) && /修|改|调|写|开发|重构|迭代|更新/.test(text)) return "开发调试";
+    if (/bug|报错|排错|修复/i.test(text)) return "修复排错";
 
-    if (pausedHighlights.length > 0) {
-      clauses.push(`其中「${conciseLabel(pausedHighlights[0], 16)}」暂作停顿留待复盘`);
-    }
+    // Writing / reading / review
+    if (/论文|初稿|文稿|投稿|审稿|润色/.test(text)) return /改|修|润色|审/.test(text) ? "修改论文" : "写论文";
+    if (/文献|调研|精读|泛读/.test(text)) return "文献调研";
+    if (/复盘|总结|整理/.test(text)) return "整理复盘";
 
-    const logTotal = projectActivities.reduce((acc, pa) => acc + pa.logsToday.length, 0);
-    if (logTotal > 0) {
-      clauses.push(`并在长任务中沉淀了 ${logTotal} 条进展手记`);
-    }
-
-    summarySentence = clauses.join("，") + "。";
+    // Rest / errands
+    if (/放假|请假|休息|摸鱼/.test(text)) return "休息";
+    if (/出差/.test(text)) return "出差";
+    if (/体检|看病|医院/.test(text)) return "外出体检";
   }
 
-  // Build clean, non-robotic Markdown draft for `↙ 融入下方笔记`
-  const mdParts: string[] = [];
-  mdParts.push(`> [!NOTE] ${shortMD(ymd)}（${weekday}）脉络提炼`);
-  mdParts.push(`> ${summarySentence}`);
+  // 2. Fallback to compressed core phrase of highest-priority candidate
+  for (const cand of candidates) {
+    const fallback = compactFallbackPhrase(cand);
+    if (fallback.length >= 2) return fallback;
+  }
+  return null;
+}
 
-  if (completedHighlights.length > 0) {
-    mdParts.push("");
-    mdParts.push("### 阶段收尾");
-    for (const h of completedHighlights.slice(0, 6)) {
-      mdParts.push(`- ${h}`);
+/**
+ * Generate a crisp ~4-character summary label for a day in Timeline Overview:
+ * - No progress on today or past dates -> "休息"
+ * - Future date with no content -> "" (blank)
+ * - Active day -> concise semantic ~4-char phrase (e.g., "计算光谱", "装Yambo", "开会", "梳理进度")
+ */
+export function buildCompactDayLabel(
+  ymd: string,
+  todayYMD: string,
+  lines: NoteLine[] | undefined,
+  dailyNote: string | undefined,
+  projectActivities: ProjectDayActivity[] = []
+): CompactDaySummary {
+  const validLines = (lines || []).filter(
+    (l) => l.type !== "image" && cleanText(l.html).length > 0
+  );
+  const noteTrimmed = (dailyNote || "").trim();
+  const hasContent =
+    validLines.length > 0 || noteTrimmed.length > 0 || projectActivities.length > 0;
+
+  if (!hasContent) {
+    if (ymd > todayYMD) {
+      return { label: "", isRest: false, isFutureEmpty: true };
     }
+    return { label: "休息", isRest: true, isFutureEmpty: false };
   }
 
-  if (runningHighlights.length > 0 || pausedHighlights.length > 0) {
-    mdParts.push("");
-    mdParts.push("### 进行与留待跟进");
-    for (const h of runningHighlights.slice(0, 4)) {
-      mdParts.push(`- 推进中：${h}`);
-    }
-    for (const h of pausedHighlights.slice(0, 3)) {
-      mdParts.push(`- 暂缓/瓶颈：${h}`);
+  // Prioritize completed items > running items > top-level items > project activities > daily note
+  const candidates: string[] = [];
+  for (const l of validLines) {
+    if (l.type === "todo" && l.done) candidates.push(cleanText(l.html));
+  }
+  for (const l of validLines) {
+    if (l.doing && !l.done) candidates.push(cleanText(l.html));
+  }
+  for (const l of validLines) {
+    if ((l.indent ?? 0) === 0) {
+      const t = cleanText(l.html);
+      if (!candidates.includes(t)) candidates.push(t);
     }
   }
-
-  if (projectActivities.length > 0) {
-    mdParts.push("");
-    mdParts.push("### 长任务联动");
-    for (const pa of projectActivities) {
-      const pieces: string[] = [];
-      if (pa.doneToday.length > 0) pieces.push(`完成 ${pa.doneToday.join("、")}`);
-      if (pa.updatedToday.length > 0) pieces.push(`更新 ${pa.updatedToday.slice(0, 2).join("、")}`);
-      if (pa.logsToday.length > 0) {
-        pieces.push(`手记：${pa.logsToday.slice(0, 2).map((l) => l.text).join("；")}`);
+  for (const l of validLines) {
+    const t = cleanText(l.html);
+    if (!candidates.includes(t)) candidates.push(t);
+  }
+  for (const pa of projectActivities) {
+    for (const d of pa.doneToday) candidates.push(d);
+    for (const lg of pa.logsToday) candidates.push(lg.text);
+    candidates.push(pa.title);
+  }
+  if (noteTrimmed) {
+    for (const rawLn of noteTrimmed.split("\n")) {
+      const clean = stripNoiseForCompact(rawLn);
+      if (clean) {
+        candidates.push(clean);
+        break;
       }
-      if (pa.notesHeadings.length > 0) {
-        pieces.push(`笔记涉及「${pa.notesHeadings.join(" / ")}」`);
-      } else if (pa.notesUpdatedToday && pieces.length === 0) {
-        pieces.push("更新了任务笔记");
-      }
-      mdParts.push(`- **${pa.title}**：${pieces.join("；")}`);
     }
   }
 
+  const label = extractSemanticCompactLabel(candidates) || "日常记录";
   return {
-    ymd,
-    weekday,
-    totalItems: validLines.length,
-    todoTotal,
-    todoDone,
-    todoDoing,
-    summarySentence,
-    completedHighlights,
-    runningHighlights,
-    pausedHighlights,
-    openHighlights,
-    projectActivities,
-    todoSummaryItems,
-    hasAnyActivity,
-    markdownDraft: mdParts.join("\n")
+    label,
+    isRest: label === "休息",
+    isFutureEmpty: false
   };
 }
+

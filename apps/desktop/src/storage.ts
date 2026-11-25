@@ -1,7 +1,7 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { AppSettings, DockedSide, FontProfile, NoteLine, ProjectTask } from "./types";
+import type { AppSettings, DockedSide, FontProfile, LocationCoords, NoteLine, ProjectTask } from "./types";
 import type { TextSelectionState } from "./inlineFormat";
 import { parseDayFile, serializeDayFile, getTodayYMD, uid } from "./utils";
 import { markdownToProject, projectToMarkdown } from "./projectUtils";
@@ -41,7 +41,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   collapsedParents: {},
   archivesSectionCollapsed: false,
   locationCoords: null,
-  notesFirstLineIndent: false
+  notesFirstLineIndent: false,
+  timelineCustomLabels: {}
 };
 
 let cachedFlowNoteDir = "";
@@ -516,6 +517,34 @@ export async function listenMaximizeChanged(
     handler(ev.payload)
   );
 }
+
+export async function detectLocalCoordinatesNative(): Promise<LocationCoords | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const res = await invoke<{ lat: number; lon: number; label?: string | null } | null>(
+      "detect_local_coordinates"
+    );
+    if (!res) return null;
+    if (
+      !Number.isFinite(res.lat) ||
+      !Number.isFinite(res.lon) ||
+      res.lat < -90 ||
+      res.lat > 90 ||
+      res.lon < -180 ||
+      res.lon > 180
+    ) {
+      return null;
+    }
+    return {
+      lat: Number(res.lat.toFixed(4)),
+      lon: Number(res.lon.toFixed(4)),
+      label: res.label?.trim() || undefined
+    };
+  } catch {
+    return null;
+  }
+}
+
 
 
 

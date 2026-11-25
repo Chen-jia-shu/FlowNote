@@ -31,6 +31,7 @@ export interface SelectionActionBarProps {
   onSendToDate?: (targetYmd: string, keepOriginal: boolean) => void;
   onSendToProject?: (projectId: string | "__new__", keepOriginal: boolean) => void;
   onCopyMarkdown?: () => void;
+  onDeleteSelected?: () => void;
   onClear: () => void;
   accentColor: string;
   bgIsLight: boolean;
@@ -53,6 +54,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
   onSendToDate,
   onSendToProject,
   onCopyMarkdown,
+  onDeleteSelected,
   onClear,
   accentColor,
   bgIsLight
@@ -384,6 +386,17 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
               className="px-1.5 py-0.5 rounded-md text-[10.5px] border border-current/15 opacity-75 hover:opacity-100 hover:bg-current/8 cursor-pointer"
             >
               复制
+            </button>
+          )}
+
+          {onDeleteSelected && (
+            <button
+              type="button"
+              onClick={onDeleteSelected}
+              title={`删除已选 ${selectedCount} 条`}
+              className="px-1.5 py-0.5 rounded-md text-[10.5px] font-medium border border-red-500/35 text-red-500 hover:bg-red-500/12 cursor-pointer transition-colors"
+            >
+              删除
             </button>
           )}
 

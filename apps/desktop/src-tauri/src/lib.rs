@@ -941,6 +941,127 @@ fn send_windows_notification(title: String, body: String) -> Result<(), String> 
     Ok(())
 }
 
+#[derive(Clone, Serialize, serde::Deserialize)]
+struct DetectedCoords {
+    lat: f64,
+    lon: f64,
+    label: Option<String>,
+}
+
+/// Detects local coordinates natively outside WebView2 CORS/mixed-content limits.
+/// Respects Windows system proxy & tries China-friendly IP endpoints plus OS GeoCoordinateWatcher fallback.
+#[tauri::command]
+async fn detect_local_coordinates() -> Result<Option<DetectedCoords>, String> {
+    tauri::async_runtime::spawn_blocking(|| -> Result<Option<DetectedCoords>, String> {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+            let ps_script = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+function Emit-Coord($lat, $lon, $label) {
+  $la = 0.0; $lo = 0.0
+  $style = [System.Globalization.NumberStyles]::Float
+  $inv = [System.Globalization.CultureInfo]::InvariantCulture
+  if ([double]::TryParse("$lat", $style, $inv, [ref]$la) -and [double]::TryParse("$lon", $style, $inv, [ref]$lo)) {
+    if ($la -ge -90 -and $la -le 90 -and $lo -ge -180 -and $lo -le 180 -and ($la -ne 0 -or $lo -ne 0)) {
+      $obj = @{ lat = [Math]::Round($la, 4); lon = [Math]::Round($lo, 4) }
+      if ($label -and "$label".Trim().Length -gt 0) { $obj.label = "$label".Trim() }
+      $obj | ConvertTo-Json -Compress
+      exit 0
+    }
+  }
+}
+
+try {
+  $r = Invoke-RestMethod -Uri 'http://ip-api.com/json/?lang=zh-CN' -TimeoutSec 4
+  if ($r -and $r.status -eq 'success') { Emit-Coord $r.lat $r.lon $r.city }
+} catch {}
+
+try {
+  $r = Invoke-RestMethod -Uri 'https://ipwho.is/' -TimeoutSec 4
+  if ($r -and $r.success -ne $false) { Emit-Coord $r.latitude $r.longitude $r.city }
+} catch {}
+
+try {
+  $r = Invoke-RestMethod -Uri 'https://api.ip.sb/geoip' -TimeoutSec 4
+  if ($r) { Emit-Coord $r.latitude $r.longitude $r.city }
+} catch {}
+
+try {
+  $r = Invoke-RestMethod -Uri 'https://ipinfo.io/json' -TimeoutSec 4
+  if ($r -and $r.loc) {
+    $parts = "$($r.loc)".Split(',')
+    if ($parts.Length -eq 2) { Emit-Coord $parts[0] $parts[1] $r.city }
+  }
+} catch {}
+
+try {
+  $r = Invoke-RestMethod -Uri 'https://get.geojs.io/v1/ip/geo.json' -TimeoutSec 4
+  if ($r) { Emit-Coord $r.latitude $r.longitude $r.city }
+} catch {}
+
+try {
+  $r = Invoke-RestMethod -Uri 'https://ipapi.co/json/' -TimeoutSec 4
+  if ($r) { Emit-Coord $r.latitude $r.longitude $r.city }
+} catch {}
+
+try {
+  Add-Type -AssemblyName System.Device
+  $w = New-Object System.Device.Location.GeoCoordinateWatcher
+  $w.TryStart($false, [TimeSpan]::FromMilliseconds(2200)) | Out-Null
+  for ($i = 0; $i -lt 12; $i++) {
+    if ($w.Position.Location -and -not $w.Position.Location.IsUnknown) {
+      $loc = $w.Position.Location
+      $w.Stop()
+      Emit-Coord $loc.Latitude $loc.Longitude $null
+    }
+    Start-Sleep -Milliseconds 180
+  }
+  $w.Stop()
+} catch {}
+"#;
+            let output = Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    ps_script,
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+
+            if let Ok(out) = output {
+                let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if let Some(line) = text.lines().rev().find(|l| l.trim_start().starts_with('{')) {
+                    if let Ok(coords) = serde_json::from_str::<DetectedCoords>(line.trim()) {
+                        if coords.lat.is_finite()
+                            && coords.lon.is_finite()
+                            && (-90.0..=90.0).contains(&coords.lat)
+                            && (-180.0..=180.0).contains(&coords.lon)
+                        {
+                            return Ok(Some(coords));
+                        }
+                    }
+                }
+            }
+            Ok(None)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Ok(None)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Settles edge-dock detection ONLY AFTER the user finishes dragging and releases the mouse button.
 /// Supports LEFT, RIGHT, and TOP screen-edge docking.
 fn spawn_edge_dock_settler(app: AppHandle, dock_arc: Arc<Mutex<DockRuntime>>) {
@@ -1262,7 +1383,8 @@ pub fn run() {
             close_project_window,
             toggle_maximize_window,
             hide_to_tray,
-            send_windows_notification
+            send_windows_notification,
+            detect_local_coordinates
         ])
         .run(tauri::generate_context!())
         .expect("error while running FlowNote");

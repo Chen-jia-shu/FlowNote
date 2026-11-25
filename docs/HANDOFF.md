@@ -1,0 +1,166 @@
+# Timeflow 项目交接与演进长文档（人机双读版）
+
+> **文档目的**：无论你是项目作者（CJS），还是未来接手本仓库的任意一位 AI Agent / 开发者，阅读本文档后都应在 5 分钟内彻底理解 **Timeflow 为什么诞生、每一步为何这样迭代、系统架构与不可破坏的数据红线是什么、以及如何无缝继续下一代开发**。
+
+---
+
+## 一、项目初衷与核心定位（North Star）
+
+### 1.1 为什么开发 Timeflow？
+在个人科研知识库工作流 **「Codex CLI + Obsidian + Notion」** 三件套中：
+- **Obsidian** 负责长期沉淀的结构化本地 Markdown 知识库；
+- **Codex CLI** 负责科研计算、脚本调试、文献与实验数据分析、以及自动汇总复盘；
+- **Notion** 原本承担「日常任务看板、每周工作流、长任务进度追踪、每日随记与日历总览」的角色。
+
+但 Notion 在日常科研中存在明显痛点：
+1. **云端依赖与卡顿**：打开慢、离线不可用、受限于网络环境；
+2. **数据割裂**：私有云数据库格式，无法以干净的本地 `.md` 文件直接与 Obsidian 和 Codex CLI 实时共享读写；
+3. **桌面体验沉重**：无法像轻量便签一样置顶贴边常驻屏幕边缘、随手记录一条计算进度或会议安排；
+4. **操作成本高**：科研场景高频需要的「多级子任务折叠、跨日会议挪移、独立长任务进度窗、公式/代码块/Callout 提示框、一键复盘」在 Notion 中过于笨重。
+
+**Timeflow 的核心使命：在「Codex + Obsidian + Notion」科研知识库系统中，彻底取代 Notion 的位置。**
+
+### 1.2 四条核心产品原则（后续所有迭代必须围绕展开）
+1. **纯本地、离线优先、标准 Markdown 落盘**：所有核心数据原子写入 `%USERPROFILE%\FlowNote\`，天然兼容 Obsidian 与 Codex CLI（通过 MCP Server 实时双向读写，毫秒级热刷新）。
+2. **极简置顶贴边 + 沉浸全屏双态自如**：平时贴边折叠在屏幕边缘、鼠标划过即出；需要深度写作或复盘时一键 `F11` 全屏最大化。
+3. **Notion 级顺滑交互，去 Notion 化冗余负担**：支持二维拖拽调级、跨行多选批量转入/删除、右键快捷操作、`/` 斜杠命令、Callout 提示框、KaTeX 公式、一键导入 Notion 导出的 `.md` 清单。
+4. **审美与低视觉噪音**：支持书法字体 + 英数默认 Times New Roman（新罗马）、中国印章式完成标记、毛玻璃主题；在总览与列表视图中避免冗长截断文本，保持信息高密度且清爽。
+
+---
+
+## 二、历代版本演进全记录（Why / What / Solved）
+
+项目早期代号为 **FlowNote**，自 `v1.7.0` 起正式更名为 **Timeflow**（底层磁盘目录 `%USERPROFILE%\FlowNote\` 与 MCP 协议保持向后兼容，老用户升级零迁移成本）。
+
+| 版本 | 日期 | 核心主题 | 为什么迭代（痛点） | 迭代了什么（核心改动） | 解决了什么问题 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Initial → v1.2.2** | 2026-11-23 | 桌面置顶便签雏形 + 主题字体 + 自动打包 CI | 需要一个比 Notion 轻、能置顶贴边且本地落盘 Markdown 的桌面工作流入口 | 建立 Tauri v2 + React + MCP Server Monorepo；实现每周时间流、贴边自动折叠、书法字体与 10 套预设主题、自定义文字颜色；新增 `.github/workflows/build-windows.yml` 自动产出便携 ZIP + NSIS/MSI | 打通“本地桌面便签 ↔ Markdown 文件 ↔ Codex MCP ↔ 云端自动打包发版”的最小完整闭环 |
+| **v1.3.0** | 2026-11-23 | 局部选中文字着色 + 独立外观窗口 | 整行同色无法突出重点；外观浮层遮挡主编辑区 | 支持选中任意片段文字单独上色并持久化到 Markdown；外观调色面板拆分为可拖动的独立子窗口 `appearance` | 实现科研重点标注能力，且调色时可实时对照便签效果 |
+| **v1.3.1** | 2026-11-23 | 修复 Windows WebView2 子窗口死锁 | Windows 上同步打开外观窗口会卡死 WebView2 主线程 | 将打开/切换外观窗口的 Tauri 命令改为 `async`，优化底栏同步状态提示 | 彻底消除 Windows 端弹窗死锁问题（成为后续所有多窗口命令的编写规范） |
+| **v1.3.2** | 2026-11-23 | 印章式完成标记替代删除线 | 传统删除线降低已办内容可读性且缺乏仪式感 | 移除删除线，新增 3 套中式印章完成标记（方印/椭圆印/勾印）与 3 种印泥色（翡翠/松绿/朱砂） | 完成任务既清晰醒目又不影响回看科研记录 |
+| **v1.3.3 – v1.3.5** | 2026-11-24 ~ 25 | 跨日来源邮戳 + 完成时间戳 | 科研任务常跨天顺延，容易忘记任务最初何时提出、何时完成 | 跨日挪移自动记录原始日期与时间，升级为独立视觉印章/邮戳（`OriginStamp`），统一中文与数字基线；勾选完成自动记录 `doneAt` 时间戳（支持次行/合并布局） | 让每一条任务自带完整生命周期追溯能力 |
+| **v1.4.0** | 2026-11-25 | 独立长任务页 + 三态复选框 + 独立弹窗 | 计算/脚本等跨周课题会被周归档冲散；“未做/已做”二态无法表达“正在跑/推进中” | 新增独立长任务页（`projects/*.md`），支持三态复选框（`[ ]` 未开始 → `[-]` 运行中 → `[x]` 已完成）、自动聚合矩阵速览、进展手记、以及拖出/点击 `↗` 弹出为独立置顶窗口 `proj-*` | 补齐 Notion 中“Project 项目页”的核心能力，同时支持把多个课题独立钉在桌面 |
+| **v1.5.0** | 2026-11-25 | Notion 风格全局二维拖拽 & 长任务时间线 | 纯键盘调序与调整多级缩进繁琐，长任务缺乏逐项更新时间 | 新增 `outlineDrag.ts`：悬停 `⋮⋮` 支持上下调序 + 左右调 L1–L10 层级、智能防吞噬、`Alt` 单行抽离、`Alt+Shift+↑/↓` 微调，并支持把周待办直接拖到顶部长任务标签并入；长任务逐项记录创建/更新时间 | 达到接近 Notion 的流畅大纲编辑手感 |
+| **v1.6.0** | 2026-11-25 | 建议日期标签可关闭 + 跨行多选批量流转 | 路径中的数字易被误识别为日期；批量整理多条待办到长任务或另一天很麻烦 | 修复路径日期误报、允许关闭“↪ 移至 MM.DD”标签；新增跨行扫选 / `Shift` / `Ctrl` 多选及底部浮动操作栏 `SelectionActionBar`（一键转入长任务或指定日期，可选保留原处/移出） | 实现每日零碎记录向长任务页的高效流转与整理 |
+| **v1.7.0 – v1.7.1** | 2026-11-25 | 正式更名 Timeflow + A1 科研 Markdown 笔记 + 经纬度时钟 + 全面折叠 | 长任务缺富文本科研笔记（公式/代码/表格/贴图）；长列表需要按天与按子树持久化折叠 | 品牌正式更名 **Timeflow**；新增 `ProjectNotesEditor`（`/` 斜杠菜单、编辑/分屏/预览、KaTeX 离线公式、代码高亮、GFM 表格、`Ctrl+V` 贴图存 `assets/`、首行缩进开关）；新增 `HeaderGeoClock` 顶栏经纬度实时时钟；支持按天/子树/往周归档持久化折叠 | 完整具备替代 Notion 科研笔记页的硬核能力 |
+| **v2.0.0** | 2026-11-25 | 每日笔记 + 时间线总览 + 全屏写作 + 一键导入 MD + Callout + MCP v2 固定入口 | 缺每日复盘与全局时间线视角；Notion 旧任务清单迁移困难；便携版升级常导致 Codex MCP 路径失效 | 确立顶部三核心固定标签（`Time Flow` \| `每日笔记` \| `时间线总览`）；新增 `DailyNotesView` 与 `dailyDigest.ts`（每日随记经 `<!-- flownote:day-note -->` 严格隔离）；新增 `TimelineOverviewView`；支持主窗与长任务窗真正全屏最大化（`F11`）；支持一键 `导入MD`（兼容 Notion 导出格式）与仿 Notion Callout 提示框；`setup-codex-mcp.ps1` 将 MCP 固定同步至 `%USERPROFILE%\FlowNote\mcp\timeflow-mcp.mjs` | 正式完成从“桌面待办便签”向“替代 Notion 的完整个人科研工作台”的跃迁 |
+| **v2.1.0（当前）** | 2026-11-25 | 右键多选/标签删除 + 时间线悬浮预览与自定义卡片 + 每日笔记自动提炼/重提炼/一键还原 + 经纬度定位根因修复 | ① 多选待办与顶部长任务缺乏右键快捷删除；② 时间线日历格内截断两行原文杂乱难看；③ 每日笔记打开为空需手动点导入且重复提炼机械单一；④ 顶栏经纬度一直卡在「定位中…」 | ① 新增统一主题右键菜单 `ContextMenu.tsx`，支持周视图/长任务页多选与单行右键删除（含底栏删除按钮）及顶部长任务标签右键归档/二次确认删除；② 重构 `TimelineOverviewView.tsx`：默认显示约 4 字离线智能精简总结（无进度显示「休息」，未来留白）、悬浮毛玻璃预览完整内容、支持点 `✎` 或右键自定义卡片文案（持久化至 `settings.json`）；③ 升级 `DailyNotesView.tsx` & `dailyDigest.ts`：有活动日期自动预填可编辑笔记，新增「↻ 重新提炼」（3 套非机械科研叙事视角轮换并覆盖）与多步「↶ 一键还原」；④ 根治 `HeaderGeoClock.tsx` 的 `useEffect` cleanup 竞态锁死 bug，并在 Rust 后端新增无 CORS、自动走系统代理的原生定位命令 `detect_local_coordinates`；⑤ 新增本交接长文档 `docs/HANDOFF.md` | 打磨核心高频交互体验，彻底扫清日常使用的主要卡点，并建立面向人与 Agent 的持久化项目记忆 |
+
+---
+
+## 三、系统架构与代码地图（Agent 无缝接手必读）
+
+### 3.1 目录结构
+```text
+Timeflow/
+├── apps/desktop/                    # Tauri v2 + React 19 + TypeScript + Tailwind v4 + Vite 6
+│   ├── src/
+│   │   ├── App.tsx                  # 主窗口核心状态、顶部标签栏、Time Flow 周视图、多选/拖拽/右键菜单调度
+│   │   ├── types.ts                 # 核心类型定义（NoteLine, ProjectTask, AppSettings 等）
+│   │   ├── storage.ts               # Tauri invoke/event 封装 + Web 预览模式 localStorage 降级
+│   │   ├── utils.ts                 # 日期计算、Markdown 序列化/反序列化、DAY_NOTE_ANCHOR 隔离解析
+│   │   ├── dailyDigest.ts           # 每日非机械脉络提炼（3 套视角）+ 时间线 ~4 字智能精简引擎
+│   │   ├── projectUtils.ts          # 长任务 Markdown 协议、Notion MD 一键导入解析、进度矩阵计算
+│   │   ├── outlineDrag.ts           # Notion 风格二维拖拽与跨行多选范围算法
+│   │   ├── dateParser.ts            # 中文跨日日程识别与桌面提醒提取
+│   │   ├── markdownRender.ts        # marked + highlight.js + KaTeX + Callout 提示框离线渲染
+│   │   └── components/
+│   │       ├── DailyNotesView.tsx       # 每日笔记页（自动提炼、重新提炼覆盖、一键还原、Markdown 随记）
+│   │       ├── TimelineOverviewView.tsx # 时间线总览（~4 字卡片、悬浮预览、自定义标签）
+│   │       ├── ProjectView.tsx          # 长任务页（大纲 + 进展手记 + 科研 Markdown 笔记）
+│   │       ├── ProjectWindowApp.tsx     # 独立弹出长任务窗口入口（label: proj-<id>）
+│   │       ├── ProjectNotesEditor.tsx   # A1 风格 Markdown 编辑器（/ 菜单、贴图、分屏、首行缩进）
+│   │       ├── HeaderGeoClock.tsx       # 顶栏经纬度与秒级实时时钟
+│   │       ├── SelectionActionBar.tsx   # 跨行多选底部浮动操作栏（转长任务/转日期/复制/删除）
+│   │       ├── ContextMenu.tsx          # 全局统一毛玻璃右键上下文菜单（支持视口防裁切与内置二次确认）
+│   │       └── EditableLine.tsx         # IME 安全的 contentEditable 单行大纲编辑器
+│   └── src-tauri/
+│       ├── Cargo.toml / Cargo.lock  # Rust 依赖与版本号
+│       ├── tauri.conf.json          # Tauri 窗口、安全策略、版本号与打包配置
+│       └── src/lib.rs               # 文件读写/监听、多窗口管理、边缘贴边、Toast 提醒、原生经纬度定位
+├── packages/mcp-server/             # Codex CLI MCP Server v2（Node ESM）
+│   └── src/
+│       ├── index.ts                 # MCP 工具注册入口（get_day_full, get_changes_since, append_daily_note 等）
+│       ├── store.ts                 # 与桌面端完全一致的 Markdown 文件读写引擎
+│       └── test.ts                  # Node 原生单元测试（npm run test:mcp）
+├── docs/
+│   ├── HANDOFF.md                   # 本文档（项目初衷、历代演进、架构与接手指南）
+│   └── codex-setup.md               # Codex MCP 接入说明
+├── setup-codex-mcp.ps1              # 一键同步固定路径 MCP 到 %USERPROFILE%\FlowNote\mcp\ 并更新 config.toml
+├── build-windows.ps1                # 本地 Windows 一键构建脚本
+└── .github/workflows/build-windows.yml  # GitHub Actions 云端自动构建 Windows 安装包 + 便携 ZIP + Release
+```
+
+### 3.2 本地磁盘数据协议与绝对不可破坏的红线（Invariants）
+所有用户数据存放于 `%USERPROFILE%\FlowNote\`（可通过环境变量 `FLOWNOTE_DIR` 覆盖，WSL2 与 Windows 共享同一目录）：
+
+```text
+%USERPROFILE%\FlowNote\
+├── daily\YYYY-MM-DD.md      # 每日文件（上半区 Time Flow 待办大纲；下半区每日随记）
+├── projects\<id>.md         # 独立长任务文件（大纲 + 进展手记 + ## 任务笔记）
+├── assets\img_*.png         # 粘贴的截图与科研插图（Markdown 中以相对路径 assets/img_xxx.png 引用）
+├── fonts\*.ttf|*.otf        # 用户自定义导入的本地书法字体
+├── mcp\timeflow-mcp.mjs     # 固定路径 MCP 入口（升级便携版永不断连）
+├── .flownote\history.log    # MCP 写入审计留痕日志
+└── settings.json            # 纯 UI 状态与偏好（主题、字体、折叠态、经纬度、时间线自定义卡片标签）
+```
+
+> **红线 1 — `daily/YYYY-MM-DD.md` 锚点隔离**：
+> 每日待办大纲与每日随记通过 `<!-- flownote:day-note -->` 严格隔离（见 [utils.ts](file:///home/antigravity/Chen-jia-shu/Timeflow/apps/desktop/src/utils.ts) 与 [store.ts](file:///home/antigravity/Chen-jia-shu/Timeflow/packages/mcp-server/src/store.ts)）。**任何新功能严禁把纯 UI 状态塞进 `.md` 文件正文**；像 `collapsedDays`、`timelineCustomLabels`、`locationCoords` 等非笔记元数据必须存放在 `settings.json` 中，确保 Markdown 文件对 Obsidian 与 Codex MCP 始终干净可读。
+>
+> **红线 2 — 双端协议一致性**：
+> 只要修改了 `daily/*.md` 或 `projects/*.md` 的解析/序列化格式，**必须同步检查 `apps/desktop/src/utils.ts` / `projectUtils.ts` 与 `packages/mcp-server/src/store.ts`**，并运行 `npm run test:mcp` 验证通过。
+
+---
+
+## 四、已踩过的关键坑点与防回退准则
+
+1. **IME 中文输入法光标保护（`syncVersion`）**：
+   `EditableLine.tsx` 仅在 `line.syncVersion` 变化（如外部 MCP 更新、回车拆行、程序化修改）时才覆写 DOM `innerHTML`。普通用户输入过程中绝不能递增 `syncVersion`，否则会打断拼音输入法组词或让光标跳回行首。
+2. **Windows WebView2 子窗口命令必须 `async`**：
+   在 `src-tauri/src/lib.rs` 中凡是创建/操作其他 WebView 窗口或执行阻塞网络/命令的操作（如 `open_appearance_window`、`open_project_window`、`detect_local_coordinates`），**必须声明为 `async`（耗时操作放入 `tauri::async_runtime::spawn_blocking`）**，否则会在 Windows WebView2 上引发死锁或界面假死。
+3. **边缘自动贴边与拖拽保护**：
+   `spawn_edge_dock_settler` 依赖 Windows `GetAsyncKeyState` 检测鼠标左键释放后再判定是否贴边，且在窗口最大化（`is_maximized`）时完全暂停折叠。修改窗口事件时切勿破坏 `internal_move_until` 防抖保护。
+4. **React `useEffect` 一次性异步守卫陷阱（`HeaderGeoClock` 教训）**：
+   **严禁**把触发一次性初始化请求的 `state`（如 `attemptedAuto`）放进同一个 `useEffect` 的依赖数组里并在 effect 内立刻 `setAttemptedAuto(true)`——这会立即触发 cleanup 把 `active = false`，丢弃异步结果并让 loading 状态永久卡死（`v2.0.0` 曾因此永久卡在 `定位中…`）。一次性守卫必须使用 `useRef`，并在 `try / finally` 中保证重置 loading 状态。
+5. **Windows 桌面端网络请求（CORS & 代理）**：
+   WebView2 前端 `fetch` 受 CORS 和混合内容限制，且国内环境下海外 IP 接口不稳定；联网定位应优先走 Rust 原生命令 `detect_local_coordinates`（无 CORS、自动继承 Windows 系统代理、支持 `http://ip-api.com/json/?lang=zh-CN` 中文城市名与多路兜底），前端并发竞速仅作降级兜底。
+6. **破坏性操作分级保护**：
+   - 待办条目多选/单行删除：高频操作，右键/底栏一键直接删除，并自动 `normalizeLineIndents` 保持多级缩进合法；
+   - 顶部长任务标签删除：会删除整份 `projects/<id>.md` 文件，必须在右键菜单内经过一次轻量二次确认；
+   - 每日笔记重新提炼覆盖：覆盖前必须将原内容压入撤销栈，确保随时可以「↶ 一键还原」。
+
+---
+
+## 五、下一任 Agent 快速接手与发版 SOP
+
+### 5.1 接手新需求前必读的 5 个文件
+1. `docs/HANDOFF.md`（本文档）
+2. `README.md`
+3. `apps/desktop/src/types.ts` & `apps/desktop/src/storage.ts`
+4. `apps/desktop/src/App.tsx`（先 `rg` 定位目标模块，避免盲目通读 3700 行）
+5. 若涉及文件格式/MCP：`packages/mcp-server/src/store.ts` & `packages/mcp-server/src/index.ts`
+
+### 5.2 本地构建与验证命令
+```bash
+# 1. 安装依赖
+npm ci
+
+# 2. 校验 TypeScript 类型并构建桌面前端
+npm run build:web
+
+# 3. 构建并运行 Codex MCP Server 单元测试
+npm run test:mcp
+```
+
+### 5.3 发版标准流程（云端自动编译 Windows 安装包）
+1. 同步更新以下 3 处版本号（保持一致，如 `2.1.0`）：
+   - `apps/desktop/src-tauri/tauri.conf.json` (`"version"`)
+   - `apps/desktop/src-tauri/Cargo.toml` (`version = "..."`)
+   - `apps/desktop/src-tauri/Cargo.lock`（`name = "flownote-desktop"` 下的 `version`）
+2. 同步补充本文档 `docs/HANDOFF.md` 的版本演进表与 `README.md` 核心特性摘要。
+3. 提交代码至 `main` 并打上对应标签（如 `git tag v2.1.0 && git push origin main --tags`）。
+4. GitHub Actions（`.github/workflows/build-windows.yml`）会自动在 `windows-latest` 上编译并发布：
+   - `Timeflow-Portable-win-x64-vX.Y.Z.zip`（含 `Timeflow.exe`、`flownote-mcp.mjs`、`setup-codex-mcp.ps1`）
+   - `Timeflow_X.Y.Z_x64-setup.exe`（NSIS 安装包）
+   - `Timeflow_X.Y.Z_x64_en-US.msi`（MSI 安装包）

@@ -113,6 +113,8 @@ export interface AppSettings {
   locationCoords: LocationCoords | null;
   /** Auto 2-character first-line indent for prose paragraphs in Markdown notes preview (default false) */
   notesFirstLineIndent: boolean;
+  /** User-customized short labels for Timeline Overview calendar cards (YYYY-MM-DD -> custom text) */
+  timelineCustomLabels?: Record<string, string>;
 }
 
 export interface ArchivedWeekGroup {

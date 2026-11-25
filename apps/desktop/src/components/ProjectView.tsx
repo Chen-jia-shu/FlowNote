@@ -45,6 +45,7 @@ import {
 } from "./DragOverlay";
 import { SelectionActionBar } from "./SelectionActionBar";
 import { ProjectNotesEditor } from "./ProjectNotesEditor";
+import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { PlusIcon } from "./Icons";
 
 interface ProjectViewProps {
@@ -100,6 +101,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [notesFocusMode, setNotesFocusMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [localKeepOriginal, setLocalKeepOriginal] = useState(false);
+  const [rowContextMenu, setRowContextMenu] = useState<{
+    x: number;
+    y: number;
+    targetIds: string[];
+    expandedIds: string[];
+  } | null>(null);
   const lastSelectAnchorRef = useRef<string | null>(null);
 
   const effectiveToday = todayYMD || getTodayYMD();
@@ -619,7 +626,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (!target) return;
-    if (target.closest("button, input, textarea, [data-drag-grip], [data-selection-bar]")) return;
+    if (target.closest("button, input, textarea, [data-drag-grip], [data-selection-bar], [data-context-menu]")) return;
 
     const anchorRowEl = target.closest<HTMLElement>("[data-outline-row-key]");
     if (!anchorRowEl) {
@@ -714,6 +721,48 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     });
     return { items, expandedIds };
   }, [project.lines, selectedIdSet]);
+
+  const handleDeleteLineIds = (idsToDelete: string[]) => {
+    if (idsToDelete.length === 0) return;
+    const rmSet = new Set(idsToDelete);
+    mutateLines((prev) => prev.filter((l) => !rmSet.has(l.id)));
+    setSelectedIds([]);
+    lastSelectAnchorRef.current = null;
+  };
+
+  const handleRowContextMenu = (e: React.MouseEvent, lineId: string) => {
+    const isInSelection = selectedIdSet.has(lineId) && selectedIds.length > 0;
+    const activeTextSel = window.getSelection();
+    const hasInlineTextSel = Boolean(activeTextSel && !activeTextSel.isCollapsed);
+    if (!isInSelection && hasInlineTextSel) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (isInSelection) {
+      setRowContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        targetIds: projectSelectionInfo.items.map((it) => it.id),
+        expandedIds: projectSelectionInfo.expandedIds
+      });
+      return;
+    }
+
+    const idx = project.lines.findIndex((l) => l.id === lineId);
+    if (idx === -1) return;
+    const subEnd = getSubtreeEndIndex(project.lines, idx);
+    const expandedIds = project.lines.slice(idx, subEnd).map((l) => l.id);
+    setSelectedIds([lineId]);
+    lastSelectAnchorRef.current = lineId;
+    setRowContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      targetIds: [lineId],
+      expandedIds
+    });
+  };
 
   // Compute parent subtree progress & collapsed visibility
   const { parentStats, hiddenIndices } = useMemo(() => {
@@ -1000,6 +1049,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     key={line.id}
                     data-outline-row-id={line.id}
                     data-outline-row-key={line.id}
+                    onContextMenu={(e) => handleRowContextMenu(e, line.id)}
                     style={
                       isBlockSelected
                         ? {
@@ -1045,6 +1095,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   key={line.id}
                   data-outline-row-id={line.id}
                   data-outline-row-key={line.id}
+                  onContextMenu={(e) => handleRowContextMenu(e, line.id)}
                   style={{
                     ...(isChild
                       ? {
@@ -1438,6 +1489,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               const md = linesToMarkdown(normalizeSelectionSlice(projectSelectionInfo.items, false));
               if (md) navigator.clipboard?.writeText(md).catch(() => {});
             }}
+            onDeleteSelected={() =>
+              handleDeleteLineIds(projectSelectionInfo.items.map((it) => it.id))
+            }
             onClear={() => {
               setSelectedIds([]);
               lastSelectAnchorRef.current = null;
@@ -1446,6 +1500,77 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             bgIsLight={bgIsLight}
           />
         </div>
+      )}
+
+      {rowContextMenu && (
+        <ContextMenu
+          x={rowContextMenu.x}
+          y={rowContextMenu.y}
+          header={
+            rowContextMenu.targetIds.length > 1
+              ? `已选 ${rowContextMenu.targetIds.length} 条任务`
+              : "任务快捷操作"
+          }
+          accentColor={settings.headerColor}
+          bgIsLight={bgIsLight}
+          onClose={() => setRowContextMenu(null)}
+          items={(() => {
+            const targetSet = new Set(rowContextMenu.targetIds);
+            const targetLines = project.lines.filter((l) => targetSet.has(l.id));
+            const hasExtraChildren = rowContextMenu.expandedIds.length > rowContextMenu.targetIds.length;
+            const menuItems: ContextMenuItem[] = [
+              {
+                id: "copy-md",
+                label:
+                  rowContextMenu.targetIds.length > 1
+                    ? `复制已选 ${rowContextMenu.targetIds.length} 条为 Markdown`
+                    : "复制为 Markdown",
+                onClick: () => {
+                  const md = linesToMarkdown(normalizeSelectionSlice(targetLines, false));
+                  if (md) navigator.clipboard?.writeText(md).catch(() => {});
+                }
+              }
+            ];
+            if (hasExtraChildren) {
+              menuItems.push({
+                id: "select-subtrees",
+                label: `选中含子项（共 ${rowContextMenu.expandedIds.length} 条）`,
+                onClick: () => setSelectedIds(rowContextMenu.expandedIds)
+              });
+            }
+            menuItems.push({ id: "div-1", divider: true });
+            menuItems.push({
+              id: "delete-selected",
+              label:
+                rowContextMenu.targetIds.length > 1
+                  ? `删除已选 ${rowContextMenu.targetIds.length} 条`
+                  : "删除该条",
+              danger: true,
+              onClick: () => handleDeleteLineIds(rowContextMenu.targetIds)
+            });
+            if (hasExtraChildren) {
+              menuItems.push({
+                id: "delete-subtrees",
+                label: `连同子项一起删除（共 ${rowContextMenu.expandedIds.length} 条）`,
+                danger: true,
+                onClick: () => handleDeleteLineIds(rowContextMenu.expandedIds)
+              });
+            }
+            if (selectedIds.length > 0) {
+              menuItems.push({ id: "div-2", divider: true });
+              menuItems.push({
+                id: "clear-sel",
+                label: "取消选中",
+                hint: "Esc",
+                onClick: () => {
+                  setSelectedIds([]);
+                  lastSelectAnchorRef.current = null;
+                }
+              });
+            }
+            return menuItems;
+          })()}
+        />
       )}
     </div>
   );

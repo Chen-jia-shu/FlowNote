@@ -140,6 +140,7 @@ import { SelectionActionBar } from "./components/SelectionActionBar";
 import { HeaderGeoClock } from "./components/HeaderGeoClock";
 import { DailyNotesView } from "./components/DailyNotesView";
 import { TimelineOverviewView } from "./components/TimelineOverviewView";
+import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 
 export default function App() {
   const todayYMD = useMemo(() => getTodayYMD(), []);
@@ -181,6 +182,17 @@ export default function App() {
   } | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
   const [keepOriginalOnTransfer, setKeepOriginalOnTransfer] = useState(false);
+  const [weeklyRowContextMenu, setWeeklyRowContextMenu] = useState<{
+    x: number;
+    y: number;
+    targetKeys: string[];
+    expandedKeys: string[];
+  } | null>(null);
+  const [projectTabContextMenu, setProjectTabContextMenu] = useState<{
+    x: number;
+    y: number;
+    projectId: string;
+  } | null>(null);
 
   const saveTimersRef = useRef<Record<string, number>>({});
   const projSaveTimersRef = useRef<Record<string, number>>({});
@@ -1718,7 +1730,7 @@ export default function App() {
     if (!target) return;
     if (
       target.closest(
-        "button, input, textarea, [data-selection-bar], [data-drag-grip], [data-inline-color-control]"
+        "button, input, textarea, [data-selection-bar], [data-drag-grip], [data-inline-color-control], [data-context-menu]"
       )
     ) {
       return;
@@ -2034,6 +2046,93 @@ export default function App() {
     }
   }, [effectiveWeeklySelection]);
 
+  const handleBatchDeleteWeeklyKeys = useCallback(
+    (keys: string[]) => {
+      if (keys.length === 0) return;
+      const removeByDay = new Map<string, Set<string>>();
+      let totalCount = 0;
+      for (const key of keys) {
+        const sep = key.indexOf(":");
+        if (sep === -1) continue;
+        const ymd = key.slice(0, sep);
+        const lineId = key.slice(sep + 1);
+        const set = removeByDay.get(ymd) || new Set<string>();
+        if (!set.has(lineId)) {
+          set.add(lineId);
+          totalCount += 1;
+        }
+        removeByDay.set(ymd, set);
+      }
+      if (totalCount === 0) return;
+
+      setNotes((prev) => {
+        const next = { ...prev };
+        removeByDay.forEach((ids, ymd) => {
+          const cleaned = normalizeLineIndents((next[ymd] || []).filter((l) => !ids.has(l.id)));
+          next[ymd] = cleaned;
+          scheduleDaySave(ymd, cleaned);
+        });
+        return next;
+      });
+      clearAllWeeklySelection();
+      setStatusText(`已删除 ${totalCount} 条任务 ✓`);
+      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1600);
+    },
+    [scheduleDaySave, clearAllWeeklySelection]
+  );
+
+  const handleWeeklyRowContextMenu = useCallback(
+    (e: React.MouseEvent, ymd: string, lineId: string) => {
+      const rowKey = `${ymd}:${lineId}`;
+      const isInSelection = selectedRowKeySet.has(rowKey) && selectedRowKeys.length > 0;
+      const activeTextSel = window.getSelection();
+      const hasInlineTextSel = Boolean(activeTextSel && !activeTextSel.isCollapsed);
+      if (!isInSelection && hasInlineTextSel) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (isInSelection) {
+        setWeeklyRowContextMenu({
+          x: e.clientX,
+          y: e.clientY,
+          targetKeys: effectiveWeeklySelection.items.map((it) => it.key),
+          expandedKeys: effectiveWeeklySelection.expandedKeys
+        });
+        return;
+      }
+
+      const list = notes[ymd] || [];
+      const idx = list.findIndex((l) => l.id === lineId);
+      if (idx === -1) return;
+      const subEnd = getSubtreeEnd(list, idx);
+      const expandedKeys = list.slice(idx, subEnd).map((l) => `${ymd}:${l.id}`);
+      window.getSelection()?.removeAllRanges();
+      clearSavedSelection();
+      setSelectedRowKeys([rowKey]);
+      lastSelectedAnchorRef.current = rowKey;
+      setWeeklyRowContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        targetKeys: [rowKey],
+        expandedKeys
+      });
+    },
+    [selectedRowKeySet, selectedRowKeys.length, effectiveWeeklySelection, notes, clearSavedSelection]
+  );
+
+  const handleUpdateTimelineCustomLabel = useCallback(
+    (ymd: string, label: string | null) => {
+      const nextMap = { ...(settingsRef.current.timelineCustomLabels || {}) };
+      const cleaned = (label || "").trim();
+      if (cleaned) nextMap[ymd] = cleaned;
+      else delete nextMap[ymd];
+      updateSettings({ timelineCustomLabels: nextMap });
+    },
+    [updateSettings]
+  );
+
   const handleBatchRestoreMoveBadge = useCallback(() => {
     const { items } = effectiveWeeklySelection;
     const byDay = new Map<string, Set<string>>();
@@ -2249,6 +2348,7 @@ export default function App() {
             key={line.id}
             data-outline-row-id={line.id}
             data-outline-row-key={rowKey}
+            onContextMenu={(e) => handleWeeklyRowContextMenu(e, ymd, line.id)}
             style={
               isBlockSelected
                 ? {
@@ -2294,6 +2394,7 @@ export default function App() {
           key={line.id}
           data-outline-row-id={line.id}
           data-outline-row-key={rowKey}
+          onContextMenu={(e) => handleWeeklyRowContextMenu(e, ymd, line.id)}
           style={{
             ...(isChild
               ? {
@@ -2935,6 +3036,16 @@ export default function App() {
                 data-project-tab={proj.id}
                 data-project-title={proj.title || "未命名"}
                 draggable={isTauriRuntime()}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setWeeklyRowContextMenu(null);
+                  setProjectTabContextMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    projectId: proj.id
+                  });
+                }}
                 onDragEnd={(e) => {
                   // Dragging the tab outside the main window bounds pops it out as a standalone sticky window!
                   if (
@@ -2946,7 +3057,7 @@ export default function App() {
                     handleDetachProjectWindow(proj.id);
                   }
                 }}
-                title={`${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 拖出窗外或点 ↗ 可独立成置顶小窗 · 也可把周待办直接拖到此标签并入）`}
+                title={`${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 右键可归档/删除 · 拖出窗外或点 ↗ 可独立成置顶小窗）`}
                 className={`group/ptab inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 rounded-md cursor-pointer transition-colors shrink-0 ${
                   active ? "font-semibold shadow-xs" : "opacity-70 hover:opacity-100"
                 }`}
@@ -3123,6 +3234,9 @@ export default function App() {
             todayYMD={todayYMD}
             notes={notes}
             dailyNotes={dailyNotes}
+            projects={Object.values(projects)}
+            customLabels={settings.timelineCustomLabels || {}}
+            onUpdateCustomLabel={handleUpdateTimelineCustomLabel}
             accentColor={settings.headerColor}
             bgIsLight={bgIsLight}
             onOpenDailyNote={(ymd) => {
@@ -3368,9 +3482,147 @@ export default function App() {
           onSendToDate={handleBatchSendToDate}
           onSendToProject={handleBatchSendToProject}
           onCopyMarkdown={handleBatchCopyMarkdown}
+          onDeleteSelected={() =>
+            handleBatchDeleteWeeklyKeys(effectiveWeeklySelection.items.map((it) => it.key))
+          }
           onClear={clearAllWeeklySelection}
           accentColor={settings.headerColor}
           bgIsLight={bgIsLight}
+        />
+      )}
+
+      {weeklyRowContextMenu && (
+        <ContextMenu
+          x={weeklyRowContextMenu.x}
+          y={weeklyRowContextMenu.y}
+          header={
+            weeklyRowContextMenu.targetKeys.length > 1
+              ? `已选 ${weeklyRowContextMenu.targetKeys.length} 条待办`
+              : "待办快捷操作"
+          }
+          accentColor={settings.headerColor}
+          bgIsLight={bgIsLight}
+          onClose={() => setWeeklyRowContextMenu(null)}
+          items={(() => {
+            const hasExtraChildren =
+              weeklyRowContextMenu.expandedKeys.length > weeklyRowContextMenu.targetKeys.length;
+            const targetLines: NoteLine[] = [];
+            for (const key of weeklyRowContextMenu.targetKeys) {
+              const sep = key.indexOf(":");
+              if (sep === -1) continue;
+              const ymd = key.slice(0, sep);
+              const lid = key.slice(sep + 1);
+              const found = (notes[ymd] || []).find((l) => l.id === lid);
+              if (found) targetLines.push(found);
+            }
+            const menuItems: ContextMenuItem[] = [
+              {
+                id: "copy-md",
+                label:
+                  weeklyRowContextMenu.targetKeys.length > 1
+                    ? `复制已选 ${weeklyRowContextMenu.targetKeys.length} 条为 Markdown`
+                    : "复制为 Markdown",
+                onClick: () => {
+                  const md = linesToMarkdown(normalizeSelectionSlice(targetLines, false));
+                  if (md) {
+                    navigator.clipboard?.writeText(md).catch(() => {});
+                    setStatusText(`已复制 ${targetLines.length} 条 Markdown ✓`);
+                    window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1500);
+                  }
+                }
+              }
+            ];
+            if (hasExtraChildren) {
+              menuItems.push({
+                id: "expand-subtrees",
+                label: `选中含子项（共 ${weeklyRowContextMenu.expandedKeys.length} 条）`,
+                onClick: () => {
+                  window.getSelection()?.removeAllRanges();
+                  clearSavedSelection();
+                  setSelectedRowKeys(weeklyRowContextMenu.expandedKeys);
+                }
+              });
+            }
+            menuItems.push({ id: "div-1", divider: true });
+            menuItems.push({
+              id: "delete-selected",
+              label:
+                weeklyRowContextMenu.targetKeys.length > 1
+                  ? `删除已选 ${weeklyRowContextMenu.targetKeys.length} 条`
+                  : "删除该条",
+              danger: true,
+              onClick: () => handleBatchDeleteWeeklyKeys(weeklyRowContextMenu.targetKeys)
+            });
+            if (hasExtraChildren) {
+              menuItems.push({
+                id: "delete-subtrees",
+                label: `连同子项一起删除（共 ${weeklyRowContextMenu.expandedKeys.length} 条）`,
+                danger: true,
+                onClick: () => handleBatchDeleteWeeklyKeys(weeklyRowContextMenu.expandedKeys)
+              });
+            }
+            if (selectedRowKeys.length > 0) {
+              menuItems.push({ id: "div-2", divider: true });
+              menuItems.push({
+                id: "clear-sel",
+                label: "取消选中",
+                hint: "Esc",
+                onClick: clearAllWeeklySelection
+              });
+            }
+            return menuItems;
+          })()}
+        />
+      )}
+
+      {projectTabContextMenu && projects[projectTabContextMenu.projectId] && (
+        <ContextMenu
+          x={projectTabContextMenu.x}
+          y={projectTabContextMenu.y}
+          header={projects[projectTabContextMenu.projectId].title || "未命名长任务"}
+          accentColor={settings.headerColor}
+          bgIsLight={bgIsLight}
+          onClose={() => setProjectTabContextMenu(null)}
+          items={(() => {
+            const proj = projects[projectTabContextMenu.projectId];
+            const shortTitle = (proj.title || "未命名长任务").slice(0, 14);
+            const menuItems: ContextMenuItem[] = [];
+            if (isTauriRuntime()) {
+              menuItems.push({
+                id: "detach-window",
+                label: "↗ 弹出为独立置顶窗口",
+                onClick: () => handleDetachProjectWindow(proj.id)
+              });
+            }
+            menuItems.push({
+              id: "toggle-archive",
+              label: proj.archived ? "恢复显示（取消结项）" : "归档结项",
+              onClick: () => {
+                const stamp = nowProjectStamp();
+                mutateProject(proj.id, (prev) => ({
+                  ...prev,
+                  archived: !prev.archived,
+                  updatedAt: stamp
+                }));
+                if (!proj.archived && activePageTab === proj.id) {
+                  setActivePageTab("weekly");
+                }
+              }
+            });
+            menuItems.push({ id: "div-del", divider: true });
+            menuItems.push({
+              id: "delete-project",
+              label: "删除长任务",
+              danger: true,
+              confirmLabel: `确认永久删除「${shortTitle}」及其笔记文件？`,
+              onClick: () => {
+                handleDeleteProject(proj.id);
+                setStatusText(`已删除长任务「${shortTitle}」`);
+                window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+              }
+            });
+            return menuItems;
+          })()}
         />
       )}
 

@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { LocationCoords } from "../types";
+import { detectLocalCoordinatesNative, isTauriRuntime } from "../storage";
 
 interface HeaderGeoClockProps {
   coords: LocationCoords | null;
@@ -17,7 +18,7 @@ export function formatCoordPair(c: LocationCoords): string {
 async function fetchGeoEndpoint(
   url: string,
   parse: (j: Record<string, unknown>) => LocationCoords | null,
-  timeoutMs = 2600
+  timeoutMs = 3500
 ): Promise<LocationCoords | null> {
   try {
     const ctrl = new AbortController();
@@ -32,17 +33,19 @@ async function fetchGeoEndpoint(
   }
 }
 
-async function detectLocalCoordinates(): Promise<LocationCoords | null> {
-  // 1. Try native OS / WebView2 geolocation first (tight 2s budget so it never hangs)
-  if (typeof navigator !== "undefined" && "geolocation" in navigator) {
-    const geo = await new Promise<LocationCoords | null>((resolve) => {
-      let settled = false;
-      const timer = window.setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          resolve(null);
-        }
-      }, 2000);
+function tryBrowserGeolocation(timeoutMs = 3000): Promise<LocationCoords | null> {
+  if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+    return Promise.resolve(null);
+  }
+  return new Promise<LocationCoords | null>((resolve) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, timeoutMs);
+    try {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           if (settled) return;
@@ -59,24 +62,29 @@ async function detectLocalCoordinates(): Promise<LocationCoords | null> {
           window.clearTimeout(timer);
           resolve(null);
         },
-        { enableHighAccuracy: false, timeout: 1900, maximumAge: 600_000 }
+        { enableHighAccuracy: false, timeout: Math.max(1000, timeoutMs - 200), maximumAge: 600_000 }
       );
-    });
-    if (geo) return geo;
-  }
+    } catch {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(null);
+      }
+    }
+  });
+}
 
-  // 2. Race lightweight read-only IP geolocation endpoints in parallel (including China-friendly mirrors)
+async function raceWebGeoEndpoints(): Promise<LocationCoords | null> {
   const endpoints: Array<{
     url: string;
     parse: (j: Record<string, unknown>) => LocationCoords | null;
   }> = [
     {
-      url: "https://ipinfo.io/json",
+      url: "https://ipwho.is/",
       parse: (j) => {
-        if (typeof j.loc !== "string") return null;
-        const [latS, lonS] = j.loc.split(",");
-        const lat = Number(latS);
-        const lon = Number(lonS);
+        if (j.success === false) return null;
+        const lat = Number(j.latitude);
+        const lon = Number(j.longitude);
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
         const label = typeof j.city === "string" && j.city ? j.city : undefined;
         return { lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)), label };
@@ -93,11 +101,12 @@ async function detectLocalCoordinates(): Promise<LocationCoords | null> {
       }
     },
     {
-      url: "https://ipwho.is/",
+      url: "https://ipinfo.io/json",
       parse: (j) => {
-        if (j.success === false) return null;
-        const lat = Number(j.latitude);
-        const lon = Number(j.longitude);
+        if (typeof j.loc !== "string") return null;
+        const [latS, lonS] = j.loc.split(",");
+        const lat = Number(latS);
+        const lon = Number(lonS);
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
         const label = typeof j.city === "string" && j.city ? j.city : undefined;
         return { lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)), label };
@@ -112,22 +121,37 @@ async function detectLocalCoordinates(): Promise<LocationCoords | null> {
         const label = typeof j.city === "string" && j.city ? j.city : undefined;
         return { lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)), label };
       }
+    },
+    {
+      url: "https://ipapi.co/json/",
+      parse: (j) => {
+        const lat = Number(j.latitude);
+        const lon = Number(j.longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+        const label = typeof j.city === "string" && j.city ? j.city : undefined;
+        return { lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)), label };
+      }
     }
   ];
 
-  // Return the first non-null response (never waiting for slow/blocked endpoints)
+  // Race browser geolocation and all IP endpoints concurrently (first non-null wins)
+  const racers: Array<Promise<LocationCoords | null>> = [
+    tryBrowserGeolocation(3200),
+    ...endpoints.map((ep) => fetchGeoEndpoint(ep.url, ep.parse, 3500))
+  ];
+
   return new Promise<LocationCoords | null>((resolve) => {
     let settled = false;
-    let remaining = endpoints.length;
+    let remaining = racers.length;
     const hardTimer = window.setTimeout(() => {
       if (!settled) {
         settled = true;
         resolve(null);
       }
-    }, 3000);
+    }, 4200);
 
-    for (const ep of endpoints) {
-      fetchGeoEndpoint(ep.url, ep.parse, 2600).then((res) => {
+    for (const p of racers) {
+      p.then((res) => {
         remaining -= 1;
         if (res && !settled) {
           settled = true;
@@ -143,6 +167,15 @@ async function detectLocalCoordinates(): Promise<LocationCoords | null> {
       });
     }
   });
+}
+
+async function detectLocalCoordinates(): Promise<LocationCoords | null> {
+  // In Tauri desktop, race native CORS-free backend command against web IP endpoints
+  if (isTauriRuntime()) {
+    const nativeResult = await detectLocalCoordinatesNative();
+    if (nativeResult) return nativeResult;
+  }
+  return raceWebGeoEndpoints();
 }
 
 function formatLiveClock(dt: Date): string {
@@ -163,10 +196,24 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
   const [now, setNow] = useState(() => new Date());
   const [open, setOpen] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [statusHint, setStatusHint] = useState<string | null>(null);
   const [latDraft, setLatDraft] = useState("");
   const [lonDraft, setLonDraft] = useState("");
   const [labelDraft, setLabelDraft] = useState("");
-  const [attemptedAuto, setAttemptedAuto] = useState(false);
+
+  const mountedRef = useRef(true);
+  const attemptedAutoRef = useRef(false);
+  const coordsRef = useRef(coords);
+  coordsRef.current = coords;
+  const onUpdateCoordsRef = useRef(onUpdateCoords);
+  onUpdateCoordsRef.current = onUpdateCoords;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Tick real-time clock every second
   useEffect(() => {
@@ -174,21 +221,32 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
     return () => window.clearInterval(id);
   }, []);
 
-  // Auto-detect once on startup if coordinates are not cached yet
+  // Auto-detect once shortly after startup (allows async loadSettings() to hydrate cached coords first)
   useEffect(() => {
-    if (coords || attemptedAuto) return;
-    setAttemptedAuto(true);
-    let active = true;
-    setLocating(true);
-    detectLocalCoordinates().then((found) => {
-      if (!active) return;
-      setLocating(false);
-      if (found) onUpdateCoords(found);
-    });
-    return () => {
-      active = false;
-    };
-  }, [coords, attemptedAuto, onUpdateCoords]);
+    if (coords || attemptedAutoRef.current) return;
+    const delayId = window.setTimeout(async () => {
+      if (!mountedRef.current || coordsRef.current || attemptedAutoRef.current) return;
+      attemptedAutoRef.current = true;
+      setLocating(true);
+      setStatusHint(null);
+      try {
+        const found = await detectLocalCoordinates();
+        if (!mountedRef.current) return;
+        if (found) {
+          onUpdateCoordsRef.current(found);
+          setStatusHint(null);
+        } else {
+          setStatusHint("未能自动获取，可重试或手动填写");
+        }
+      } finally {
+        if (mountedRef.current) {
+          setLocating(false);
+        }
+      }
+    }, 450);
+
+    return () => window.clearTimeout(delayId);
+  }, [coords]);
 
   const openEditor = () => {
     setLatDraft(coords ? String(coords.lat) : "");
@@ -198,14 +256,26 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
   };
 
   const handleRelocate = async () => {
+    if (locating) return;
+    attemptedAutoRef.current = true;
     setLocating(true);
-    const found = await detectLocalCoordinates();
-    setLocating(false);
-    if (found) {
-      onUpdateCoords(found);
-      setLatDraft(String(found.lat));
-      setLonDraft(String(found.lon));
-      setLabelDraft(found.label || "");
+    setStatusHint("正在通过网络/系统定位…");
+    try {
+      const found = await detectLocalCoordinates();
+      if (!mountedRef.current) return;
+      if (found) {
+        onUpdateCoordsRef.current(found);
+        setLatDraft(String(found.lat));
+        setLonDraft(String(found.lon));
+        setLabelDraft(found.label || "");
+        setStatusHint("定位成功 ✓");
+      } else {
+        setStatusHint("自动定位失败，请检查网络或手动输入经纬度");
+      }
+    } finally {
+      if (mountedRef.current) {
+        setLocating(false);
+      }
     }
   };
 
@@ -213,6 +283,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
     const lat = Number(latDraft.trim());
     const lon = Number(lonDraft.trim());
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      setStatusHint("请输入有效的经纬度数字（纬度 -90~90，经度 -180~180）");
       return;
     }
     onUpdateCoords({
@@ -220,6 +291,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
       lon: Number(lon.toFixed(4)),
       label: labelDraft.trim() || undefined
     });
+    setStatusHint(null);
     setOpen(false);
   };
 
@@ -293,17 +365,23 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[11px] opacity-80">
-            <span>{coords ? formatCoordPair(coords) : "尚未获取经纬度"}</span>
+          <div className="flex items-center justify-between gap-2 text-[11px] opacity-85">
+            <span className="truncate">
+              {coords ? `${coords.label ? `${coords.label} · ` : ""}${formatCoordPair(coords)}` : "尚未获取经纬度"}
+            </span>
             <button
               type="button"
               onClick={handleRelocate}
               disabled={locating}
-              className="px-2 py-0.5 rounded-md border border-current/20 hover:bg-current/10 cursor-pointer disabled:opacity-40"
+              className="px-2 py-0.5 rounded-md border border-current/20 hover:bg-current/10 cursor-pointer disabled:opacity-40 shrink-0"
             >
               {locating ? "定位中…" : "重新定位"}
             </button>
           </div>
+
+          {statusHint && (
+            <div className="text-[10.5px] opacity-70 leading-snug">{statusHint}</div>
+          )}
 
           <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-current/10">
             <label className="space-y-0.5">
@@ -312,6 +390,9 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
                 type="text"
                 value={latDraft}
                 onChange={(e) => setLatDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleSaveManual();
+                }}
                 placeholder="如 27.83"
                 className="w-full px-1.5 py-1 rounded border border-current/20 bg-transparent text-[11px] outline-none"
               />
@@ -322,6 +403,9 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
                 type="text"
                 value={lonDraft}
                 onChange={(e) => setLonDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleSaveManual();
+                }}
                 placeholder="如 112.93"
                 className="w-full px-1.5 py-1 rounded border border-current/20 bg-transparent text-[11px] outline-none"
               />
@@ -333,6 +417,9 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
               type="text"
               value={labelDraft}
               onChange={(e) => setLabelDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleSaveManual();
+              }}
               placeholder="地点备注（可选，如 湘潭）"
               className="flex-1 px-1.5 py-1 rounded border border-current/20 bg-transparent text-[11px] outline-none"
             />

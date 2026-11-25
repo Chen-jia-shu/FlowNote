@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { AppSettings, NoteLine, ProjectTask } from "../types";
 import { buildDailyDigest } from "../dailyDigest";
 import {
@@ -11,6 +11,8 @@ import {
 } from "../utils";
 import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
 import { ProjectNotesEditor } from "./ProjectNotesEditor";
+
+const DIGEST_STYLE_NAMES = ["脉络复盘", "产出清单", "凝练手记"] as const;
 
 interface DailyNotesViewProps {
   selectedYmd: string;
@@ -52,9 +54,27 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   const [focusMode, setFocusMode] = useState(false);
   const [digestCollapsed, setDigestCollapsed] = useState(false);
   const [showTodoSummary, setShowTodoSummary] = useState(true);
-  const [insertedToast, setInsertedToast] = useState(false);
+  const [actionToast, setActionToast] = useState<string | null>(null);
+  const [variantByDate, setVariantByDate] = useState<Record<string, number>>({});
+  const [restoreStackByDate, setRestoreStackByDate] = useState<Record<string, string[]>>({});
+  const autoFilledDatesRef = useRef<Set<string>>(new Set());
+  const toastTimerRef = useRef<number | null>(null);
 
   const isHistoricalDay = selectedYmd !== todayYMD;
+  const activeVariant = variantByDate[selectedYmd] ?? 0;
+  const restoreStack = restoreStackByDate[selectedYmd] || [];
+
+  const showToast = (msg: string) => {
+    setActionToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setActionToast(null), 2000);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   // Automatically expand the daily todo summary whenever the user switches to a historical date
   useEffect(() => {
@@ -67,23 +87,79 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   const noteValue = dailyNotes[selectedYmd] || "";
 
   const digest = useMemo(
-    () => buildDailyDigest(selectedYmd, dayLines, projects, todayYMD),
-    [selectedYmd, dayLines, projects, todayYMD]
+    () => buildDailyDigest(selectedYmd, dayLines, projects, todayYMD, activeVariant),
+    [selectedYmd, dayLines, projects, todayYMD, activeVariant]
   );
+
+  // Auto-populate the editable daily note once when opening a day that has activity and an empty note
+  useEffect(() => {
+    if (!digest.hasAnyActivity) return;
+    if (noteValue.trim().length > 0) {
+      autoFilledDatesRef.current.add(selectedYmd);
+      return;
+    }
+    if (autoFilledDatesRef.current.has(selectedYmd)) return;
+    const draft = digest.markdownDraft.trim();
+    if (!draft) return;
+
+    autoFilledDatesRef.current.add(selectedYmd);
+    setRestoreStackByDate((prev) => ({
+      ...prev,
+      [selectedYmd]: [...(prev[selectedYmd] || []), ""]
+    }));
+    onUpdateDailyNote(selectedYmd, `${draft}\n`);
+    showToast("已自动提炼到下方笔记（可自由编辑）");
+  }, [selectedYmd, digest.hasAnyActivity, digest.markdownDraft, noteValue, onUpdateDailyNote]);
 
   // Build a 7-day rolling strip centered around `selectedYmd` (-3 .. +3)
   const timelineStrip = useMemo(() => {
     return Array.from({ length: 7 }, (_, i) => shiftDate(selectedYmd, i - 3));
   }, [selectedYmd]);
 
+  const pushRestoreSnapshot = (ymd: string, snapshot: string) => {
+    setRestoreStackByDate((prev) => {
+      const cur = prev[ymd] || [];
+      // Avoid pushing identical consecutive snapshots
+      if (cur.length > 0 && cur[cur.length - 1] === snapshot) return prev;
+      return { ...prev, [ymd]: [...cur.slice(-9), snapshot] };
+    });
+  };
+
+  const handleRerefineOverwrite = () => {
+    if (!digest.hasAnyActivity) return;
+    const nextVariant = (activeVariant + 1) % DIGEST_STYLE_NAMES.length;
+    const nextDigest = buildDailyDigest(selectedYmd, dayLines, projects, todayYMD, nextVariant);
+    const draft = nextDigest.markdownDraft.trim();
+    if (!draft) return;
+
+    pushRestoreSnapshot(selectedYmd, noteValue);
+    setVariantByDate((prev) => ({ ...prev, [selectedYmd]: nextVariant }));
+    autoFilledDatesRef.current.add(selectedYmd);
+    onUpdateDailyNote(selectedYmd, `${draft}\n`);
+    showToast(`已按「${DIGEST_STYLE_NAMES[nextVariant]}」重新提炼 ✓`);
+  };
+
   const handleMergeDigestIntoNote = () => {
     const draft = digest.markdownDraft.trim();
     if (!draft) return;
+    pushRestoreSnapshot(selectedYmd, noteValue);
     const current = noteValue.trimEnd();
     const next = current ? `${current}\n\n${draft}\n` : `${draft}\n`;
+    autoFilledDatesRef.current.add(selectedYmd);
     onUpdateDailyNote(selectedYmd, next);
-    setInsertedToast(true);
-    window.setTimeout(() => setInsertedToast(false), 1600);
+    showToast("已追加融入下方笔记 ✓");
+  };
+
+  const handleRestorePrevious = () => {
+    if (restoreStack.length === 0) return;
+    const previous = restoreStack[restoreStack.length - 1];
+    setRestoreStackByDate((prev) => ({
+      ...prev,
+      [selectedYmd]: (prev[selectedYmd] || []).slice(0, -1)
+    }));
+    autoFilledDatesRef.current.add(selectedYmd);
+    onUpdateDailyNote(selectedYmd, previous);
+    showToast("已一键还原至上一版本 ✓");
   };
 
   const handleCopyFullDayMd = () => {
@@ -252,20 +328,47 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
               )}
             </button>
 
-            <div className="flex items-center gap-1.5">
-              {digest.hasAnyActivity && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {actionToast && (
+                <span className="text-[10px] opacity-75 px-1.5 py-0.5 rounded bg-current/8">
+                  {actionToast}
+                </span>
+              )}
+
+              {restoreStack.length > 0 && (
                 <button
                   type="button"
-                  onClick={handleMergeDigestIntoNote}
-                  title="把这段提炼好的工作脉络追加到下方随记编辑器中（不会覆盖已写内容）"
-                  className="px-2 py-0.5 rounded-md text-[10.5px] font-medium cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
-                    border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
-                  }}
+                  onClick={handleRestorePrevious}
+                  title="一键还原到提炼/覆盖之前的笔记内容"
+                  className="px-2 py-0.5 rounded-md text-[10.5px] font-medium border border-current/22 opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-colors"
                 >
-                  {insertedToast ? "已融入下方笔记 ✓" : "↙ 融入下方笔记"}
+                  ↶ 一键还原{restoreStack.length > 1 ? ` (${restoreStack.length})` : ""}
                 </button>
+              )}
+
+              {digest.hasAnyActivity && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRerefineOverwrite}
+                    title={`切换不同非机械表达视角重新提炼并覆盖下方笔记（当前：${DIGEST_STYLE_NAMES[activeVariant]}；可随时点「一键还原」）`}
+                    className="px-2 py-0.5 rounded-md text-[10.5px] font-medium cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
+                      border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
+                    }}
+                  >
+                    ↻ 重新提炼
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleMergeDigestIntoNote}
+                    title="不覆盖原内容，将当前脉络追加到下方随记末尾"
+                    className="px-2 py-0.5 rounded-md text-[10.5px] border border-current/18 opacity-75 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-colors"
+                  >
+                    ↙ 追加融入
+                  </button>
+                </>
               )}
             </div>
           </div>
