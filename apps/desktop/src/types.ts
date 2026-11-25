@@ -26,6 +26,8 @@ export interface NoteLine {
   updatedAt?: string;
   /** Completion timestamp "YYYY-MM-DD HH:mm" recorded when a todo is checked off */
   doneAt?: string;
+  /** True when user clicked × on the suggested "↪ 移至 MM.DD" badge so it stays hidden */
+  moveDismissed?: boolean;
   src?: string;
   name?: string;
   /** Incremented ONLY on external/programmatic updates so React never resets caret or kills IME composition */

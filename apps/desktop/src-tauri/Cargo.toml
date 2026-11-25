@@ -1,6 +1,6 @@
 [package]
 name = "flownote-desktop"
-version = "1.5.0"
+version = "1.6.0"
 description = "FlowNote - Windows Always-On-Top Weekly Sticky Note with Codex MCP Integration"
 authors = ["FlowNote"]
 edition = "2021"

@@ -1,5 +1,5 @@
 import { MAX_INDENT, type NoteLine } from "./types";
-import { normalizeLineIndents, stripHtml } from "./utils";
+import { normalizeLineIndents, stripHtml, uid } from "./utils";
 
 export const DRAG_INDENT_STEP_PX = 15;
 
@@ -446,3 +446,72 @@ export function moveBlockByKeyboard(
     return normalizeLineIndents(rem);
   }
 }
+
+/**
+ * Normalize a multi-line selection slice so its shallowest non-image item starts at indent 0,
+ * preserving all internal parent-child relative nesting. Assigns fresh IDs when `cloneIds` is true.
+ */
+export function normalizeSelectionSlice(slice: NoteLine[], cloneIds: boolean): NoteLine[] {
+  if (slice.length === 0) return [];
+  let minIndent = MAX_INDENT;
+  let hasText = false;
+  for (const item of slice) {
+    if (item.type !== "image") {
+      hasText = true;
+      const d = Math.max(0, Math.min(MAX_INDENT, item.indent ?? 0));
+      if (d < minIndent) minIndent = d;
+    }
+  }
+  const shift = hasText ? minIndent : 0;
+  const shifted = slice.map((item) => ({
+    ...item,
+    id: cloneIds ? uid() : item.id,
+    indent: item.type === "image" ? 0 : Math.max(0, Math.min(MAX_INDENT, (item.indent ?? 0) - shift)),
+    syncVersion: (item.syncVersion ?? 0) + 1
+  }));
+  return normalizeLineIndents(shifted);
+}
+
+/** Collect all visible `[data-outline-row-key]` keys in DOM order between `anchorKey` and `currentKey` (inclusive) */
+export function collectRowKeyRange(
+  containerEl: HTMLElement | null,
+  anchorKey: string,
+  currentKey: string
+): string[] {
+  if (!containerEl) return [currentKey];
+  const els = Array.from(containerEl.querySelectorAll<HTMLElement>("[data-outline-row-key]"));
+  const keys = els.map((el) => el.dataset.outlineRowKey || "").filter(Boolean);
+  const aIdx = keys.indexOf(anchorKey);
+  const bIdx = keys.indexOf(currentKey);
+  if (aIdx === -1 || bIdx === -1) return [currentKey];
+  const start = Math.min(aIdx, bIdx);
+  const end = Math.max(aIdx, bIdx);
+  return keys.slice(start, end + 1);
+}
+
+/** Find the visible `[data-outline-row-key]` element closest to vertical coordinate `clientY` */
+export function findClosestRowKeyByY(
+  containerEl: HTMLElement | null,
+  clientY: number
+): string | null {
+  if (!containerEl) return null;
+  const els = Array.from(containerEl.querySelectorAll<HTMLElement>("[data-outline-row-key]"));
+  if (els.length === 0) return null;
+  let bestKey: string | null = null;
+  let bestDist = Infinity;
+  for (const el of els) {
+    const key = el.dataset.outlineRowKey;
+    if (!key) continue;
+    const r = el.getBoundingClientRect();
+    if (clientY >= r.top && clientY <= r.bottom) {
+      return key;
+    }
+    const dist = clientY < r.top ? r.top - clientY : clientY - r.bottom;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestKey = key;
+    }
+  }
+  return bestKey;
+}
+

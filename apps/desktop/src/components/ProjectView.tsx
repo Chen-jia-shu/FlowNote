@@ -11,14 +11,26 @@ import {
 } from "../projectUtils";
 import {
   applySameListDrop,
+  collectRowKeyRange,
   computeListDropPlacement,
   DRAG_INDENT_STEP_PX,
+  findClosestRowKeyByY,
   getDragSliceRange,
   getSubtreeEndIndex,
   moveBlockByKeyboard,
+  normalizeSelectionSlice,
   type LineDropPlacement
 } from "../outlineDrag";
-import { escapeHtml, getTodayYMD, hexToRgba, normalizeLineIndents, stripHtml, uid } from "../utils";
+import {
+  escapeHtml,
+  getTodayYMD,
+  getWeekRange,
+  hexToRgba,
+  linesToMarkdown,
+  normalizeLineIndents,
+  stripHtml,
+  uid
+} from "../utils";
 import { EditableLine } from "./EditableLine";
 import { TriStateCheckbox } from "./TriStateCheckbox";
 import { DoneStamp, DoneTimeStamp } from "./DoneStamp";
@@ -29,6 +41,7 @@ import {
   ProjectItemTimeTag,
   type ActiveDragVisualState
 } from "./DragOverlay";
+import { SelectionActionBar } from "./SelectionActionBar";
 import { PlusIcon } from "./Icons";
 
 interface ProjectViewProps {
@@ -37,6 +50,17 @@ interface ProjectViewProps {
   bgIsLight: boolean;
   headerIsLight: boolean;
   standalone?: boolean;
+  allProjects?: ProjectTask[];
+  weekDates?: string[];
+  todayYMD?: string;
+  keepOriginal?: boolean;
+  onToggleKeepOriginal?: (next: boolean) => void;
+  onTransferToDate?: (selectedLines: NoteLine[], targetYmd: string, keepOriginal: boolean) => void;
+  onTransferToProject?: (
+    selectedLines: NoteLine[],
+    targetProjectId: string | "__new__",
+    keepOriginal: boolean
+  ) => void;
   onUpdateProject: (updater: (prev: ProjectTask) => ProjectTask) => void;
   onDeleteProject: (id: string) => void;
   onDetachWindow?: (id: string) => void;
@@ -49,6 +73,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   bgIsLight,
   headerIsLight,
   standalone = false,
+  allProjects = [],
+  weekDates,
+  todayYMD,
+  keepOriginal,
+  onToggleKeepOriginal,
+  onTransferToDate,
+  onTransferToProject,
   onUpdateProject,
   onDeleteProject,
   onDetachWindow,
@@ -59,6 +90,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [logDraft, setLogDraft] = useState("");
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [localKeepOriginal, setLocalKeepOriginal] = useState(false);
+  const lastSelectAnchorRef = useRef<string | null>(null);
+
+  const effectiveToday = todayYMD || getTodayYMD();
+  const effectiveWeekDates = useMemo(
+    () => weekDates || getWeekRange(effectiveToday, settings.weekMode, 0),
+    [weekDates, effectiveToday, settings.weekMode]
+  );
+  const effectiveKeepOriginal = keepOriginal ?? localKeepOriginal;
+  const handleToggleKeepOriginal = onToggleKeepOriginal || setLocalKeepOriginal;
 
   // Notion-style 2D Drag & Drop state
   const listRef = useRef<HTMLDivElement>(null);
@@ -481,12 +523,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       }
     };
 
-    const onUp = () => {
+    const onUp = (upEv: PointerEvent) => {
       const finalPlacement = currentPlacement;
       const finalSingle = currentSingleOnly;
       const wasStarted = started;
       cleanup();
-      if (!wasStarted || !finalPlacement) return;
+      if (!wasStarted) {
+        const lid = projectRef.current.lines[rootIdx]?.id;
+        if (lid) handleGripClickSelect(lid, upEv);
+        return;
+      }
+      if (!finalPlacement) return;
 
       if (finalPlacement.uncollapseLineId) {
         const uidToOpen = finalPlacement.uncollapseLineId;
@@ -517,6 +564,150 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   useEffect(() => {
     return () => setActiveDrag(null);
   }, []);
+
+  // Reset block selection when switching projects or pressing Escape
+  useEffect(() => {
+    setSelectedIds([]);
+    lastSelectAnchorRef.current = null;
+  }, [project.id]);
+
+  useEffect(() => {
+    if (selectedIds.length === 0) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedIds([]);
+        lastSelectAnchorRef.current = null;
+      }
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [selectedIds.length]);
+
+  const handleGripClickSelect = (
+    lineId: string,
+    ev: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }
+  ) => {
+    window.getSelection()?.removeAllRanges();
+    if (ev.shiftKey && lastSelectAnchorRef.current) {
+      setSelectedIds(collectRowKeyRange(listRef.current, lastSelectAnchorRef.current, lineId));
+      return;
+    }
+    if (ev.ctrlKey || ev.metaKey) {
+      lastSelectAnchorRef.current = lineId;
+      setSelectedIds((prev) =>
+        prev.includes(lineId) ? prev.filter((id) => id !== lineId) : [...prev, lineId]
+      );
+      return;
+    }
+    setSelectedIds((prev) => {
+      if (prev.length === 1 && prev[0] === lineId) {
+        lastSelectAnchorRef.current = null;
+        return [];
+      }
+      lastSelectAnchorRef.current = lineId;
+      return [lineId];
+    });
+  };
+
+  const handleListPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (target.closest("button, input, textarea, [data-drag-grip], [data-selection-bar]")) return;
+
+    const anchorRowEl = target.closest<HTMLElement>("[data-outline-row-key]");
+    if (!anchorRowEl) {
+      if (selectedIds.length > 0) {
+        setSelectedIds([]);
+        lastSelectAnchorRef.current = null;
+      }
+      return;
+    }
+    const anchorKey = anchorRowEl.dataset.outlineRowKey || "";
+    if (!anchorKey) return;
+
+    if (selectedIds.length > 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      setSelectedIds([]);
+      lastSelectAnchorRef.current = null;
+    }
+
+    const anchorRect = anchorRowEl.getBoundingClientRect();
+    let sweeping = false;
+    let lastClientY = e.clientY;
+    let rafId: number | null = null;
+    const prevUserSelect = document.body.style.userSelect;
+
+    const updateSweep = (cy: number) => {
+      const hitKey = findClosestRowKeyByY(listRef.current, cy);
+      if (!hitKey) return;
+      lastSelectAnchorRef.current = anchorKey;
+      setSelectedIds(collectRowKeyRange(listRef.current, anchorKey, hitKey));
+    };
+
+    const tickAutoScroll = () => {
+      const scrollEl = listRef.current?.closest("main");
+      if (scrollEl && sweeping) {
+        const r = scrollEl.getBoundingClientRect();
+        const edge = 36;
+        let delta = 0;
+        if (lastClientY < r.top + edge) delta = -Math.ceil(((r.top + edge - lastClientY) / edge) * 7);
+        else if (lastClientY > r.bottom - edge) delta = Math.ceil(((lastClientY - (r.bottom - edge)) / edge) * 7);
+        if (delta !== 0) {
+          scrollEl.scrollTop += delta;
+          updateSweep(lastClientY);
+        }
+      }
+      rafId = window.requestAnimationFrame(tickAutoScroll);
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      lastClientY = ev.clientY;
+      if (!sweeping) {
+        if (ev.clientY >= anchorRect.top - 3 && ev.clientY <= anchorRect.bottom + 3) return;
+        const hitKey = findClosestRowKeyByY(listRef.current, ev.clientY);
+        if (!hitKey || hitKey === anchorKey) return;
+        sweeping = true;
+        window.getSelection()?.removeAllRanges();
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        document.body.style.userSelect = "none";
+        rafId = window.requestAnimationFrame(tickAutoScroll);
+      }
+      updateSweep(ev.clientY);
+    };
+
+    const onUp = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (sweeping) {
+        document.body.style.userSelect = prevUserSelect;
+        window.getSelection()?.removeAllRanges();
+      }
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const projectSelectionInfo = useMemo(() => {
+    const items: NoteLine[] = [];
+    const expandedSet = new Set<string>();
+    const expandedIds: string[] = [];
+    project.lines.forEach((line, idx) => {
+      if (!selectedIdSet.has(line.id)) return;
+      items.push(line);
+      const subEnd = getSubtreeEndIndex(project.lines, idx);
+      for (let k = idx; k < subEnd; k++) {
+        const lid = project.lines[k].id;
+        if (!expandedSet.has(lid)) {
+          expandedSet.add(lid);
+          expandedIds.push(lid);
+        }
+      }
+    });
+    return { items, expandedIds };
+  }, [project.lines, selectedIdSet]);
 
   // Compute parent subtree progress & collapsed visibility
   const { parentStats, hiddenIndices } = useMemo(() => {
@@ -786,19 +977,30 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         ) : (
           <div
             ref={listRef}
+            onPointerDown={handleListPointerDown}
             data-outline-list={`proj:${project.id}`}
             className="space-y-1"
           >
             {project.lines.map((line, idx) => {
               const isBeingDragged = draggedSliceSet.has(line.id);
               const isTargetParent = targetParentHighlightId === line.id;
+              const isBlockSelected = selectedIdSet.has(line.id);
 
               if (line.type === "image") {
                 return (
                   <div
                     key={line.id}
                     data-outline-row-id={line.id}
-                    className={`relative flex items-start gap-1.5 group/line my-1 ${
+                    data-outline-row-key={line.id}
+                    style={
+                      isBlockSelected
+                        ? {
+                            backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.22),
+                            boxShadow: `inset 2px 0 0 ${hexToRgba(settings.headerColor, 0.78)}`
+                          }
+                        : undefined
+                    }
+                    className={`relative flex items-start gap-1.5 rounded-md group/line my-1 ${
                       isBeingDragged ? "opacity-30" : ""
                     }`}
                   >
@@ -834,11 +1036,18 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 <div
                   key={line.id}
                   data-outline-row-id={line.id}
+                  data-outline-row-key={line.id}
                   style={{
                     ...(isChild
                       ? {
                           marginLeft: `${depth * 14}px`,
                           fontSize: depth === 1 ? "0.94em" : "0.90em"
+                        }
+                      : undefined),
+                    ...(isBlockSelected
+                      ? {
+                          backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.22),
+                          boxShadow: `inset 2px 0 0 ${hexToRgba(settings.headerColor, 0.78)}`
                         }
                       : undefined),
                     ...(isTargetParent
@@ -1150,6 +1359,57 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           </div>
         )}
       </div>
+      {projectSelectionInfo.items.length > 0 && (
+        <div className="sticky bottom-1 -mx-2.5 z-30">
+          <SelectionActionBar
+            selectedCount={projectSelectionInfo.items.length}
+            expandedSubtreeCount={projectSelectionInfo.expandedIds.length}
+            onExpandSubtrees={() => setSelectedIds(projectSelectionInfo.expandedIds)}
+            weekDates={effectiveWeekDates}
+            todayYMD={effectiveToday}
+            projects={allProjects}
+            excludeProjectId={project.id}
+            keepOriginal={effectiveKeepOriginal}
+            onToggleKeepOriginal={handleToggleKeepOriginal}
+            onSendToDate={
+              onTransferToDate
+                ? (targetYmd, keepOrig) => {
+                    const items = projectSelectionInfo.items;
+                    onTransferToDate(items, targetYmd, keepOrig);
+                    if (!keepOrig) {
+                      const rm = new Set(items.map((x) => x.id));
+                      mutateLines((prev) => prev.filter((l) => !rm.has(l.id)));
+                    }
+                    setSelectedIds([]);
+                  }
+                : undefined
+            }
+            onSendToProject={
+              onTransferToProject
+                ? (targetPid, keepOrig) => {
+                    const items = projectSelectionInfo.items;
+                    onTransferToProject(items, targetPid, keepOrig);
+                    if (!keepOrig) {
+                      const rm = new Set(items.map((x) => x.id));
+                      mutateLines((prev) => prev.filter((l) => !rm.has(l.id)));
+                    }
+                    setSelectedIds([]);
+                  }
+                : undefined
+            }
+            onCopyMarkdown={() => {
+              const md = linesToMarkdown(normalizeSelectionSlice(projectSelectionInfo.items, false));
+              if (md) navigator.clipboard?.writeText(md).catch(() => {});
+            }}
+            onClear={() => {
+              setSelectedIds([]);
+              lastSelectAnchorRef.current = null;
+            }}
+            accentColor={settings.headerColor}
+            bgIsLight={bgIsLight}
+          />
+        </div>
+      )}
     </div>
   );
 };

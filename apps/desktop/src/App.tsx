@@ -60,9 +60,12 @@ import {
 } from "./projectUtils";
 import {
   applySameListDrop,
+  collectRowKeyRange,
   computeListDropPlacement,
+  findClosestRowKeyByY,
   getDragSliceRange,
   moveBlockByKeyboard,
+  normalizeSelectionSlice,
   removeDragSlice,
   shiftSliceToIndent,
   type DropPlacement
@@ -75,6 +78,7 @@ import {
   getWeekRange,
   hexToRgba,
   isLightColor,
+  linesToMarkdown,
   markdownToLines,
   normalizeLineIndents,
   parseYMD,
@@ -121,6 +125,7 @@ import {
   NotionDragOverlay,
   type ActiveDragVisualState
 } from "./components/DragOverlay";
+import { SelectionActionBar } from "./components/SelectionActionBar";
 
 export default function App() {
   const todayYMD = useMemo(() => getTodayYMD(), []);
@@ -157,6 +162,8 @@ export default function App() {
     singleOnly: boolean;
     visual: ActiveDragVisualState;
   } | null>(null);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
+  const [keepOriginalOnTransfer, setKeepOriginalOnTransfer] = useState(false);
 
   const saveTimersRef = useRef<Record<string, number>>({});
   const projSaveTimersRef = useRef<Record<string, number>>({});
@@ -166,6 +173,7 @@ export default function App() {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const mainScrollRef = useRef<HTMLElement>(null);
+  const lastSelectedAnchorRef = useRef<string | null>(null);
   const savedSelectionRef = useRef<SavedTextSelection | null>(null);
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   settingsRef.current = settings;
@@ -1388,13 +1396,15 @@ export default function App() {
       if (ke.key === "Alt" && started) recompute(lastX, lastY, false);
     };
 
-    const onUp = () => {
+    const onUp = (upEv: PointerEvent) => {
       const finalPlacement = placement;
       const finalSingle = singleOnly;
       const wasStarted = started;
       cleanup();
       if (wasStarted && finalPlacement) {
         applyWeeklyDrop(sourceYmd, rootLineId, finalSingle, finalPlacement);
+      } else if (!wasStarted) {
+        handleWeeklyGripClickSelect(sourceYmd, rootLineId, upEv);
       }
     };
 
@@ -1403,6 +1413,476 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
   };
+
+  // ---- Multi-line Block Selection & Batch Actions (Weekly View + Cross-Page Transfer) ----
+  useEffect(() => {
+    setSelectedRowKeys([]);
+    lastSelectedAnchorRef.current = null;
+  }, [activePageTab, weekOffset]);
+
+  useEffect(() => {
+    if (selectedRowKeys.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedRowKeys([]);
+        lastSelectedAnchorRef.current = null;
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedRowKeys.length]);
+
+  const handleWeeklyGripClickSelect = (
+    ymd: string,
+    lineId: string,
+    ev: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }
+  ) => {
+    const key = `${ymd}:${lineId}`;
+    window.getSelection()?.removeAllRanges();
+    clearSavedSelection();
+
+    if (ev.shiftKey && lastSelectedAnchorRef.current) {
+      const rangeKeys = collectRowKeyRange(
+        mainScrollRef.current,
+        lastSelectedAnchorRef.current,
+        key
+      );
+      setSelectedRowKeys(rangeKeys);
+      return;
+    }
+    if (ev.ctrlKey || ev.metaKey) {
+      lastSelectedAnchorRef.current = key;
+      setSelectedRowKeys((prev) =>
+        prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+      );
+      return;
+    }
+    setSelectedRowKeys((prev) => {
+      if (prev.length === 1 && prev[0] === key) {
+        lastSelectedAnchorRef.current = null;
+        return [];
+      }
+      lastSelectedAnchorRef.current = key;
+      return [key];
+    });
+  };
+
+  // Seamless Notion-style cross-line sweep selection inside <main>:
+  // Stays 100% passive while dragging inside ONE row (preserving native text selection),
+  // and switches to multi-row block selection the instant pointer crosses into another row!
+  const handleWeeklyMainPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (activePageTab !== "weekly" || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (
+      target.closest(
+        "button, input, textarea, [data-selection-bar], [data-drag-grip], [data-inline-color-control]"
+      )
+    ) {
+      return;
+    }
+
+    const anchorRowEl = target.closest<HTMLElement>("[data-outline-row-key]");
+    if (!anchorRowEl) {
+      if (selectedRowKeys.length > 0) {
+        setSelectedRowKeys([]);
+        lastSelectedAnchorRef.current = null;
+      }
+      return;
+    }
+
+    const anchorKey = anchorRowEl.dataset.outlineRowKey || "";
+    if (!anchorKey) return;
+
+    if (selectedRowKeys.length > 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      setSelectedRowKeys([]);
+      lastSelectedAnchorRef.current = null;
+    }
+
+    const anchorRect = anchorRowEl.getBoundingClientRect();
+    let sweeping = false;
+    let lastClientY = e.clientY;
+    let rafId: number | null = null;
+    const prevUserSelect = document.body.style.userSelect;
+
+    const updateSweep = (cy: number) => {
+      const hitKey = findClosestRowKeyByY(mainScrollRef.current, cy);
+      if (!hitKey) return;
+      const range = collectRowKeyRange(mainScrollRef.current, anchorKey, hitKey);
+      lastSelectedAnchorRef.current = anchorKey;
+      setSelectedRowKeys(range);
+    };
+
+    const tickAutoScroll = () => {
+      const scrollEl = mainScrollRef.current;
+      if (scrollEl && sweeping) {
+        const r = scrollEl.getBoundingClientRect();
+        const edge = 36;
+        let delta = 0;
+        if (lastClientY < r.top + edge) {
+          delta = -Math.ceil(((r.top + edge - lastClientY) / edge) * 7);
+        } else if (lastClientY > r.bottom - edge) {
+          delta = Math.ceil(((lastClientY - (r.bottom - edge)) / edge) * 7);
+        }
+        if (delta !== 0) {
+          scrollEl.scrollTop += delta;
+          updateSweep(lastClientY);
+        }
+      }
+      rafId = window.requestAnimationFrame(tickAutoScroll);
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      lastClientY = ev.clientY;
+      if (!sweeping) {
+        // Only engage block multi-select when cursor leaves the starting row vertically AND hits a different row
+        if (ev.clientY >= anchorRect.top - 3 && ev.clientY <= anchorRect.bottom + 3) {
+          return;
+        }
+        const hitKey = findClosestRowKeyByY(mainScrollRef.current, ev.clientY);
+        if (!hitKey || hitKey === anchorKey) return;
+        sweeping = true;
+        window.getSelection()?.removeAllRanges();
+        clearSavedSelection();
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        document.body.style.userSelect = "none";
+        rafId = window.requestAnimationFrame(tickAutoScroll);
+      }
+      updateSweep(ev.clientY);
+    };
+
+    const onUp = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (sweeping) {
+        document.body.style.userSelect = prevUserSelect;
+        window.getSelection()?.removeAllRanges();
+      }
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const selectedRowKeySet = useMemo(() => new Set(selectedRowKeys), [selectedRowKeys]);
+
+  // Unified selection model for Weekly View: multi-block selection OR single-line text selection
+  const effectiveWeeklySelection = useMemo(() => {
+    if (activePageTab !== "weekly") {
+      return {
+        items: [] as Array<{ ymd: string; line: NoteLine; idx: number; key: string }>,
+        expandedKeys: [] as string[],
+        suggestedDate: null as string | null,
+        hasDismissedSuggestedDate: false,
+        singleSourceYmd: null as string | null
+      };
+    }
+
+    const rawKeys =
+      selectedRowKeys.length > 0
+        ? selectedRowKeys
+        : savedSelection && !savedSelection.ymd.startsWith("proj:")
+          ? [`${savedSelection.ymd}:${savedSelection.lineId}`]
+          : [];
+
+    const seen = new Set<string>();
+    const items: Array<{ ymd: string; line: NoteLine; idx: number; key: string }> = [];
+    for (const key of rawKeys) {
+      if (seen.has(key)) continue;
+      const sep = key.indexOf(":");
+      if (sep === -1) continue;
+      const ymd = key.slice(0, sep);
+      const lineId = key.slice(sep + 1);
+      const list = notes[ymd] || [];
+      const idx = list.findIndex((l) => l.id === lineId);
+      if (idx === -1) continue;
+      seen.add(key);
+      items.push({ ymd, line: list[idx], idx, key });
+    }
+
+    // Compute subtree-expanded keys so user can 1-click "+含子项" when selecting a parent
+    const expandedSet = new Set<string>();
+    const expandedKeys: string[] = [];
+    for (const item of items) {
+      const list = notes[item.ymd] || [];
+      const subEnd = getSubtreeEnd(list, item.idx);
+      for (let k = item.idx; k < subEnd; k++) {
+        const kStr = `${item.ymd}:${list[k].id}`;
+        if (!expandedSet.has(kStr)) {
+          expandedSet.add(kStr);
+          expandedKeys.push(kStr);
+        }
+      }
+    }
+
+    let suggestedDate: string | null = null;
+    let hasDismissedSuggestedDate = false;
+    for (const item of items) {
+      if (item.line.type === "image") continue;
+      const parsed = parseLineSchedule(item.line.html, item.ymd);
+      if (parsed.explicitDate && parsed.explicitDate !== item.ymd) {
+        if (!suggestedDate) suggestedDate = parsed.explicitDate;
+        if (item.line.moveDismissed) hasDismissedSuggestedDate = true;
+      }
+    }
+
+    const uniqueDays = new Set(items.map((it) => it.ymd));
+    const singleSourceYmd = uniqueDays.size === 1 ? items[0].ymd : null;
+
+    return { items, expandedKeys, suggestedDate, hasDismissedSuggestedDate, singleSourceYmd };
+  }, [activePageTab, selectedRowKeys, savedSelection, notes]);
+
+  const clearAllWeeklySelection = useCallback(() => {
+    setSelectedRowKeys([]);
+    lastSelectedAnchorRef.current = null;
+    window.getSelection()?.removeAllRanges();
+    clearSavedSelection();
+  }, [clearSavedSelection]);
+
+  const handleBatchSendToDate = useCallback(
+    (targetYmd: string, keepOriginal: boolean) => {
+      const { items } = effectiveWeeklySelection;
+      if (items.length === 0) return;
+
+      const rawLines = items.map((it) => it.line);
+      const normalized = normalizeSelectionSlice(rawLines, keepOriginal);
+      const prepared: NoteLine[] = normalized.map((line, i) => {
+        const srcYmd = items[i]?.ymd || todayYMD;
+        if (line.type === "image") return line;
+        const needOrigin = srcYmd !== targetYmd && (line.indent ?? 0) === 0;
+        return {
+          ...line,
+          origin: needOrigin ? line.origin || formatOriginValue(srcYmd) : line.origin,
+          moveDismissed: srcYmd !== targetYmd ? undefined : line.moveDismissed
+        };
+      });
+
+      const removeByDay = new Map<string, Set<string>>();
+      if (!keepOriginal) {
+        for (const it of items) {
+          if (it.ymd === targetYmd) continue;
+          const set = removeByDay.get(it.ymd) || new Set<string>();
+          set.add(it.line.id);
+          removeByDay.set(it.ymd, set);
+        }
+      }
+
+      setNotes((prev) => {
+        const next = { ...prev };
+        removeByDay.forEach((ids, srcYmd) => {
+          const cleaned = normalizeLineIndents((next[srcYmd] || []).filter((l) => !ids.has(l.id)));
+          next[srcYmd] = cleaned;
+          scheduleDaySave(srcYmd, cleaned);
+        });
+        const targetExisting = next[targetYmd] || [];
+        const itemsToAppend = keepOriginal
+          ? prepared
+          : prepared.filter((_, i) => items[i]?.ymd !== targetYmd);
+        if (itemsToAppend.length > 0) {
+          const merged = normalizeLineIndents([...targetExisting, ...itemsToAppend]);
+          next[targetYmd] = merged;
+          scheduleDaySave(targetYmd, merged);
+        }
+        return next;
+      });
+
+      clearAllWeeklySelection();
+      setFlashedDay(targetYmd);
+      setStatusText(
+        keepOriginal
+          ? `已复制 ${items.length} 条至 ${shortMD(targetYmd)}（保留原处）✓`
+          : `已将 ${items.length} 条移至 ${shortMD(targetYmd)} ✓`
+      );
+      window.setTimeout(() => {
+        document.getElementById(`day-block-${targetYmd}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 30);
+      window.setTimeout(() => {
+        setFlashedDay(null);
+        setStatusText("已保存 · Codex MCP 就绪");
+      }, 1700);
+    },
+    [effectiveWeeklySelection, todayYMD, scheduleDaySave, clearAllWeeklySelection]
+  );
+
+  const handleBatchSendToProject = useCallback(
+    (projectId: string | "__new__", keepOriginal: boolean) => {
+      const { items } = effectiveWeeklySelection;
+      if (items.length === 0) return;
+
+      const stamp = nowProjectStamp();
+      const rawLines = items.map((it) => it.line);
+      const normalized = normalizeSelectionSlice(rawLines, keepOriginal).map((line, i) => {
+        const srcYmd = items[i]?.ymd || todayYMD;
+        if (line.type === "image" || stripHtml(line.html) === "") return line;
+        return {
+          ...line,
+          createdAt: line.createdAt || line.origin || formatOriginValue(srcYmd),
+          moveDismissed: undefined
+        };
+      });
+
+      if (!keepOriginal) {
+        const removeByDay = new Map<string, Set<string>>();
+        for (const it of items) {
+          const set = removeByDay.get(it.ymd) || new Set<string>();
+          set.add(it.line.id);
+          removeByDay.set(it.ymd, set);
+        }
+        setNotes((prev) => {
+          const next = { ...prev };
+          removeByDay.forEach((ids, srcYmd) => {
+            const cleaned = normalizeLineIndents((next[srcYmd] || []).filter((l) => !ids.has(l.id)));
+            next[srcYmd] = cleaned;
+            scheduleDaySave(srcYmd, cleaned);
+          });
+          return next;
+        });
+      }
+
+      if (projectId === "__new__") {
+        const first = normalized[0];
+        const firstText =
+          first && first.type !== "image"
+            ? stripOriginTag(stripHtml(first.html)).trim()
+            : "";
+        const isSingleRootWithChildren =
+          normalized.length > 1 &&
+          first.type !== "image" &&
+          (first.indent ?? 0) === 0 &&
+          normalized.slice(1).every((l) => l.type !== "image" && (l.indent ?? 0) > 0);
+        const title = firstText.slice(0, 32) || "长期任务清单";
+        const initLines = isSingleRootWithChildren
+          ? normalizeSelectionSlice(normalized.slice(1), false)
+          : normalized;
+        createNewProject(title, initLines);
+        setStatusText(
+          keepOriginal
+            ? `已复制 ${items.length} 条新建长任务「${title.slice(0, 10)}」（保留原处）✓`
+            : `已将 ${items.length} 条独立为长任务「${title.slice(0, 10)}」✓`
+        );
+      } else {
+        mutateProject(projectId, (prev) => ({
+          ...prev,
+          updatedAt: stamp,
+          lines: normalizeLineIndents([...prev.lines, ...normalized])
+        }));
+        const projTitle = (projects[projectId]?.title || "长任务").slice(0, 10);
+        setStatusText(
+          keepOriginal
+            ? `已复制 ${items.length} 条到「${projTitle}」（保留原处）✓`
+            : `已将 ${items.length} 条并入「${projTitle}」✓`
+        );
+      }
+
+      clearAllWeeklySelection();
+      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+    },
+    [effectiveWeeklySelection, todayYMD, projects, scheduleDaySave, createNewProject, mutateProject, clearAllWeeklySelection]
+  );
+
+  const handleBatchCopyMarkdown = useCallback(() => {
+    const { items } = effectiveWeeklySelection;
+    if (items.length === 0) return;
+    const md = linesToMarkdown(normalizeSelectionSlice(items.map((it) => it.line), false));
+    if (md) {
+      navigator.clipboard?.writeText(md).catch(() => {});
+      setStatusText(`已复制 ${items.length} 条 Markdown ✓`);
+      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1500);
+    }
+  }, [effectiveWeeklySelection]);
+
+  const handleBatchRestoreMoveBadge = useCallback(() => {
+    const { items } = effectiveWeeklySelection;
+    const byDay = new Map<string, Set<string>>();
+    for (const it of items) {
+      if (it.line.moveDismissed) {
+        const set = byDay.get(it.ymd) || new Set<string>();
+        set.add(it.line.id);
+        byDay.set(it.ymd, set);
+      }
+    }
+    if (byDay.size === 0) return;
+    setNotes((prev) => {
+      const next = { ...prev };
+      byDay.forEach((ids, ymd) => {
+        const updated = (next[ymd] || []).map((l) =>
+          ids.has(l.id) ? { ...l, moveDismissed: undefined } : l
+        );
+        next[ymd] = updated;
+        scheduleDaySave(ymd, updated);
+      });
+      return next;
+    });
+    setStatusText("已恢复日期移动提示标签 ✓");
+    window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1400);
+  }, [effectiveWeeklySelection, scheduleDaySave]);
+
+  // Cross-page transfer handlers invoked when multi-selecting inside a Long-Term Task page
+  const handleProjectTransferToDate = useCallback(
+    (sourceProjectTitle: string, selectedLines: NoteLine[], targetYmd: string, keepOriginal: boolean) => {
+      if (selectedLines.length === 0) return;
+      const normalized = normalizeSelectionSlice(selectedLines, keepOriginal).map((l) =>
+        l.type !== "image" && (l.indent ?? 0) === 0
+          ? { ...l, origin: l.origin || formatOriginValue(todayYMD), moveDismissed: undefined }
+          : l
+      );
+      setNotes((prev) => {
+        const merged = normalizeLineIndents([...(prev[targetYmd] || []), ...normalized]);
+        scheduleDaySave(targetYmd, merged);
+        return { ...prev, [targetYmd]: merged };
+      });
+      setStatusText(
+        keepOriginal
+          ? `已从「${sourceProjectTitle.slice(0, 8)}」复制 ${selectedLines.length} 条至 ${shortMD(targetYmd)} ✓`
+          : `已将 ${selectedLines.length} 条移至 ${shortMD(targetYmd)} ✓`
+      );
+      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+    },
+    [todayYMD, scheduleDaySave]
+  );
+
+  const handleProjectTransferToProject = useCallback(
+    (selectedLines: NoteLine[], targetProjectId: string | "__new__", keepOriginal: boolean) => {
+      if (selectedLines.length === 0) return;
+      const stamp = nowProjectStamp();
+      const normalized = normalizeSelectionSlice(selectedLines, keepOriginal).map((l) =>
+        l.type !== "image" && stripHtml(l.html) !== ""
+          ? { ...l, createdAt: l.createdAt || stamp }
+          : l
+      );
+      if (targetProjectId === "__new__") {
+        const first = normalized[0];
+        const firstText =
+          first && first.type !== "image" ? stripOriginTag(stripHtml(first.html)).trim() : "";
+        const isSingleRootWithChildren =
+          normalized.length > 1 &&
+          first.type !== "image" &&
+          (first.indent ?? 0) === 0 &&
+          normalized.slice(1).every((l) => l.type !== "image" && (l.indent ?? 0) > 0);
+        const title = firstText.slice(0, 32) || "长期任务清单";
+        const initLines = isSingleRootWithChildren
+          ? normalizeSelectionSlice(normalized.slice(1), false)
+          : normalized;
+        createNewProject(title, initLines);
+        setStatusText(`已新建长任务「${title.slice(0, 10)}」✓`);
+      } else {
+        mutateProject(targetProjectId, (prev) => ({
+          ...prev,
+          updatedAt: stamp,
+          lines: normalizeLineIndents([...prev.lines, ...normalized])
+        }));
+        const tTitle = (projects[targetProjectId]?.title || "长任务").slice(0, 10);
+        setStatusText(
+          keepOriginal
+            ? `已复制 ${selectedLines.length} 条至「${tTitle}」（保留原处）✓`
+            : `已移入「${tTitle}」✓`
+        );
+      }
+      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+    },
+    [projects, createNewProject, mutateProject]
+  );
 
   // Debounced hover-leave for edge-docked peeking window (prevents flicker!)
   const handleWindowMouseEnter = () => {
@@ -1516,15 +1996,26 @@ export default function App() {
         : null;
 
     return lines.map((line, idx) => {
+      const rowKey = `${ymd}:${line.id}`;
       const isBeingDragged = draggedIds.has(line.id);
       const isTargetParent = targetParentHighlightId === line.id;
+      const isBlockSelected = selectedRowKeySet.has(rowKey);
 
       if (line.type === "image") {
         return (
           <div
             key={line.id}
             data-outline-row-id={line.id}
-            className={`relative flex items-start gap-1.5 group/line my-1 ${
+            data-outline-row-key={rowKey}
+            style={
+              isBlockSelected
+                ? {
+                    backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.22),
+                    boxShadow: `inset 2px 0 0 ${hexToRgba(settings.headerColor, 0.78)}`
+                  }
+                : undefined
+            }
+            className={`relative flex items-start gap-1.5 rounded-md group/line my-1 ${
               isBeingDragged ? "opacity-30" : ""
             }`}
           >
@@ -1554,17 +2045,24 @@ export default function App() {
       const collapseKey = `${ymd}:${line.id}`;
       const isCollapsed = Boolean(collapsedParents[collapseKey]);
       const parsed = !line.done ? parseLineSchedule(line.html, ymd) : null;
-      const canMoveDate = Boolean(parsed?.explicitDate && parsed.explicitDate !== ymd);
+      const canMoveDate = Boolean(parsed?.explicitDate && parsed.explicitDate !== ymd && !line.moveDismissed);
 
       return (
         <div
           key={line.id}
           data-outline-row-id={line.id}
+          data-outline-row-key={rowKey}
           style={{
             ...(isChild
               ? {
                   marginLeft: `${depth * 14}px`,
                   fontSize: depth === 1 ? "0.94em" : "0.90em"
+                }
+              : undefined),
+            ...(isBlockSelected
+              ? {
+                  backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.22),
+                  boxShadow: `inset 2px 0 0 ${hexToRgba(settings.headerColor, 0.78)}`
                 }
               : undefined),
             ...(isTargetParent
@@ -1712,24 +2210,41 @@ export default function App() {
                   />
                 )}
                 {canMoveDate && parsed?.explicitDate && (
-                  <button
-                    type="button"
-                    onClick={() => moveLineToDate(ymd, line.id, parsed.explicitDate!)}
-                    title={
-                      stat && stat.total > 0
-                        ? `将这条通知及 ${stat.total} 条子项一起挪到 ${parsed.explicitDate} 当天`
-                        : `将这条通知直接挪到 ${parsed.explicitDate} 当天`
-                    }
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] leading-tight font-ui transition-opacity opacity-75 hover:opacity-100 cursor-pointer border"
+                  <span
+                    className="inline-flex items-center rounded-full text-[11px] leading-tight font-ui transition-opacity opacity-78 hover:opacity-100 border overflow-hidden"
                     style={{
                       backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.2),
                       borderColor: hexToRgba(settings.headerColor, bgIsLight ? 0.35 : 0.4),
                       color: bgIsLight ? "#3a2e16" : "#e8f5e9"
                     }}
                   >
-                    <span>↪ 移至 {formatMoveBadgeLabel(parsed.explicitDate)}</span>
-                    {parsed.timeHHMM && <span className="opacity-75 tabular-nums">{parsed.timeHHMM}</span>}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => moveLineToDate(ymd, line.id, parsed.explicitDate!)}
+                      title={
+                        stat && stat.total > 0
+                          ? `将这条记录及 ${stat.total} 条子项一起挪到 ${parsed.explicitDate} 当天`
+                          : `将这条记录直接挪到 ${parsed.explicitDate} 当天`
+                      }
+                      className="inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 cursor-pointer hover:bg-black/5"
+                    >
+                      <span>↪ 移至 {formatMoveBadgeLabel(parsed.explicitDate)}</span>
+                      {parsed.timeHHMM && <span className="opacity-75 tabular-nums">{parsed.timeHHMM}</span>}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        mutateDay(ymd, (prev) =>
+                          prev.map((l) => (l.id === line.id ? { ...l, moveDismissed: true } : l))
+                        );
+                      }}
+                      title="关闭此移动建议（之后选中该行仍可重新移动）"
+                      className="pl-1 pr-1.5 py-0.5 border-l border-current/20 opacity-55 hover:opacity-100 hover:bg-black/10 cursor-pointer leading-none text-[10px]"
+                    >
+                      ✕
+                    </button>
+                  </span>
                 )}
               </div>
             )}
@@ -2214,6 +2729,7 @@ export default function App() {
       {/* 2. Main Editing Stream: Either Selected Long-Term Task Page OR Weekly 7-Day View */}
       <main
         ref={mainScrollRef}
+        onPointerDown={handleWeeklyMainPointerDown}
         onClick={() => setPopover(null)}
         className="relative z-10 flex-1 overflow-y-auto fine-scroll px-4 py-3.5 space-y-3.5"
         style={{
@@ -2228,6 +2744,17 @@ export default function App() {
             settings={settings}
             bgIsLight={bgIsLight}
             headerIsLight={headerIsLight}
+            allProjects={Object.values(projects)}
+            weekDates={currentWeekDates}
+            todayYMD={todayYMD}
+            keepOriginal={keepOriginalOnTransfer}
+            onToggleKeepOriginal={setKeepOriginalOnTransfer}
+            onTransferToDate={(selLines, targetYmd, keepOrig) =>
+              handleProjectTransferToDate(projects[activePageTab].title, selLines, targetYmd, keepOrig)
+            }
+            onTransferToProject={(selLines, targetPid, keepOrig) =>
+              handleProjectTransferToProject(selLines, targetPid, keepOrig)
+            }
             onUpdateProject={(updater) => mutateProject(activePageTab, updater)}
             onDeleteProject={handleDeleteProject}
             onDetachWindow={handleDetachProjectWindow}
@@ -2378,6 +2905,33 @@ export default function App() {
           </>
         )}
       </main>
+
+      {activePageTab === "weekly" && effectiveWeeklySelection.items.length > 0 && (
+        <SelectionActionBar
+          selectedCount={effectiveWeeklySelection.items.length}
+          expandedSubtreeCount={effectiveWeeklySelection.expandedKeys.length}
+          onExpandSubtrees={() => {
+            window.getSelection()?.removeAllRanges();
+            clearSavedSelection();
+            setSelectedRowKeys(effectiveWeeklySelection.expandedKeys);
+          }}
+          suggestedDate={effectiveWeeklySelection.suggestedDate}
+          hasDismissedSuggestedDate={effectiveWeeklySelection.hasDismissedSuggestedDate}
+          onRestoreMoveBadge={handleBatchRestoreMoveBadge}
+          weekDates={currentWeekDates}
+          todayYMD={todayYMD}
+          singleSourceYmd={effectiveWeeklySelection.singleSourceYmd}
+          projects={Object.values(projects)}
+          keepOriginal={keepOriginalOnTransfer}
+          onToggleKeepOriginal={setKeepOriginalOnTransfer}
+          onSendToDate={handleBatchSendToDate}
+          onSendToProject={handleBatchSendToProject}
+          onCopyMarkdown={handleBatchCopyMarkdown}
+          onClear={clearAllWeeklySelection}
+          accentColor={settings.headerColor}
+          bgIsLight={bgIsLight}
+        />
+      )}
 
       {/* 3. Minimal Formatting & Sync Status Footer */}
       <footer

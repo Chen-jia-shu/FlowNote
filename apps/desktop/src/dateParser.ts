@@ -106,8 +106,8 @@ export function parseExplicitDate(text: string, sourceYmd: string): string | nul
     if (res) return res;
   }
 
-  // 3. MM.DD or MM/DD (avoid matching version numbers like v1.0.2 or times like 2:30)
-  const dotDate = text.match(/(?<![\dvV.])(\d{1,2})[./](\d{1,2})(?![.\d:])/);
+  // 3. MM.DD or MM/DD (avoid matching file paths like /a-reF1/2-qe+y/, version numbers like v1.0.2, or times like 2:30)
+  const dotDate = text.match(/(?<![\dA-Za-z._/\\-])(\d{1,2})[./](\d{1,2})(?![.\d:/\\A-Za-z_-])/);
   if (dotDate) {
     const m = Number(dotDate[1]);
     const d = Number(dotDate[2]);
