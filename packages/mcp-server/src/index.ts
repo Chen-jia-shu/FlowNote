@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -7,7 +8,7 @@ import { FlowNoteStore, formatYMD } from "./store.js";
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.1.1";
+const MCP_VERSION = "2.1.2";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -16,13 +17,14 @@ const server = new McpServer({
 
 server.tool(
   "get_server_info",
-  "Report the running Timeflow MCP server version, actual script entry path, and active FLOWNOTE_DIR so Codex admins can verify which version is loaded.",
+  "Report the Timeflow MCP version, loaded module path, Node launcher path, and active FLOWNOTE_DIR.",
   {},
   async () => {
     const info = {
       name: "flownote-mcp",
       version: MCP_VERSION,
-      entryPath: process.argv[1] || "unknown",
+      entryPath: fileURLToPath(import.meta.url),
+      launcherPath: process.argv[1] ?? null,
       flowNoteDir: store.baseDir,
       dailyDir: store.dailyDir,
       projectsDir: store.projectsDir,

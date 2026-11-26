@@ -6,6 +6,10 @@
 
 > 📖 **完整项目初衷、历代演进与开发者 / Agent 无缝交接长文档**：见 [`docs/HANDOFF.md`](docs/HANDOFF.md)
 
+## 最新版本
+
+v2.1.2 修正了经自定义启动脚本加载时的 MCP 路径回报。安装、路径字段与验收记录见 [v2.1.2 发布与 Agent 交接说明](docs/CODEX_RELEASE_v2.1.2.md)。
+
 ## 核心特性
 
 - **三核心固定标签页（`Time Flow` | `每日笔记` | `时间线总览`）**：
@@ -69,6 +73,7 @@ FLOWNOTE_DIR = "/mnt/c/Users/<你的用户名>/FlowNote"
 ```
 
 ### 3. Codex 可用 MCP 工具一览
+- `get_server_info`：核验运行版本、实际 MCP 模块路径 `entryPath`、Node 启动脚本路径 `launcherPath` 和当前数据目录
 - `get_day_full`：一次性读取某天的 Time Flow 待办大纲 + `## 当日随记` 完整内容与最近修改时间
 - `get_changes_since`：按 ISO 时间戳拉取该时刻之后所有发生改动的每日文件与长任务（晚上复盘跨天修改零遗漏）
 - `append_daily_note`：向某天的 `## 当日随记` 追加 Markdown 内容（严格不污染待办大纲）
