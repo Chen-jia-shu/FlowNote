@@ -115,6 +115,8 @@ export interface AppSettings {
   notesFirstLineIndent: boolean;
   /** User-customized short labels for Timeline Overview calendar cards (YYYY-MM-DD -> custom text) */
   timelineCustomLabels?: Record<string, string>;
+  /** User-defined display order of top Long-Term Task tabs (array of project IDs) */
+  projectTabOrder?: string[];
 }
 
 export interface ArchivedWeekGroup {

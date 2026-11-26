@@ -116,6 +116,7 @@ import {
   JournalIcon,
   ListIcon,
   MaximizeIcon,
+  MoreHorizontalIcon,
   PaletteIcon,
   PinIcon,
   PlusIcon,
@@ -137,7 +138,7 @@ import {
   type ActiveDragVisualState
 } from "./components/DragOverlay";
 import { SelectionActionBar } from "./components/SelectionActionBar";
-import { HeaderGeoClock } from "./components/HeaderGeoClock";
+import { HeaderGeoClock, formatCompactHM, formatCoordPair } from "./components/HeaderGeoClock";
 import { DailyNotesView } from "./components/DailyNotesView";
 import { TimelineOverviewView } from "./components/TimelineOverviewView";
 import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
@@ -154,7 +155,11 @@ export default function App() {
   const [weekOffset, setWeekOffset] = useState(0);
   const [activeDay, setActiveDay] = useState(todayYMD);
   const [activeLineId, setActiveLineId] = useState<string | null>(null);
-  const [popover, setPopover] = useState<"calendar" | "appearance" | null>(null);
+  const [popover, setPopover] = useState<"calendar" | "appearance" | "more" | null>(null);
+  const [windowWidth, setWindowWidth] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth : 800
+  );
+  const [geoOpenTick, setGeoOpenTick] = useState(0);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showExport, setShowExport] = useState(false);
@@ -193,6 +198,12 @@ export default function App() {
     y: number;
     projectId: string;
   } | null>(null);
+  const [draggingProjectTabId, setDraggingProjectTabId] = useState<string | null>(null);
+  const [projectTabDropIndicator, setProjectTabDropIndicator] = useState<{
+    targetId: string;
+    position: "before" | "after";
+  } | null>(null);
+  const tabReorderedRef = useRef(false);
 
   const saveTimersRef = useRef<Record<string, number>>({});
   const projSaveTimersRef = useRef<Record<string, number>>({});
@@ -382,6 +393,53 @@ export default function App() {
       return next;
     });
   }, []);
+
+  // Track window width for 3-tier responsive header collapsing (wide / standard / narrow)
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const headerTier: "wide" | "standard" | "narrow" =
+    windowWidth >= 680 ? "wide" : windowWidth >= 440 ? "standard" : "narrow";
+
+  // Close the `⋯` overflow popover automatically when expanding back to wide mode
+  useEffect(() => {
+    if (headerTier === "wide" && popover === "more") {
+      setPopover(null);
+    }
+  }, [headerTier, popover]);
+
+  // Sort Long-Term Tasks by persisted user drag order (`settings.projectTabOrder`), falling back to createdAt
+  const sortedProjects = useMemo(() => {
+    const order = settings.projectTabOrder || [];
+    const orderMap = new Map<string, number>();
+    order.forEach((id, idx) => orderMap.set(id, idx));
+    return Object.values(projects).sort((a, b) => {
+      const ia = orderMap.get(a.id);
+      const ib = orderMap.get(b.id);
+      if (ia !== undefined && ib !== undefined) return ia - ib;
+      if (ia !== undefined) return -1;
+      if (ib !== undefined) return 1;
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+  }, [projects, settings.projectTabOrder]);
+
+  const reorderProjectTabs = useCallback(
+    (sourceId: string, targetId: string, position: "before" | "after") => {
+      if (!sourceId || !targetId || sourceId === targetId) return;
+      const baseIds = sortedProjects.map((p) => p.id);
+      if (!baseIds.includes(sourceId) || !baseIds.includes(targetId)) return;
+      const withoutSource = baseIds.filter((id) => id !== sourceId);
+      const targetIdx = withoutSource.indexOf(targetId);
+      if (targetIdx === -1) return;
+      const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
+      withoutSource.splice(insertIdx, 0, sourceId);
+      updateSettings({ projectTabOrder: withoutSource });
+    },
+    [sortedProjects, updateSettings]
+  );
 
   const scheduleDaySave = useCallback((ymd: string, lines: NoteLine[], dailyNoteOverride?: string) => {
     setStatusText("保存中…");
@@ -2691,23 +2749,38 @@ export default function App() {
           >
             <PlusIcon size={15} />
           </button>
-          <button type="button" onClick={() => setWeekOffset((w) => w - 1)} title="上一周" className="icon-btn w-6 h-7">
-            <ChevronLeftIcon size={14} />
-          </button>
+
+          {headerTier !== "narrow" && (
+            <button type="button" onClick={() => setWeekOffset((w) => w - 1)} title="上一周" className="icon-btn w-6 h-7">
+              <ChevronLeftIcon size={14} />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setPopover((p) => (p === "calendar" ? null : "calendar"))}
-            title="打开迷你月历"
-            className="icon-btn px-2 h-7 gap-1.5 text-xs font-semibold tabular-nums"
+            title={
+              headerTier === "narrow"
+                ? `打开迷你月历（当前：${shortMD(currentWeekDates[0])} – ${shortMD(currentWeekDates[6])}）`
+                : "打开迷你月历"
+            }
+            className={`icon-btn h-7 text-xs font-semibold tabular-nums whitespace-nowrap ${
+              headerTier === "narrow" ? "w-7 justify-center" : "px-2 gap-1.5"
+            }`}
           >
             <CalendarIcon size={13} />
-            <span>
-              {shortMD(currentWeekDates[0])} – {shortMD(currentWeekDates[6])}
-            </span>
+            {headerTier !== "narrow" && (
+              <span>
+                {shortMD(currentWeekDates[0])} – {shortMD(currentWeekDates[6])}
+              </span>
+            )}
           </button>
-          <button type="button" onClick={() => setWeekOffset((w) => w + 1)} title="下一周" className="icon-btn w-6 h-7">
-            <ChevronRightIcon size={14} />
-          </button>
+
+          {headerTier !== "narrow" && (
+            <button type="button" onClick={() => setWeekOffset((w) => w + 1)} title="下一周" className="icon-btn w-6 h-7">
+              <ChevronRightIcon size={14} />
+            </button>
+          )}
         </div>
 
         <HeaderGeoClock
@@ -2715,82 +2788,116 @@ export default function App() {
           onUpdateCoords={(c) => updateSettings({ locationCoords: c })}
           bgIsLight={bgIsLight}
           headerIsLight={headerIsLight}
+          displayMode={
+            headerTier === "wide" ? "full" : headerTier === "standard" ? "compact-hm" : "hidden"
+          }
+          openRequestTick={geoOpenTick}
         />
 
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setWeekOffset(0);
-              setActiveDay(todayYMD);
-              setSelectedDailyNoteYmd(todayYMD);
-            }}
-            title="回到今天"
-            className="icon-btn px-2 h-7 text-[11px] font-semibold"
-          >
-            今
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowSearch((s) => !s);
-              window.setTimeout(() => searchInputRef.current?.focus(), 20);
-            }}
-            title="搜索所有便签、每日笔记与长任务 (Ctrl+F)"
-            className="icon-btn w-7 h-7"
-          >
-            <SearchIcon size={14} />
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              if (isTauriRuntime()) {
-                setPopover(null);
-                toggleAppearanceWindow();
-              } else {
-                setPopover((p) => (p === "appearance" ? null : "appearance"));
-              }
-            }}
-            title="外观 · 书法字体 · 主题与独立调色窗口"
-            className="icon-btn w-7 h-7"
-          >
-            <PaletteIcon size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => updateSettings({ pinned: !settings.pinned })}
-            title={settings.pinned ? "当前：始终置顶" : "当前：未置顶"}
-            className="icon-btn w-7 h-7"
-            style={{
-              opacity: settings.pinned ? 1 : 0.45,
-              backgroundColor: settings.pinned ? "rgba(0,0,0,0.14)" : "transparent"
-            }}
-          >
-            <PinIcon size={14} />
-          </button>
-          {isTauriRuntime() && !isMaximized && (
-            <button
-              type="button"
-              onClick={() => (dockState.dockedSide ? undockWindow() : dockWindowToEdge("right"))}
-              title={dockState.dockedSide ? "取消贴边并居中" : "手动贴右边缘折叠"}
-              className="icon-btn w-7 h-7"
-              style={dockState.dockedSide ? { backgroundColor: "rgba(0,0,0,0.18)" } : undefined}
-            >
-              <DockRightIcon size={13} />
-            </button>
+          {headerTier === "wide" ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setWeekOffset(0);
+                  setActiveDay(todayYMD);
+                  setSelectedDailyNoteYmd(todayYMD);
+                }}
+                title="回到今天"
+                className="icon-btn px-2 h-7 text-[11px] font-semibold"
+              >
+                今
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSearch((s) => !s);
+                  window.setTimeout(() => searchInputRef.current?.focus(), 20);
+                }}
+                title="搜索所有便签、每日笔记与长任务 (Ctrl+F)"
+                className="icon-btn w-7 h-7"
+              >
+                <SearchIcon size={14} />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (isTauriRuntime()) {
+                    setPopover(null);
+                    toggleAppearanceWindow();
+                  } else {
+                    setPopover((p) => (p === "appearance" ? null : "appearance"));
+                  }
+                }}
+                title="外观 · 书法字体 · 主题与独立调色窗口"
+                className="icon-btn w-7 h-7"
+              >
+                <PaletteIcon size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => updateSettings({ pinned: !settings.pinned })}
+                title={settings.pinned ? "当前：始终置顶" : "当前：未置顶"}
+                className="icon-btn w-7 h-7"
+                style={{
+                  opacity: settings.pinned ? 1 : 0.45,
+                  backgroundColor: settings.pinned ? "rgba(0,0,0,0.14)" : "transparent"
+                }}
+              >
+                <PinIcon size={14} />
+              </button>
+              {isTauriRuntime() && !isMaximized && (
+                <button
+                  type="button"
+                  onClick={() => (dockState.dockedSide ? undockWindow() : dockWindowToEdge("right"))}
+                  title={dockState.dockedSide ? "取消贴边并居中" : "手动贴右边缘折叠"}
+                  className="icon-btn w-7 h-7"
+                  style={dockState.dockedSide ? { backgroundColor: "rgba(0,0,0,0.18)" } : undefined}
+                >
+                  <DockRightIcon size={13} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setPopover(null);
+                  setShowExport(true);
+                }}
+                title="选择部分或全部导出 Markdown"
+                className="icon-btn w-7 h-7"
+              >
+                <DownloadIcon size={14} />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPopover((p) => (p === "more" ? null : "more"));
+                }}
+                title="更多工具（回到今天 · 搜索 · 外观 · 置顶 · 导出）"
+                className="icon-btn w-7 h-7"
+                style={popover === "more" ? { backgroundColor: "rgba(0,0,0,0.18)" } : undefined}
+              >
+                <MoreHorizontalIcon size={14} />
+              </button>
+              {headerTier === "standard" && isTauriRuntime() && !isMaximized && (
+                <button
+                  type="button"
+                  onClick={() => (dockState.dockedSide ? undockWindow() : dockWindowToEdge("right"))}
+                  title={dockState.dockedSide ? "取消贴边并居中" : "手动贴右边缘折叠"}
+                  className="icon-btn w-7 h-7"
+                  style={dockState.dockedSide ? { backgroundColor: "rgba(0,0,0,0.18)" } : undefined}
+                >
+                  <DockRightIcon size={13} />
+                </button>
+              )}
+            </>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              setPopover(null);
-              setShowExport(true);
-            }}
-            title="选择部分或全部导出 Markdown"
-            className="icon-btn w-7 h-7"
-          >
-            <DownloadIcon size={14} />
-          </button>
           {isTauriRuntime() && (
             <button
               type="button"
@@ -2928,6 +3035,185 @@ export default function App() {
         />
       )}
 
+      {popover === "more" && (
+        <>
+          <div
+            className="fixed inset-0 z-[98]"
+            onClick={() => setPopover(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setPopover(null);
+            }}
+          />
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed top-10 right-2.5 z-[100] w-56 max-w-[calc(100vw-16px)] rounded-xl p-1.5 font-ui text-[11.5px] select-none backdrop-blur-md space-y-0.5"
+            style={{
+              backgroundColor: bgIsLight ? "rgba(252, 250, 245, 0.98)" : "rgba(28, 31, 37, 0.98)",
+              color: bgIsLight ? "#1e2022" : "#eceef0",
+              border: bgIsLight ? "1px solid rgba(0,0,0,0.14)" : "1px solid rgba(255,255,255,0.16)",
+              boxShadow: bgIsLight
+                ? "0 12px 30px rgba(0,0,0,0.16), 0 2px 6px rgba(0,0,0,0.06)"
+                : "0 14px 36px rgba(0,0,0,0.58), 0 2px 8px rgba(0,0,0,0.3)"
+            }}
+          >
+            {headerTier === "narrow" && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPopover(null);
+                    setGeoOpenTick((t) => t + 1);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+                >
+                  <span className="truncate text-[11px] opacity-85">
+                    📍{" "}
+                    {settings.locationCoords
+                      ? `${settings.locationCoords.label ? `${settings.locationCoords.label} · ` : ""}${formatCoordPair(settings.locationCoords)}`
+                      : "经纬度与时钟"}
+                  </span>
+                  <span className="font-mono-code text-[11px] font-semibold tabular-nums shrink-0">
+                    {formatCompactHM(new Date(clockTick))}
+                  </span>
+                </button>
+
+                <div className="px-1.5 py-1 flex items-center justify-between gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setWeekOffset((w) => w - 1)}
+                    className="flex-1 py-1 rounded-md border border-current/15 hover:bg-current/8 cursor-pointer text-[10.5px]"
+                  >
+                    ‹ 上周
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWeekOffset(0);
+                      setActiveDay(todayYMD);
+                      setSelectedDailyNoteYmd(todayYMD);
+                      setPopover(null);
+                    }}
+                    className="px-2.5 py-1 rounded-md border border-current/18 font-semibold hover:bg-current/8 cursor-pointer text-[10.5px]"
+                  >
+                    今天
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWeekOffset((w) => w + 1)}
+                    className="flex-1 py-1 rounded-md border border-current/15 hover:bg-current/8 cursor-pointer text-[10.5px]"
+                  >
+                    下周 ›
+                  </button>
+                </div>
+
+                <div className="my-1 mx-1.5 h-px bg-current opacity-10" />
+              </>
+            )}
+
+            {headerTier === "standard" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setWeekOffset(0);
+                  setActiveDay(todayYMD);
+                  setSelectedDailyNoteYmd(todayYMD);
+                  setPopover(null);
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <span className="w-3.5 text-center font-semibold text-[11px]">今</span>
+                  <span>回到今天</span>
+                </span>
+                <span className="text-[10px] opacity-55 tabular-nums">{shortMD(todayYMD)}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setPopover(null);
+                setShowSearch((s) => !s);
+                window.setTimeout(() => searchInputRef.current?.focus(), 20);
+              }}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="inline-flex items-center gap-2">
+                <SearchIcon size={13} className="opacity-75" />
+                <span>搜索记录</span>
+              </span>
+              <span className="text-[10px] opacity-50">Ctrl+F</span>
+            </button>
+
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                if (isTauriRuntime()) {
+                  setPopover(null);
+                  toggleAppearanceWindow();
+                } else {
+                  setPopover("appearance");
+                }
+              }}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="inline-flex items-center gap-2">
+                <PaletteIcon size={13} className="opacity-75" />
+                <span>外观 · 书法字体 · 主题</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                updateSettings({ pinned: !settings.pinned });
+                setPopover(null);
+              }}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="inline-flex items-center gap-2">
+                <PinIcon size={13} className="opacity-75" />
+                <span>始终置顶</span>
+              </span>
+              <span className="text-[10px] opacity-65">{settings.pinned ? "已开启" : "已关闭"}</span>
+            </button>
+
+            {headerTier === "narrow" && isTauriRuntime() && !isMaximized && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPopover(null);
+                  if (dockState.dockedSide) undockWindow();
+                  else dockWindowToEdge("right");
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <DockRightIcon size={13} className="opacity-75" />
+                  <span>{dockState.dockedSide ? "取消贴边并居中" : "贴右边缘折叠"}</span>
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setPopover(null);
+                setShowExport(true);
+              }}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="inline-flex items-center gap-2">
+                <DownloadIcon size={13} className="opacity-75" />
+                <span>导出 Markdown</span>
+              </span>
+            </button>
+          </div>
+        </>
+      )}
+
       {/* Active In-App Pre-Meeting Alert Banner */}
       {activeReminder && (
         <div
@@ -3024,18 +3310,22 @@ export default function App() {
 
         <span className="w-px h-3.5 bg-current opacity-15 mx-0.5 shrink-0" />
 
-        {Object.values(projects)
+        {sortedProjects
           .filter((p) => showArchivedProjects || !p.archived || activePageTab === p.id)
-          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
           .map((proj) => {
             const pStats = computeProjectStats(proj.lines);
             const active = activePageTab === proj.id;
+            const isDraggingThis = draggingProjectTabId === proj.id;
+            const dropPos =
+              projectTabDropIndicator?.targetId === proj.id
+                ? projectTabDropIndicator.position
+                : null;
             return (
               <div
                 key={proj.id}
                 data-project-tab={proj.id}
                 data-project-title={proj.title || "未命名"}
-                draggable={isTauriRuntime()}
+                draggable
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -3046,29 +3336,81 @@ export default function App() {
                     projectId: proj.id
                   });
                 }}
+                onDragStart={(e) => {
+                  tabReorderedRef.current = false;
+                  setDraggingProjectTabId(proj.id);
+                  setProjectTabDropIndicator(null);
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/x-timeflow-project-tab", proj.id);
+                }}
+                onDragOver={(e) => {
+                  if (!draggingProjectTabId || draggingProjectTabId === proj.id) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const pos: "before" | "after" =
+                    e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+                  setProjectTabDropIndicator((prev) =>
+                    prev && prev.targetId === proj.id && prev.position === pos
+                      ? prev
+                      : { targetId: proj.id, position: pos }
+                  );
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setProjectTabDropIndicator((prev) =>
+                      prev?.targetId === proj.id ? null : prev
+                    );
+                  }
+                }}
+                onDrop={(e) => {
+                  const srcId =
+                    e.dataTransfer.getData("text/x-timeflow-project-tab") || draggingProjectTabId;
+                  if (!srcId || srcId === proj.id) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const pos: "before" | "after" =
+                    e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+                  tabReorderedRef.current = true;
+                  reorderProjectTabs(srcId, proj.id, pos);
+                  setDraggingProjectTabId(null);
+                  setProjectTabDropIndicator(null);
+                }}
                 onDragEnd={(e) => {
-                  // Dragging the tab outside the main window bounds pops it out as a standalone sticky window!
+                  const wasReordered = tabReorderedRef.current;
+                  tabReorderedRef.current = false;
+                  setDraggingProjectTabId(null);
+                  setProjectTabDropIndicator(null);
+                  // Dragging the tab outside the main window bounds still pops it out as a standalone sticky window!
                   if (
-                    e.clientX < -16 ||
-                    e.clientX > window.innerWidth + 16 ||
-                    e.clientY < -16 ||
-                    e.clientY > window.innerHeight + 16
+                    !wasReordered &&
+                    isTauriRuntime() &&
+                    (e.clientX < -16 ||
+                      e.clientX > window.innerWidth + 16 ||
+                      e.clientY < -16 ||
+                      e.clientY > window.innerHeight + 16)
                   ) {
                     handleDetachProjectWindow(proj.id);
                   }
                 }}
-                title={`${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 右键可归档/删除 · 拖出窗外或点 ↗ 可独立成置顶小窗）`}
-                className={`group/ptab inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 rounded-md cursor-pointer transition-colors shrink-0 ${
+                title={`${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 左右拖动可调序 · 右键可归档/删除 · 拖出窗外或点 ↗ 可独立成置顶小窗）`}
+                className={`group/ptab relative inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 rounded-md cursor-pointer transition-all shrink-0 ${
                   active ? "font-semibold shadow-xs" : "opacity-70 hover:opacity-100"
-                }`}
-                style={
-                  active
+                } ${isDraggingThis ? "opacity-40 scale-[0.97]" : ""}`}
+                style={{
+                  ...(active
                     ? {
                         backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
                         border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
                       }
-                    : { border: "1px solid transparent" }
-                }
+                    : { border: "1px solid transparent" }),
+                  ...(dropPos === "before"
+                    ? { boxShadow: `-2.5px 0 0 ${settings.headerColor}` }
+                    : dropPos === "after"
+                      ? { boxShadow: `2.5px 0 0 ${settings.headerColor}` }
+                      : undefined)
+                }}
                 onClick={() => setActivePageTab(proj.id)}
               >
                 <span className="max-w-[105px] truncate">{proj.title || "未命名"}</span>
@@ -3828,11 +4170,13 @@ export default function App() {
         </div>
 
         <div
-          className="flex items-center gap-1.5 text-[11px] opacity-72 pr-1.5 min-w-0 whitespace-nowrap"
+          className="flex items-center gap-1.5 text-[11px] opacity-72 pr-1 shrink-0 whitespace-nowrap"
           title={statusText}
         >
           <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: settings.headerColor }} />
-          <span className="truncate">{statusText === "已保存 · Codex MCP 就绪" ? "已保存 · MCP" : statusText}</span>
+          <span className="hidden min-[420px]:inline max-w-[130px] truncate">
+            {statusText === "已保存 · Codex MCP 就绪" ? "已保存 · MCP" : statusText}
+          </span>
         </div>
       </footer>
 

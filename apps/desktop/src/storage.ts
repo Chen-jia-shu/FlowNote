@@ -42,7 +42,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   archivesSectionCollapsed: false,
   locationCoords: null,
   notesFirstLineIndent: false,
-  timelineCustomLabels: {}
+  timelineCustomLabels: {},
+  projectTabOrder: []
 };
 
 let cachedFlowNoteDir = "";

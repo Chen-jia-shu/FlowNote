@@ -7,12 +7,22 @@ interface HeaderGeoClockProps {
   onUpdateCoords: (coords: LocationCoords | null) => void;
   bgIsLight: boolean;
   headerIsLight: boolean;
+  /** Responsive header mode: full (coords+MM.DD HH:mm:ss), compact-hm (HH:mm only), hidden (empty drag spacer) */
+  displayMode?: "full" | "compact-hm" | "hidden";
+  /** Incrementing signal from the overflow `⋯` menu to open the geolocation editor even when pill is hidden */
+  openRequestTick?: number;
 }
 
 export function formatCoordPair(c: LocationCoords): string {
   const latDir = c.lat >= 0 ? "N" : "S";
   const lonDir = c.lon >= 0 ? "E" : "W";
   return `${Math.abs(c.lat).toFixed(2)}°${latDir} ${Math.abs(c.lon).toFixed(2)}°${lonDir}`;
+}
+
+export function formatCompactHM(dt: Date): string {
+  const hh = String(dt.getHours()).padStart(2, "0");
+  const mm = String(dt.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
 }
 
 async function fetchGeoEndpoint(
@@ -178,7 +188,7 @@ async function detectLocalCoordinates(): Promise<LocationCoords | null> {
   return raceWebGeoEndpoints();
 }
 
-function formatLiveClock(dt: Date): string {
+export function formatLiveClock(dt: Date): string {
   const mo = String(dt.getMonth() + 1).padStart(2, "0");
   const da = String(dt.getDate()).padStart(2, "0");
   const hh = String(dt.getHours()).padStart(2, "0");
@@ -191,7 +201,9 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
   coords,
   onUpdateCoords,
   bgIsLight,
-  headerIsLight
+  headerIsLight,
+  displayMode = "full",
+  openRequestTick = 0
 }) => {
   const [now, setNow] = useState(() => new Date());
   const [open, setOpen] = useState(false);
@@ -203,6 +215,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
 
   const mountedRef = useRef(true);
   const attemptedAutoRef = useRef(false);
+  const lastOpenTickRef = useRef(openRequestTick);
   const coordsRef = useRef(coords);
   coordsRef.current = coords;
   const onUpdateCoordsRef = useRef(onUpdateCoords);
@@ -214,6 +227,28 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
       mountedRef.current = false;
     };
   }, []);
+
+  // Allow overflow `⋯` menu to open the geolocation & clock popover even when the header pill is hidden
+  useEffect(() => {
+    if (openRequestTick > 0 && openRequestTick !== lastOpenTickRef.current) {
+      lastOpenTickRef.current = openRequestTick;
+      const c = coordsRef.current;
+      setLatDraft(c ? String(c.lat) : "");
+      setLonDraft(c ? String(c.lon) : "");
+      setLabelDraft(c?.label || "");
+      setOpen(true);
+    }
+  }, [openRequestTick]);
+
+  // Close editor on Escape
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
 
   // Tick real-time clock every second
   useEffect(() => {
@@ -296,58 +331,67 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
   };
 
   const timeStr = formatLiveClock(now);
+  const compactHmStr = formatCompactHM(now);
   const coordStr = coords ? formatCoordPair(coords) : locating ? "定位中…" : "点击定位";
 
   return (
     <div
       data-tauri-drag-region
-      className="relative flex-1 min-w-0 flex items-center justify-center px-2 h-full"
+      className="relative flex-1 min-w-[12px] flex items-center justify-center px-1.5 h-full overflow-hidden"
     >
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          openEditor();
-        }}
-        title={
-          coords
-            ? `${coords.label ? `${coords.label} · ` : ""}${formatCoordPair(coords)} · 点击重新定位或自定义经纬度`
-            : "点击获取或手动设置当地经纬度"
-        }
-        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] leading-none tabular-nums cursor-pointer transition-colors max-w-full"
-        style={{
-          backgroundColor: headerIsLight ? "rgba(0,0,0,0.08)" : "rgba(0,0,0,0.18)",
-          color: "inherit"
-        }}
-      >
-        <span className="hidden min-[500px]:inline-flex items-center gap-1 opacity-85 truncate">
-          <svg
-            width="10"
-            height="10"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="shrink-0 opacity-80"
-          >
-            <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
-            <circle cx="12" cy="10" r="3" />
-          </svg>
-          {coords?.label && (
-            <span className="hidden min-[680px]:inline opacity-90">{coords.label}</span>
+      {displayMode !== "hidden" && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            openEditor();
+          }}
+          title={
+            coords
+              ? `${coords.label ? `${coords.label} · ` : ""}${formatCoordPair(coords)} · ${timeStr} · 点击重新定位或自定义经纬度`
+              : `${timeStr} · 点击获取或手动设置当地经纬度`
+          }
+          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] leading-none tabular-nums cursor-pointer transition-colors max-w-full whitespace-nowrap shrink-0"
+          style={{
+            backgroundColor: headerIsLight ? "rgba(0,0,0,0.08)" : "rgba(0,0,0,0.18)",
+            color: "inherit"
+          }}
+        >
+          {displayMode === "full" ? (
+            <>
+              <span className="inline-flex items-center gap-1 opacity-85 truncate">
+                <svg
+                  width="10"
+                  height="10"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.1"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="shrink-0 opacity-80"
+                >
+                  <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+                  <circle cx="12" cy="10" r="3" />
+                </svg>
+                {coords?.label && <span className="opacity-90">{coords.label}</span>}
+                <span className="font-mono-code text-[10.5px] tracking-tight">{coordStr}</span>
+              </span>
+              <span className="opacity-45">·</span>
+              <span className="font-mono-code font-medium text-[11.5px] tracking-tight">{timeStr}</span>
+            </>
+          ) : (
+            <span className="font-mono-code font-medium text-[11.5px] tracking-tight">
+              {compactHmStr}
+            </span>
           )}
-          <span className="font-mono-code text-[10.5px] tracking-tight">{coordStr}</span>
-        </span>
-        <span className="hidden min-[500px]:inline opacity-45">·</span>
-        <span className="font-mono-code font-medium text-[11.5px] tracking-tight">{timeStr}</span>
-      </button>
+        </button>
+      )}
 
       {open && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute top-full mt-1.5 left-1/2 -translate-x-1/2 z-50 w-64 rounded-xl p-3 font-ui text-xs space-y-2 shadow-xl"
+          className="fixed top-11 left-1/2 -translate-x-1/2 z-[110] w-64 max-w-[calc(100vw-16px)] rounded-xl p-3 font-ui text-xs space-y-2 shadow-xl"
           style={{
             backgroundColor: bgIsLight ? "#fbfaf6" : "#22252b",
             color: bgIsLight ? "#1e2022" : "#eceef0",
