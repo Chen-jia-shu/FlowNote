@@ -203,7 +203,14 @@ export default function App() {
     targetId: string;
     position: "before" | "after";
   } | null>(null);
-  const tabReorderedRef = useRef(false);
+  const [projectTabDragGhost, setProjectTabDragGhost] = useState<{
+    title: string;
+    x: number;
+    y: number;
+    outsideWindow: boolean;
+  } | null>(null);
+  const suppressNextTabClickRef = useRef(false);
+  const tabStripRef = useRef<HTMLDivElement>(null);
 
   const saveTimersRef = useRef<Record<string, number>>({});
   const projSaveTimersRef = useRef<Record<string, number>>({});
@@ -427,16 +434,19 @@ export default function App() {
   }, [projects, settings.projectTabOrder]);
 
   const reorderProjectTabs = useCallback(
-    (sourceId: string, targetId: string, position: "before" | "after") => {
-      if (!sourceId || !targetId || sourceId === targetId) return;
+    (sourceId: string, targetId: string, position: "before" | "after"): boolean => {
+      if (!sourceId || !targetId || sourceId === targetId) return false;
       const baseIds = sortedProjects.map((p) => p.id);
-      if (!baseIds.includes(sourceId) || !baseIds.includes(targetId)) return;
+      if (!baseIds.includes(sourceId) || !baseIds.includes(targetId)) return false;
       const withoutSource = baseIds.filter((id) => id !== sourceId);
       const targetIdx = withoutSource.indexOf(targetId);
-      if (targetIdx === -1) return;
+      if (targetIdx === -1) return false;
       const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
       withoutSource.splice(insertIdx, 0, sourceId);
+      const changed = withoutSource.some((id, idx) => id !== baseIds[idx]);
+      if (!changed) return false;
       updateSettings({ projectTabOrder: withoutSource });
+      return true;
     },
     [sortedProjects, updateSettings]
   );
@@ -592,6 +602,197 @@ export default function App() {
     await openProjectWindow(id);
     setActivePageTab((cur) => (cur === id ? "weekly" : cur));
   }, []);
+
+  // Pointer-event drag-to-reorder for top Long-Term Task tabs.
+  // Uses pointer events instead of HTML5 draggable because Tauri v2 Windows WebView2 intercepts
+  // native dragover/drop events when dragDropEnabled is active. Preserves drag-outside-window
+  // to detach a standalone sticky window and does not conflict with weekly todo pointer dragging.
+  const startProjectTabPointerDrag = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, projId: string, projTitle: string) => {
+      if (e.button !== 0) return;
+      if ((e.target as HTMLElement).closest("button")) return;
+      e.preventDefault();
+
+      const captureEl = e.currentTarget;
+      const pointerId = e.pointerId;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let lastX = startX;
+      let lastY = startY;
+      let started = false;
+      let outsideWindow = false;
+      let currentIndicator: { targetId: string; position: "before" | "after" } | null = null;
+      let autoScrollRaf: number | null = null;
+      const prevUserSelect = document.body.style.userSelect;
+
+      const computeDropTarget = (cx: number, cy: number) => {
+        const isOutside =
+          isTauriRuntime() &&
+          (cx < -16 || cx > window.innerWidth + 16 || cy < -16 || cy > window.innerHeight + 16);
+        if (isOutside) {
+          return { outside: true, indicator: null as typeof currentIndicator };
+        }
+        const strip = tabStripRef.current;
+        if (!strip) return { outside: false, indicator: null as typeof currentIndicator };
+        const stripRect = strip.getBoundingClientRect();
+        if (cy < stripRect.top - 56 || cy > stripRect.bottom + 56) {
+          return { outside: false, indicator: null as typeof currentIndicator };
+        }
+        const tabs = Array.from(strip.querySelectorAll<HTMLElement>("[data-project-tab]"));
+        let best: { targetId: string; position: "before" | "after"; dist: number } | null = null;
+        for (const el of tabs) {
+          const id = el.dataset.projectTab;
+          if (!id || id === "__new__" || id === projId) continue;
+          const rect = el.getBoundingClientRect();
+          const dist = cx < rect.left ? rect.left - cx : cx > rect.right ? cx - rect.right : 0;
+          const position: "before" | "after" =
+            cx < rect.left + rect.width / 2 ? "before" : "after";
+          if (!best || dist < best.dist) {
+            best = { targetId: id, position, dist };
+          }
+        }
+        return {
+          outside: false,
+          indicator: best ? { targetId: best.targetId, position: best.position } : null
+        };
+      };
+
+      const applyDropPreview = (cx: number, cy: number) => {
+        const res = computeDropTarget(cx, cy);
+        outsideWindow = res.outside;
+        currentIndicator = res.indicator;
+        setProjectTabDropIndicator((prev) => {
+          if (!res.indicator) return prev ? null : prev;
+          if (
+            prev &&
+            prev.targetId === res.indicator.targetId &&
+            prev.position === res.indicator.position
+          ) {
+            return prev;
+          }
+          return res.indicator;
+        });
+        setProjectTabDragGhost({
+          title: projTitle,
+          x: cx,
+          y: cy,
+          outsideWindow: res.outside
+        });
+      };
+
+      const tickAutoScroll = () => {
+        if (!started) return;
+        const strip = tabStripRef.current;
+        if (strip && !outsideWindow && strip.scrollWidth > strip.clientWidth) {
+          const rect = strip.getBoundingClientRect();
+          const edge = 28;
+          if (lastX < rect.left + edge && strip.scrollLeft > 0) {
+            strip.scrollLeft = Math.max(0, strip.scrollLeft - 6);
+            applyDropPreview(lastX, lastY);
+          } else if (
+            lastX > rect.right - edge &&
+            strip.scrollLeft + strip.clientWidth < strip.scrollWidth
+          ) {
+            strip.scrollLeft = Math.min(strip.scrollWidth - strip.clientWidth, strip.scrollLeft + 6);
+            applyDropPreview(lastX, lastY);
+          }
+        }
+        autoScrollRaf = window.requestAnimationFrame(tickAutoScroll);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("keydown", onKeyDown);
+        if (autoScrollRaf !== null) {
+          window.cancelAnimationFrame(autoScrollRaf);
+          autoScrollRaf = null;
+        }
+        document.body.style.userSelect = prevUserSelect;
+        try {
+          if (captureEl.hasPointerCapture(pointerId)) {
+            captureEl.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // ignore if element was unmounted or capture already released
+        }
+        setDraggingProjectTabId(null);
+        setProjectTabDropIndicator(null);
+        setProjectTabDragGhost(null);
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        if (!started) {
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
+          started = true;
+          document.body.style.userSelect = "none";
+          setDraggingProjectTabId(projId);
+          try {
+            captureEl.setPointerCapture(pointerId);
+          } catch {
+            // ignore
+          }
+          autoScrollRaf = window.requestAnimationFrame(tickAutoScroll);
+        }
+        applyDropPreview(ev.clientX, ev.clientY);
+      };
+
+      const onUp = (ev: PointerEvent) => {
+        if (started) {
+          const finalRes = computeDropTarget(ev.clientX, ev.clientY);
+          outsideWindow = finalRes.outside;
+          currentIndicator = finalRes.indicator;
+        }
+        const wasStarted = started;
+        const shouldDetach = outsideWindow;
+        const dropTarget = currentIndicator;
+        cleanup();
+
+        if (!wasStarted) return;
+        suppressNextTabClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextTabClickRef.current = false;
+        }, 140);
+
+        if (shouldDetach && isTauriRuntime()) {
+          handleDetachProjectWindow(projId);
+        } else if (dropTarget) {
+          const moved = reorderProjectTabs(projId, dropTarget.targetId, dropTarget.position);
+          if (moved) {
+            setStatusText("已调整长任务顺序 ✓");
+            window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1500);
+          }
+        }
+      };
+
+      const onCancel = () => {
+        const wasStarted = started;
+        cleanup();
+        if (wasStarted) {
+          suppressNextTabClickRef.current = true;
+          window.setTimeout(() => {
+            suppressNextTabClickRef.current = false;
+          }, 140);
+        }
+      };
+
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          onCancel();
+        }
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
+      window.addEventListener("keydown", onKeyDown);
+    },
+    [handleDetachProjectWindow, reorderProjectTabs]
+  );
 
   const currentWeekDates = useMemo(
     () => getWeekRange(todayYMD, settings.weekMode, weekOffset),
@@ -3245,6 +3446,7 @@ export default function App() {
 
       {/* Page Mode Tab Strip: 3 Fixed Core Views (Time Flow | 每日笔记 | 时间线总览) + Long-Term Tasks + New / Import MD */}
       <div
+        ref={tabStripRef}
         className="relative z-10 px-3 py-1.5 border-b border-current/10 flex items-center gap-1 overflow-x-auto fine-scroll shrink-0 font-ui text-[11px] select-none"
         style={{
           backgroundColor: bgIsLight ? "rgba(0,0,0,0.035)" : "rgba(255,255,255,0.04)"
@@ -3325,7 +3527,9 @@ export default function App() {
                 key={proj.id}
                 data-project-tab={proj.id}
                 data-project-title={proj.title || "未命名"}
-                draggable
+                onPointerDown={(e) =>
+                  startProjectTabPointerDrag(e, proj.id, proj.title || "未命名")
+                }
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -3336,83 +3540,36 @@ export default function App() {
                     projectId: proj.id
                   });
                 }}
-                onDragStart={(e) => {
-                  tabReorderedRef.current = false;
-                  setDraggingProjectTabId(proj.id);
-                  setProjectTabDropIndicator(null);
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("text/x-timeflow-project-tab", proj.id);
-                }}
-                onDragOver={(e) => {
-                  if (!draggingProjectTabId || draggingProjectTabId === proj.id) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const pos: "before" | "after" =
-                    e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-                  setProjectTabDropIndicator((prev) =>
-                    prev && prev.targetId === proj.id && prev.position === pos
-                      ? prev
-                      : { targetId: proj.id, position: pos }
-                  );
-                }}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                    setProjectTabDropIndicator((prev) =>
-                      prev?.targetId === proj.id ? null : prev
-                    );
-                  }
-                }}
-                onDrop={(e) => {
-                  const srcId =
-                    e.dataTransfer.getData("text/x-timeflow-project-tab") || draggingProjectTabId;
-                  if (!srcId || srcId === proj.id) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const pos: "before" | "after" =
-                    e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-                  tabReorderedRef.current = true;
-                  reorderProjectTabs(srcId, proj.id, pos);
-                  setDraggingProjectTabId(null);
-                  setProjectTabDropIndicator(null);
-                }}
-                onDragEnd={(e) => {
-                  const wasReordered = tabReorderedRef.current;
-                  tabReorderedRef.current = false;
-                  setDraggingProjectTabId(null);
-                  setProjectTabDropIndicator(null);
-                  // Dragging the tab outside the main window bounds still pops it out as a standalone sticky window!
-                  if (
-                    !wasReordered &&
-                    isTauriRuntime() &&
-                    (e.clientX < -16 ||
-                      e.clientX > window.innerWidth + 16 ||
-                      e.clientY < -16 ||
-                      e.clientY > window.innerHeight + 16)
-                  ) {
-                    handleDetachProjectWindow(proj.id);
-                  }
-                }}
-                title={`${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 左右拖动可调序 · 右键可归档/删除 · 拖出窗外或点 ↗ 可独立成置顶小窗）`}
-                className={`group/ptab relative inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 rounded-md cursor-pointer transition-all shrink-0 ${
-                  active ? "font-semibold shadow-xs" : "opacity-70 hover:opacity-100"
-                } ${isDraggingThis ? "opacity-40 scale-[0.97]" : ""}`}
-                style={{
-                  ...(active
+                title={`${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 按住左右拖动可调序 · 右键可归档/删除 · 拖出窗外或点 ↗ 可独立成置顶小窗）`}
+                className={`group/ptab relative inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 rounded-md transition-all shrink-0 touch-none ${
+                  isDraggingThis
+                    ? "cursor-grabbing opacity-35 scale-[0.96]"
+                    : "cursor-grab"
+                } ${active ? "font-semibold shadow-xs" : "opacity-70 hover:opacity-100"}`}
+                style={
+                  active
                     ? {
                         backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
                         border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
                       }
-                    : { border: "1px solid transparent" }),
-                  ...(dropPos === "before"
-                    ? { boxShadow: `-2.5px 0 0 ${settings.headerColor}` }
-                    : dropPos === "after"
-                      ? { boxShadow: `2.5px 0 0 ${settings.headerColor}` }
-                      : undefined)
+                    : { border: "1px solid transparent" }
+                }
+                onClick={() => {
+                  if (suppressNextTabClickRef.current) return;
+                  setActivePageTab(proj.id);
                 }}
-                onClick={() => setActivePageTab(proj.id)}
               >
+                {dropPos && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0.5 bottom-0.5 w-[2.5px] rounded-full z-20"
+                    style={{
+                      backgroundColor: settings.headerColor,
+                      boxShadow: `0 0 6px ${hexToRgba(settings.headerColor, 0.65)}`,
+                      ...(dropPos === "before" ? { left: "-3px" } : { right: "-3px" })
+                    }}
+                  />
+                )}
                 <span className="max-w-[105px] truncate">{proj.title || "未命名"}</span>
                 {pStats.totalTodos > 0 && (
                   <span className="text-[10px] opacity-70 tabular-nums">{pStats.percent}%</span>
@@ -3556,7 +3713,7 @@ export default function App() {
             todayYMD={todayYMD}
             notes={notes}
             dailyNotes={dailyNotes}
-            projects={Object.values(projects)}
+            projects={sortedProjects}
             settings={settings}
             flowNoteDir={flowNoteDir}
             bgIsLight={bgIsLight}
@@ -3576,7 +3733,7 @@ export default function App() {
             todayYMD={todayYMD}
             notes={notes}
             dailyNotes={dailyNotes}
-            projects={Object.values(projects)}
+            projects={sortedProjects}
             customLabels={settings.timelineCustomLabels || {}}
             onUpdateCustomLabel={handleUpdateTimelineCustomLabel}
             doneStampStyle={settings.doneStampStyle}
@@ -3599,7 +3756,7 @@ export default function App() {
             bgIsLight={bgIsLight}
             headerIsLight={headerIsLight}
             flowNoteDir={flowNoteDir}
-            allProjects={Object.values(projects)}
+            allProjects={sortedProjects}
             weekDates={currentWeekDates}
             todayYMD={todayYMD}
             keepOriginal={keepOriginalOnTransfer}
@@ -3820,7 +3977,7 @@ export default function App() {
           weekDates={currentWeekDates}
           todayYMD={todayYMD}
           singleSourceYmd={effectiveWeeklySelection.singleSourceYmd}
-          projects={Object.values(projects)}
+          projects={sortedProjects}
           keepOriginal={keepOriginalOnTransfer}
           onToggleKeepOriginal={setKeepOriginalOnTransfer}
           onSendToDate={handleBatchSendToDate}
@@ -4196,6 +4353,29 @@ export default function App() {
         accentColor={settings.headerColor}
         bgIsLight={bgIsLight}
       />
+
+      {projectTabDragGhost && (
+        <div
+          aria-hidden="true"
+          className="fixed top-0 left-0 z-[120] pointer-events-none font-ui text-[11px] font-medium px-2.5 py-1 rounded-md shadow-lg flex items-center gap-1.5 whitespace-nowrap"
+          style={{
+            transform: `translate3d(${Math.max(8, Math.min(window.innerWidth - 180, projectTabDragGhost.x + 12))}px, ${Math.max(8, Math.min(window.innerHeight - 36, projectTabDragGhost.y + 12))}px, 0)`,
+            backgroundColor: bgIsLight ? "rgba(255,255,255,0.96)" : "rgba(28,31,38,0.96)",
+            color: bgIsLight ? "#1f2328" : "#f0f3f7",
+            border: `1.5px solid ${settings.headerColor}`,
+            boxShadow: `0 6px 18px rgba(0,0,0,0.22)`
+          }}
+        >
+          <span style={{ color: settings.headerColor }} className="font-bold">
+            {projectTabDragGhost.outsideWindow ? "↗" : "⋮⋮"}
+          </span>
+          <span className="max-w-[160px] truncate">
+            {projectTabDragGhost.outsideWindow
+              ? `松手弹出独立小窗：${projectTabDragGhost.title}`
+              : projectTabDragGhost.title}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

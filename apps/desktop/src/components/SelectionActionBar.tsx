@@ -72,9 +72,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
 
   if (selectedCount <= 0) return null;
 
-  const targetProjects = projects
-    .filter((p) => !p.archived && p.id !== excludeProjectId)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const targetProjects = projects.filter((p) => !p.archived && p.id !== excludeProjectId);
 
   const verb = keepOriginal ? "复制" : "移";
   const showExpand =
