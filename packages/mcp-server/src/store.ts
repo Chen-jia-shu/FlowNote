@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import crypto from "node:crypto";
 
 export type WeekMode = "rolling" | "natural";
 
@@ -18,9 +19,27 @@ export interface ChangedFileEntry {
   id: string;
   title?: string;
   lastModified: string;
+  sha256: string;
+  outlineCount?: number;
+  dailyNoteChars?: number;
+  assetPaths: string[];
   outlineLines?: string[];
   dailyNote?: string;
   content?: string;
+}
+
+function sha256Hex(raw: string): string {
+  return crypto.createHash("sha256").update(raw, "utf8").digest("hex");
+}
+
+function extractAssetPaths(raw: string): string[] {
+  const found = new Set<string>();
+  const re = /(?:!\[[^\]]*\]\(|src=["'])\s*\.?\/?(assets\/[^)"'\s]+)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) {
+    if (m[1]) found.add(m[1]);
+  }
+  return Array.from(found);
 }
 
 const DAY_NOTE_ANCHOR = "<!-- flownote:day-note -->";
@@ -145,6 +164,8 @@ export interface ProjectSummary {
   doingCount: number;
   doneCount: number;
   logCount: number;
+  hasNotes: boolean;
+  notesChars: number;
 }
 
 export class FlowNoteStore {
@@ -276,6 +297,10 @@ export class FlowNoteStore {
           kind: "daily",
           id: date,
           lastModified: stat.mtime.toISOString(),
+          sha256: sha256Hex(raw),
+          outlineCount: lines.length,
+          dailyNoteChars: dailyNote.trim().length,
+          assetPaths: extractAssetPaths(raw),
           outlineLines: lines,
           dailyNote
         });
@@ -295,6 +320,8 @@ export class FlowNoteStore {
           id,
           title: titleMatch ? titleMatch[1].trim() : id,
           lastModified: stat.mtime.toISOString(),
+          sha256: sha256Hex(raw),
+          assetPaths: extractAssetPaths(raw),
           content: raw
         });
       }
@@ -549,6 +576,16 @@ export class FlowNoteStore {
       const notesSplit =
         notesAnchorIdx >= 0 ? notesAnchorIdx : notesHdrIdx >= 0 ? notesHdrIdx : -1;
       const beforeNotes = notesSplit >= 0 ? raw.slice(0, notesSplit) : raw;
+      let notesBody = "";
+      if (notesSplit >= 0) {
+        notesBody = raw
+          .slice(notesSplit)
+          .replace(/^<!--\s*flownote:notes-start\s*-->\s*/i, "")
+          .replace(/^##\s*任务笔记\s*/m, "")
+          .trim();
+      }
+      const notesChars = notesBody.length;
+      const hasNotes = notesChars > 0;
 
       const logSplit = beforeNotes.indexOf("\n## 进展手记");
       const mainBody = logSplit >= 0 ? beforeNotes.slice(0, logSplit) : beforeNotes;
@@ -570,7 +607,19 @@ export class FlowNoteStore {
         .split(/\r?\n/)
         .filter((l) => l.trim().startsWith("- `")).length;
 
-      out.push({ id, title, createdAt, updatedAt, archived, totalTodos, doingCount, doneCount, logCount });
+      out.push({
+        id,
+        title,
+        createdAt,
+        updatedAt,
+        archived,
+        totalTodos,
+        doingCount,
+        doneCount,
+        logCount,
+        hasNotes,
+        notesChars
+      });
     }
     return out;
   }

@@ -7,10 +7,32 @@ import { FlowNoteStore, formatYMD } from "./store.js";
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
+const MCP_VERSION = "2.1.1";
+
 const server = new McpServer({
   name: "flownote-mcp",
-  version: "2.0.0"
+  version: MCP_VERSION
 });
+
+server.tool(
+  "get_server_info",
+  "Report the running Timeflow MCP server version, actual script entry path, and active FLOWNOTE_DIR so Codex admins can verify which version is loaded.",
+  {},
+  async () => {
+    const info = {
+      name: "flownote-mcp",
+      version: MCP_VERSION,
+      entryPath: process.argv[1] || "unknown",
+      flowNoteDir: store.baseDir,
+      dailyDir: store.dailyDir,
+      projectsDir: store.projectsDir,
+      readOnly
+    };
+    return {
+      content: [{ type: "text", text: JSON.stringify(info, null, 2) }]
+    };
+  }
+);
 
 function formatDailyText(date: string, weekday: string, lines: string[]): string {
   if (lines.length === 0) {
@@ -97,22 +119,42 @@ server.tool(
 
 server.tool(
   "get_changes_since",
-  "Return every Timeflow daily file (outline + daily note) and Long-Term Task file modified on or after a given ISO timestamp. Ideal for daily/evening AI reviews without missing edits made to historical days.",
+  "Return every Timeflow daily file (outline + daily note) and Long-Term Task file modified on or after a given ISO timestamp, with stable sha256 fingerprints and referenced asset paths. Pass summary_only=true to get a lightweight structured JSON manifest for deduplicated archiving and on-demand body fetching.",
   {
-    since_iso: z.string().min(10).describe("ISO-8601 timestamp, e.g. '2026-11-25T00:00:00+08:00'")
+    since_iso: z.string().min(10).describe("ISO-8601 timestamp, e.g. '2026-11-25T00:00:00+08:00'"),
+    summary_only: z
+      .boolean()
+      .optional()
+      .describe("If true, return compact structured JSON manifest (id, kind, lastModified, sha256, counts, assetPaths) without full body text")
   },
-  async ({ since_iso }) => {
+  async ({ since_iso, summary_only }) => {
     const changes = store.getChangesSince(since_iso);
+    if (summary_only) {
+      const manifest = changes.map((c) => ({
+        kind: c.kind,
+        id: c.id,
+        title: c.title,
+        lastModified: c.lastModified,
+        sha256: c.sha256,
+        outlineCount: c.outlineCount,
+        dailyNoteChars: c.dailyNoteChars,
+        assetPaths: c.assetPaths
+      }));
+      return {
+        content: [{ type: "text", text: JSON.stringify({ since: since_iso, count: manifest.length, items: manifest }, null, 2) }]
+      };
+    }
     if (changes.length === 0) {
       return { content: [{ type: "text", text: `自 ${since_iso} 以来暂无文件变动。` }] };
     }
     const blocks = changes.map((c) => {
+      const metaSuffix = `sha256=${c.sha256.slice(0, 12)}${c.assetPaths.length > 0 ? ` · 附件=${c.assetPaths.join(", ")}` : ""}`;
       if (c.kind === "daily") {
         const outline = c.outlineLines?.length ? c.outlineLines.join("\n") : "（无待办行）";
         const note = c.dailyNote ? `\n\n[当日随记]\n${c.dailyNote}` : "";
-        return `## [每日] ${c.id}（更新于 ${c.lastModified}）\n${outline}${note}`;
+        return `## [每日] ${c.id}（更新于 ${c.lastModified} · ${metaSuffix}）\n${outline}${note}`;
       }
-      return `## [长任务] ${c.title || c.id} (${c.id}，更新于 ${c.lastModified})\n${(c.content || "").trim()}`;
+      return `## [长任务] ${c.title || c.id} (${c.id}，更新于 ${c.lastModified} · ${metaSuffix})\n${(c.content || "").trim()}`;
     });
     return {
       content: [{ type: "text", text: `自 ${since_iso} 起共 ${changes.length} 处更新：\n\n${blocks.join("\n\n---\n\n")}` }]
@@ -298,7 +340,9 @@ server.tool(
     const text = list
       .map(
         (p) =>
-          `- [${p.id}] ${p.title}（立项 ${p.createdAt}）| 已完成 ${p.doneCount}/${p.totalTodos} · 运行中 ${p.doingCount} · 手记 ${p.logCount} 条`
+          `- [${p.id}] ${p.title}（立项 ${p.createdAt}）| 已完成 ${p.doneCount}/${p.totalTodos} · 运行中 ${p.doingCount} · 进展日志 ${p.logCount} 条 · ${
+            p.hasNotes ? `项目笔记 ${p.notesChars}字` : "项目笔记 空"
+          }`
       )
       .join("\n");
     return { content: [{ type: "text", text }] };

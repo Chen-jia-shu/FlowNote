@@ -1,7 +1,9 @@
 # Timeflow (FlowNote) Codex MCP 一键接入 / 升级脚本
 # 自动将 MCP 同步到固定路径 %USERPROFILE%\FlowNote\mcp\timeflow-mcp.mjs，以后每次更新便携版都不会让 Codex 断连！
+# 如本机已配置自定义选版启动脚本，脚本会先展示当前入口并在确认后才替换（传 -Force 可静默覆盖）。
 param(
-    [string]$FlowNoteDir = "$env:USERPROFILE\FlowNote"
+    [string]$FlowNoteDir = "$env:USERPROFILE\FlowNote",
+    [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,7 +39,7 @@ Copy-Item -Path $SourceMcp -Destination $StableMcpWin -Force
 $McpEntry = $StableMcpWin -replace "\\", "/"
 $DataDir = $FlowNoteDir -replace "\\", "/"
 
-# 3. 自动写入或更新 ~/.codex/config.toml
+# 3. 检查并安全更新 ~/.codex/config.toml
 $CodexDir = Join-Path $env:USERPROFILE ".codex"
 $ConfigPath = Join-Path $CodexDir "config.toml"
 New-Item -ItemType Directory -Force -Path $CodexDir | Out-Null
@@ -54,14 +56,33 @@ FLOWNOTE_DIR = "$DataDir"
 if (Test-Path $ConfigPath) {
     $Existing = Get-Content $ConfigPath -Raw
     if ($Existing -match "\[mcp_servers\.flownote\]") {
-        # 自动将旧版本目录中的 flownote-mcp.mjs 路径更新为固定路径
+        $CurMatch = [regex]::Match($Existing, '\[mcp_servers\.flownote\][\s\S]*?args\s*=\s*\[([^\]]*)\]')
+        $CurArgs = if ($CurMatch.Success) { $CurMatch.Groups[1].Value.Trim() } else { "（未解析到 args）" }
+        Write-Host "已将最新版 MCP 文件同步到: $McpEntry" -ForegroundColor Cyan
+        Write-Host "检测到 ~/.codex/config.toml 中已有 [mcp_servers.flownote] 入口:" -ForegroundColor Yellow
+        Write-Host "  当前 args = [$CurArgs]" -ForegroundColor Yellow
+        Write-Host "  目标 args = [`"$McpEntry`"]" -ForegroundColor Cyan
+
+        if ($CurArgs -eq "`"$McpEntry`"") {
+            Write-Host "配置已指向固定入口，无需修改 config.toml ✓" -ForegroundColor Green
+            exit 0
+        }
+
+        if (-not $Force) {
+            $Answer = Read-Host "是否将现有入口替换为固定入口？若你使用自定义自动选版启动脚本请选 N (y/N)"
+            if ($Answer -notmatch '^(y|yes)$') {
+                Write-Host "已保留原有 ~/.codex/config.toml 入口（未覆盖）。如需强制替换请加 -Force 参数。" -ForegroundColor Green
+                exit 0
+            }
+        }
+
         $Updated = [regex]::Replace(
             $Existing,
             '(\[mcp_servers\.flownote\][\s\S]*?args\s*=\s*\[")[^"]+("\])',
             "`${1}$McpEntry`${2}"
         )
         Set-Content -Path $ConfigPath -Value $Updated -Encoding UTF8
-        Write-Host "已将 MCP 同步到固定路径并自动更新 ~/.codex/config.toml ✓" -ForegroundColor Green
+        Write-Host "已更新 ~/.codex/config.toml 为固定入口 ✓" -ForegroundColor Green
         Write-Host "固定入口: $McpEntry" -ForegroundColor Cyan
         exit 0
     }
@@ -72,4 +93,4 @@ if (Test-Path $ConfigPath) {
 
 Write-Host "已将 Timeflow MCP 写入 $ConfigPath ✓" -ForegroundColor Green
 Write-Host "固定入口: $McpEntry（后续升级覆盖运行即可，不再失效）" -ForegroundColor Cyan
-Write-Host "重启 Codex CLI 后即可使用 get_day_full / get_changes_since / append_daily_note 等全部工具！" -ForegroundColor Cyan
+Write-Host "重启 Codex CLI 后可调用 get_server_info 核验当前运行版本与路径！" -ForegroundColor Cyan

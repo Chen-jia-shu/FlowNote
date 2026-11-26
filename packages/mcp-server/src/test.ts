@@ -116,18 +116,25 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
     assert.equal(rebuildProj.doingCount, 1);
     assert.equal(rebuildProj.doneCount, 1);
     assert.equal(rebuildProj.logCount, 1);
+    assert.equal(rebuildProj.hasNotes, false);
+    assert.equal(rebuildProj.notesChars, 0);
     const opticsProj = projs.find((p) => p.id === "p_optics")!;
     assert.equal(opticsProj.createdAt, "2026-11-25 14:20");
     assert.equal(opticsProj.updatedAt, "2026-11-25 16:45");
     assert.equal(opticsProj.totalTodos, 1);
     assert.equal(opticsProj.doingCount, 1);
     assert.equal(opticsProj.logCount, 1);
+    assert.equal(opticsProj.hasNotes, true);
+    assert.ok(opticsProj.notesChars > 20);
     const opticsRaw = store.getProject("p_optics").content;
     assert.ok(opticsRaw.indexOf("## 进展手记") < opticsRaw.indexOf("<!-- flownote:notes-start -->"));
     assert.match(store.getProject("rebuild").content, /G0W0 子阶段日志推进到 32%/);
 
-    // 9. v2.0 Daily Notes isolation (<!-- flownote:day-note -->), getDayFull, appendDailyNote & getChangesSince
-    const appendedDaily = store.appendDailyNote("2026-11-22", "> [!NOTE] 今日总结\n> 完成了编译验证和党课准备工作。");
+    // 9. v2.0/v2.1.1 Daily Notes isolation (<!-- flownote:day-note -->), getDayFull, appendDailyNote & getChangesSince
+    const appendedDaily = store.appendDailyNote(
+      "2026-11-22",
+      "> [!NOTE] 今日总结\n> 完成了编译验证和党课准备工作。\n\n![光谱图](assets/img_spec_01.png)"
+    );
     assert.match(appendedDaily.dailyNote, /今日总结/);
     // Ensure subsequent outline operations NEVER corrupt or swallow dailyNote!
     store.appendNote("2026-11-22", "晚间补记一项实验检查", true);
@@ -142,11 +149,17 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
     assert.equal(dailyNoteHits.length, 1);
     assert.match(dailyNoteHits[0].text, /\[随记\]/);
 
-    // getChangesSince captures modified daily & project files
+    // getChangesSince captures modified daily & project files with sha256 and referenced assetPaths
     const pastIso = new Date(Date.now() - 60_000).toISOString();
     const changes = store.getChangesSince(pastIso);
-    assert.ok(changes.some((c) => c.kind === "daily" && c.id === "2026-11-22"));
-    assert.ok(changes.some((c) => c.kind === "project" && c.id === "p_optics"));
+    const dayChange = changes.find((c) => c.kind === "daily" && c.id === "2026-11-22");
+    assert.ok(dayChange);
+    assert.equal(dayChange!.sha256.length, 64);
+    assert.deepEqual(dayChange!.assetPaths, ["assets/img_spec_01.png"]);
+    assert.ok((dayChange!.dailyNoteChars || 0) > 10);
+    const projChange = changes.find((c) => c.kind === "project" && c.id === "p_optics");
+    assert.ok(projChange);
+    assert.equal(projChange!.sha256.length, 64);
 
     // 10. History log exists and recorded writes
     const histLines = fs.readFileSync(store.historyLogPath, "utf8").trim().split("\n");

@@ -3237,6 +3237,8 @@ export default function App() {
             projects={Object.values(projects)}
             customLabels={settings.timelineCustomLabels || {}}
             onUpdateCustomLabel={handleUpdateTimelineCustomLabel}
+            doneStampStyle={settings.doneStampStyle}
+            doneStampColor={settings.doneStampColor}
             accentColor={settings.headerColor}
             bgIsLight={bgIsLight}
             onOpenDailyNote={(ymd) => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { NoteLine, ProjectTask } from "../types";
+import type { DoneStampColor, DoneStampStyle, NoteLine, ProjectTask } from "../types";
 import {
   WEEKDAYS_SHORT,
   formatYMD,
@@ -16,6 +16,7 @@ import {
 } from "../dailyDigest";
 import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
+import { DoneStamp } from "./DoneStamp";
 
 type TimelineRangeMode = "month" | "14d" | "30d" | "all";
 
@@ -26,6 +27,8 @@ interface TimelineOverviewViewProps {
   projects: ProjectTask[];
   customLabels: Record<string, string>;
   onUpdateCustomLabel: (ymd: string, label: string | null) => void;
+  doneStampStyle: DoneStampStyle;
+  doneStampColor: DoneStampColor;
   accentColor: string;
   bgIsLight: boolean;
   onOpenDailyNote: (ymd: string) => void;
@@ -38,6 +41,7 @@ interface PreviewLineItem {
   type: NoteLine["type"];
   done: boolean;
   doing: boolean;
+  doneAt?: string;
   indent: number;
 }
 
@@ -91,6 +95,7 @@ function summarizeDay(
         type: l.type,
         done: Boolean(l.done),
         doing: Boolean(l.doing && !l.done),
+        doneAt: l.doneAt,
         indent: Math.min(2, l.indent ?? 0)
       });
     }
@@ -143,6 +148,8 @@ function summarizeDay(
 interface HoverPreviewPopoverProps {
   row: DaySummaryRow;
   anchorRect: DOMRect;
+  doneStampStyle: DoneStampStyle;
+  doneStampColor: DoneStampColor;
   accentColor: string;
   bgIsLight: boolean;
 }
@@ -150,6 +157,8 @@ interface HoverPreviewPopoverProps {
 const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
   row,
   anchorRect,
+  doneStampStyle,
+  doneStampColor,
   accentColor,
   bgIsLight
 }) => {
@@ -189,7 +198,7 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
   return (
     <div
       ref={cardRef}
-      className="fixed z-[95] w-[268px] max-w-[calc(100vw-20px)] rounded-xl p-2.5 font-ui text-[11px] pointer-events-none backdrop-blur-md space-y-2 transition-opacity duration-100"
+      className="fixed z-[95] w-[276px] max-w-[calc(100vw-20px)] rounded-xl p-2.5 font-ui text-[11px] pointer-events-none backdrop-blur-md space-y-2 transition-opacity duration-100"
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
@@ -262,19 +271,31 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
                     >
                       {item.type === "todo"
                         ? item.done
-                          ? "✓"
+                          ? "☑"
                           : item.doing
                             ? "◐"
                             : "○"
                         : "•"}
                     </span>
-                    <span
-                      className={`line-clamp-2 break-words ${
-                        item.done ? "opacity-60 line-through" : "opacity-90"
-                      }`}
-                    >
-                      {item.text}
-                    </span>
+                    <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1">
+                      <span
+                        className={`line-clamp-2 break-words ${
+                          item.done ? "opacity-80" : "opacity-92"
+                        }`}
+                      >
+                        {item.text}
+                      </span>
+                      {item.type === "todo" && item.done && (
+                        <span className="inline-flex items-center scale-[0.82] origin-left shrink-0">
+                          <DoneStamp
+                            styleType={doneStampStyle}
+                            colorKey={doneStampColor}
+                            bgIsLight={bgIsLight}
+                            animate={false}
+                          />
+                        </span>
+                      )}
+                    </div>
                   </div>
                 ))}
                 {row.totalItems > 5 && (
@@ -331,6 +352,8 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
   projects,
   customLabels,
   onUpdateCustomLabel,
+  doneStampStyle,
+  doneStampColor,
   accentColor,
   bgIsLight,
   onOpenDailyNote,
@@ -886,6 +909,8 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
         <HoverPreviewPopover
           row={hoveredRow}
           anchorRect={hoveredCell.rect}
+          doneStampStyle={doneStampStyle}
+          doneStampColor={doneStampColor}
           accentColor={accentColor}
           bgIsLight={bgIsLight}
         />

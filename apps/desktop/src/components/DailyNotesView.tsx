@@ -11,6 +11,7 @@ import {
 } from "../utils";
 import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
 import { ProjectNotesEditor } from "./ProjectNotesEditor";
+import { DoneStamp } from "./DoneStamp";
 
 const DIGEST_STYLE_NAMES = ["脉络复盘", "产出清单", "凝练手记"] as const;
 
@@ -57,7 +58,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   const [actionToast, setActionToast] = useState<string | null>(null);
   const [variantByDate, setVariantByDate] = useState<Record<string, number>>({});
   const [restoreStackByDate, setRestoreStackByDate] = useState<Record<string, string[]>>({});
-  const autoFilledDatesRef = useRef<Set<string>>(new Set());
+  const [dismissedDraftByDate, setDismissedDraftByDate] = useState<Record<string, boolean>>({});
   const toastTimerRef = useRef<number | null>(null);
 
   const isHistoricalDay = selectedYmd !== todayYMD;
@@ -84,32 +85,20 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   }, [selectedYmd, todayYMD]);
 
   const dayLines = notes[selectedYmd] || [];
-  const noteValue = dailyNotes[selectedYmd] || "";
+  const savedNoteValue = dailyNotes[selectedYmd] || "";
+  const hasSavedNote = savedNoteValue.trim().length > 0;
 
   const digest = useMemo(
     () => buildDailyDigest(selectedYmd, dayLines, projects, todayYMD, activeVariant),
     [selectedYmd, dayLines, projects, todayYMD, activeVariant]
   );
 
-  // Auto-populate the editable daily note once when opening a day that has activity and an empty note
-  useEffect(() => {
-    if (!digest.hasAnyActivity) return;
-    if (noteValue.trim().length > 0) {
-      autoFilledDatesRef.current.add(selectedYmd);
-      return;
-    }
-    if (autoFilledDatesRef.current.has(selectedYmd)) return;
-    const draft = digest.markdownDraft.trim();
-    if (!draft) return;
-
-    autoFilledDatesRef.current.add(selectedYmd);
-    setRestoreStackByDate((prev) => ({
-      ...prev,
-      [selectedYmd]: [...(prev[selectedYmd] || []), ""]
-    }));
-    onUpdateDailyNote(selectedYmd, `${draft}\n`);
-    showToast("已自动提炼到下方笔记（可自由编辑）");
-  }, [selectedYmd, digest.hasAnyActivity, digest.markdownDraft, noteValue, onUpdateDailyNote]);
+  // Zero-disk-write auto-refinement preview:
+  // When opening a day that has activity and no saved note yet, show the refined draft purely in memory.
+  // Browsing historical dates NEVER touches disk or mtime; editing or clicking Save / Re-refine writes it.
+  const isShowingAutoDraft =
+    digest.hasAnyActivity && !hasSavedNote && !dismissedDraftByDate[selectedYmd];
+  const editorValue = isShowingAutoDraft ? `${digest.markdownDraft.trim()}\n` : savedNoteValue;
 
   // Build a 7-day rolling strip centered around `selectedYmd` (-3 .. +3)
   const timelineStrip = useMemo(() => {
@@ -119,10 +108,22 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   const pushRestoreSnapshot = (ymd: string, snapshot: string) => {
     setRestoreStackByDate((prev) => {
       const cur = prev[ymd] || [];
-      // Avoid pushing identical consecutive snapshots
       if (cur.length > 0 && cur[cur.length - 1] === snapshot) return prev;
       return { ...prev, [ymd]: [...cur.slice(-9), snapshot] };
     });
+  };
+
+  const handleSaveAutoDraft = () => {
+    if (!isShowingAutoDraft) return;
+    pushRestoreSnapshot(selectedYmd, "");
+    onUpdateDailyNote(selectedYmd, editorValue);
+    showToast("已保存自动提炼到当日随记 ✓");
+  };
+
+  const handleDismissAutoDraft = () => {
+    if (!isShowingAutoDraft) return;
+    setDismissedDraftByDate((prev) => ({ ...prev, [selectedYmd]: true }));
+    showToast("已恢复空白（未写入磁盘）");
   };
 
   const handleRerefineOverwrite = () => {
@@ -132,9 +133,9 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
     const draft = nextDigest.markdownDraft.trim();
     if (!draft) return;
 
-    pushRestoreSnapshot(selectedYmd, noteValue);
+    pushRestoreSnapshot(selectedYmd, savedNoteValue);
     setVariantByDate((prev) => ({ ...prev, [selectedYmd]: nextVariant }));
-    autoFilledDatesRef.current.add(selectedYmd);
+    setDismissedDraftByDate((prev) => ({ ...prev, [selectedYmd]: false }));
     onUpdateDailyNote(selectedYmd, `${draft}\n`);
     showToast(`已按「${DIGEST_STYLE_NAMES[nextVariant]}」重新提炼 ✓`);
   };
@@ -142,10 +143,10 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   const handleMergeDigestIntoNote = () => {
     const draft = digest.markdownDraft.trim();
     if (!draft) return;
-    pushRestoreSnapshot(selectedYmd, noteValue);
-    const current = noteValue.trimEnd();
+    pushRestoreSnapshot(selectedYmd, savedNoteValue);
+    const current = savedNoteValue.trimEnd();
     const next = current ? `${current}\n\n${draft}\n` : `${draft}\n`;
-    autoFilledDatesRef.current.add(selectedYmd);
+    setDismissedDraftByDate((prev) => ({ ...prev, [selectedYmd]: false }));
     onUpdateDailyNote(selectedYmd, next);
     showToast("已追加融入下方笔记 ✓");
   };
@@ -157,14 +158,16 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
       ...prev,
       [selectedYmd]: (prev[selectedYmd] || []).slice(0, -1)
     }));
-    autoFilledDatesRef.current.add(selectedYmd);
+    if (previous.trim().length === 0) {
+      setDismissedDraftByDate((prev) => ({ ...prev, [selectedYmd]: true }));
+    }
     onUpdateDailyNote(selectedYmd, previous);
     showToast("已一键还原至上一版本 ✓");
   };
 
   const handleCopyFullDayMd = () => {
     const header = `# ${selectedYmd}（${digest.weekday}）每日笔记\n\n`;
-    const body = noteValue.trim() ? noteValue.trim() : digest.markdownDraft;
+    const body = editorValue.trim() ? editorValue.trim() : digest.markdownDraft;
     navigator.clipboard?.writeText(header + body + "\n").catch(() => {});
   };
 
@@ -335,6 +338,33 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                 </span>
               )}
 
+              {isShowingAutoDraft && (
+                <>
+                  <span
+                    title="当前为自动提炼预览草稿，尚未写入磁盘；直接编辑或点「保存草稿」后落盘，浏览历史日期不会改动文件时间"
+                    className="text-[10px] px-1.5 py-0.5 rounded-md border border-dashed border-current/25 opacity-75"
+                  >
+                    自动草稿 · 未写盘
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSaveAutoDraft}
+                    title="将当前自动提炼草稿正式保存到当日随记文件"
+                    className="px-2 py-0.5 rounded-md text-[10.5px] font-medium border border-current/22 opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-colors"
+                  >
+                    ✓ 保存草稿
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDismissAutoDraft}
+                    title="隐藏草稿恢复空白（不写入磁盘）"
+                    className="px-1.5 py-0.5 rounded-md text-[10.5px] opacity-65 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-colors"
+                  >
+                    恢复空白
+                  </button>
+                </>
+              )}
+
               {restoreStack.length > 0 && (
                 <button
                   type="button"
@@ -351,7 +381,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                   <button
                     type="button"
                     onClick={handleRerefineOverwrite}
-                    title={`切换不同非机械表达视角重新提炼并覆盖下方笔记（当前：${DIGEST_STYLE_NAMES[activeVariant]}；可随时点「一键还原」）`}
+                    title={`切换不同非机械表达视角重新提炼并写入下方笔记（当前：${DIGEST_STYLE_NAMES[activeVariant]}；可随时点「一键还原」）`}
                     className="px-2 py-0.5 rounded-md text-[10.5px] font-medium cursor-pointer transition-colors"
                     style={{
                       backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
@@ -451,7 +481,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                 </div>
               )}
 
-              {/* Day's Todo Summary List (visible right away when switching to any historical day!) */}
+              {/* Day's Todo Summary List (uses DoneStamp instead of strikethrough!) */}
               {digest.todoSummaryItems.length > 0 && (
                 <div className="pt-1.5 border-t border-current/10">
                   <div className="flex items-center justify-between">
@@ -492,9 +522,24 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                                   : "☐"
                               : "•"}
                           </span>
-                          <span className={it.done ? "opacity-60 line-through" : "opacity-90"}>
-                            {it.text}
-                          </span>
+                          <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
+                            <span className={it.done ? "opacity-80" : "opacity-92"}>
+                              {it.text}
+                            </span>
+                            {it.type === "todo" && it.done && (
+                              <span className="inline-flex items-center scale-[0.88] origin-left">
+                                <DoneStamp
+                                  styleType={settings.doneStampStyle}
+                                  colorKey={settings.doneStampColor}
+                                  bgIsLight={bgIsLight}
+                                  doneAt={it.doneAt}
+                                  dayYmd={selectedYmd}
+                                  layout={settings.doneTimeLayout}
+                                  animate={false}
+                                />
+                              </span>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -511,10 +556,20 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
         <ProjectNotesEditor
           projectId={`daily-${selectedYmd}`}
           projectTitle={`${selectedYmd} 每日笔记`}
-          titleLabel={`${shortMD(selectedYmd)} 每日随记（Markdown · 提示框 · 公式 · 代码 · 贴图）`}
-          placeholder={`记录 ${shortMD(selectedYmd)} 的深度思考、实验现象、报错排查或文献摘录…\n\n小提示：\n• 点击上方「↙ 融入下方笔记」可把今日脉络一键导入到此处继续润色\n• 输入 / 呼出快捷插入菜单（提示框 / 代码块 / 公式 / 表格 / 时间戳）\n• 点击右上角「☐ 最大化」或按 F11，可开启全屏沉浸写作`}
-          value={noteValue}
-          onChange={(nextMd) => onUpdateDailyNote(selectedYmd, nextMd)}
+          titleLabel={`${shortMD(selectedYmd)} 每日随记${isShowingAutoDraft ? "（自动提炼草稿 · 编辑即保存）" : "（Markdown · 提示框 · 公式 · 代码 · 贴图）"}`}
+          placeholder={`记录 ${shortMD(selectedYmd)} 的深度思考、实验现象、报错排查或文献摘录…\n\n小提示：\n• 有待办活动的日期会自动展示可编辑草稿（不修改原文件时间，编辑后保存）\n• 点击上方「↻ 重新提炼」可切换非机械表达并支持「↶ 一键还原」\n• 输入 / 呼出快捷插入菜单（提示框 / 代码块 / 公式 / 表格 / 时间戳）`}
+          value={editorValue}
+          onChange={(nextMd) => {
+            if (isShowingAutoDraft) {
+              pushRestoreSnapshot(selectedYmd, "");
+            }
+            if (nextMd.trim().length === 0) {
+              setDismissedDraftByDate((prev) => ({ ...prev, [selectedYmd]: true }));
+            } else if (dismissedDraftByDate[selectedYmd]) {
+              setDismissedDraftByDate((prev) => ({ ...prev, [selectedYmd]: false }));
+            }
+            onUpdateDailyNote(selectedYmd, nextMd);
+          }}
           flowNoteDir={flowNoteDir}
           accentColor={settings.headerColor}
           bgIsLight={bgIsLight}
