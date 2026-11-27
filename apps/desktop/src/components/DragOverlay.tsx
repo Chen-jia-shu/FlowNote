@@ -21,7 +21,7 @@ export const DragGrip: React.FC<DragGripProps> = ({ onPointerDown }) => {
       tabIndex={-1}
       onMouseDown={(e) => e.preventDefault()}
       onPointerDown={onPointerDown}
-      title="拖动改位置/改层级（按 Alt 单行）· 单击选中该行（Shift 连选 / Ctrl 多选）"
+      title="按住拖动改序/改层级（按住 Shift 锁原层级 · 按住 Alt 单行抽离）· 单击选中该行（Shift 连选 / Ctrl 多选）"
       className="absolute -left-[14px] top-[0.15em] w-3.5 h-[18px] z-10 inline-flex items-center justify-center rounded opacity-0 group-hover/line:opacity-40 hover:!opacity-95 hover:bg-current/10 cursor-grab active:cursor-grabbing select-none transition-opacity"
     >
       <svg width="8" height="12" viewBox="0 0 8 12" fill="currentColor" className="pointer-events-none">
@@ -127,84 +127,128 @@ export const NotionDragOverlay: React.FC<NotionDragOverlayProps> = ({
   if (placement && placement.kind === "lines") {
     const lv = `L${placement.targetIndent + 1}`;
     const parentPart = placement.targetParentTitle
-      ? `归入「${placement.targetParentTitle.slice(0, 11)}${placement.targetParentTitle.length > 11 ? "…" : ""}」`
+      ? `↳ 归入「${placement.targetParentTitle.slice(0, 16)}${placement.targetParentTitle.length > 16 ? "…" : ""}」`
       : "顶层独立项";
     const crossPart = placement.crossDayLabel ? `${placement.crossDayLabel} · ` : "";
-    const outdentPart = placement.smartMoved && !placement.targetParentTitle ? " (拖出子项)" : "";
-    lineBadge = `${crossPart}${lv} · ${parentPart}${outdentPart}`;
+    const lockPart = placement.shiftLocked ? " · 🔒Shift锁层级" : "";
+    const smartPart = placement.smartMoved
+      ? placement.targetParentTitle
+        ? " · 排在同组子项后"
+        : " · 拖出子项组"
+      : "";
+    lineBadge = `${crossPart}${lv} · ${parentPart}${lockPart}${smartPart}`;
   }
 
   return (
     <div className="fixed inset-0 z-50 pointer-events-none select-none" style={{ fontFamily: UNIFIED_BADGE_FONT }}>
-      {/* 1. 2D Stepped Notion Drop Indicator Line */}
-      {placement && placement.kind === "lines" && (
-        <div
-          style={{
-            position: "fixed",
-            top: `${Math.round(placement.indicatorTop) - 1}px`,
-            left: `${Math.round(placement.indicatorLeft)}px`,
-            width: `${Math.max(28, Math.round(placement.indicatorRight - placement.indicatorLeft))}px`,
-            height: "2px",
-            backgroundColor: lineAccent,
-            boxShadow: `0 0 6px ${hexToRgba(lineAccent, 0.55)}`
-          }}
-        >
-          {/* Leading Notion dot */}
-          <span
-            style={{
-              position: "absolute",
-              left: "-5px",
-              top: "-3px",
-              width: "8px",
-              height: "8px",
-              borderRadius: "9999px",
-              backgroundColor: lineAccent
-            }}
-          />
+      {/* 1. L-Shaped Parent-Child Branch Connector + Level Ruler + In-Place Ghost Drop Slot */}
+      {placement && placement.kind === "lines" && (() => {
+        const slotCenterY = Math.round(placement.indicatorTop);
+        const rawSlotLeft = Math.round(placement.indicatorLeft);
+        const anchor = placement.parentAnchor;
+        const slotLeft = anchor ? Math.max(Math.round(anchor.x) + 10, rawSlotLeft) : rawSlotLeft;
+        const slotWidth = Math.min(
+          460,
+          Math.max(170, Math.round(placement.indicatorRight - slotLeft))
+        );
+        const showBranch = Boolean(anchor && slotCenterY > anchor.bottom + 2);
+        const px = anchor ? Math.round(anchor.x) : 0;
+        const py = anchor ? Math.round(anchor.bottom) : 0;
 
-          {/* Available horizontal indent level ticks */}
-          {Array.from(
-            { length: Math.max(0, placement.maxIndent - placement.minIndent + 1) },
-            (_, idx) => placement.minIndent + idx
-          ).map((lv) => {
-            if (lv === placement.targetIndent) return null;
-            const lvLeft =
-              placement.indicatorBaseLeft + lv * 14 + (lv > 0 ? 10 : 0) - placement.indicatorLeft;
-            return (
-              <span
-                key={lv}
+        return (
+          <>
+            {showBranch && (
+              <svg className="fixed inset-0 w-full h-full pointer-events-none" style={{ zIndex: 51 }}>
+                <path
+                  d={`M ${px} ${py} L ${px} ${slotCenterY - 5} Q ${px} ${slotCenterY} ${px + 5} ${slotCenterY} L ${slotLeft} ${slotCenterY}`}
+                  fill="none"
+                  stroke={lineAccent}
+                  strokeWidth="2.1"
+                  strokeDasharray="4 2"
+                />
+                <circle cx={px} cy={py} r="3" fill={lineAccent} />
+              </svg>
+            )}
+
+            {/* Available horizontal indent level stop pills */}
+            {placement.maxIndent > placement.minIndent && (
+              <div
+                className="flex items-center gap-1"
                 style={{
-                  position: "absolute",
-                  left: `${Math.round(lvLeft)}px`,
-                  top: "-3px",
-                  width: "2px",
-                  height: "8px",
-                  borderRadius: "1px",
-                  backgroundColor: lineAccent,
-                  opacity: 0.42
+                  position: "fixed",
+                  left: `${Math.round(placement.indicatorBaseLeft)}px`,
+                  top: `${Math.max(4, slotCenterY - 26)}px`,
+                  zIndex: 53
                 }}
-              />
-            );
-          })}
+              >
+                {Array.from(
+                  { length: Math.max(0, placement.maxIndent - placement.minIndent + 1) },
+                  (_, idx) => placement.minIndent + idx
+                ).map((lv) => {
+                  const active = lv === placement.targetIndent;
+                  return (
+                    <span
+                      key={lv}
+                      className="px-1 py-[1px] rounded font-semibold tabular-nums shadow-xs"
+                      style={{
+                        fontSize: "9.5px",
+                        lineHeight: 1.15,
+                        backgroundColor: active
+                          ? lineAccent
+                          : bgIsLight
+                            ? "rgba(255,255,255,0.9)"
+                            : "rgba(30,33,40,0.9)",
+                        color: active ? "#ffffff" : bgIsLight ? "#4b5563" : "#cbd5e1",
+                        border: `1px solid ${active ? lineAccent : hexToRgba(lineAccent, 0.35)}`
+                      }}
+                    >
+                      L{lv + 1}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
 
-          {/* Right-aligned target level & parent pill */}
-          <span
-            className="px-1.5 py-0.5 rounded shadow-md whitespace-nowrap font-medium"
-            style={{
-              position: "absolute",
-              right: "0px",
-              top: "-19px",
-              fontSize: "10px",
-              lineHeight: 1.15,
-              backgroundColor: pillBg,
-              color: pillFg,
-              fontVariantNumeric: "tabular-nums"
-            }}
-          >
-            {lineBadge}
-          </span>
-        </div>
-      )}
+            {/* In-place indented ghost preview slot + left-aligned target parent label */}
+            <div
+              className="flex items-center gap-1.5 px-2 shadow-sm"
+              style={{
+                position: "fixed",
+                top: `${slotCenterY - 10}px`,
+                left: `${slotLeft}px`,
+                width: `${slotWidth}px`,
+                height: "20px",
+                zIndex: 52,
+                borderRadius: "6px",
+                border: `1.6px dashed ${lineAccent}`,
+                backgroundColor: bgIsLight
+                  ? "rgba(255, 253, 252, 0.92)"
+                  : "rgba(26, 29, 36, 0.92)",
+                boxShadow: `0 2px 8px ${hexToRgba(lineAccent, 0.22)}, inset 0 0 0 999px ${hexToRgba(
+                  lineAccent,
+                  bgIsLight ? 0.11 : 0.18
+                )}`
+              }}
+            >
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: lineAccent }}
+              />
+              <span
+                className="truncate font-semibold"
+                style={{
+                  fontSize: "10.5px",
+                  lineHeight: 1.15,
+                  color: bgIsLight ? "#1f2937" : "#f8fafc",
+                  fontVariantNumeric: "tabular-nums"
+                }}
+              >
+                {lineBadge}
+              </span>
+            </div>
+          </>
+        );
+      })()}
 
       {/* 2. Box Drop Ring (Empty Day Header or Top Long-Term Project Tab) */}
       {placement && (placement.kind === "empty-day" || placement.kind === "project-tab") && (

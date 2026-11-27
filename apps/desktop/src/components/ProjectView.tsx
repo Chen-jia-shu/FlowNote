@@ -14,8 +14,8 @@ import { resolveAssetUrl, saveImageAsset } from "../storage";
 import {
   applySameListDrop,
   collectRowKeyRange,
+  computeDesiredIndentFromDrag,
   computeListDropPlacement,
-  DRAG_INDENT_STEP_PX,
   findClosestRowKeyByY,
   getDragSliceRange,
   getSubtreeEndIndex,
@@ -135,19 +135,28 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const headerTimeline = useMemo(() => formatProjectHeaderTimeline(project), [project]);
 
   const focusLineEl = (lineId: string, toEnd = true) => {
-    window.setTimeout(() => {
-      const el = document.querySelector<HTMLDivElement>(`[data-line-id="${lineId}"]`);
-      if (!el) return;
+    const placeCaret = (el: HTMLDivElement) => {
+      el.scrollIntoView({ block: "nearest" });
       el.focus();
-      if (toEnd) {
-        const range = document.createRange();
-        range.selectNodeContents(el);
-        range.collapse(false);
-        const sel = window.getSelection();
-        sel?.removeAllRanges();
-        sel?.addRange(range);
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(!toEnd);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      onFocusLine?.(lineId);
+    };
+    window.requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLDivElement>(`[data-line-id="${lineId}"]`);
+      if (el) {
+        placeCaret(el);
+        return;
       }
-    }, 15);
+      window.setTimeout(() => {
+        const retryEl = document.querySelector<HTMLDivElement>(`[data-line-id="${lineId}"]`);
+        if (retryEl) placeCaret(retryEl);
+      }, 24);
+    });
   };
 
   const mutateLines = (
@@ -173,11 +182,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       syncVersion: 1
     };
     mutateLines((prev) => [...prev, newLine], false);
-    focusLineEl(newLine.id);
+    focusLineEl(newLine.id, false);
   };
 
   const addSubtaskUnder = (parentId: string) => {
-    let createdId = "";
+    const curLines = projectRef.current.lines;
+    const pIdx = curLines.findIndex((l) => l.id === parentId);
+    if (pIdx === -1) return;
+    const pIndent = Math.max(0, Math.min(MAX_INDENT, curLines[pIdx].indent ?? 0));
+    if (pIndent >= MAX_INDENT) return;
+    const createdId = uid();
+    setCollapsedParents((cp) => (cp[parentId] ? { ...cp, [parentId]: false } : cp));
     mutateLines((prev) => {
       const idx = prev.findIndex((l) => l.id === parentId);
       if (idx === -1) return prev;
@@ -185,7 +200,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       if (parentIndent >= MAX_INDENT) return prev;
       const insertAt = getSubtreeEndIndex(prev, idx);
       const child: NoteLine = {
-        id: uid(),
+        id: createdId,
         type: "todo",
         done: false,
         doing: false,
@@ -193,13 +208,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         indent: parentIndent + 1,
         syncVersion: 1
       };
-      createdId = child.id;
-      setCollapsedParents((cp) => ({ ...cp, [parentId]: false }));
       const next = [...prev];
       next.splice(insertAt, 0, child);
       return next;
     }, false);
-    if (createdId) focusLineEl(createdId);
+    focusLineEl(createdId, false);
   };
 
   const handleCycleLine = (lineId: string) => {
@@ -263,7 +276,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   };
 
   const handleSplitEnter = (_ymd: string, lineId: string, beforeHtml: string, afterHtml: string) => {
-    let newId = "";
+    const curLines = projectRef.current.lines;
+    if (!curLines.some((l) => l.id === lineId)) return;
+    const newId = uid();
     const nowStamp = nowProjectStamp();
     mutateLines((prev) => {
       const idx = prev.findIndex((l) => l.id === lineId);
@@ -272,7 +287,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       const curIndent = Math.max(0, Math.min(MAX_INDENT, cur.indent ?? 0));
       const hasAfter = stripHtml(afterHtml) !== "";
       const nextLine: NoteLine = {
-        id: uid(),
+        id: newId,
         type: cur.type === "image" ? "todo" : cur.type,
         done: false,
         doing: false,
@@ -281,7 +296,6 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         createdAt: hasAfter ? nowStamp : undefined,
         syncVersion: 1
       };
-      newId = nextLine.id;
       const next = [...prev];
       next[idx] = {
         ...cur,
@@ -290,17 +304,46 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         syncVersion: (cur.syncVersion ?? 0) + 1
       };
       let insertAt = idx + 1;
-      if (!hasAfter && next[insertAt] && next[insertAt].type !== "image" && (next[insertAt].indent ?? 0) > curIndent) {
+      if (
+        !hasAfter &&
+        next[insertAt] &&
+        next[insertAt].type !== "image" &&
+        (next[insertAt].indent ?? 0) > curIndent
+      ) {
         insertAt = getSubtreeEndIndex(next, idx);
       }
       next.splice(insertAt, 0, nextLine);
       return next;
     });
-    if (newId) focusLineEl(newId, false);
+    focusLineEl(newId, false);
   };
 
   const handleBackspace = (_ymd: string, lineId: string, isEmpty: boolean, remainingHtml: string) => {
+    const snap = projectRef.current.lines;
+    const snapIdx = snap.findIndex((l) => l.id === lineId);
+    if (snapIdx === -1) return;
+    const snapCur = snap[snapIdx];
     let focusTarget: string | null = null;
+    let focusToEnd = true;
+    if ((snapCur.indent ?? 0) > 0) {
+      focusTarget = lineId;
+      focusToEnd = false;
+    } else if (snapCur.type !== "plain" && isEmpty) {
+      focusTarget = lineId;
+      focusToEnd = false;
+    } else if (!(snap.length <= 1 && isEmpty)) {
+      if (isEmpty) {
+        const neighbor = snapIdx > 0 ? snap[snapIdx - 1] : snap[snapIdx + 1];
+        if (neighbor && neighbor.type !== "image") {
+          focusTarget = neighbor.id;
+          focusToEnd = true;
+        }
+      } else if (snapIdx > 0 && snap[snapIdx - 1].type !== "image") {
+        focusTarget = snap[snapIdx - 1].id;
+        focusToEnd = true;
+      }
+    }
+
     mutateLines((prev) => {
       const idx = prev.findIndex((l) => l.id === lineId);
       if (idx === -1) return prev;
@@ -318,8 +361,6 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         return prev;
       }
       if (isEmpty) {
-        const neighbor = idx > 0 ? prev[idx - 1] : prev[idx + 1];
-        if (neighbor && neighbor.type !== "image") focusTarget = neighbor.id;
         const subEnd = getSubtreeEndIndex(prev, idx);
         const promoted = prev.map((l, k) =>
           k > idx && k < subEnd ? { ...l, indent: Math.max(0, (l.indent ?? 0) - 1) } : l
@@ -329,7 +370,6 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       }
       if (idx === 0 || prev[idx - 1].type === "image") return prev;
       const prevLine = prev[idx - 1];
-      focusTarget = prevLine.id;
       const mergedHtml = (prevLine.html || "") + (remainingHtml || "");
       const next = [...prev];
       next[idx - 1] = {
@@ -341,7 +381,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       next.splice(idx, 1);
       return next;
     });
-    if (focusTarget) focusLineEl(focusTarget);
+    if (focusTarget) focusLineEl(focusTarget, focusToEnd);
   };
 
   const handleNavigateArrow = (_ymd: string, lineId: string, dir: "up" | "down") => {
@@ -392,6 +432,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     let started = false;
     let currentPlacement: LineDropPlacement | null = null;
     let currentSingleOnly = e.altKey;
+    let currentShiftLocked = e.shiftKey;
     let hoverExpandTimer: number | null = null;
     let lastHoverCollapsedId: string | null = null;
     let autoScrollRaf: number | null = null;
@@ -413,12 +454,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       }
     };
 
-    const recompute = (cx: number, cy: number, altKey: boolean) => {
+    const recompute = (cx: number, cy: number, altKey: boolean, shiftKey: boolean) => {
       const curProj = projectRef.current;
       const listEl = listRef.current;
       if (!listEl || rootIdx >= curProj.lines.length) return;
 
       currentSingleOnly = altKey;
+      currentShiftLocked = shiftKey;
       const range = getDragSliceRange(curProj.lines, rootIdx, currentSingleOnly);
       const rootLine = curProj.lines[rootIdx];
       const collapsedSet = new Set(
@@ -439,8 +481,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         listEl,
         clientX: cx,
         clientY: cy,
-        desiredIndent:
-          (rootLine.indent ?? 0) + Math.round((cx - startX) / DRAG_INDENT_STEP_PX)
+        desiredIndent: computeDesiredIndentFromDrag(
+          rootLine.indent ?? 0,
+          cx - startX,
+          currentShiftLocked
+        ),
+        shiftLocked: currentShiftLocked
       });
       currentPlacement = placement;
 
@@ -452,7 +498,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           lastHoverCollapsedId = targetCollapseId;
           hoverExpandTimer = window.setTimeout(() => {
             setCollapsedParents((prev) => ({ ...prev, [targetCollapseId]: false }));
-            window.setTimeout(() => recompute(lastPointerX, lastPointerY, currentSingleOnly), 20);
+            window.setTimeout(
+              () => recompute(lastPointerX, lastPointerY, currentSingleOnly, currentShiftLocked),
+              20
+            );
           }, 450);
         }
       }
@@ -490,7 +539,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         }
         if (delta !== 0) {
           scrollEl.scrollTop += delta;
-          recompute(lastPointerX, lastPointerY, currentSingleOnly);
+          recompute(lastPointerX, lastPointerY, currentSingleOnly, currentShiftLocked);
         }
       }
       autoScrollRaf = window.requestAnimationFrame(runAutoScroll);
@@ -507,7 +556,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         document.body.style.userSelect = "none";
         autoScrollRaf = window.requestAnimationFrame(runAutoScroll);
       }
-      recompute(ev.clientX, ev.clientY, ev.altKey);
+      recompute(ev.clientX, ev.clientY, ev.altKey, ev.shiftKey);
     };
 
     const cleanup = () => {
@@ -524,14 +573,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     const onKeyCancel = (ke: KeyboardEvent) => {
       if (ke.key === "Escape") {
         cleanup();
-      } else if (ke.key === "Alt" && started) {
-        recompute(lastPointerX, lastPointerY, true);
+      } else if ((ke.key === "Alt" || ke.key === "Shift") && started) {
+        recompute(lastPointerX, lastPointerY, ke.altKey, ke.shiftKey);
       }
     };
 
     const onKeyMod = (ke: KeyboardEvent) => {
-      if (ke.key === "Alt" && started) {
-        recompute(lastPointerX, lastPointerY, false);
+      if ((ke.key === "Alt" || ke.key === "Shift") && started) {
+        recompute(lastPointerX, lastPointerY, ke.altKey, ke.shiftKey);
       }
     };
 
@@ -1011,7 +1060,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       <div className="space-y-1">
         <div className="flex items-center justify-between px-0.5 font-ui text-[11px] select-none">
           <span className="opacity-60 font-medium">
-            任务大纲（按住左侧 ⋮⋮ 上下左右拖动改序/改层级 · 点框切换运行中/已完成）
+            任务大纲（按住左侧 ⋮⋮ 拖动改序/改层级 · Shift 锁原层级 · Alt 单行 · 点框切换运行中/已完成）
           </span>
           <button
             type="button"
@@ -1086,9 +1135,23 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               const depth = Math.max(0, Math.min(MAX_INDENT, line.indent ?? 0));
               const isChild = depth > 0;
               const canAddSubtask = depth < MAX_INDENT;
+              const canOutdent = depth > 0;
+              let prevNonImageIndent = -1;
+              for (let p = idx - 1; p >= 0; p--) {
+                if (project.lines[p].type !== "image") {
+                  prevNonImageIndent = Math.max(0, Math.min(MAX_INDENT, project.lines[p].indent ?? 0));
+                  break;
+                }
+              }
+              const canIndent =
+                prevNonImageIndent >= 0 && depth < Math.min(MAX_INDENT, prevNonImageIndent + 1);
               const stat = parentStats.get(line.id);
+              const hasSubtasks = Boolean(stat && stat.total > 0);
               const isCollapsed = Boolean(collapsedParents[line.id]);
               const itemTimeline = formatProjectItemTimeline(line, project.createdAt);
+              const hasRightBadges = Boolean(
+                itemTimeline || (line.type === "todo" && (line.doing || line.done))
+              );
 
               return (
                 <div
@@ -1113,158 +1176,247 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       ? {
                           backgroundColor: hexToRgba(
                             settings.headerColor,
-                            bgIsLight ? 0.12 : 0.2
+                            bgIsLight ? 0.14 : 0.22
                           ),
-                          boxShadow: `0 0 0 1px ${hexToRgba(settings.headerColor, 0.55)}`
+                          boxShadow: `inset 3px 0 0 ${settings.headerColor}, 0 0 0 1px ${hexToRgba(
+                            settings.headerColor,
+                            0.55
+                          )}`
                         }
                       : undefined)
                   }}
-                  className={`relative flex items-start gap-2 rounded-md pr-1 py-[1px] transition-colors group/line ${
+                  className={`relative flex items-start gap-1.5 rounded-md pr-1 py-[1px] transition-colors group/line ${
                     isChild ? "pl-2.5 border-l border-current/15" : ""
                   } ${isBeingDragged ? "opacity-30" : ""}`}
                 >
                   <DragGrip onPointerDown={(e) => startRowDrag(e, idx)} />
 
-                  {line.type === "todo" ? (
-                    <TriStateCheckbox
-                      line={line}
-                      isChild={isChild}
-                      accentColor={settings.headerColor}
-                      accentIsLight={headerIsLight}
-                      bgIsLight={bgIsLight}
-                      onCycle={() => handleCycleLine(line.id)}
-                    />
-                  ) : line.type === "bullet" ? (
-                    <span
+                  {hasSubtasks && (
+                    <button
+                      type="button"
                       onClick={() =>
-                        mutateLines((prev) =>
-                          prev.map((l) => (l.id === line.id ? { ...l, type: "todo" } : l))
-                        )
+                        setCollapsedParents((prev) => ({ ...prev, [line.id]: !prev[line.id] }))
                       }
-                      title="点击可转为三态待办勾选框"
-                      className={`${
-                        isChild ? "mt-[0.62em] w-[4px] h-[4px] opacity-40" : "mt-[0.58em] w-[5px] h-[5px] opacity-50"
-                      } rounded-full bg-current shrink-0 select-none mx-[4px] cursor-pointer`}
-                    />
-                  ) : (
-                    <span className="w-[4px] shrink-0" />
+                      title={isCollapsed ? "展开子任务" : "折叠子任务"}
+                      className="mt-[0.18em] w-4 h-4 -ml-0.5 rounded inline-flex items-center justify-center text-[11px] opacity-55 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 select-none transition-opacity"
+                      style={isCollapsed ? { color: settings.headerColor, opacity: 0.95 } : undefined}
+                    >
+                      {isCollapsed ? "▸" : "▾"}
+                    </button>
                   )}
 
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-start gap-1.5">
-                      <EditableLine
-                        ymd={`proj:${project.id}`}
+                  <span data-checkbox-anchor className="shrink-0 inline-flex items-start">
+                    {line.type === "todo" ? (
+                      <TriStateCheckbox
                         line={line}
-                        placeholder={isChild ? "写一条子步骤（如目录、作业号）…" : "写一条主阶段/构型…"}
-                        onFocusLine={(_y, lid) => onFocusLine?.(lid)}
-                        onCommitHtml={(_y, lid, html) => {
-                          const nowStamp = nowProjectStamp();
-                          mutateLines((prev) =>
-                            prev.map((l) => {
-                              if (l.id !== lid) return l;
-                              if (l.html === html) return l;
-                              if (stripHtml(html) === "") {
-                                return { ...l, html };
-                              }
-                              // Brand-new item: record its own draft/start time
-                              if (stripHtml(l.html) === "") {
-                                return { ...l, html, createdAt: l.createdAt || nowStamp };
-                              }
-                              // Existing item edited: keep start time, record update time (≥10 min later)
-                              const baseCreated = l.createdAt || l.origin || project.createdAt || nowStamp;
-                              return {
-                                ...l,
-                                html,
-                                createdAt: baseCreated,
-                                updatedAt: isMeaningfulUpdate(baseCreated, nowStamp) ? nowStamp : l.updatedAt
-                              };
-                            })
-                          );
-                        }}
-                        onConvertPrefix={(_y, lid, newType, cleaned) => {
-                          const nowStamp = nowProjectStamp();
-                          mutateLines((prev) =>
-                            prev.map((l) =>
-                              l.id === lid
-                                ? {
-                                    ...l,
-                                    type: newType,
-                                    done: false,
-                                    doing: false,
-                                    html: escapeHtml(cleaned),
-                                    createdAt: l.createdAt || (cleaned.trim() ? nowStamp : undefined),
-                                    syncVersion: (l.syncVersion ?? 0) + 1
-                                  }
-                                : l
-                            )
-                          );
-                          focusLineEl(lid);
-                        }}
-                        onIndentChange={handleIndentChange}
-                        onSplitEnter={handleSplitEnter}
-                        onBackspaceEmptyOrStart={handleBackspace}
-                        onNavigateArrow={handleNavigateArrow}
-                        onPasteImage={handlePasteImage}
-                        onMoveBlock={handleMoveBlock}
+                        isChild={isChild}
+                        accentColor={settings.headerColor}
+                        accentIsLight={headerIsLight}
+                        bgIsLight={bgIsLight}
+                        onCycle={() => handleCycleLine(line.id)}
                       />
+                    ) : line.type === "bullet" ? (
+                      <span
+                        onClick={() =>
+                          mutateLines((prev) =>
+                            prev.map((l) => (l.id === line.id ? { ...l, type: "todo" } : l))
+                          )
+                        }
+                        title="点击可转为三态待办勾选框"
+                        className={`${
+                          isChild
+                            ? "mt-[0.62em] w-[4px] h-[4px] opacity-40"
+                            : "mt-[0.58em] w-[5px] h-[5px] opacity-50"
+                        } rounded-full bg-current shrink-0 select-none mx-[4px] cursor-pointer`}
+                      />
+                    ) : (
+                      <span className="w-[4px] shrink-0" />
+                    )}
+                  </span>
 
-                      <div className="shrink-0 flex flex-wrap items-center justify-end gap-1 pt-[1.5px] font-ui select-none">
-                        {itemTimeline && (
-                          <ProjectItemTimeTag
-                            shortText={itemTimeline.shortText}
-                            isUpdated={itemTimeline.isUpdated}
-                            tooltip={itemTimeline.tooltip}
-                            bgIsLight={bgIsLight}
-                          />
-                        )}
-                        {line.type === "todo" && line.doing && !line.done && (
-                          <span
-                            className="inline-flex items-center gap-1 px-1.5 h-[18px] rounded-full text-[10px] font-medium leading-none"
-                            style={{
-                              color: runningAmber,
-                              backgroundColor: bgIsLight
-                                ? "rgba(198, 122, 18, 0.13)"
-                                : "rgba(240, 173, 78, 0.18)"
-                            }}
-                          >
-                            <span>●</span>
-                            <span>运行中</span>
-                          </span>
-                        )}
-                        {line.type === "todo" && line.done && (
-                          <DoneStamp
-                            styleType={settings.doneStampStyle}
-                            colorKey={settings.doneStampColor}
-                            bgIsLight={bgIsLight}
-                            doneAt={line.doneAt}
-                            dayYmd={getTodayYMD()}
-                            layout={settings.doneTimeLayout}
-                          />
-                        )}
+                  <div className="flex-1 min-w-0">
+                    <div
+                      className="flex items-start justify-between gap-2 cursor-text"
+                      onClick={(e) => {
+                        if (e.target === e.currentTarget && !window.getSelection()?.toString()) {
+                          focusLineEl(line.id, true);
+                        }
+                      }}
+                    >
+                      <div
+                        className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
+                        onClick={(e) => {
+                          if (e.target === e.currentTarget && !window.getSelection()?.toString()) {
+                            focusLineEl(line.id, true);
+                          }
+                        }}
+                      >
+                        <EditableLine
+                          ymd={`proj:${project.id}`}
+                          line={line}
+                          placeholder={isChild ? "写一条子步骤（如目录、作业号）…" : "写一条主阶段/构型…"}
+                          onFocusLine={(_y, lid) => onFocusLine?.(lid)}
+                          onCommitHtml={(_y, lid, html) => {
+                            const nowStamp = nowProjectStamp();
+                            mutateLines((prev) =>
+                              prev.map((l) => {
+                                if (l.id !== lid) return l;
+                                if (l.html === html) return l;
+                                if (stripHtml(html) === "") {
+                                  return { ...l, html };
+                                }
+                                // Brand-new item: record its own draft/start time
+                                if (stripHtml(l.html) === "") {
+                                  return { ...l, html, createdAt: l.createdAt || nowStamp };
+                                }
+                                // Existing item edited: keep start time, record update time (≥10 min later)
+                                const baseCreated = l.createdAt || l.origin || project.createdAt || nowStamp;
+                                return {
+                                  ...l,
+                                  html,
+                                  createdAt: baseCreated,
+                                  updatedAt: isMeaningfulUpdate(baseCreated, nowStamp) ? nowStamp : l.updatedAt
+                                };
+                              })
+                            );
+                          }}
+                          onConvertPrefix={(_y, lid, newType, cleaned) => {
+                            const nowStamp = nowProjectStamp();
+                            mutateLines((prev) =>
+                              prev.map((l) =>
+                                l.id === lid
+                                  ? {
+                                      ...l,
+                                      type: newType,
+                                      done: false,
+                                      doing: false,
+                                      html: escapeHtml(cleaned),
+                                      createdAt: l.createdAt || (cleaned.trim() ? nowStamp : undefined),
+                                      syncVersion: (l.syncVersion ?? 0) + 1
+                                    }
+                                  : l
+                              )
+                            );
+                            focusLineEl(lid);
+                          }}
+                          onIndentChange={handleIndentChange}
+                          onSplitEnter={handleSplitEnter}
+                          onBackspaceEmptyOrStart={handleBackspace}
+                          onNavigateArrow={handleNavigateArrow}
+                          onPasteImage={handlePasteImage}
+                          onMoveBlock={handleMoveBlock}
+                        />
+
                         {stat && stat.total > 0 && (
                           <button
                             type="button"
                             onClick={() =>
                               setCollapsedParents((prev) => ({ ...prev, [line.id]: !prev[line.id] }))
                             }
-                            className="inline-flex items-center gap-0.5 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border border-current/15 opacity-60 hover:opacity-100 tabular-nums cursor-pointer"
+                            title={isCollapsed ? "展开子任务" : "折叠子任务"}
+                            className={`inline-flex items-center gap-0.5 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border font-ui tabular-nums cursor-pointer select-none transition-all ${
+                              isCollapsed
+                                ? "font-semibold opacity-95"
+                                : "border-current/15 opacity-65 hover:opacity-100"
+                            }`}
+                            style={
+                              isCollapsed
+                                ? {
+                                    borderColor: hexToRgba(settings.headerColor, 0.48),
+                                    backgroundColor: hexToRgba(
+                                      settings.headerColor,
+                                      bgIsLight ? 0.14 : 0.22
+                                    )
+                                  }
+                                : undefined
+                            }
                           >
                             <span>{isCollapsed ? "▸" : "▾"}</span>
                             <span>
                               {stat.todoTotal > 0 ? `${stat.todoDone}/${stat.todoTotal}` : `${stat.total}项`}
+                              {isCollapsed ? " 已折叠" : ""}
                             </span>
                           </button>
                         )}
-                        {canAddSubtask && (
-                          <button
-                            type="button"
-                            onClick={() => addSubtaskUnder(line.id)}
-                            className="opacity-0 group-hover/line:opacity-65 hover:!opacity-100 text-[10.5px] leading-none px-1.5 py-0.5 rounded-md hover:bg-current/10 cursor-pointer transition-opacity"
-                          >
-                            +子项
-                          </button>
+
+                        {(canOutdent || canIndent || canAddSubtask) && (
+                          <span className="inline-flex items-center gap-0.5 opacity-0 group-hover/line:opacity-100 transition-opacity font-ui select-none">
+                            {canOutdent && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleIndentChange("", line.id, -1);
+                                  focusLineEl(line.id, true);
+                                }}
+                                title="向左升级一级（Shift+Tab）"
+                                className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                              >
+                                ←升级
+                              </button>
+                            )}
+                            {canIndent && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleIndentChange("", line.id, 1);
+                                  focusLineEl(line.id, true);
+                                }}
+                                title="向右降为上一行子项（Tab）"
+                                className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                              >
+                                →降级
+                              </button>
+                            )}
+                            {canAddSubtask && (
+                              <button
+                                type="button"
+                                onClick={() => addSubtaskUnder(line.id)}
+                                title={`在此项下新增第 ${depth + 2} 级子步骤`}
+                                className="text-[10.5px] leading-none px-1.5 py-0.5 rounded-md opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                              >
+                                +子项
+                              </button>
+                            )}
+                          </span>
                         )}
                       </div>
+
+                      {hasRightBadges && (
+                        <div className="shrink-0 flex flex-wrap items-center justify-end gap-1 pt-[1.5px] font-ui select-none cursor-default">
+                          {itemTimeline && (
+                            <ProjectItemTimeTag
+                              shortText={itemTimeline.shortText}
+                              isUpdated={itemTimeline.isUpdated}
+                              tooltip={itemTimeline.tooltip}
+                              bgIsLight={bgIsLight}
+                            />
+                          )}
+                          {line.type === "todo" && line.doing && !line.done && (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 h-[18px] rounded-full text-[10px] font-medium leading-none"
+                              style={{
+                                color: runningAmber,
+                                backgroundColor: bgIsLight
+                                  ? "rgba(198, 122, 18, 0.13)"
+                                  : "rgba(240, 173, 78, 0.18)"
+                              }}
+                            >
+                              <span>●</span>
+                              <span>运行中</span>
+                            </span>
+                          )}
+                          {line.type === "todo" && line.done && (
+                            <DoneStamp
+                              styleType={settings.doneStampStyle}
+                              colorKey={settings.doneStampColor}
+                              bgIsLight={bgIsLight}
+                              doneAt={line.doneAt}
+                              dayYmd={getTodayYMD()}
+                              layout={settings.doneTimeLayout}
+                            />
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {(line.origin ||

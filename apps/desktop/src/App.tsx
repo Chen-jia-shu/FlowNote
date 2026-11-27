@@ -67,6 +67,7 @@ import {
 import {
   applySameListDrop,
   collectRowKeyRange,
+  computeDesiredIndentFromDrag,
   computeListDropPlacement,
   findClosestRowKeyByY,
   getDragSliceRange,
@@ -805,9 +806,8 @@ export default function App() {
   );
 
   const focusLineEl = useCallback((lineId: string, position: "end" | "start" = "end") => {
-    window.setTimeout(() => {
-      const el = document.querySelector<HTMLElement>(`[data-line-id="${lineId}"]`);
-      if (!el) return;
+    const placeCaret = (el: HTMLElement) => {
+      el.scrollIntoView({ block: "nearest" });
       el.focus();
       const range = document.createRange();
       const sel = window.getSelection();
@@ -815,7 +815,18 @@ export default function App() {
       range.collapse(position === "start");
       sel?.removeAllRanges();
       sel?.addRange(range);
-    }, 15);
+    };
+    window.requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[data-line-id="${lineId}"]`);
+      if (el) {
+        placeCaret(el);
+        return;
+      }
+      window.setTimeout(() => {
+        const retryEl = document.querySelector<HTMLElement>(`[data-line-id="${lineId}"]`);
+        if (retryEl) placeCaret(retryEl);
+      }, 24);
+    });
   }, []);
 
   const activateDay = (ymd: string) => {
@@ -1620,7 +1631,8 @@ export default function App() {
     sourceYmd: string,
     rootLineId: string,
     singleOnly: boolean,
-    desiredIndent: number
+    desiredIndent: number,
+    shiftLocked = false
   ): DropPlacement | null => {
     const hit = document.elementFromPoint(cx, cy) as HTMLElement | null;
     if (!hit) return null;
@@ -1681,6 +1693,7 @@ export default function App() {
       clientX: cx,
       clientY: cy,
       desiredIndent,
+      shiftLocked,
       crossDayLabel: targetYmd !== sourceYmd ? `移至 ${formatMoveBadgeLabel(targetYmd)}` : undefined
     });
   };
@@ -1803,6 +1816,7 @@ export default function App() {
     let started = false;
     let placement: DropPlacement | null = null;
     let singleOnly = e.altKey;
+    let shiftLocked = e.shiftKey;
     let hoverTimer: number | null = null;
     let lastHoverKey: string | null = null;
     let raf: number | null = null;
@@ -1816,10 +1830,19 @@ export default function App() {
       lastHoverKey = null;
     };
 
-    const recompute = (cx: number, cy: number, alt: boolean) => {
+    const recompute = (cx: number, cy: number, alt: boolean, shift: boolean) => {
       singleOnly = alt;
-      const desired = startIndent + Math.round((cx - startX) / 15);
-      const p = resolveWeeklyDropPlacement(cx, cy, sourceYmd, rootLineId, singleOnly, desired);
+      shiftLocked = shift;
+      const desired = computeDesiredIndentFromDrag(startIndent, cx - startX, shiftLocked);
+      const p = resolveWeeklyDropPlacement(
+        cx,
+        cy,
+        sourceYmd,
+        rootLineId,
+        singleOnly,
+        desired,
+        shiftLocked
+      );
       if (p) placement = p;
 
       // 450ms hover over a collapsed parent auto-expands it
@@ -1833,7 +1856,7 @@ export default function App() {
           lastHoverKey = hoverKey;
           hoverTimer = window.setTimeout(() => {
             setCollapsedParents((prev) => ({ ...prev, [hoverKey]: false }));
-            window.setTimeout(() => recompute(lastX, lastY, singleOnly), 30);
+            window.setTimeout(() => recompute(lastX, lastY, singleOnly, shiftLocked), 30);
           }, 450);
         }
       }
@@ -1870,7 +1893,7 @@ export default function App() {
         else if (lastY > r.bottom - edge) delta = Math.ceil(((lastY - (r.bottom - edge)) / edge) * 8);
         if (delta !== 0) {
           scrollEl.scrollTop += delta;
-          recompute(lastX, lastY, singleOnly);
+          recompute(lastX, lastY, singleOnly, shiftLocked);
         }
       }
       raf = window.requestAnimationFrame(autoScroll);
@@ -1885,7 +1908,7 @@ export default function App() {
         document.body.style.userSelect = "none";
         raf = window.requestAnimationFrame(autoScroll);
       }
-      recompute(ev.clientX, ev.clientY, ev.altKey);
+      recompute(ev.clientX, ev.clientY, ev.altKey, ev.shiftKey);
     };
 
     const cleanup = () => {
@@ -1902,11 +1925,15 @@ export default function App() {
 
     const onKey = (ke: KeyboardEvent) => {
       if (ke.key === "Escape") cleanup();
-      else if (ke.key === "Alt" && started) recompute(lastX, lastY, true);
+      else if ((ke.key === "Alt" || ke.key === "Shift") && started) {
+        recompute(lastX, lastY, ke.altKey, ke.shiftKey);
+      }
     };
 
     const onKeyUp = (ke: KeyboardEvent) => {
-      if (ke.key === "Alt" && started) recompute(lastX, lastY, false);
+      if ((ke.key === "Alt" || ke.key === "Shift") && started) {
+        recompute(lastX, lastY, ke.altKey, ke.shiftKey);
+      }
     };
 
     const onUp = (upEv: PointerEvent) => {
@@ -2642,11 +2669,26 @@ export default function App() {
       const depth = Math.max(0, Math.min(MAX_INDENT, line.indent ?? 0));
       const isChild = depth > 0;
       const canAddSubtask = depth < MAX_INDENT;
+      const canOutdent = depth > 0;
+      const fullList = notes[ymd] || lines;
+      const fullIdx = fullList.findIndex((l) => l.id === line.id);
+      let prevNonImageIndent = -1;
+      for (let p = (fullIdx !== -1 ? fullIdx : idx) - 1; p >= 0; p--) {
+        if (fullList[p] && fullList[p].type !== "image") {
+          prevNonImageIndent = Math.max(0, Math.min(MAX_INDENT, fullList[p].indent ?? 0));
+          break;
+        }
+      }
+      const canIndent =
+        prevNonImageIndent >= 0 && depth < Math.min(MAX_INDENT, prevNonImageIndent + 1);
       const stat = parentStats.get(line.id);
+      const hasSubtasks = Boolean(stat && stat.total > 0);
       const collapseKey = `${ymd}:${line.id}`;
       const isCollapsed = Boolean(collapsedParents[collapseKey]);
       const parsed = !line.done ? parseLineSchedule(line.html, ymd) : null;
       const canMoveDate = Boolean(parsed?.explicitDate && parsed.explicitDate !== ymd && !line.moveDismissed);
+      const canPromote = stripHtml(line.html) !== "" && (depth === 0 || hasSubtasks);
+      const hasRightBadges = Boolean(line.type === "todo" && (line.done || line.doing));
 
       return (
         <div
@@ -2669,69 +2711,177 @@ export default function App() {
               : undefined),
             ...(isTargetParent
               ? {
-                  backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.12 : 0.2),
-                  boxShadow: `0 0 0 1px ${hexToRgba(settings.headerColor, 0.55)}`
+                  backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.22),
+                  boxShadow: `inset 3px 0 0 ${settings.headerColor}, 0 0 0 1px ${hexToRgba(
+                    settings.headerColor,
+                    0.55
+                  )}`
                 }
               : undefined)
           }}
-          className={`relative flex items-start gap-2 rounded-md pr-1 py-[1px] transition-colors group/line ${
+          className={`relative flex items-start gap-1.5 rounded-md pr-1 py-[1px] transition-colors group/line ${
             isChild ? "pl-2.5 border-l border-current/15" : ""
           } ${isBeingDragged ? "opacity-30" : ""}`}
         >
           <DragGrip onPointerDown={(e) => startWeeklyDrag(e, ymd, line.id)} />
 
-          {line.type === "todo" ? (
-            <TriStateCheckbox
-              line={line}
-              isChild={isChild}
-              accentColor={settings.headerColor}
-              accentIsLight={headerIsLight}
-              bgIsLight={bgIsLight}
-              onCycle={() => {
-                const nowStamp = formatOriginValue(getTodayYMD());
-                mutateDay(ymd, (prev) =>
-                  prev.map((l) => (l.id === line.id ? cycleTodoLineState(l, nowStamp) : l))
-                );
-              }}
-            />
-          ) : line.type === "bullet" ? (
-            <span
-              className={`${
-                isChild ? "mt-[0.62em] w-[4px] h-[4px] opacity-40" : "mt-[0.58em] w-[5px] h-[5px] opacity-50"
-              } rounded-full bg-current shrink-0 select-none mx-[4px]`}
-            />
-          ) : (
-            <span className="w-[4px] shrink-0" />
+          {hasSubtasks && (
+            <button
+              type="button"
+              onClick={() => toggleParentCollapse(ymd, line)}
+              title={isCollapsed ? "展开子任务" : "折叠子任务"}
+              className="mt-[0.18em] w-4 h-4 -ml-0.5 rounded inline-flex items-center justify-center text-[11px] opacity-55 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 select-none transition-opacity"
+              style={isCollapsed ? { color: settings.headerColor, opacity: 0.95 } : undefined}
+            >
+              {isCollapsed ? "▸" : "▾"}
+            </button>
           )}
 
-          <div className="flex-1 min-w-0">
-            <div className="flex items-start gap-1.5">
-              {stat && stat.total > 0 && (
-                <button
-                  type="button"
-                  onClick={() => toggleParentCollapse(ymd, line)}
-                  title={isCollapsed ? "展开子任务" : "折叠子任务"}
-                  className="mt-[0.22em] w-4 h-4 -ml-1 rounded inline-flex items-center justify-center text-[11px] opacity-45 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 select-none transition-opacity"
-                >
-                  {isCollapsed ? "▸" : "▾"}
-                </button>
-              )}
-              <EditableLine
-                ymd={ymd}
+          <span data-checkbox-anchor className="shrink-0 inline-flex items-start">
+            {line.type === "todo" ? (
+              <TriStateCheckbox
                 line={line}
-                onFocusLine={handleFocusLine}
-                onCommitHtml={handleCommitHtml}
-                onConvertPrefix={handleConvertPrefix}
-                onIndentChange={handleIndentChange}
-                onSplitEnter={handleSplitEnter}
-                onBackspaceEmptyOrStart={handleBackspaceEmptyOrStart}
-                onNavigateArrow={handleNavigateArrow}
-                onMoveBlock={handleWeeklyMoveBlock}
-                onPasteImage={insertImageFile}
+                isChild={isChild}
+                accentColor={settings.headerColor}
+                accentIsLight={headerIsLight}
+                bgIsLight={bgIsLight}
+                onCycle={() => {
+                  const nowStamp = formatOriginValue(getTodayYMD());
+                  mutateDay(ymd, (prev) =>
+                    prev.map((l) => (l.id === line.id ? cycleTodoLineState(l, nowStamp) : l))
+                  );
+                }}
               />
+            ) : line.type === "bullet" ? (
+              <span
+                className={`${
+                  isChild ? "mt-[0.62em] w-[4px] h-[4px] opacity-40" : "mt-[0.58em] w-[5px] h-[5px] opacity-50"
+                } rounded-full bg-current shrink-0 select-none mx-[4px]`}
+              />
+            ) : (
+              <span className="w-[4px] shrink-0" />
+            )}
+          </span>
 
-              {(line.type === "todo" && (line.done || line.doing) || canAddSubtask || (stat && stat.total > 0)) && (
-                <div className="shrink-0 flex items-center gap-1 pt-[1.5px] font-ui select-none">
+          <div className="flex-1 min-w-0">
+            <div
+              className="flex items-start justify-between gap-2 cursor-text"
+              onClick={(e) => {
+                if (e.target === e.currentTarget && !window.getSelection()?.toString()) {
+                  setActiveDay(ymd);
+                  setActiveLineId(line.id);
+                  focusLineEl(line.id, "end");
+                }
+              }}
+            >
+              <div
+                className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget && !window.getSelection()?.toString()) {
+                    setActiveDay(ymd);
+                    setActiveLineId(line.id);
+                    focusLineEl(line.id, "end");
+                  }
+                }}
+              >
+                <EditableLine
+                  ymd={ymd}
+                  line={line}
+                  onFocusLine={handleFocusLine}
+                  onCommitHtml={handleCommitHtml}
+                  onConvertPrefix={handleConvertPrefix}
+                  onIndentChange={handleIndentChange}
+                  onSplitEnter={handleSplitEnter}
+                  onBackspaceEmptyOrStart={handleBackspaceEmptyOrStart}
+                  onNavigateArrow={handleNavigateArrow}
+                  onMoveBlock={handleWeeklyMoveBlock}
+                  onPasteImage={insertImageFile}
+                />
+
+                {stat && stat.total > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => toggleParentCollapse(ymd, line)}
+                    title={isCollapsed ? "展开子待办" : "折叠子待办"}
+                    className={`inline-flex items-center gap-0.5 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border font-ui tabular-nums cursor-pointer select-none transition-all ${
+                      isCollapsed
+                        ? "font-semibold opacity-95"
+                        : "border-current/15 opacity-65 hover:opacity-100"
+                    }`}
+                    style={
+                      isCollapsed
+                        ? {
+                            borderColor: hexToRgba(settings.headerColor, 0.48),
+                            backgroundColor: hexToRgba(
+                              settings.headerColor,
+                              bgIsLight ? 0.14 : 0.22
+                            )
+                          }
+                        : undefined
+                    }
+                  >
+                    <span>{isCollapsed ? "▸" : "▾"}</span>
+                    <span>
+                      {stat.todoTotal > 0 ? `${stat.todoDone}/${stat.todoTotal}` : `${stat.total}项`}
+                      {isCollapsed ? " 已折叠" : ""}
+                    </span>
+                  </button>
+                )}
+
+                {(canOutdent || canIndent || canAddSubtask || canPromote) && (
+                  <span className="inline-flex items-center gap-0.5 opacity-0 group-hover/line:opacity-100 transition-opacity font-ui select-none">
+                    {canOutdent && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleIndentChange(ymd, line.id, -1);
+                          focusLineEl(line.id, "end");
+                        }}
+                        title="向左升级一级（Shift+Tab）"
+                        className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                      >
+                        ←升级
+                      </button>
+                    )}
+                    {canIndent && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleIndentChange(ymd, line.id, 1);
+                          focusLineEl(line.id, "end");
+                        }}
+                        title="向右降为上一行子项（Tab）"
+                        className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                      >
+                        →降级
+                      </button>
+                    )}
+                    {canAddSubtask && (
+                      <button
+                        type="button"
+                        onClick={() => addSubtaskUnder(ymd, line.id)}
+                        title={`添加第 ${depth + 2} 级子待办（最高支持 10 级，也可用 Tab 缩进）`}
+                        className="text-[10.5px] leading-none px-1.5 py-0.5 rounded-md opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                      >
+                        +子项
+                      </button>
+                    )}
+                    {canPromote && (
+                      <button
+                        type="button"
+                        onClick={() => promoteSubtreeToProject(ymd, line.id)}
+                        title="将此条目（连同全部子项）独立拆分为专属「长任务页」"
+                        className="text-[10px] leading-none px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                      >
+                        ↗长任务
+                      </button>
+                    )}
+                  </span>
+                )}
+              </div>
+
+              {hasRightBadges && (
+                <div className="shrink-0 flex items-center gap-1 pt-[1.5px] font-ui select-none cursor-default">
                   {line.type === "todo" && line.doing && !line.done && (
                     <span
                       className="inline-flex items-center gap-1 px-1.5 h-[18px] rounded-full text-[10px] font-medium leading-none"
@@ -2755,39 +2905,6 @@ export default function App() {
                       dayYmd={ymd}
                       layout={settings.doneTimeLayout}
                     />
-                  )}
-                  {stat && stat.total > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => toggleParentCollapse(ymd, line)}
-                      title={isCollapsed ? "展开子待办" : "折叠子待办"}
-                      className="inline-flex items-center gap-0.5 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border border-current/15 opacity-60 hover:opacity-100 tabular-nums cursor-pointer transition-opacity"
-                    >
-                      <span>{isCollapsed ? "▸" : "▾"}</span>
-                      <span>
-                        {stat.todoTotal > 0 ? `${stat.todoDone}/${stat.todoTotal}` : `${stat.total}项`}
-                      </span>
-                    </button>
-                  )}
-                  {canAddSubtask && (
-                    <button
-                      type="button"
-                      onClick={() => addSubtaskUnder(ymd, line.id)}
-                      title={`添加第 ${depth + 2} 级子待办（最高支持 10 级，也可用 Tab 缩进）`}
-                      className="opacity-0 group-hover/line:opacity-65 hover:!opacity-100 text-[10.5px] leading-none px-1.5 py-0.5 rounded-md hover:bg-current/10 cursor-pointer transition-opacity"
-                    >
-                      +子项
-                    </button>
-                  )}
-                  {stripHtml(line.html) !== "" && (depth === 0 || Boolean(stat && stat.total > 0)) && (
-                    <button
-                      type="button"
-                      onClick={() => promoteSubtreeToProject(ymd, line.id)}
-                      title="将此条目（连同全部子项）独立拆分为专属「长任务页」"
-                      className="opacity-0 group-hover/line:opacity-60 hover:!opacity-100 text-[10px] leading-none px-1.5 py-0.5 rounded-md hover:bg-current/10 cursor-pointer transition-opacity"
-                    >
-                      ↗长任务
-                    </button>
                   )}
                 </div>
               )}

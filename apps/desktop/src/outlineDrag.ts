@@ -1,7 +1,28 @@
 import { MAX_INDENT, type NoteLine } from "./types";
 import { normalizeLineIndents, stripHtml, uid } from "./utils";
 
-export const DRAG_INDENT_STEP_PX = 15;
+export const DRAG_INDENT_STEP_PX = 28;
+export const DRAG_INDENT_DEADZONE_PX = 18;
+
+/**
+ * Compute desired target indent relative to the initial indent at drag start:
+ * - Holding `Shift` locks the item strictly to its original indent level (pure vertical reorder).
+ * - Within `±DRAG_INDENT_DEADZONE_PX` (±18px), magnetically holds the original indent so normal
+ *   vertical dragging never accidentally jumps levels.
+ * - Beyond the deadzone, steps smoothly by 1 level per `DRAG_INDENT_STEP_PX` (28px).
+ */
+export function computeDesiredIndentFromDrag(
+  startIndent: number,
+  dx: number,
+  shiftLocked = false
+): number {
+  const clampedStart = Math.max(0, Math.min(MAX_INDENT, startIndent));
+  if (shiftLocked) return clampedStart;
+  if (Math.abs(dx) <= DRAG_INDENT_DEADZONE_PX) return clampedStart;
+  const effectiveDx = dx > 0 ? dx - DRAG_INDENT_DEADZONE_PX : dx + DRAG_INDENT_DEADZONE_PX;
+  const stepDelta = Math.round(effectiveDx / DRAG_INDENT_STEP_PX);
+  return Math.max(0, Math.min(MAX_INDENT, clampedStart + stepDelta));
+}
 
 export function getSubtreeEndIndex(lines: NoteLine[], rootIdx: number): number {
   const root = lines[rootIdx];
@@ -43,6 +64,8 @@ export interface LineDropPlacement {
   indicatorRight: number;
   targetParentId: string | null;
   targetParentTitle: string | null;
+  parentAnchor?: { x: number; bottom: number } | null;
+  shiftLocked?: boolean;
   uncollapseLineId: string | null;
   hoverCollapsedLineId: string | null;
   smartMoved: boolean;
@@ -90,6 +113,7 @@ export function computeListDropPlacement(params: {
   crossDayLabel?: string;
   /** Desired indent computed relative to grab start (Notion-style). Falls back to absolute X if omitted. */
   desiredIndent?: number;
+  shiftLocked?: boolean;
 }): LineDropPlacement {
   const {
     containerKey,
@@ -104,7 +128,8 @@ export function computeListDropPlacement(params: {
     clientX,
     clientY,
     crossDayLabel,
-    desiredIndent: desiredIndentParam
+    desiredIndent: desiredIndentParam,
+    shiftLocked
   } = params;
 
   const listRect = listEl.getBoundingClientRect();
@@ -168,6 +193,8 @@ export function computeListDropPlacement(params: {
       indicatorRight,
       targetParentId: null,
       targetParentTitle: null,
+      parentAnchor: null,
+      shiftLocked,
       uncollapseLineId: null,
       hoverCollapsedLineId: null,
       smartMoved: false,
@@ -275,9 +302,10 @@ export function computeListDropPlacement(params: {
   const indicatorLeft =
     indicatorBaseLeft + targetIndent * 14 + (targetIndent > 0 ? 10 : 0);
 
-  // Locate target parent line for `targetIndent > 0`
+  // Locate target parent line and its checkbox/marker anchor for `targetIndent > 0`
   let targetParentId: string | null = null;
   let targetParentTitle: string | null = null;
+  let parentAnchor: { x: number; bottom: number } | null = null;
   if (targetIndent > 0) {
     for (let i = effectiveRemGap - 1; i >= 0; i--) {
       if (remLines[i].type === "image") break;
@@ -285,6 +313,19 @@ export function computeListDropPlacement(params: {
       if (ind === targetIndent - 1) {
         targetParentId = remLines[i].id;
         targetParentTitle = stripHtml(remLines[i].html) || "未命名父项";
+        const parentRowEl = listEl.querySelector<HTMLElement>(
+          `[data-outline-row-id="${targetParentId}"]`
+        );
+        if (parentRowEl) {
+          const anchorEl = parentRowEl.querySelector<HTMLElement>("[data-checkbox-anchor]");
+          if (anchorEl) {
+            const ar = anchorEl.getBoundingClientRect();
+            parentAnchor = { x: ar.left + ar.width / 2, bottom: ar.bottom + 1 };
+          } else {
+            const pr = parentRowEl.getBoundingClientRect();
+            parentAnchor = { x: pr.left + 8, bottom: pr.bottom };
+          }
+        }
         break;
       }
       if (ind < targetIndent - 1) break;
@@ -306,6 +347,8 @@ export function computeListDropPlacement(params: {
     indicatorRight,
     targetParentId,
     targetParentTitle,
+    parentAnchor,
+    shiftLocked,
     uncollapseLineId,
     hoverCollapsedLineId,
     smartMoved,

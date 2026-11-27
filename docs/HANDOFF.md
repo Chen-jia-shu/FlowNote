@@ -48,7 +48,8 @@
 | **v2.1.1** | 2026-11-26 | 浏览旧日零写盘 + MCP 归档增量/版本核验升级 + 去删除线统一印章 + 安装脚本防覆盖 | 响应 Codex 管理员对 `v2.1.0` 的源码复核：① 打开旧日自动写盘会污染 `mtime` 触发虚假增量；② `setup-codex-mcp.ps1` 可能静默覆盖用户自定义的自动选版脚本；③ `list_projects`「手记 0 条」易误判无项目笔记；④ `get_changes_since` 缺结构化去重指纹与附件清单；⑤ 当日随记摘要与时间线悬浮预览仍出现删除线 | ① `DailyNotesView` 自动提炼改为纯内存可编辑草稿（`自动草稿 · 未写盘`），仅在编辑/保存/重提炼时落盘；② `setup-codex-mcp.ps1` 覆盖前打印原 `args` 并确认（支持 `-Force`）；③ MCP Server 升级至 `2.1.1`，新增 `get_server_info`、`list_projects` 区分 `进展日志` 与 `项目笔记` 字数、`get_changes_since` 支持 `summary_only` + `sha256` + `assetPaths`；④ 当日随记待办摘要与时间线悬浮预览统一移除 `line-through` 改用 `<DoneStamp>` 印章；⑤ 新增面向 Codex 的改动与验收文档 [`docs/CODEX_RELEASE_v2.1.1.md`](CODEX_RELEASE_v2.1.1.md) | 彻底打通 Timeflow ↔ Codex ↔ Obsidian 增量归档的可信闭环，并保持桌面视觉风格 100% 统一 |
 | **v2.1.2** | 2026-11-26 | MCP 启动路径与模块路径分别回报 | 自动选版启动器通过动态 import 加载 MCP，原 entryPath 指向启动器 | entryPath 使用实际模块 URL 转成文件路径，新增 launcherPath；同步桌面与 MCP 版本号 | [v2.1.2 发布与验收](CODEX_RELEASE_v2.1.2.md) |
 | **v2.1.3** | 2026-11-26 | 顶栏三档宽度自适应折叠 + 底栏防溢出 + 顶部长任务拖动调序初版 | 窗口拉窄成贴边小便签时顶栏时钟折行并把右侧按钮挤出边界；顶部多个长任务标签无法按优先级拖拽调序 | ① 实现顶栏三档响应式折叠（宽窗 `≥680px` 全展示；标准 `440–679px` 中间仅留 `HH:mm`、右侧留 `⋯`+贴边+最大化+`×`；极窄 `<440px` 左留 `+`/`📅`、中留拖拽空白、右留 `⋯`+最大化+`×`，低频项收进 `⋯` 菜单且极窄模式顶部展示实时经纬度时钟与翻周）；② 底栏 `<420px` 自动将状态文字缩为绿点；③ 在 `settings.json` 中新增 `projectTabOrder` 排序持久化（初版误用 HTML5 `draggable`，在 Windows WebView2 下被拦截） | 贴边窄便签任意宽度下清爽不拥挤 |
-| **v2.1.4（当前）** | 2026-11-26 | 改用 Pointer Events 彻底修复 Windows 顶部长任务标签拖动调序 | Tauri v2 Windows WebView2 默认开启原生文件拖放拦截（`dragDropEnabled: true`），会吞掉 HTML5 `draggable` 元素的 `dragover`/`drop` 事件，导致 `v2.1.3` 顶部长任务标签在 Windows 上无法拖动换序 | ① 彻底移除 HTML5 `draggable` / `onDrag*`，改用与 `outlineDrag.ts` 一致的 Pointer Events（`onPointerDown` + `window` `pointermove`/`pointerup` + `setPointerCapture` + `getBoundingClientRect` 命中计算）；② 新增主题色高对比度竖向插入指示线、跟随指针的悬浮胶囊预览（拖出窗外切换为「↗ 松手弹出独立小窗」提示）、边缘自动横滚与 `Esc` 取消；③ 同步将 `SelectionActionBar`、`ProjectView`、`DailyNotesView`、`TimelineOverviewView` 中的长任务列表统一按 `sortedProjects` 自定义顺序展示 | Windows 桌面端顶部长任务标签左右拖动调序丝滑生效并持久化至 `settings.json`，同时与拖出独立小窗及周待办拖入长任务 100% 互不冲突 |
+| **v2.1.4** | 2026-11-26 | 改用 Pointer Events 彻底修复 Windows 顶部长任务标签拖动调序 | Tauri v2 Windows WebView2 默认开启原生文件拖放拦截（`dragDropEnabled: true`），会吞掉 HTML5 `draggable` 元素的 `dragover`/`drop` 事件，导致 `v2.1.3` 顶部长任务标签在 Windows 上无法拖动换序 | ① 彻底移除 HTML5 `draggable` / `onDrag*`，改用与 `outlineDrag.ts` 一致的 Pointer Events（`onPointerDown` + `window` `pointermove`/`pointerup` + `setPointerCapture` + `getBoundingClientRect` 命中计算）；② 新增主题色高对比度竖向插入指示线、跟随指针的悬浮胶囊预览（拖出窗外切换为「↗ 松手弹出独立小窗」提示）、边缘自动横滚与 `Esc` 取消；③ 同步将 `SelectionActionBar`、`ProjectView`、`DailyNotesView`、`TimelineOverviewView` 中的长任务列表统一按 `sortedProjects` 自定义顺序展示 | Windows 桌面端顶部长任务标签左右拖动调序丝滑生效并持久化至 `settings.json`，同时与拖出独立小窗及周待办拖入长任务 100% 互不冲突 |
+| **v2.1.5（当前）** | 2026-11-27 | 多级子任务树枝落点预览与防抖磁吸 + 全屏就近折叠布局 + 修复回车新增不跳光标 | ① 多级子任务上下拖动时 `15px` 横向步长过窄易手滑串级，且全屏下横线过长、归属胶囊远在最右侧看不清落点；② 全屏时折叠胶囊 `[▾ x/y]` 与 `[+子项]` 被 `flex-1` 推到屏幕最右端，鼠标横跨半屏极不方便；③ 长任务页在待办后敲 `Enter` 只新增待办、光标不自动跳到新行 | ① 升级 `outlineDrag.ts` & `DragOverlay.tsx`：横向步长加宽至 `28px` 并设 `±18px` 原层级磁吸死区，支持按住 `Shift` 锁死原层级；用「`└─` 父子树枝虚线引导 + `L1..Ln` 档位标尺 + 左侧原位缩进虚线预览槽」取代全屏长细线，并在每行悬停新增一键 `←升级` / `→降级` 按钮；② 统一重构 `ProjectView.tsx` 与 `App.tsx` 行布局（方案 A）：行首复选框旁加 `▾/▸` 零距离折叠按钮，`[▾ x/y]` 与 `[←升级][→降级][+子项]` 紧贴文字末尾（点击空白仍聚焦行尾），时间戳与印章保留靠右；③ 修复 `ProjectView.tsx` 在 `setState(prev => ...)` 回调内给局部变量 `newId` 赋值导致的 React 19 异步批处理丢焦点 Bug，并统一 `focusLineEl` 的 `requestAnimationFrame` + `Range` 落焦 | 多级科研计算子任务改级/调序指哪打哪、全屏折叠零距离触达、回车连续录入丝滑无断档 |
 
 ---
 
@@ -135,6 +136,8 @@ Timeflow/
    - 每日笔记重新提炼覆盖：覆盖前必须将原内容压入撤销栈，确保随时可以「↶ 一键还原」。
 7. **禁止在 Tauri v2 Windows WebView2 中使用 HTML5 原生 `draggable` / `onDrag*`（`v2.1.3 → v2.1.4` 教训）**：
    Tauri v2 窗口默认启用原生文件拖放拦截（`dragDropEnabled: true`），会在 Windows WebView2 层吞掉 DOM 的 `dragover`/`drop` 事件，导致 HTML5 `draggable` 在浏览器预览里正常、打包到 Windows 桌面端后彻底失效。**本仓库内任何拖拽交互（大纲调序、周待办拖入长任务、顶部长任务标签调序与拖出成窗）必须统一采用 Pointer Events（`onPointerDown` + `window` `pointermove`/`pointerup`/`pointercancel` + `setPointerCapture` + `getBoundingClientRect` 命中计算 + 悬浮预览层）**。
+8. **禁止在 React 19 的 `setState(prev => ...)` 回调内给外部局部变量赋值并同步读取（`v2.1.5` 教训）**：
+   React 18/19 会异步批处理并延后执行函数式 updater，若写成 `let newId = ""; mutateLines(prev => { newId = uid(); ... }); if (newId) focusLineEl(newId);`，同步执行到 `if (newId)` 时 updater 尚未运行，`newId` 必为空字符串导致回车新行不跳光标。**必须在调用 `setState` / `mutateLines` 之前提前生成 `const newId = uid()`（或从 `ref.current` 快照计算目标行 ID），并在 `requestAnimationFrame` 中显式设置折叠 `Range` 落焦**。
 
 ---
 
@@ -160,13 +163,13 @@ npm run test:mcp
 ```
 
 ### 5.3 发版标准流程（云端自动编译 Windows 安装包）
-1. 同步更新以下 4 处版本号（保持一致，如 `2.1.4`）：
+1. 同步更新以下 4 处版本号（保持一致，如 `2.1.5`）：
    - `apps/desktop/src-tauri/tauri.conf.json` (`"version"`)
    - `apps/desktop/src-tauri/Cargo.toml` (`version = "..."`)
    - `apps/desktop/src-tauri/Cargo.lock`（`name = "flownote-desktop"` 下的 `version`）
    - `packages/mcp-server/src/index.ts` (`MCP_VERSION`)
 2. 同步补充本文档 `docs/HANDOFF.md` 的版本演进表与 `README.md` 核心特性摘要。
-3. 提交代码至 `main` 并打上对应标签（如 `git tag v2.1.4 && git push origin main --tags`）。
+3. 提交代码至 `main` 并打上对应标签（如 `git tag v2.1.5 && git push origin main --tags`）。
 4. GitHub Actions（`.github/workflows/build-windows.yml`）会自动在 `windows-latest` 上编译并发布：
    - `Timeflow-Portable-win-x64-vX.Y.Z.zip`（含 `Timeflow.exe`、`flownote-mcp.mjs`、`setup-codex-mcp.ps1`）
    - `Timeflow_X.Y.Z_x64-setup.exe`（NSIS 安装包）

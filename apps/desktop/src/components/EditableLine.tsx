@@ -236,7 +236,7 @@ export const EditableLine: React.FC<EditableLineProps> = ({
           document.execCommand("insertText", false, text);
         }
       }}
-      className={`line-editor flex-1 ${line.done ? "line-done" : ""}`}
+      className={`line-editor ${line.done ? "line-done" : ""}`}
     />
   );
 };
