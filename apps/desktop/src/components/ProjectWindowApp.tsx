@@ -289,7 +289,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
               emitSettingsPatch({ notesFirstLineIndent: nextVal });
             }}
             onDeleteProject={async (id) => {
-              await deleteProject(id);
+              await deleteProject(id, project.title);
               await closeProjectWindow(id, false);
             }}
           />

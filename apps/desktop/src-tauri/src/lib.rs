@@ -1,7 +1,8 @@
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -247,6 +248,44 @@ fn load_all_notes(state: State<'_, AppState>) -> Result<HashMap<String, String>,
     Ok(map)
 }
 
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn append_jsonl_entry(
+    base_dir: &Path,
+    log_name: &str,
+    entry: &serde_json::Value,
+) -> Result<(), String> {
+    ensure_layout(base_dir)?;
+    let path = base_dir.join(".flownote").join(log_name);
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
+    let line = serde_json::to_string(entry).map_err(|e| e.to_string())?;
+    writeln!(file, "{}", line).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn append_meta_log(
+    state: State<'_, AppState>,
+    log_name: String,
+    entry_json: String,
+) -> Result<(), String> {
+    if log_name != "migrations.jsonl" && log_name != "deletions.jsonl" {
+        return Err("Unsupported meta log name".to_string());
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_str(&entry_json).map_err(|e| e.to_string())?;
+    append_jsonl_entry(&state.base_dir, &log_name, &parsed)
+}
+
 #[tauri::command]
 fn save_day_note(state: State<'_, AppState>, date: String, content: String) -> Result<(), String> {
     if !is_valid_date_name(&date) {
@@ -261,6 +300,16 @@ fn save_day_note(state: State<'_, AppState>, date: String, content: String) -> R
 
     if content.trim().is_empty() {
         if target.exists() {
+            let _ = append_jsonl_entry(
+                &state.base_dir,
+                "deletions.jsonl",
+                &serde_json::json!({
+                    "epochMs": now_epoch_ms(),
+                    "kind": "daily",
+                    "id": date,
+                    "reason": "emptied"
+                }),
+            );
             let _ = fs::remove_file(&target);
         }
         return Ok(());
@@ -327,12 +376,38 @@ fn delete_project_file(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
+    title: Option<String>,
+    deleted_at: Option<String>,
 ) -> Result<(), String> {
     if !is_valid_project_id(&id) {
         return Err(format!("Invalid project id: {}", id));
     }
     let target = state.base_dir.join("projects").join(format!("{}.md", id));
     if target.exists() {
+        let mut resolved_title = title.unwrap_or_default();
+        if resolved_title.trim().is_empty() {
+            if let Ok(raw) = fs::read_to_string(&target) {
+                for line in raw.lines() {
+                    let t = line.trim();
+                    if let Some(rest) = t.strip_prefix("# ") {
+                        resolved_title = rest.trim().to_string();
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = append_jsonl_entry(
+            &state.base_dir,
+            "deletions.jsonl",
+            &serde_json::json!({
+                "ts": deleted_at.unwrap_or_default(),
+                "epochMs": now_epoch_ms(),
+                "kind": "project",
+                "id": id,
+                "title": resolved_title,
+                "reason": "deleted_by_user"
+            }),
+        );
         let _ = fs::remove_file(&target);
     }
     let label = format!("proj-{}", id);
@@ -1366,6 +1441,7 @@ pub fn run() {
             load_all_projects,
             save_project_file,
             delete_project_file,
+            append_meta_log,
             load_settings,
             save_settings,
             list_custom_fonts,

@@ -6,7 +6,9 @@ import {
   type FontProfile,
   type LineType,
   type NoteLine,
-  type ProjectTask
+  type ProjectTask,
+  type TaskMigrationItem,
+  type TaskMigrationRecord
 } from "./types";
 import { BUILTIN_FONTS, TEXT_SWATCHES, buildEffectiveFontFamily } from "./themes";
 import {
@@ -36,6 +38,7 @@ import {
   openDataFolder,
   openProjectWindow,
   peekDockedWindow,
+  recordTaskMigration,
   resolveAssetUrl,
   saveDayNote,
   saveImageAsset,
@@ -233,6 +236,8 @@ export default function App() {
   dailyNotesRef.current = dailyNotes;
   const collapsedParentsRef = useRef(collapsedParents);
   collapsedParentsRef.current = collapsedParents;
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
 
   const allFonts = useMemo(() => [...userFonts, ...BUILTIN_FONTS], [userFonts]);
 
@@ -588,14 +593,57 @@ export default function App() {
     }
   }, []);
 
+  const emitMigrationAudit = useCallback(
+    (params: {
+      action: TaskMigrationRecord["action"];
+      sourceKind: "daily" | "project";
+      sourceId: string;
+      sourceTitle?: string;
+      targetKind: "daily" | "project";
+      targetId: string;
+      targetTitle?: string;
+      lines: NoteLine[];
+    }) => {
+      const items: TaskMigrationItem[] = params.lines
+        .filter((l) => l.type === "image" || stripHtml(l.html).trim() !== "")
+        .map((l) => ({
+          id: l.id,
+          text:
+            l.type === "image"
+              ? `[图片] ${l.name || l.src || "image"}`
+              : stripOriginTag(stripHtml(l.html)).trim(),
+          type: l.type,
+          indent: l.indent ?? 0,
+          done: Boolean(l.done),
+          doing: l.doing ? true : undefined
+        }));
+      if (items.length === 0) return;
+      const now = new Date();
+      void recordTaskMigration({
+        ts: now.toISOString(),
+        epochMs: now.getTime(),
+        action: params.action,
+        sourceKind: params.sourceKind,
+        sourceId: params.sourceId,
+        sourceTitle: params.sourceTitle,
+        targetKind: params.targetKind,
+        targetId: params.targetId,
+        targetTitle: params.targetTitle,
+        items
+      });
+    },
+    []
+  );
+
   const handleDeleteProject = useCallback(async (id: string) => {
+    const deletedTitle = projectsRef.current[id]?.title;
     setProjects((prev) => {
       const next = { ...prev };
       delete next[id];
       return next;
     });
     setActivePageTab((cur) => (cur === id ? "weekly" : cur));
-    await deleteProject(id);
+    await deleteProject(id, deletedTitle);
   }, []);
 
   const handleDetachProjectWindow = useCallback(async (id: string) => {
@@ -1417,20 +1465,24 @@ export default function App() {
     g.days.forEach((d) => {
       const list = notes[d] || [];
       let changed = false;
+      const dayMoved: NoteLine[] = [];
       const originVal = formatOriginValue(d, now);
       const nextDayList = list.map((l) => {
         if (l.type === "todo" && !l.done && stripHtml(l.html)) {
           const txt = stripOriginTag(stripHtml(l.html));
           if (!existingTodayTexts.has(txt)) {
-            toMove.push({
+            const carried: NoteLine = {
               id: uid(),
               type: "todo",
               done: false,
               html: l.html,
               indent: 0,
+              migratedFrom: l.migratedFrom || `daily:${d}`,
               origin: l.origin || originVal,
               syncVersion: 1
-            });
+            };
+            toMove.push(carried);
+            dayMoved.push(carried);
             existingTodayTexts.add(txt);
           }
           changed = true;
@@ -1440,6 +1492,16 @@ export default function App() {
       });
       if (changed) {
         mutateDay(d, () => nextDayList);
+        if (dayMoved.length > 0) {
+          emitMigrationAudit({
+            action: "carry_over",
+            sourceKind: "daily",
+            sourceId: d,
+            targetKind: "daily",
+            targetId: todayYMD,
+            lines: dayMoved
+          });
+        }
       }
     });
 
@@ -1543,6 +1605,7 @@ export default function App() {
       const originVal = formatOriginValue(sourceYmd);
       const movedLines: NoteLine[] = group.map((g, idx) => ({
         ...g,
+        migratedFrom: g.migratedFrom || `daily:${sourceYmd}`,
         origin: idx === 0 && g.type !== "image" ? g.origin || originVal : g.origin,
         indent: Math.max(0, Math.min(MAX_INDENT, (g.indent ?? 0) - rootIndent)),
         syncVersion: (g.syncVersion ?? 0) + 1
@@ -1560,6 +1623,15 @@ export default function App() {
         };
       });
 
+      emitMigrationAudit({
+        action: "move_to_date",
+        sourceKind: "daily",
+        sourceId: sourceYmd,
+        targetKind: "daily",
+        targetId: targetYmd,
+        lines: group
+      });
+
       const subCount = movedLines.length - 1;
       setStatusText(
         subCount > 0
@@ -1575,7 +1647,7 @@ export default function App() {
         setStatusText("已保存 · Codex MCP 就绪");
       }, 1500);
     },
-    [notes, scheduleDaySave]
+    [notes, scheduleDaySave, emitMigrationAudit]
   );
 
   // One-click promote a line (and its entire subtree) from weekly notes into its own Long-Term Task page!
@@ -1593,14 +1665,25 @@ export default function App() {
 
       const rawTitle = stripOriginTag(stripHtml(rootLine.html)).trim() || "长期任务清单";
       const children = group.slice(1);
+      const originVal = formatOriginValue(sourceYmd);
       const initialLines: NoteLine[] =
         children.length > 0
           ? children.map((c) => ({
               ...c,
+              migratedFrom: c.migratedFrom || `daily:${sourceYmd}`,
+              createdAt: c.createdAt || c.origin || originVal,
               indent: Math.max(0, Math.min(MAX_INDENT, (c.indent ?? 0) - rootIndent - 1)),
               syncVersion: 1
             }))
-          : [{ ...rootLine, indent: 0, syncVersion: 1 }];
+          : [
+              {
+                ...rootLine,
+                migratedFrom: rootLine.migratedFrom || `daily:${sourceYmd}`,
+                createdAt: rootLine.createdAt || rootLine.origin || originVal,
+                indent: 0,
+                syncVersion: 1
+              }
+            ];
 
       // Remove migrated subtree from weekly day note so it lives cleanly on its own page
       setNotes((prev) => {
@@ -1609,11 +1692,20 @@ export default function App() {
         return { ...prev, [sourceYmd]: nextSource };
       });
 
-      createNewProject(rawTitle, initialLines);
+      const createdProjId = createNewProject(rawTitle, initialLines);
+      emitMigrationAudit({
+        action: "promote_to_project",
+        sourceKind: "daily",
+        sourceId: sourceYmd,
+        targetKind: "project",
+        targetId: createdProjId,
+        targetTitle: rawTitle,
+        lines: group
+      });
       setStatusText(`已独立为长任务「${rawTitle.slice(0, 12)}」✓`);
       window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
     },
-    [notes, createNewProject, scheduleDaySave]
+    [notes, createNewProject, scheduleDaySave, emitMigrationAudit]
   );
 
   // ---- Notion-style 2D block drag & drop for weekly notes ----
@@ -1743,21 +1835,43 @@ export default function App() {
       const nextSource = removeDragSlice(srcLines, range, singleOnly);
       setNotes((prev) => ({ ...prev, [sourceYmd]: nextSource }));
       scheduleDaySave(sourceYmd, nextSource);
+      const originVal = formatOriginValue(sourceYmd);
       if (placement.targetId === "__new__") {
         const children = slice.slice(1);
         const title = rootText || "长期任务清单";
-        const initLines =
+        const initLines = (
           children.length > 0
             ? shiftSliceToIndent(children, 0)
-            : [{ ...rootLine, indent: 0, syncVersion: (rootLine.syncVersion ?? 0) + 1 }];
-        createNewProject(title, initLines);
+            : [{ ...rootLine, indent: 0, syncVersion: (rootLine.syncVersion ?? 0) + 1 }]
+        ).map((l) =>
+          l.type !== "image"
+            ? {
+                ...l,
+                migratedFrom: l.migratedFrom || `daily:${sourceYmd}`,
+                createdAt: l.createdAt || l.origin || originVal
+              }
+            : l
+        );
+        const createdProjId = createNewProject(title, initLines);
+        emitMigrationAudit({
+          action: "promote_to_project",
+          sourceKind: "daily",
+          sourceId: sourceYmd,
+          targetKind: "project",
+          targetId: createdProjId,
+          targetTitle: title,
+          lines: slice
+        });
         flashStatus(`已独立为长任务「${title.slice(0, 12)}」✓`);
       } else {
         const stamp = nowProjectStamp();
-        const originVal = formatOriginValue(sourceYmd);
         const moved = shiftSliceToIndent(slice, 0).map((l) =>
           l.type !== "image" && stripHtml(l.html) !== ""
-            ? { ...l, createdAt: l.createdAt || l.origin || originVal }
+            ? {
+                ...l,
+                migratedFrom: l.migratedFrom || `daily:${sourceYmd}`,
+                createdAt: l.createdAt || l.origin || originVal
+              }
             : l
         );
         mutateProject(placement.targetId, (prev) => ({
@@ -1765,7 +1879,17 @@ export default function App() {
           updatedAt: stamp,
           lines: normalizeLineIndents([...prev.lines, ...moved])
         }));
-        flashStatus(`已并入长任务「${(projects[placement.targetId]?.title || "").slice(0, 10)}」✓`);
+        const tTitle = projects[placement.targetId]?.title || "";
+        emitMigrationAudit({
+          action: "move_to_project",
+          sourceKind: "daily",
+          sourceId: sourceYmd,
+          targetKind: "project",
+          targetId: placement.targetId,
+          targetTitle: tTitle,
+          lines: slice
+        });
+        flashStatus(`已并入长任务「${tTitle.slice(0, 10)}」✓`);
       }
       return;
     }
@@ -1776,7 +1900,13 @@ export default function App() {
     const originVal = formatOriginValue(sourceYmd);
     const targetIndent = placement.kind === "lines" ? placement.targetIndent : 0;
     const moved = shiftSliceToIndent(slice, targetIndent).map((l, i) =>
-      i === 0 && l.type !== "image" ? { ...l, origin: l.origin || originVal } : l
+      l.type !== "image"
+        ? {
+            ...l,
+            migratedFrom: l.migratedFrom || `daily:${sourceYmd}`,
+            origin: i === 0 ? l.origin || originVal : l.origin
+          }
+        : l
     );
     const nextSource = removeDragSlice(srcLines, range, singleOnly);
     const tgt = [...(allNotes[targetYmd] || [])];
@@ -1790,6 +1920,14 @@ export default function App() {
     setNotes((prev) => ({ ...prev, [sourceYmd]: nextSource, [targetYmd]: nextTarget }));
     scheduleDaySave(sourceYmd, nextSource);
     scheduleDaySave(targetYmd, nextTarget);
+    emitMigrationAudit({
+      action: "move_to_date",
+      sourceKind: "daily",
+      sourceId: sourceYmd,
+      targetKind: "daily",
+      targetId: targetYmd,
+      lines: slice
+    });
     setFlashedDay(targetYmd);
     window.setTimeout(() => setFlashedDay(null), 1300);
     const subCount = moved.length - 1;
@@ -2189,23 +2327,32 @@ export default function App() {
       const normalized = normalizeSelectionSlice(rawLines, keepOriginal);
       const prepared: NoteLine[] = normalized.map((line, i) => {
         const srcYmd = items[i]?.ymd || todayYMD;
-        if (line.type === "image") return line;
+        const migratedFrom = srcYmd !== targetYmd ? line.migratedFrom || `daily:${srcYmd}` : line.migratedFrom;
+        if (line.type === "image") {
+          return { ...line, migratedFrom };
+        }
         const needOrigin = srcYmd !== targetYmd && (line.indent ?? 0) === 0;
         return {
           ...line,
           origin: needOrigin ? line.origin || formatOriginValue(srcYmd) : line.origin,
+          migratedFrom,
           moveDismissed: srcYmd !== targetYmd ? undefined : line.moveDismissed
         };
       });
 
       const removeByDay = new Map<string, Set<string>>();
+      const movedLinesByDay = new Map<string, NoteLine[]>();
       if (!keepOriginal) {
-        for (const it of items) {
-          if (it.ymd === targetYmd) continue;
+        items.forEach((it, idx) => {
+          if (it.ymd === targetYmd) return;
           const set = removeByDay.get(it.ymd) || new Set<string>();
           set.add(it.line.id);
           removeByDay.set(it.ymd, set);
-        }
+
+          const bucket = movedLinesByDay.get(it.ymd) || [];
+          bucket.push(prepared[idx] || it.line);
+          movedLinesByDay.set(it.ymd, bucket);
+        });
       }
 
       setNotes((prev) => {
@@ -2227,6 +2374,19 @@ export default function App() {
         return next;
       });
 
+      if (!keepOriginal) {
+        movedLinesByDay.forEach((movedLines, srcYmd) => {
+          emitMigrationAudit({
+            action: "move_to_date",
+            sourceKind: "daily",
+            sourceId: srcYmd,
+            targetKind: "daily",
+            targetId: targetYmd,
+            lines: movedLines
+          });
+        });
+      }
+
       clearAllWeeklySelection();
       setFlashedDay(targetYmd);
       setStatusText(
@@ -2242,7 +2402,7 @@ export default function App() {
         setStatusText("已保存 · Codex MCP 就绪");
       }, 1700);
     },
-    [effectiveWeeklySelection, todayYMD, scheduleDaySave, clearAllWeeklySelection]
+    [effectiveWeeklySelection, todayYMD, scheduleDaySave, emitMigrationAudit, clearAllWeeklySelection]
   );
 
   const handleBatchSendToProject = useCallback(
@@ -2254,21 +2414,30 @@ export default function App() {
       const rawLines = items.map((it) => it.line);
       const normalized = normalizeSelectionSlice(rawLines, keepOriginal).map((line, i) => {
         const srcYmd = items[i]?.ymd || todayYMD;
-        if (line.type === "image" || stripHtml(line.html) === "") return line;
+        const migratedFrom = line.migratedFrom || `daily:${srcYmd}`;
+        if (line.type === "image" || stripHtml(line.html) === "") {
+          return { ...line, migratedFrom };
+        }
         return {
           ...line,
           createdAt: line.createdAt || line.origin || formatOriginValue(srcYmd),
+          migratedFrom,
           moveDismissed: undefined
         };
       });
 
+      const movedLinesByDay = new Map<string, NoteLine[]>();
       if (!keepOriginal) {
         const removeByDay = new Map<string, Set<string>>();
-        for (const it of items) {
+        items.forEach((it, idx) => {
           const set = removeByDay.get(it.ymd) || new Set<string>();
           set.add(it.line.id);
           removeByDay.set(it.ymd, set);
-        }
+
+          const bucket = movedLinesByDay.get(it.ymd) || [];
+          bucket.push(normalized[idx] || it.line);
+          movedLinesByDay.set(it.ymd, bucket);
+        });
         setNotes((prev) => {
           const next = { ...prev };
           removeByDay.forEach((ids, srcYmd) => {
@@ -2280,6 +2449,8 @@ export default function App() {
         });
       }
 
+      let finalTargetId: string;
+      let finalTargetTitle: string;
       if (projectId === "__new__") {
         const first = normalized[0];
         const firstText =
@@ -2295,19 +2466,22 @@ export default function App() {
         const initLines = isSingleRootWithChildren
           ? normalizeSelectionSlice(normalized.slice(1), false)
           : normalized;
-        createNewProject(title, initLines);
+        finalTargetId = createNewProject(title, initLines);
+        finalTargetTitle = title;
         setStatusText(
           keepOriginal
             ? `已复制 ${items.length} 条新建长任务「${title.slice(0, 10)}」（保留原处）✓`
             : `已将 ${items.length} 条独立为长任务「${title.slice(0, 10)}」✓`
         );
       } else {
+        finalTargetId = projectId;
+        finalTargetTitle = projects[projectId]?.title || "长任务";
         mutateProject(projectId, (prev) => ({
           ...prev,
           updatedAt: stamp,
           lines: normalizeLineIndents([...prev.lines, ...normalized])
         }));
-        const projTitle = (projects[projectId]?.title || "长任务").slice(0, 10);
+        const projTitle = finalTargetTitle.slice(0, 10);
         setStatusText(
           keepOriginal
             ? `已复制 ${items.length} 条到「${projTitle}」（保留原处）✓`
@@ -2315,16 +2489,32 @@ export default function App() {
         );
       }
 
+      if (!keepOriginal) {
+        movedLinesByDay.forEach((movedLines, srcYmd) => {
+          emitMigrationAudit({
+            action: projectId === "__new__" ? "promote_to_project" : "move_to_project",
+            sourceKind: "daily",
+            sourceId: srcYmd,
+            targetKind: "project",
+            targetId: finalTargetId,
+            targetTitle: finalTargetTitle,
+            lines: movedLines
+          });
+        });
+      }
+
       clearAllWeeklySelection();
       window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
     },
-    [effectiveWeeklySelection, todayYMD, projects, scheduleDaySave, createNewProject, mutateProject, clearAllWeeklySelection]
+    [effectiveWeeklySelection, todayYMD, projects, scheduleDaySave, createNewProject, mutateProject, emitMigrationAudit, clearAllWeeklySelection]
   );
 
   const handleBatchCopyMarkdown = useCallback(() => {
     const { items } = effectiveWeeklySelection;
     if (items.length === 0) return;
-    const md = linesToMarkdown(normalizeSelectionSlice(items.map((it) => it.line), false));
+    const md = linesToMarkdown(normalizeSelectionSlice(items.map((it) => it.line), false), {
+      stripMeta: true
+    });
     if (md) {
       navigator.clipboard?.writeText(md).catch(() => {});
       setStatusText(`已复制 ${items.length} 条 Markdown ✓`);
@@ -2447,18 +2637,41 @@ export default function App() {
 
   // Cross-page transfer handlers invoked when multi-selecting inside a Long-Term Task page
   const handleProjectTransferToDate = useCallback(
-    (sourceProjectTitle: string, selectedLines: NoteLine[], targetYmd: string, keepOriginal: boolean) => {
+    (
+      sourceProjectId: string,
+      sourceProjectTitle: string,
+      selectedLines: NoteLine[],
+      targetYmd: string,
+      keepOriginal: boolean
+    ) => {
       if (selectedLines.length === 0) return;
-      const normalized = normalizeSelectionSlice(selectedLines, keepOriginal).map((l) =>
-        l.type !== "image" && (l.indent ?? 0) === 0
-          ? { ...l, origin: l.origin || formatOriginValue(todayYMD), moveDismissed: undefined }
-          : l
-      );
+      const normalized = normalizeSelectionSlice(selectedLines, keepOriginal).map((l) => {
+        const migratedFrom = l.migratedFrom || `project:${sourceProjectId}`;
+        return l.type !== "image" && (l.indent ?? 0) === 0
+          ? {
+              ...l,
+              origin: l.origin || formatOriginValue(todayYMD),
+              migratedFrom,
+              moveDismissed: undefined
+            }
+          : { ...l, migratedFrom };
+      });
       setNotes((prev) => {
         const merged = normalizeLineIndents([...(prev[targetYmd] || []), ...normalized]);
         scheduleDaySave(targetYmd, merged);
         return { ...prev, [targetYmd]: merged };
       });
+      if (!keepOriginal) {
+        emitMigrationAudit({
+          action: "move_to_date",
+          sourceKind: "project",
+          sourceId: sourceProjectId,
+          sourceTitle: sourceProjectTitle,
+          targetKind: "daily",
+          targetId: targetYmd,
+          lines: normalized
+        });
+      }
       setStatusText(
         keepOriginal
           ? `已从「${sourceProjectTitle.slice(0, 8)}」复制 ${selectedLines.length} 条至 ${shortMD(targetYmd)} ✓`
@@ -2466,18 +2679,27 @@ export default function App() {
       );
       window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
     },
-    [todayYMD, scheduleDaySave]
+    [todayYMD, scheduleDaySave, emitMigrationAudit]
   );
 
   const handleProjectTransferToProject = useCallback(
-    (selectedLines: NoteLine[], targetProjectId: string | "__new__", keepOriginal: boolean) => {
+    (
+      sourceProjectId: string,
+      sourceProjectTitle: string,
+      selectedLines: NoteLine[],
+      targetProjectId: string | "__new__",
+      keepOriginal: boolean
+    ) => {
       if (selectedLines.length === 0) return;
       const stamp = nowProjectStamp();
-      const normalized = normalizeSelectionSlice(selectedLines, keepOriginal).map((l) =>
-        l.type !== "image" && stripHtml(l.html) !== ""
-          ? { ...l, createdAt: l.createdAt || stamp }
-          : l
-      );
+      const normalized = normalizeSelectionSlice(selectedLines, keepOriginal).map((l) => {
+        const migratedFrom = l.migratedFrom || `project:${sourceProjectId}`;
+        return l.type !== "image" && stripHtml(l.html) !== ""
+          ? { ...l, createdAt: l.createdAt || stamp, migratedFrom }
+          : { ...l, migratedFrom };
+      });
+      let finalTargetId: string;
+      let finalTargetTitle: string;
       if (targetProjectId === "__new__") {
         const first = normalized[0];
         const firstText =
@@ -2491,24 +2713,39 @@ export default function App() {
         const initLines = isSingleRootWithChildren
           ? normalizeSelectionSlice(normalized.slice(1), false)
           : normalized;
-        createNewProject(title, initLines);
+        finalTargetId = createNewProject(title, initLines);
+        finalTargetTitle = title;
         setStatusText(`已新建长任务「${title.slice(0, 10)}」✓`);
       } else {
+        finalTargetId = targetProjectId;
+        finalTargetTitle = projects[targetProjectId]?.title || "长任务";
         mutateProject(targetProjectId, (prev) => ({
           ...prev,
           updatedAt: stamp,
           lines: normalizeLineIndents([...prev.lines, ...normalized])
         }));
-        const tTitle = (projects[targetProjectId]?.title || "长任务").slice(0, 10);
+        const tTitle = finalTargetTitle.slice(0, 10);
         setStatusText(
           keepOriginal
             ? `已复制 ${selectedLines.length} 条至「${tTitle}」（保留原处）✓`
             : `已移入「${tTitle}」✓`
         );
       }
+      if (!keepOriginal) {
+        emitMigrationAudit({
+          action: targetProjectId === "__new__" ? "promote_to_project" : "move_to_project",
+          sourceKind: "project",
+          sourceId: sourceProjectId,
+          sourceTitle: sourceProjectTitle,
+          targetKind: "project",
+          targetId: finalTargetId,
+          targetTitle: finalTargetTitle,
+          lines: normalized
+        });
+      }
       window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
     },
-    [projects, createNewProject, mutateProject]
+    [projects, createNewProject, mutateProject, emitMigrationAudit]
   );
 
   // Debounced hover-leave for edge-docked peeking window (prevents flicker!)
@@ -2829,7 +3066,7 @@ export default function App() {
                 )}
 
                 {(canOutdent || canIndent || canAddSubtask || canPromote) && (
-                  <span className="inline-flex items-center gap-0.5 opacity-0 group-hover/line:opacity-100 transition-opacity font-ui select-none">
+                  <span className="inline-flex items-center gap-1 opacity-0 group-hover/line:opacity-100 transition-opacity font-ui select-none cursor-default">
                     {canOutdent && (
                       <button
                         type="button"
@@ -3879,10 +4116,10 @@ export default function App() {
             keepOriginal={keepOriginalOnTransfer}
             onToggleKeepOriginal={setKeepOriginalOnTransfer}
             onTransferToDate={(selLines, targetYmd, keepOrig) =>
-              handleProjectTransferToDate(projects[activePageTab].title, selLines, targetYmd, keepOrig)
+              handleProjectTransferToDate(activePageTab, projects[activePageTab].title, selLines, targetYmd, keepOrig)
             }
             onTransferToProject={(selLines, targetPid, keepOrig) =>
-              handleProjectTransferToProject(selLines, targetPid, keepOrig)
+              handleProjectTransferToProject(activePageTab, projects[activePageTab].title, selLines, targetPid, keepOrig)
             }
             onUpdateProject={(updater) => mutateProject(activePageTab, updater)}
             onDeleteProject={handleDeleteProject}
@@ -4141,7 +4378,9 @@ export default function App() {
                     ? `复制已选 ${weeklyRowContextMenu.targetKeys.length} 条为 Markdown`
                     : "复制为 Markdown",
                 onClick: () => {
-                  const md = linesToMarkdown(normalizeSelectionSlice(targetLines, false));
+                  const md = linesToMarkdown(normalizeSelectionSlice(targetLines, false), {
+                    stripMeta: true
+                  });
                   if (md) {
                     navigator.clipboard?.writeText(md).catch(() => {});
                     setStatusText(`已复制 ${targetLines.length} 条 Markdown ✓`);

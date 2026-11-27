@@ -26,12 +26,36 @@ export interface NoteLine {
   updatedAt?: string;
   /** Completion timestamp "YYYY-MM-DD HH:mm" recorded when a todo is checked off */
   doneAt?: string;
+  /** Persistent provenance pointer when moved across pages, e.g. "daily:2026-11-25" or "project:proj_xxx" */
+  migratedFrom?: string;
   /** True when user clicked × on the suggested "↪ 移至 MM.DD" badge so it stays hidden */
   moveDismissed?: boolean;
   src?: string;
   name?: string;
   /** Incremented ONLY on external/programmatic updates so React never resets caret or kills IME composition */
   syncVersion?: number;
+}
+
+export interface TaskMigrationItem {
+  id: string;
+  text: string;
+  type: LineType;
+  indent: number;
+  done: boolean;
+  doing?: boolean;
+}
+
+export interface TaskMigrationRecord {
+  ts: string;
+  epochMs: number;
+  action: "promote_to_project" | "move_to_project" | "move_to_date" | "carry_over";
+  sourceKind: "daily" | "project";
+  sourceId: string;
+  sourceTitle?: string;
+  targetKind: "daily" | "project";
+  targetId: string;
+  targetTitle?: string;
+  items: TaskMigrationItem[];
 }
 
 export interface ProjectLogEntry {

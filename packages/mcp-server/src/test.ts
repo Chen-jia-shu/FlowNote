@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { FlowNoteStore } from "./store.js";
+import { FlowNoteStore, extractAssetPaths } from "./store.js";
 
 test("FlowNoteStore full read/write, archive grouping, search, and history log", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-test-"));
@@ -160,10 +160,207 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
     const projChange = changes.find((c) => c.kind === "project" && c.id === "p_optics");
     assert.ok(projChange);
     assert.equal(projChange!.sha256.length, 64);
+    assert.equal(projChange!.archived, false);
 
     // 10. History log exists and recorded writes
     const histLines = fs.readFileSync(store.historyLogPath, "utf8").trim().split("\n");
     assert.ok(histLines.length >= 11);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v2.1.6 traceability: task migration provenance, explicit archived & deletions, and standalone asset verification", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-v216-test-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    fs.mkdirSync(store.assetsDir, { recursive: true });
+
+    // 1. ToggleTodo preserves stable <!-- id:... --> and <!-- from:... --> comments
+    store.appendNote(
+      "2026-11-26",
+      "- [ ] S2 102521 光谱收敛复查 <!-- from:daily:2026-11-25 --> <!-- id:task_s2_102521 -->",
+      true
+    );
+    const toggledWithMeta = store.toggleTodo("2026-11-26", { keyword: "102521", done: true });
+    assert.match(toggledWithMeta.lineText, /<!-- id:task_s2_102521 -->/);
+    assert.match(toggledWithMeta.lineText, /<!-- from:daily:2026-11-25 -->/);
+    assert.match(toggledWithMeta.lineText, /<!-- done:\d{4}-\d{2}-\d{2} \d{2}:\d{2} -->/);
+
+    // 2. Task Migration Ledger: 2026-11-25 had 12 lines originally, 11 moved to p_rebuild leaving only 1 meeting line
+    store.appendNote("2026-11-25", "- [x] 下午组会讨论 <!-- id:meet_1125 -->", true);
+    const migEpoch = Date.now();
+    store.recordMigration({
+      ts: new Date(migEpoch).toISOString(),
+      epochMs: migEpoch,
+      action: "move_to_project",
+      sourceKind: "daily",
+      sourceId: "2026-11-25",
+      targetKind: "project",
+      targetId: "p_rebuild",
+      targetTitle: "Rebuild 构型计算",
+      items: [
+        {
+          id: "task_s2_102521",
+          text: "S2 BSE02：102521",
+          type: "todo",
+          indent: 0,
+          done: false,
+          doing: true
+        },
+        {
+          id: "task_s0_102305",
+          text: "S0 BSE03：102305",
+          type: "todo",
+          indent: 1,
+          done: false
+        }
+      ]
+    });
+
+    const day25 = store.getDayFull("2026-11-25");
+    assert.equal(day25.lines.length, 1);
+    assert.ok(day25.migratedOut);
+    assert.equal(day25.migratedOut!.length, 1);
+    assert.equal(day25.migratedOut![0].targetId, "p_rebuild");
+    assert.equal(day25.migratedOut![0].items[0].id, "task_s2_102521");
+
+    // Even if a day's file was completely emptied & removed from disk, migratedOut is STILL returned!
+    store.recordMigration({
+      ts: new Date(migEpoch).toISOString(),
+      epochMs: migEpoch,
+      action: "promote_to_project",
+      sourceKind: "daily",
+      sourceId: "2026-11-24",
+      targetKind: "project",
+      targetId: "p_f1",
+      targetTitle: "F1 项目推进",
+      items: [{ id: "f1_root", text: "F1 初始方案搭建", type: "todo", indent: 0, done: false }]
+    });
+    const emptiedDay24 = store.getDayFull("2026-11-24");
+    assert.equal(emptiedDay24.exists, false);
+    assert.equal(emptiedDay24.migratedOut?.length, 1);
+    assert.equal(emptiedDay24.migratedOut![0].targetTitle, "F1 项目推进");
+
+    // 3. Attachment extraction: regular links, spaces in filenames, <angle>, %20, HTML href/src, WikiLinks
+    const sampleMd = [
+      "![S2 光谱](assets/S2 吸收光谱 01.png)",
+      "[原始 CSV 数据](<assets/S2 数据表.csv>)",
+      "[编码空格附件](assets/%E5%AE%9E%E9%AA%8C%20%E8%AE%B0%E5%BD%95.pdf)",
+      "![[assets/能带图 final.svg|520]]",
+      '<a href="./assets/收敛日志 102521.out">下载</a>',
+      "[外部链接忽略](https://example.com/assets/not_local.png)"
+    ].join("\n");
+    const extracted = extractAssetPaths(sampleMd, store.baseDir);
+    assert.deepEqual(extracted, [
+      "assets/S2 数据表.csv",
+      "assets/S2 吸收光谱 01.png",
+      "assets/实验 记录.pdf",
+      "assets/收敛日志 102521.out",
+      "assets/能带图 final.svg"
+    ]);
+
+    // 4. Standalone attachment verification + content-replacement fingerprint (bundleSha256) + archived project readability
+    const imgRel = "assets/S2 吸收光谱 01.png";
+    const csvRel = "assets/S2 数据表.csv";
+    const missingRel = "assets/缺失截图 02.png";
+    const imgAbs = path.join(store.baseDir, imgRel);
+    const csvAbs = path.join(store.baseDir, csvRel);
+    fs.writeFileSync(imgAbs, Buffer.from("PNG_V1_BINARY_PAYLOAD", "utf8"));
+    fs.writeFileSync(csvAbs, "energy_eV,osc_strength\n1.82,0.45\n", "utf8");
+
+    // Archived project referencing both an existing spaced-name attachment and a missing attachment
+    const archProjPath = path.join(store.projectsDir, "p_archived_s2.md");
+    fs.writeFileSync(
+      archProjPath,
+      [
+        "# S2 已归档阶段归档页",
+        "<!-- project-meta: created=2026-11-20 updated=2026-11-26T10:00 archived=true -->",
+        "",
+        "## 任务大纲",
+        "- [x] S2 102521 归档留存 <!-- id:s2_arch_1 -->",
+        "",
+        "<!-- flownote:notes-start -->",
+        "## 任务笔记",
+        "",
+        `![S2 光谱](${imgRel})`,
+        `[S2 数据表](<${csvRel}>)`,
+        `![缺失截图](${missingRel})`,
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    const verifyAll = store.verifyAssets();
+    assert.equal(verifyAll.totalReferenced, 3);
+    assert.equal(verifyAll.okCount, 2);
+    assert.equal(verifyAll.missingCount, 1);
+    assert.equal(verifyAll.unreadableCount, 0);
+    const verifiedImg = verifyAll.items.find((x) => x.path === imgRel)!;
+    assert.equal(verifiedImg.exists, true);
+    assert.equal(verifiedImg.readable, true);
+    assert.equal(verifiedImg.referencedBy[0].archived, true);
+    const shaBefore = verifiedImg.sha256!;
+    assert.equal(shaBefore.length, 64);
+
+    // Backdate .md file mtime to 10 minutes ago, then replace ONLY the attachment binary content now!
+    const tenMinAgo = new Date(Date.now() - 600_000);
+    fs.utimesSync(archProjPath, tenMinAgo, tenMinAgo);
+    fs.utimesSync(csvAbs, tenMinAgo, tenMinAgo);
+    fs.utimesSync(imgAbs, tenMinAgo, tenMinAgo);
+
+    const reportBeforeReplace = store.getChangesReportSince(new Date(Date.now() - 60_000).toISOString());
+    assert.equal(
+      reportBeforeReplace.items.find((x) => x.id === "p_archived_s2"),
+      undefined
+    );
+
+    // Capture baseline bundleSha256 from wider window
+    const baselineEntry = store
+      .getChangesSince(new Date(Date.now() - 3600_000).toISOString())
+      .find((x) => x.id === "p_archived_s2")!;
+    assert.equal(baselineEntry.archived, true);
+    const mdShaBefore = baselineEntry.sha256;
+    const bundleBefore = baselineEntry.bundleSha256;
+
+    // Now overwrite imgAbs in-place WITHOUT touching p_archived_s2.md!
+    const sinceReplaceIso = new Date(Date.now() - 1000).toISOString();
+    fs.writeFileSync(imgAbs, Buffer.from("PNG_V2_REPLACED_SPECTRUM_PAYLOAD", "utf8"));
+
+    const reportAfterReplace = store.getChangesReportSince(sinceReplaceIso);
+    const updatedArchProj = reportAfterReplace.items.find((x) => x.id === "p_archived_s2");
+    assert.ok(updatedArchProj, "Replacing an attachment must surface the referencing note in getChangesReportSince");
+    assert.equal(updatedArchProj!.changeReason, "asset_modified");
+    assert.equal(updatedArchProj!.archived, true);
+    assert.equal(updatedArchProj!.sha256, mdShaBefore, ".md text sha256 stays unchanged");
+    assert.notEqual(updatedArchProj!.bundleSha256, bundleBefore, "bundleSha256 must change when attachment binary changes");
+
+    // Filtering includeArchived: false hides archived projects when caller explicitly asks
+    const activeOnly = store.getChangesReportSince(sinceReplaceIso, { includeArchived: false });
+    assert.equal(activeOnly.items.find((x) => x.id === "p_archived_s2"), undefined);
+
+    // 5. Deletion Ledger: deleted project & emptied daily file surface in deletedItems
+    const delEpoch = Date.now();
+    store.recordDeletion({
+      ts: new Date(delEpoch).toISOString(),
+      epochMs: delEpoch,
+      kind: "project",
+      id: "proj_obsolete_test",
+      title: "已废弃测试长任务",
+      reason: "deleted_by_user"
+    });
+    store.recordDeletion({
+      ts: new Date(delEpoch).toISOString(),
+      epochMs: delEpoch,
+      kind: "daily",
+      id: "2026-11-24",
+      reason: "emptied"
+    });
+    const finalReport = store.getChangesReportSince(sinceReplaceIso);
+    assert.equal(finalReport.deletedItems.length, 2);
+    assert.ok(finalReport.deletedItems.some((d) => d.kind === "project" && d.id === "proj_obsolete_test"));
+    assert.ok(finalReport.deletedItems.some((d) => d.kind === "daily" && d.id === "2026-11-24"));
+    assert.ok(finalReport.migrations.length >= 2);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -1340,7 +1340,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         )}
 
                         {(canOutdent || canIndent || canAddSubtask) && (
-                          <span className="inline-flex items-center gap-0.5 opacity-0 group-hover/line:opacity-100 transition-opacity font-ui select-none">
+                          <span className="inline-flex items-center gap-1 opacity-0 group-hover/line:opacity-100 transition-opacity font-ui select-none cursor-default">
                             {canOutdent && (
                               <button
                                 type="button"
@@ -1638,7 +1638,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 : undefined
             }
             onCopyMarkdown={() => {
-              const md = linesToMarkdown(normalizeSelectionSlice(projectSelectionInfo.items, false));
+              const md = linesToMarkdown(normalizeSelectionSlice(projectSelectionInfo.items, false), {
+                stripMeta: true
+              });
               if (md) navigator.clipboard?.writeText(md).catch(() => {});
             }}
             onDeleteSelected={() =>
@@ -1678,7 +1680,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     ? `复制已选 ${rowContextMenu.targetIds.length} 条为 Markdown`
                     : "复制为 Markdown",
                 onClick: () => {
-                  const md = linesToMarkdown(normalizeSelectionSlice(targetLines, false));
+                  const md = linesToMarkdown(normalizeSelectionSlice(targetLines, false), {
+                    stripMeta: true
+                  });
                   if (md) navigator.clipboard?.writeText(md).catch(() => {});
                 }
               }

@@ -89,10 +89,14 @@ export function normalizeLineIndents(lines: NoteLine[]): NoteLine[] {
 }
 
 const TRAILING_META_COMMENT_RE =
-  /\s*<!--\s*(?:(origin|created|updated|done):(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)|(nomove))\s*-->\s*$/;
+  /\s*<!--\s*(?:(origin|created|updated|done):(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)|(id):([A-Za-z0-9_-]{2,64})|(from):([A-Za-z0-9_.:-]{2,80})|(nomove))\s*-->\s*$/;
 
 /** Serialize NoteLine[] into clean standard Markdown compatible with Codex MCP (2 spaces per level, up to 10 levels) */
-export function linesToMarkdown(lines: NoteLine[]): string {
+export function linesToMarkdown(
+  lines: NoteLine[],
+  options?: { stripMeta?: boolean }
+): string {
+  const stripMeta = Boolean(options?.stripMeta);
   const valid = normalizeLineIndents(lines.filter((l) => l.type === "image" || stripHtml(l.html) !== ""));
   return valid
     .map((l) => {
@@ -101,13 +105,22 @@ export function linesToMarkdown(lines: NoteLine[]): string {
       }
       const prefix = "  ".repeat(Math.max(0, Math.min(9, l.indent ?? 0)));
       const text = htmlToInlineMarkdown(l.html);
-      const originMeta = l.origin ? ` <!-- origin:${l.origin} -->` : "";
-      const createdMeta = l.createdAt ? ` <!-- created:${l.createdAt} -->` : "";
-      const updatedMeta =
-        l.updatedAt && l.updatedAt !== l.createdAt ? ` <!-- updated:${l.updatedAt} -->` : "";
-      const doneMeta = l.type === "todo" && l.done && l.doneAt ? ` <!-- done:${l.doneAt} -->` : "";
-      const noMoveMeta = l.moveDismissed ? " <!-- nomove -->" : "";
-      const tailMeta = `${originMeta}${createdMeta}${updatedMeta}${doneMeta}${noMoveMeta}`;
+      let tailMeta = "";
+      if (!stripMeta) {
+        const idMeta =
+          l.id && /^[A-Za-z0-9_-]{2,64}$/.test(l.id) ? ` <!-- id:${l.id} -->` : "";
+        const fromMeta =
+          l.migratedFrom && /^[A-Za-z0-9_.:-]{2,80}$/.test(l.migratedFrom)
+            ? ` <!-- from:${l.migratedFrom} -->`
+            : "";
+        const originMeta = l.origin ? ` <!-- origin:${l.origin} -->` : "";
+        const createdMeta = l.createdAt ? ` <!-- created:${l.createdAt} -->` : "";
+        const updatedMeta =
+          l.updatedAt && l.updatedAt !== l.createdAt ? ` <!-- updated:${l.updatedAt} -->` : "";
+        const doneMeta = l.type === "todo" && l.done && l.doneAt ? ` <!-- done:${l.doneAt} -->` : "";
+        const noMoveMeta = l.moveDismissed ? " <!-- nomove -->" : "";
+        tailMeta = `${idMeta}${fromMeta}${originMeta}${createdMeta}${updatedMeta}${doneMeta}${noMoveMeta}`;
+      }
       if (l.type === "todo") {
         const mark = l.done ? "x" : l.doing ? "-" : " ";
         return `${prefix}- [${mark}] ${text}${tailMeta}`;
@@ -121,6 +134,7 @@ export function linesToMarkdown(lines: NoteLine[]): string {
 /** Parse standard Markdown lines (e.g. written by user or Codex MCP) into up-to-10-level NoteLine[] */
 export function markdownToLines(md: string): NoteLine[] {
   if (!md || !md.trim()) return [];
+  const seenIds = new Set<string>();
   const rawLines = md
     .replace(/\r\n/g, "\n")
     .split("\n")
@@ -131,6 +145,8 @@ export function markdownToLines(md: string): NoteLine[] {
       const indent = Math.min(9, Math.floor(leadStr.length / 2));
       let trimmed = raw.trimStart();
 
+      let parsedId: string | undefined;
+      let migratedFrom: string | undefined;
       let origin: string | undefined;
       let createdAt: string | undefined;
       let updatedAt: string | undefined;
@@ -139,8 +155,12 @@ export function markdownToLines(md: string): NoteLine[] {
       while (true) {
         const metaMatch = trimmed.match(TRAILING_META_COMMENT_RE);
         if (!metaMatch) break;
-        if (metaMatch[3] === "nomove") {
+        if (metaMatch[7] === "nomove") {
           moveDismissed = true;
+        } else if (metaMatch[3] === "id" && metaMatch[4]) {
+          if (!parsedId) parsedId = metaMatch[4].trim();
+        } else if (metaMatch[5] === "from" && metaMatch[6]) {
+          if (!migratedFrom) migratedFrom = metaMatch[6].trim();
         } else {
           const kind = metaMatch[1];
           const val = (metaMatch[2] || "").trim();
@@ -157,10 +177,14 @@ export function markdownToLines(md: string): NoteLine[] {
         trimmed = trimmed.slice(0, metaMatch.index).trimEnd();
       }
 
+      const resolvedId =
+        parsedId && !seenIds.has(parsedId) ? parsedId : uid();
+      seenIds.add(resolvedId);
+
       const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
       if (imgMatch) {
         return {
-          id: uid(),
+          id: resolvedId,
           type: "image",
           done: false,
           html: "",
@@ -175,12 +199,13 @@ export function markdownToLines(md: string): NoteLine[] {
         const done = ch === "x";
         const doing = !done && (ch === "-" || ch === "~");
         return {
-          id: uid(),
+          id: resolvedId,
           type: "todo",
           done,
           doing,
           html: inlineMarkdownToHtml(todoMatch[2]),
           indent,
+          migratedFrom,
           origin,
           createdAt,
           updatedAt,
@@ -191,11 +216,12 @@ export function markdownToLines(md: string): NoteLine[] {
       const bulletMatch = trimmed.match(/^[-*•]\s+(.*)$/);
       if (bulletMatch) {
         return {
-          id: uid(),
+          id: resolvedId,
           type: "bullet",
           done: false,
           html: inlineMarkdownToHtml(bulletMatch[1]),
           indent,
+          migratedFrom,
           origin,
           createdAt,
           updatedAt,
@@ -203,11 +229,12 @@ export function markdownToLines(md: string): NoteLine[] {
         };
       }
       return {
-        id: uid(),
+        id: resolvedId,
         type: "plain",
         done: false,
         html: inlineMarkdownToHtml(trimmed),
         indent,
+        migratedFrom,
         origin,
         createdAt,
         updatedAt,

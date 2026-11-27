@@ -114,6 +114,13 @@ body,
   white-space: pre-wrap;
   min-width: 28px;
   max-width: 100%;
+  padding-right: 44px;
+  cursor: text;
+}
+@media (max-width: 439px) {
+  .line-editor {
+    padding-right: 22px;
+  }
 }
 .line-editor:empty {
   min-width: 96px;

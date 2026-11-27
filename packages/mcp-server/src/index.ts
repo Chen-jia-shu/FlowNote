@@ -3,12 +3,12 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { FlowNoteStore, formatYMD } from "./store.js";
+import { FlowNoteStore, formatYMD, type TaskMigrationRecord } from "./store.js";
 
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.1.5";
+const MCP_VERSION = "2.1.6";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -28,6 +28,9 @@ server.tool(
       flowNoteDir: store.baseDir,
       dailyDir: store.dailyDir,
       projectsDir: store.projectsDir,
+      assetsDir: store.assetsDir,
+      migrationsLogPath: store.migrationsLogPath,
+      deletionsLogPath: store.deletionsLogPath,
       readOnly
     };
     return {
@@ -36,17 +39,48 @@ server.tool(
   }
 );
 
-function formatDailyText(date: string, weekday: string, lines: string[]): string {
+function formatMigratedOutBlock(migratedOut?: TaskMigrationRecord[]): string {
+  if (!migratedOut || migratedOut.length === 0) return "";
+  const lines: string[] = ["### 迁出留痕（防止旧日志漏项 / 次日重复统计）"];
+  for (const rec of migratedOut) {
+    const destLabel =
+      rec.targetKind === "project"
+        ? `长任务「${rec.targetTitle || rec.targetId}」(${rec.targetId})`
+        : `日期 ${rec.targetId}`;
+    lines.push(`- 迁往 ${destLabel}（于 ${rec.ts} · action=${rec.action}）：`);
+    for (const item of rec.items) {
+      const indent = "  ".repeat(Math.max(0, item.indent) + 1);
+      const status =
+        item.type === "todo"
+          ? item.done
+            ? "[x] "
+            : item.doing
+              ? "[-] "
+              : "[ ] "
+          : "";
+      lines.push(`${indent}- ${status}${item.text} <!-- id:${item.id} -->`);
+    }
+  }
+  return `\n${lines.join("\n")}`;
+}
+
+function formatDailyText(
+  date: string,
+  weekday: string,
+  lines: string[],
+  migratedOut?: TaskMigrationRecord[]
+): string {
+  const migSuffix = formatMigratedOutBlock(migratedOut);
   if (lines.length === 0) {
-    return `## ${date} (${weekday})\n（无记录）`;
+    return `## ${date} (${weekday})\n（无当前待办记录）${migSuffix}`;
   }
   const numbered = lines.map((l, i) => `L${i + 1}: ${l}`).join("\n");
-  return `## ${date} (${weekday})\n${numbered}`;
+  return `## ${date} (${weekday})\n${numbered}${migSuffix}`;
 }
 
 server.tool(
   "get_week_notes",
-  "Read a full 7-day week of FlowNote sticky notes with line numbers (supports rolling 7 days or Monday-Sunday natural week).",
+  "Read a full 7-day week of FlowNote sticky notes with line numbers and task migration provenance (supports rolling 7 days or Monday-Sunday natural week).",
   {
     anchor_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Reference date YYYY-MM-DD (defaults to today)"),
     mode: z.enum(["rolling", "natural"]).optional().describe("'rolling' (anchor + 6 days) or 'natural' (Mon-Sun)"),
@@ -55,7 +89,9 @@ server.tool(
   async ({ anchor_date, mode, week_offset }) => {
     const anchor = anchor_date ?? formatYMD(new Date());
     const notes = store.getWeekNotes(anchor, mode ?? "rolling", week_offset ?? 0);
-    const body = notes.map(n => formatDailyText(n.date, n.weekday, n.lines)).join("\n\n");
+    const body = notes
+      .map((n) => formatDailyText(n.date, n.weekday, n.lines, n.migratedOut))
+      .join("\n\n");
     return {
       content: [{ type: "text", text: `FlowNote 目录: ${store.dailyDir}\n\n${body}` }]
     };
@@ -84,27 +120,29 @@ server.tool(
 
 server.tool(
   "get_note_by_date",
-  "Read all sticky note outline lines for a specific date (YYYY-MM-DD) with line numbers.",
+  "Read all sticky note outline lines for a specific date (YYYY-MM-DD) with line numbers and any tasks migrated out of that date.",
   {
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Target date in YYYY-MM-DD format")
   },
   async ({ date }) => {
     const note = store.getNoteByDate(date);
     return {
-      content: [{ type: "text", text: formatDailyText(note.date, note.weekday, note.lines) }]
+      content: [
+        { type: "text", text: formatDailyText(note.date, note.weekday, note.lines, note.migratedOut) }
+      ]
     };
   }
 );
 
 server.tool(
   "get_day_full",
-  "Read BOTH the Time Flow todo outline AND the free-form '## 当日随记' Markdown daily note for a specific date (YYYY-MM-DD), along with file lastModified timestamp.",
+  "Read BOTH the Time Flow todo outline (plus migrated-out task provenance) AND the free-form '## 当日随记' Markdown daily note for a specific date (YYYY-MM-DD), along with file lastModified timestamp.",
   {
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Target date in YYYY-MM-DD format")
   },
   async ({ date }) => {
     const full = store.getDayFull(date);
-    const parts = [formatDailyText(full.date, full.weekday, full.lines)];
+    const parts = [formatDailyText(full.date, full.weekday, full.lines, full.migratedOut)];
     if (full.dailyNote && full.dailyNote.trim()) {
       parts.push(`### 当日随记\n${full.dailyNote}`);
     } else {
@@ -121,45 +159,171 @@ server.tool(
 
 server.tool(
   "get_changes_since",
-  "Return every Timeflow daily file (outline + daily note) and Long-Term Task file modified on or after a given ISO timestamp, with stable sha256 fingerprints and referenced asset paths. Pass summary_only=true to get a lightweight structured JSON manifest for deduplicated archiving and on-demand body fetching.",
+  "Return every Timeflow daily file and Long-Term Task file modified (content, referenced attachments, or task migrations) on or after a given ISO timestamp, along with explicit archived status, deleted files, task migrations, and per-asset existence/readability/sha256.",
   {
     since_iso: z.string().min(10).describe("ISO-8601 timestamp, e.g. '2026-11-25T00:00:00+08:00'"),
     summary_only: z
       .boolean()
       .optional()
-      .describe("If true, return compact structured JSON manifest (id, kind, lastModified, sha256, counts, assetPaths) without full body text")
+      .describe("If true, return compact structured JSON manifest (items with archived/sha256/bundleSha256/assets, deletedItems, migrations) without full body text"),
+    include_archived: z
+      .boolean()
+      .optional()
+      .describe("Include archived Long-Term Task files (defaults to true so newly archived projects are visible with archived=true; pass false to exclude archived projects)")
   },
-  async ({ since_iso, summary_only }) => {
-    const changes = store.getChangesSince(since_iso);
+  async ({ since_iso, summary_only, include_archived }) => {
+    const report = store.getChangesReportSince(since_iso, {
+      includeArchived: include_archived ?? true
+    });
     if (summary_only) {
-      const manifest = changes.map((c) => ({
+      const manifest = report.items.map((c) => ({
         kind: c.kind,
         id: c.id,
         title: c.title,
+        ...(c.kind === "project" ? { archived: Boolean(c.archived) } : {}),
+        changeReason: c.changeReason,
         lastModified: c.lastModified,
         sha256: c.sha256,
+        bundleSha256: c.bundleSha256,
         outlineCount: c.outlineCount,
         dailyNoteChars: c.dailyNoteChars,
-        assetPaths: c.assetPaths
+        assetPaths: c.assetPaths,
+        assets: c.assets.map((a) => ({
+          path: a.path,
+          exists: a.exists,
+          readable: a.readable,
+          sizeBytes: a.sizeBytes ?? null,
+          sha256: a.sha256 ?? null,
+          lastModified: a.lastModified ?? null
+        })),
+        ...(c.migratedOut && c.migratedOut.length > 0 ? { migratedOutCount: c.migratedOut.length } : {})
       }));
       return {
-        content: [{ type: "text", text: JSON.stringify({ since: since_iso, count: manifest.length, items: manifest }, null, 2) }]
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(
+              {
+                since: report.since,
+                includeArchived: report.includeArchived,
+                count: manifest.length,
+                deletedCount: report.deletedItems.length,
+                migrationCount: report.migrations.length,
+                items: manifest,
+                deletedItems: report.deletedItems,
+                migrations: report.migrations
+              },
+              null,
+              2
+            )
+          }
+        ]
       };
     }
-    if (changes.length === 0) {
-      return { content: [{ type: "text", text: `自 ${since_iso} 以来暂无文件变动。` }] };
+
+    if (
+      report.items.length === 0 &&
+      report.deletedItems.length === 0 &&
+      report.migrations.length === 0
+    ) {
+      return { content: [{ type: "text", text: `自 ${since_iso} 以来暂无文件、附件、迁移或删除变动。` }] };
     }
-    const blocks = changes.map((c) => {
-      const metaSuffix = `sha256=${c.sha256.slice(0, 12)}${c.assetPaths.length > 0 ? ` · 附件=${c.assetPaths.join(", ")}` : ""}`;
+
+    const sections: string[] = [];
+    for (const c of report.items) {
+      const assetSummary =
+        c.assets.length > 0
+          ? ` · 附件=${c.assets
+              .map((a) =>
+                !a.exists
+                  ? `${a.path}[缺失!]`
+                  : !a.readable
+                    ? `${a.path}[不可读!]`
+                    : `${a.path}[sha256=${(a.sha256 || "").slice(0, 8)}]`
+              )
+              .join(", ")}`
+          : "";
+      const metaSuffix = `reason=${c.changeReason} · sha256=${c.sha256.slice(0, 12)} · bundle=${c.bundleSha256.slice(0, 12)}${assetSummary}`;
       if (c.kind === "daily") {
-        const outline = c.outlineLines?.length ? c.outlineLines.join("\n") : "（无待办行）";
+        const outline = c.outlineLines?.length ? c.outlineLines.join("\n") : "（无当前待办行）";
+        const mig = formatMigratedOutBlock(c.migratedOut);
         const note = c.dailyNote ? `\n\n[当日随记]\n${c.dailyNote}` : "";
-        return `## [每日] ${c.id}（更新于 ${c.lastModified} · ${metaSuffix}）\n${outline}${note}`;
+        sections.push(
+          `## [每日] ${c.id}（更新于 ${c.lastModified} · ${metaSuffix}）\n${outline}${mig}${note}`
+        );
+      } else {
+        const archTag = c.archived ? "[已归档 archived=true]" : "[进行中 archived=false]";
+        sections.push(
+          `## [长任务] ${archTag} ${c.title || c.id} (${c.id}，更新于 ${c.lastModified} · ${metaSuffix})\n${(c.content || "").trim()}`
+        );
       }
-      return `## [长任务] ${c.title || c.id} (${c.id}，更新于 ${c.lastModified} · ${metaSuffix})\n${(c.content || "").trim()}`;
+    }
+
+    if (report.deletedItems.length > 0) {
+      const delLines = report.deletedItems.map(
+        (d) =>
+          `- [${d.kind}] ${d.title ? `${d.title} (${d.id})` : d.id} | 删除时间: ${d.ts}${
+            d.reason ? ` | 原因: ${d.reason}` : ""
+          }`
+      );
+      sections.push(`## [已删除文件记录] (${report.deletedItems.length})\n${delLines.join("\n")}`);
+    }
+
+    if (report.migrations.length > 0) {
+      const migLines = report.migrations.map((m) => {
+        const src =
+          m.sourceKind === "project"
+            ? `长任务「${m.sourceTitle || m.sourceId}」(${m.sourceId})`
+            : `日期 ${m.sourceId}`;
+        const dst =
+          m.targetKind === "project"
+            ? `长任务「${m.targetTitle || m.targetId}」(${m.targetId})`
+            : `日期 ${m.targetId}`;
+        return `- [${m.ts}] ${src} → ${dst} (${m.action}，共 ${m.items.length} 条): ${m.items
+          .map((it) => `${it.text} [id:${it.id}]`)
+          .join("；")}`;
+      });
+      sections.push(`## [任务迁移事件] (${report.migrations.length})\n${migLines.join("\n")}`);
+    }
+
+    return {
+      content: [
+        {
+          type: "text",
+          text: `自 ${since_iso} 起共 ${report.items.length} 处文件/附件更新、${report.deletedItems.length} 处删除、${report.migrations.length} 次任务迁移：\n\n${sections.join("\n\n---\n\n")}`
+        }
+      ]
+    };
+  }
+);
+
+server.tool(
+  "verify_assets",
+  "Standalone attachment verification: inspect all local attachments (images, CSV/PDF/files, filenames with spaces, archived project attachments) for existence, readability, byte size, binary sha256, and referencing notes.",
+  {
+    date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional()
+      .describe("Optional YYYY-MM-DD date to verify only that day's attachments"),
+    project_id_or_title: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Optional project ID or title keyword to verify only that project's attachments"),
+    include_archived: z
+      .boolean()
+      .optional()
+      .describe("Include archived projects when scanning all notes (default true)")
+  },
+  async ({ date, project_id_or_title, include_archived }) => {
+    const result = store.verifyAssets({
+      date,
+      projectIdOrTitle: project_id_or_title,
+      includeArchived: include_archived ?? true
     });
     return {
-      content: [{ type: "text", text: `自 ${since_iso} 起共 ${changes.length} 处更新：\n\n${blocks.join("\n\n---\n\n")}` }]
+      content: [{ type: "text", text: JSON.stringify(result, null, 2) }]
     };
   }
 );
@@ -211,7 +375,7 @@ if (!readOnly) {
       return {
         content: [{
           type: "text",
-          text: `已追加到 ${date}：\n\n${formatDailyText(updated.date, updated.weekday, updated.lines)}`
+          text: `已追加到 ${date}：\n\n${formatDailyText(updated.date, updated.weekday, updated.lines, updated.migratedOut)}`
         }]
       };
     }
@@ -272,7 +436,7 @@ if (!readOnly) {
       return {
         content: [{
           type: "text",
-          text: `已在 ${date} 第 ${res.insertedLine} 行插入子待办：\n${res.lineText}\n\n${formatDailyText(res.note.date, res.note.weekday, res.note.lines)}`
+          text: `已在 ${date} 第 ${res.insertedLine} 行插入子待办：\n${res.lineText}\n\n${formatDailyText(res.note.date, res.note.weekday, res.note.lines, res.note.migratedOut)}`
         }]
       };
     }
@@ -291,7 +455,7 @@ if (!readOnly) {
       return {
         content: [{
           type: "text",
-          text: `已更新 ${date} 第 ${line_number} 行：\n\n${formatDailyText(updated.date, updated.weekday, updated.lines)}`
+          text: `已更新 ${date} 第 ${line_number} 行：\n\n${formatDailyText(updated.date, updated.weekday, updated.lines, updated.migratedOut)}`
         }]
       };
     }
@@ -330,7 +494,7 @@ if (!readOnly) {
 
 server.tool(
   "list_projects",
-  "List all dedicated FlowNote Long-Term Task pages with tri-state progress counts (todo / doing / done).",
+  "List all dedicated FlowNote Long-Term Task pages with tri-state progress counts (todo / doing / done) and explicit archived status.",
   {
     include_archived: z.boolean().optional().describe("Include completed/archived projects")
   },
@@ -342,7 +506,7 @@ server.tool(
     const text = list
       .map(
         (p) =>
-          `- [${p.id}] ${p.title}（立项 ${p.createdAt}）| 已完成 ${p.doneCount}/${p.totalTodos} · 运行中 ${p.doingCount} · 进展日志 ${p.logCount} 条 · ${
+          `- [${p.id}]${p.archived ? " [已归档]" : ""} ${p.title}（立项 ${p.createdAt}）| 已完成 ${p.doneCount}/${p.totalTodos} · 运行中 ${p.doingCount} · 进展日志 ${p.logCount} 条 · ${
             p.hasNotes ? `项目笔记 ${p.notesChars}字` : "项目笔记 空"
           }`
       )

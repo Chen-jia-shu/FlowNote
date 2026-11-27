@@ -1,7 +1,15 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { AppSettings, DockedSide, FontProfile, LocationCoords, NoteLine, ProjectTask } from "./types";
+import type {
+  AppSettings,
+  DockedSide,
+  FontProfile,
+  LocationCoords,
+  NoteLine,
+  ProjectTask,
+  TaskMigrationRecord
+} from "./types";
 import type { TextSelectionState } from "./inlineFormat";
 import { parseDayFile, serializeDayFile, getTodayYMD, uid } from "./utils";
 import { markdownToProject, projectToMarkdown } from "./projectUtils";
@@ -458,9 +466,15 @@ export async function saveProject(project: ProjectTask): Promise<void> {
   }
 }
 
-export async function deleteProject(id: string): Promise<void> {
+const WEB_MIGRATIONS_KEY = "flownote_desktop_web_migrations_v1";
+
+export async function deleteProject(id: string, title?: string): Promise<void> {
   if (isTauriRuntime()) {
-    await invoke("delete_project_file", { id });
+    await invoke("delete_project_file", {
+      id,
+      title: title ?? null,
+      deletedAt: new Date().toISOString()
+    });
     return;
   }
   try {
@@ -469,6 +483,29 @@ export async function deleteProject(id: string): Promise<void> {
     const map: Record<string, ProjectTask> = JSON.parse(raw);
     delete map[id];
     localStorage.setItem(WEB_PROJECTS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export async function recordTaskMigration(record: TaskMigrationRecord): Promise<void> {
+  if (!record.items || record.items.length === 0) return;
+  if (isTauriRuntime()) {
+    try {
+      await invoke("append_meta_log", {
+        logName: "migrations.jsonl",
+        entryJson: JSON.stringify(record)
+      });
+    } catch {
+      // ignore non-fatal audit failure
+    }
+    return;
+  }
+  try {
+    const raw = localStorage.getItem(WEB_MIGRATIONS_KEY);
+    const arr: TaskMigrationRecord[] = raw ? JSON.parse(raw) : [];
+    arr.push(record);
+    localStorage.setItem(WEB_MIGRATIONS_KEY, JSON.stringify(arr.slice(-500)));
   } catch {
     // ignore
   }

@@ -5,6 +5,64 @@ import crypto from "node:crypto";
 
 export type WeekMode = "rolling" | "natural";
 
+export interface TaskMigrationItem {
+  id: string;
+  text: string;
+  type: "bullet" | "todo" | "plain" | "image";
+  indent: number;
+  done: boolean;
+  doing?: boolean;
+}
+
+export interface TaskMigrationRecord {
+  ts: string;
+  epochMs: number;
+  action: string;
+  sourceKind: "daily" | "project";
+  sourceId: string;
+  sourceTitle?: string;
+  targetKind: "daily" | "project";
+  targetId: string;
+  targetTitle?: string;
+  items: TaskMigrationItem[];
+}
+
+export interface DeletedItemEntry {
+  ts: string;
+  epochMs: number;
+  kind: "daily" | "project";
+  id: string;
+  title?: string;
+  reason?: string;
+}
+
+export interface AssetVerification {
+  path: string;
+  exists: boolean;
+  readable: boolean;
+  sizeBytes?: number;
+  sha256?: string;
+  lastModified?: string;
+  mtimeMs?: number;
+}
+
+export interface AssetVerificationSummary {
+  totalReferenced: number;
+  okCount: number;
+  missingCount: number;
+  unreadableCount: number;
+  items: Array<
+    AssetVerification & {
+      referencedBy: Array<{
+        kind: "daily" | "project";
+        id: string;
+        title?: string;
+        archived?: boolean;
+      }>;
+    }
+  >;
+}
+
 export interface DailyNote {
   date: string;
   weekday: string;
@@ -12,34 +70,184 @@ export interface DailyNote {
   exists: boolean;
   dailyNote?: string;
   lastModified?: string;
+  migratedOut?: TaskMigrationRecord[];
 }
+
+export type ChangeReason =
+  | "content"
+  | "asset_modified"
+  | "content_and_asset"
+  | "migration_out";
 
 export interface ChangedFileEntry {
   kind: "daily" | "project";
   id: string;
   title?: string;
+  archived?: boolean;
+  changeReason: ChangeReason;
   lastModified: string;
   sha256: string;
+  bundleSha256: string;
   outlineCount?: number;
   dailyNoteChars?: number;
   assetPaths: string[];
+  assets: AssetVerification[];
+  migratedOut?: TaskMigrationRecord[];
   outlineLines?: string[];
   dailyNote?: string;
   content?: string;
 }
 
-function sha256Hex(raw: string): string {
-  return crypto.createHash("sha256").update(raw, "utf8").digest("hex");
+export interface ChangesReport {
+  since: string;
+  includeArchived: boolean;
+  items: ChangedFileEntry[];
+  deletedItems: DeletedItemEntry[];
+  migrations: TaskMigrationRecord[];
 }
 
-function extractAssetPaths(raw: string): string[] {
-  const found = new Set<string>();
-  const re = /(?:!\[[^\]]*\]\(|src=["'])\s*\.?\/?(assets\/[^)"'\s]+)/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(raw)) !== null) {
-    if (m[1]) found.add(m[1]);
+function sha256Hex(raw: string | Buffer): string {
+  return crypto.createHash("sha256").update(raw).digest("hex");
+}
+
+function normalizeCandidateAssetPath(rawCandidate: string, baseDir?: string): string | null {
+  let s = (rawCandidate || "").trim();
+  if (!s) return null;
+
+  // Ignore external protocols, data URIs, anchors, or Tauri runtime URLs
+  if (/^(?:https?:|mailto:|tel:|data:|blob:|javascript:|asset:|tauri:|#)/i.test(s)) {
+    return null;
   }
+
+  // Decode percent-encoded spaces/UTF-8 (e.g. assets/S2%20%E5%85%89%E8%B0%B1.png)
+  if (/%[0-9A-Fa-f]{2}/.test(s)) {
+    try {
+      s = decodeURIComponent(s);
+    } catch {
+      // keep raw string if malformed percent sequence
+    }
+  }
+
+  s = s.replace(/\\/g, "/").trim();
+  // Normalize ./assets/... or ../assets/... (when written relative to daily/ or projects/)
+  s = s.replace(/^(?:\.\/)+/, "");
+  if (/^\.\.\/assets\//i.test(s)) {
+    s = s.slice(3);
+  }
+  s = s.replace(/^\/+/, "");
+
+  // Strip query/hash suffix if present on relative path
+  const qIdx = s.search(/[?#]/);
+  if (qIdx >= 0) {
+    s = s.slice(0, qIdx).trim();
+  }
+  if (!s) return null;
+
+  const isAssetsDir = /^assets\/.+/i.test(s);
+  const ext = path.posix.extname(s).toLowerCase();
+  const isNonMdAttachmentFile =
+    ext !== "" && ext !== ".md" && ext !== ".markdown" && !s.includes("://");
+
+  if (!isAssetsDir && !isNonMdAttachmentFile) {
+    return null;
+  }
+
+  if (baseDir) {
+    const resolvedBase = path.resolve(baseDir);
+    const resolvedTarget = path.resolve(resolvedBase, s);
+    if (
+      resolvedTarget !== resolvedBase &&
+      !resolvedTarget.startsWith(resolvedBase + path.sep)
+    ) {
+      return null;
+    }
+  } else if (s.split("/").includes("..")) {
+    return null;
+  }
+
+  return s;
+}
+
+export function extractAssetPaths(raw: string, baseDir?: string): string[] {
+  if (!raw) return [];
+  const found = new Set<string>();
+  const addCandidate = (candidate: string | undefined) => {
+    if (!candidate) return;
+    const norm = normalizeCandidateAssetPath(candidate, baseDir);
+    if (norm) found.add(norm);
+  };
+
+  // 1. Markdown links/images with angle-bracket destinations: ![alt](<assets/S2 光谱.png> "title") or [data](<assets/raw 01.csv>)
+  const angleLinkRe = /!?\[[^\]]*\]\(\s*<([^>\r\n]+)>\s*(?:["'][^"'\r\n]*["']\s*)?\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = angleLinkRe.exec(raw)) !== null) {
+    addCandidate(m[1]);
+  }
+
+  // 2. Standard Markdown links/images (including unquoted spaces in filenames): ![alt](assets/S2 光谱.png) or [pdf](assets/report.pdf "title")
+  const mdLinkRe = /!?\[[^\]]*\]\(\s*([^)<>\r\n]+?)\s*(?:\s+["'][^"'\r\n]*["']\s*)?\)/g;
+  while ((m = mdLinkRe.exec(raw)) !== null) {
+    addCandidate(m[1]);
+  }
+
+  // 3. HTML src="..." or href="..." attributes
+  const htmlAttrRe = /\b(?:src|href)=["']([^"'\r\n]+)["']/gi;
+  while ((m = htmlAttrRe.exec(raw)) !== null) {
+    addCandidate(m[1]);
+  }
+
+  // 4. Obsidian-style WikiLinks: ![[assets/S2 光谱.png|600]] or [[assets/data.csv]]
+  const wikiLinkRe = /!?\[\[([^\]|#\r\n]+)(?:#[^\]|\r\n]*)?(?:\|[^\]]*)?\]\]/g;
+  while ((m = wikiLinkRe.exec(raw)) !== null) {
+    addCandidate(m[1]);
+  }
+
   return Array.from(found);
+}
+
+function computeBundleSha256(textSha256: string, assets: AssetVerification[]): string {
+  if (assets.length === 0) {
+    return textSha256;
+  }
+  const payload = JSON.stringify({
+    textSha256,
+    assets: assets.map((a) => ({
+      path: a.path,
+      exists: a.exists,
+      readable: a.readable,
+      sizeBytes: a.sizeBytes ?? null,
+      sha256: a.sha256 ?? null
+    }))
+  });
+  return sha256Hex(payload);
+}
+
+function parseProjectMetaFlags(raw: string): {
+  title?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  archived: boolean;
+} {
+  const titleMatch = raw.match(/^#\s+(.+)$/m);
+  const metaBlock = raw.match(/<!--\s*project-meta:([^>]*)-->/);
+  let createdAt: string | undefined;
+  let updatedAt: string | undefined;
+  let archived = false;
+  if (metaBlock) {
+    const body = metaBlock[1];
+    const cm = body.match(/created=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
+    const um = body.match(/updated=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
+    const am = body.match(/archived=(true|false)/);
+    if (cm) createdAt = cm[1].replace("T", " ");
+    if (um) updatedAt = um[1].replace("T", " ");
+    if (am) archived = am[1] === "true";
+  }
+  return {
+    title: titleMatch ? titleMatch[1].trim() : undefined,
+    createdAt,
+    updatedAt,
+    archived
+  };
 }
 
 const DAY_NOTE_ANCHOR = "<!-- flownote:day-note -->";
@@ -172,15 +380,21 @@ export class FlowNoteStore {
   public readonly baseDir: string;
   public readonly dailyDir: string;
   public readonly projectsDir: string;
+  public readonly assetsDir: string;
   public readonly metaDir: string;
   public readonly historyLogPath: string;
+  public readonly migrationsLogPath: string;
+  public readonly deletionsLogPath: string;
 
   constructor(baseDir: string = getDefaultFlowNoteDir()) {
     this.baseDir = path.resolve(baseDir);
     this.dailyDir = path.join(this.baseDir, "daily");
     this.projectsDir = path.join(this.baseDir, "projects");
+    this.assetsDir = path.join(this.baseDir, "assets");
     this.metaDir = path.join(this.baseDir, ".flownote");
     this.historyLogPath = path.join(this.metaDir, "history.log");
+    this.migrationsLogPath = path.join(this.metaDir, "migrations.jsonl");
+    this.deletionsLogPath = path.join(this.metaDir, "deletions.jsonl");
     this.ensureDirs();
   }
 
@@ -214,6 +428,217 @@ export class FlowNoteStore {
     fs.appendFileSync(this.historyLogPath, entry + "\n", "utf8");
   }
 
+  public recordMigration(record: TaskMigrationRecord): void {
+    this.ensureDirs();
+    const normalized: TaskMigrationRecord = {
+      ...record,
+      epochMs: Number.isFinite(record.epochMs) ? record.epochMs : Date.parse(record.ts) || Date.now()
+    };
+    fs.appendFileSync(this.migrationsLogPath, JSON.stringify(normalized) + "\n", "utf8");
+  }
+
+  public recordDeletion(entry: DeletedItemEntry): void {
+    this.ensureDirs();
+    const normalized: DeletedItemEntry = {
+      ...entry,
+      epochMs: Number.isFinite(entry.epochMs) ? entry.epochMs : Date.parse(entry.ts) || Date.now()
+    };
+    fs.appendFileSync(this.deletionsLogPath, JSON.stringify(normalized) + "\n", "utf8");
+  }
+
+  public getMigrations(opts?: {
+    sinceMs?: number;
+    sourceKind?: "daily" | "project";
+    sourceId?: string;
+    targetKind?: "daily" | "project";
+    targetId?: string;
+  }): TaskMigrationRecord[] {
+    if (!fs.existsSync(this.migrationsLogPath)) return [];
+    const raw = fs.readFileSync(this.migrationsLogPath, "utf8");
+    const out: TaskMigrationRecord[] = [];
+    for (const ln of raw.split(/\r?\n/)) {
+      const trimmed = ln.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed) as TaskMigrationRecord;
+        const epochMs = Number.isFinite(parsed.epochMs) ? parsed.epochMs : Date.parse(parsed.ts);
+        if (!Number.isFinite(epochMs)) continue;
+        parsed.epochMs = epochMs;
+        if (opts?.sinceMs !== undefined && epochMs < opts.sinceMs) continue;
+        if (opts?.sourceKind && parsed.sourceKind !== opts.sourceKind) continue;
+        if (opts?.sourceId && parsed.sourceId !== opts.sourceId) continue;
+        if (opts?.targetKind && parsed.targetKind !== opts.targetKind) continue;
+        if (opts?.targetId && parsed.targetId !== opts.targetId) continue;
+        out.push(parsed);
+      } catch {
+        // skip malformed lines
+      }
+    }
+    return out.sort((a, b) => a.epochMs - b.epochMs);
+  }
+
+  public getDeletionsSince(sinceMs: number): DeletedItemEntry[] {
+    if (!fs.existsSync(this.deletionsLogPath)) return [];
+    const raw = fs.readFileSync(this.deletionsLogPath, "utf8");
+    const latestByKey = new Map<string, DeletedItemEntry>();
+    for (const ln of raw.split(/\r?\n/)) {
+      const trimmed = ln.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed) as DeletedItemEntry;
+        const epochMs = Number.isFinite(parsed.epochMs) ? parsed.epochMs : Date.parse(parsed.ts);
+        if (!Number.isFinite(epochMs) || epochMs < sinceMs) continue;
+        if (parsed.kind !== "daily" && parsed.kind !== "project") continue;
+        parsed.epochMs = epochMs;
+        if (!parsed.ts || !parsed.ts.trim()) {
+          parsed.ts = new Date(epochMs).toISOString();
+        }
+        const key = `${parsed.kind}:${parsed.id}`;
+        const prev = latestByKey.get(key);
+        if (!prev || epochMs >= prev.epochMs) {
+          latestByKey.set(key, parsed);
+        }
+      } catch {
+        // skip malformed lines
+      }
+    }
+    const out: DeletedItemEntry[] = [];
+    for (const entry of latestByKey.values()) {
+      const diskPath =
+        entry.kind === "daily"
+          ? path.join(this.dailyDir, `${entry.id}.md`)
+          : path.join(this.projectsDir, `${entry.id}.md`);
+      // Only report as deleted if the file is currently absent on disk
+      if (!fs.existsSync(diskPath)) {
+        out.push(entry);
+      }
+    }
+    return out.sort((a, b) => b.epochMs - a.epochMs);
+  }
+
+  public inspectAsset(relPath: string): AssetVerification {
+    const resolvedBase = path.resolve(this.baseDir);
+    const absPath = path.resolve(resolvedBase, relPath);
+    if (absPath !== resolvedBase && !absPath.startsWith(resolvedBase + path.sep)) {
+      return { path: relPath, exists: false, readable: false };
+    }
+    try {
+      if (!fs.existsSync(absPath)) {
+        return { path: relPath, exists: false, readable: false };
+      }
+      const stat = fs.statSync(absPath);
+      if (!stat.isFile()) {
+        return { path: relPath, exists: false, readable: false };
+      }
+      try {
+        const buf = fs.readFileSync(absPath);
+        return {
+          path: relPath,
+          exists: true,
+          readable: true,
+          sizeBytes: stat.size,
+          sha256: sha256Hex(buf),
+          lastModified: stat.mtime.toISOString(),
+          mtimeMs: stat.mtimeMs
+        };
+      } catch {
+        return {
+          path: relPath,
+          exists: true,
+          readable: false,
+          sizeBytes: stat.size,
+          lastModified: stat.mtime.toISOString(),
+          mtimeMs: stat.mtimeMs
+        };
+      }
+    } catch {
+      return { path: relPath, exists: false, readable: false };
+    }
+  }
+
+  public verifyAssets(opts?: {
+    date?: string;
+    projectIdOrTitle?: string;
+    includeArchived?: boolean;
+  }): AssetVerificationSummary {
+    this.ensureDirs();
+    const includeArchived = opts?.includeArchived ?? true;
+    const refsMap = new Map<
+      string,
+      Array<{ kind: "daily" | "project"; id: string; title?: string; archived?: boolean }>
+    >();
+
+    const collectFromRaw = (
+      raw: string,
+      ref: { kind: "daily" | "project"; id: string; title?: string; archived?: boolean }
+    ) => {
+      for (const p of extractAssetPaths(raw, this.baseDir)) {
+        const list = refsMap.get(p) || [];
+        list.push(ref);
+        refsMap.set(p, list);
+      }
+    };
+
+    if (opts?.date) {
+      const fp = this.notePath(opts.date);
+      if (fs.existsSync(fp)) {
+        collectFromRaw(fs.readFileSync(fp, "utf8"), { kind: "daily", id: opts.date });
+      }
+    } else if (opts?.projectIdOrTitle) {
+      const proj = this.getProject(opts.projectIdOrTitle);
+      const meta = parseProjectMetaFlags(proj.content);
+      collectFromRaw(proj.content, {
+        kind: "project",
+        id: proj.id,
+        title: meta.title || proj.id,
+        archived: meta.archived
+      });
+    } else {
+      for (const f of fs.readdirSync(this.dailyDir).filter((n) => n.endsWith(".md")).sort()) {
+        const date = f.slice(0, -3);
+        if (!DATE_RE.test(date)) continue;
+        const raw = fs.readFileSync(path.join(this.dailyDir, f), "utf8");
+        collectFromRaw(raw, { kind: "daily", id: date });
+      }
+      for (const f of fs.readdirSync(this.projectsDir).filter((n) => n.endsWith(".md")).sort()) {
+        const id = f.slice(0, -3);
+        if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) continue;
+        const raw = fs.readFileSync(path.join(this.projectsDir, f), "utf8");
+        const meta = parseProjectMetaFlags(raw);
+        if (!includeArchived && meta.archived) continue;
+        collectFromRaw(raw, {
+          kind: "project",
+          id,
+          title: meta.title || id,
+          archived: meta.archived
+        });
+      }
+    }
+
+    const items: AssetVerificationSummary["items"] = [];
+    let okCount = 0;
+    let missingCount = 0;
+    let unreadableCount = 0;
+
+    for (const [assetPath, referencedBy] of Array.from(refsMap.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0])
+    )) {
+      const status = this.inspectAsset(assetPath);
+      if (!status.exists) missingCount += 1;
+      else if (!status.readable) unreadableCount += 1;
+      else okCount += 1;
+      items.push({ ...status, referencedBy });
+    }
+
+    return {
+      totalReferenced: items.length,
+      okCount,
+      missingCount,
+      unreadableCount,
+      items
+    };
+  }
+
   /** Atomic write: write to temp file in same directory then rename */
   private atomicWrite(filePath: string, content: string): void {
     this.ensureDirs();
@@ -242,8 +667,16 @@ export class FlowNoteStore {
 
   public getNoteByDate(date: string): DailyNote {
     const filePath = this.notePath(date);
+    const migratedOut = this.getMigrations({ sourceKind: "daily", sourceId: date });
     if (!fs.existsSync(filePath)) {
-      return { date, weekday: getWeekdayCN(date), lines: [], exists: false, dailyNote: "" };
+      return {
+        date,
+        weekday: getWeekdayCN(date),
+        lines: [],
+        exists: false,
+        dailyNote: "",
+        ...(migratedOut.length > 0 ? { migratedOut } : {})
+      };
     }
     const raw = fs.readFileSync(filePath, "utf8");
     const stat = fs.statSync(filePath);
@@ -254,7 +687,8 @@ export class FlowNoteStore {
       lines,
       exists: true,
       dailyNote,
-      lastModified: stat.mtime.toISOString()
+      lastModified: stat.mtime.toISOString(),
+      ...(migratedOut.length > 0 ? { migratedOut } : {})
     };
   }
 
@@ -277,12 +711,19 @@ export class FlowNoteStore {
     return { date, appended: body, dailyNote: nextDailyNote };
   }
 
-  public getChangesSince(sinceIso: string): ChangedFileEntry[] {
+  public getChangesReportSince(
+    sinceIso: string,
+    opts?: { includeArchived?: boolean }
+  ): ChangesReport {
     this.ensureDirs();
     const sinceMs = Date.parse(sinceIso);
     if (!Number.isFinite(sinceMs)) {
       throw new Error(`Invalid ISO timestamp "${sinceIso}". Expected e.g. "2026-11-25T00:00:00+08:00".`);
     }
+    const includeArchived = opts?.includeArchived ?? true;
+    const allMigrations = this.getMigrations();
+    const migrationsSince = allMigrations.filter((m) => m.epochMs >= sinceMs);
+    const deletedItems = this.getDeletionsSince(sinceMs);
     const entries: ChangedFileEntry[] = [];
 
     for (const f of fs.readdirSync(this.dailyDir).filter((name) => name.endsWith(".md"))) {
@@ -290,17 +731,46 @@ export class FlowNoteStore {
       if (!DATE_RE.test(date)) continue;
       const fullPath = path.join(this.dailyDir, f);
       const stat = fs.statSync(fullPath);
-      if (stat.mtimeMs >= sinceMs) {
-        const raw = fs.readFileSync(fullPath, "utf8");
+      const raw = fs.readFileSync(fullPath, "utf8");
+      const assetPaths = extractAssetPaths(raw, this.baseDir);
+      const assets = assetPaths.map((p) => this.inspectAsset(p));
+      const dayMigrations = allMigrations.filter(
+        (m) => m.sourceKind === "daily" && m.sourceId === date
+      );
+
+      const contentChanged = stat.mtimeMs >= sinceMs;
+      const assetChanged = assets.some((a) => (a.mtimeMs ?? 0) >= sinceMs);
+      const migrationChanged = dayMigrations.some((m) => m.epochMs >= sinceMs);
+
+      if (contentChanged || assetChanged || migrationChanged) {
         const { lines, dailyNote } = splitDailyRaw(raw);
+        const textSha = sha256Hex(raw);
+        const effectiveMs = Math.max(
+          stat.mtimeMs,
+          ...assets.map((a) => a.mtimeMs ?? 0),
+          ...dayMigrations.map((m) => m.epochMs)
+        );
+        const changeReason: ChangeReason =
+          contentChanged && assetChanged
+            ? "content_and_asset"
+            : assetChanged && !contentChanged
+              ? "asset_modified"
+              : !contentChanged && migrationChanged
+                ? "migration_out"
+                : "content";
+
         entries.push({
           kind: "daily",
           id: date,
-          lastModified: stat.mtime.toISOString(),
-          sha256: sha256Hex(raw),
+          changeReason,
+          lastModified: new Date(effectiveMs).toISOString(),
+          sha256: textSha,
+          bundleSha256: computeBundleSha256(textSha, assets),
           outlineCount: lines.length,
           dailyNoteChars: dailyNote.trim().length,
-          assetPaths: extractAssetPaths(raw),
+          assetPaths,
+          assets,
+          ...(dayMigrations.length > 0 ? { migratedOut: dayMigrations } : {}),
           outlineLines: lines,
           dailyNote
         });
@@ -312,22 +782,68 @@ export class FlowNoteStore {
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) continue;
       const fullPath = path.join(this.projectsDir, f);
       const stat = fs.statSync(fullPath);
-      if (stat.mtimeMs >= sinceMs) {
-        const raw = fs.readFileSync(fullPath, "utf8");
-        const titleMatch = raw.match(/^#\s+(.+)$/m);
+      const raw = fs.readFileSync(fullPath, "utf8");
+      const meta = parseProjectMetaFlags(raw);
+      if (!includeArchived && meta.archived) continue;
+
+      const assetPaths = extractAssetPaths(raw, this.baseDir);
+      const assets = assetPaths.map((p) => this.inspectAsset(p));
+      const projMigrations = allMigrations.filter(
+        (m) => m.sourceKind === "project" && m.sourceId === id
+      );
+
+      const contentChanged = stat.mtimeMs >= sinceMs;
+      const assetChanged = assets.some((a) => (a.mtimeMs ?? 0) >= sinceMs);
+      const migrationChanged = projMigrations.some((m) => m.epochMs >= sinceMs);
+
+      if (contentChanged || assetChanged || migrationChanged) {
+        const textSha = sha256Hex(raw);
+        const effectiveMs = Math.max(
+          stat.mtimeMs,
+          ...assets.map((a) => a.mtimeMs ?? 0),
+          ...projMigrations.map((m) => m.epochMs)
+        );
+        const changeReason: ChangeReason =
+          contentChanged && assetChanged
+            ? "content_and_asset"
+            : assetChanged && !contentChanged
+              ? "asset_modified"
+              : !contentChanged && migrationChanged
+                ? "migration_out"
+                : "content";
+
         entries.push({
           kind: "project",
           id,
-          title: titleMatch ? titleMatch[1].trim() : id,
-          lastModified: stat.mtime.toISOString(),
-          sha256: sha256Hex(raw),
-          assetPaths: extractAssetPaths(raw),
+          title: meta.title || id,
+          archived: meta.archived,
+          changeReason,
+          lastModified: new Date(effectiveMs).toISOString(),
+          sha256: textSha,
+          bundleSha256: computeBundleSha256(textSha, assets),
+          assetPaths,
+          assets,
+          ...(projMigrations.length > 0 ? { migratedOut: projMigrations } : {}),
           content: raw
         });
       }
     }
 
-    return entries.sort((a, b) => b.lastModified.localeCompare(a.lastModified));
+    entries.sort((a, b) => b.lastModified.localeCompare(a.lastModified));
+    return {
+      since: sinceIso,
+      includeArchived,
+      items: entries,
+      deletedItems,
+      migrations: migrationsSince
+    };
+  }
+
+  public getChangesSince(
+    sinceIso: string,
+    opts?: { includeArchived?: boolean }
+  ): ChangedFileEntry[] {
+    return this.getChangesReportSince(sinceIso, opts).items;
   }
 
   public getWeekNotes(anchorDate: string = formatYMD(new Date()), mode: WeekMode = "rolling", weekOffset = 0): DailyNote[] {
@@ -553,21 +1069,11 @@ export class FlowNoteStore {
       const id = file.slice(0, -3);
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) continue;
       const raw = fs.readFileSync(path.join(this.projectsDir, file), "utf8");
-      const titleMatch = raw.match(/^#\s+(.+)$/m);
-      const metaBlock = raw.match(/<!--\s*project-meta:([^>]*)-->/);
-      const title = titleMatch ? titleMatch[1].trim() : id;
-      let createdAt = formatYMD(new Date());
-      let updatedAt: string | undefined;
-      let archived = false;
-      if (metaBlock) {
-        const body = metaBlock[1];
-        const cm = body.match(/created=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
-        const um = body.match(/updated=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
-        const am = body.match(/archived=(true|false)/);
-        if (cm) createdAt = cm[1].replace("T", " ");
-        if (um) updatedAt = um[1].replace("T", " ");
-        if (am) archived = am[1] === "true";
-      }
+      const meta = parseProjectMetaFlags(raw);
+      const title = meta.title || id;
+      const createdAt = meta.createdAt || formatYMD(new Date());
+      const updatedAt = meta.updatedAt;
+      const archived = meta.archived;
       if (!includeArchived && archived) continue;
 
       // Strictly strip off free-form notes section before counting outline todos & logs

@@ -49,7 +49,8 @@
 | **v2.1.2** | 2026-11-26 | MCP 启动路径与模块路径分别回报 | 自动选版启动器通过动态 import 加载 MCP，原 entryPath 指向启动器 | entryPath 使用实际模块 URL 转成文件路径，新增 launcherPath；同步桌面与 MCP 版本号 | [v2.1.2 发布与验收](CODEX_RELEASE_v2.1.2.md) |
 | **v2.1.3** | 2026-11-26 | 顶栏三档宽度自适应折叠 + 底栏防溢出 + 顶部长任务拖动调序初版 | 窗口拉窄成贴边小便签时顶栏时钟折行并把右侧按钮挤出边界；顶部多个长任务标签无法按优先级拖拽调序 | ① 实现顶栏三档响应式折叠（宽窗 `≥680px` 全展示；标准 `440–679px` 中间仅留 `HH:mm`、右侧留 `⋯`+贴边+最大化+`×`；极窄 `<440px` 左留 `+`/`📅`、中留拖拽空白、右留 `⋯`+最大化+`×`，低频项收进 `⋯` 菜单且极窄模式顶部展示实时经纬度时钟与翻周）；② 底栏 `<420px` 自动将状态文字缩为绿点；③ 在 `settings.json` 中新增 `projectTabOrder` 排序持久化（初版误用 HTML5 `draggable`，在 Windows WebView2 下被拦截） | 贴边窄便签任意宽度下清爽不拥挤 |
 | **v2.1.4** | 2026-11-26 | 改用 Pointer Events 彻底修复 Windows 顶部长任务标签拖动调序 | Tauri v2 Windows WebView2 默认开启原生文件拖放拦截（`dragDropEnabled: true`），会吞掉 HTML5 `draggable` 元素的 `dragover`/`drop` 事件，导致 `v2.1.3` 顶部长任务标签在 Windows 上无法拖动换序 | ① 彻底移除 HTML5 `draggable` / `onDrag*`，改用与 `outlineDrag.ts` 一致的 Pointer Events（`onPointerDown` + `window` `pointermove`/`pointerup` + `setPointerCapture` + `getBoundingClientRect` 命中计算）；② 新增主题色高对比度竖向插入指示线、跟随指针的悬浮胶囊预览（拖出窗外切换为「↗ 松手弹出独立小窗」提示）、边缘自动横滚与 `Esc` 取消；③ 同步将 `SelectionActionBar`、`ProjectView`、`DailyNotesView`、`TimelineOverviewView` 中的长任务列表统一按 `sortedProjects` 自定义顺序展示 | Windows 桌面端顶部长任务标签左右拖动调序丝滑生效并持久化至 `settings.json`，同时与拖出独立小窗及周待办拖入长任务 100% 互不冲突 |
-| **v2.1.5（当前）** | 2026-11-27 | 多级子任务树枝落点预览与防抖磁吸 + 全屏就近折叠布局 + 修复回车新增不跳光标 | ① 多级子任务上下拖动时 `15px` 横向步长过窄易手滑串级，且全屏下横线过长、归属胶囊远在最右侧看不清落点；② 全屏时折叠胶囊 `[▾ x/y]` 与 `[+子项]` 被 `flex-1` 推到屏幕最右端，鼠标横跨半屏极不方便；③ 长任务页在待办后敲 `Enter` 只新增待办、光标不自动跳到新行 | ① 升级 `outlineDrag.ts` & `DragOverlay.tsx`：横向步长加宽至 `28px` 并设 `±18px` 原层级磁吸死区，支持按住 `Shift` 锁死原层级；用「`└─` 父子树枝虚线引导 + `L1..Ln` 档位标尺 + 左侧原位缩进虚线预览槽」取代全屏长细线，并在每行悬停新增一键 `←升级` / `→降级` 按钮；② 统一重构 `ProjectView.tsx` 与 `App.tsx` 行布局（方案 A）：行首复选框旁加 `▾/▸` 零距离折叠按钮，`[▾ x/y]` 与 `[←升级][→降级][+子项]` 紧贴文字末尾（点击空白仍聚焦行尾），时间戳与印章保留靠右；③ 修复 `ProjectView.tsx` 在 `setState(prev => ...)` 回调内给局部变量 `newId` 赋值导致的 React 19 异步批处理丢焦点 Bug，并统一 `focusLineEl` 的 `requestAnimationFrame` + `Range` 落焦 | 多级科研计算子任务改级/调序指哪打哪、全屏折叠零距离触达、回车连续录入丝滑无断档 |
+| **v2.1.5** | 2026-11-27 | 多级子任务树枝落点预览与防抖磁吸 + 全屏就近折叠布局 + 修复回车新增不跳光标 | ① 多级子任务上下拖动时 `15px` 横向步长过窄易手滑串级，且全屏下横线过长、归属胶囊远在最右侧看不清落点；② 全屏时折叠胶囊 `[▾ x/y]` 与 `[+子项]` 被 `flex-1` 推到屏幕最右端，鼠标横跨半屏极不方便；③ 长任务页在待办后敲 `Enter` 只新增待办、光标不自动跳到新行 | ① 升级 `outlineDrag.ts` & `DragOverlay.tsx`：横向步长加宽至 `28px` 并设 `±18px` 原层级磁吸死区，支持按住 `Shift` 锁死原层级；用「`└─` 父子树枝虚线引导 + `L1..Ln` 档位标尺 + 左侧原位缩进虚线预览槽」取代全屏长细线，并在每行悬停新增一键 `←升级` / `→降级` 按钮；② 统一重构 `ProjectView.tsx` 与 `App.tsx` 行布局（方案 A）：行首复选框旁加 `▾/▸` 零距离折叠按钮，`[▾ x/y]` 与 `[←升级][→降级][+子项]` 紧贴文字末尾（点击空白仍聚焦行尾），时间戳与印章保留靠右；③ 修复 `ProjectView.tsx` 在 `setState(prev => ...)` 回调内给局部变量 `newId` 赋值导致的 React 19 异步批处理丢焦点 Bug，并统一 `focusLineEl` 的 `requestAnimationFrame` + `Range` 落焦 | 多级科研计算子任务改级/调序指哪打哪、全屏折叠零距离触达、回车连续录入丝滑无断档 |
+| **v2.1.6（当前）** | 2026-11-27 | 行末点光标防误触缓冲带 + Codex 日更链路四项可追溯性升级 | ① 文字紧贴悬停 `←升级`/`→降级` 按钮导致在行末点光标输入时偶发误触改级；② 响应 Codex 知识库管理员日更排查：任务迁入长任务后原日期漏项/次日重复统计、每日随记摘要截断任务数量与作业号、增量接口缺明确归档状态与文件删除记录、带空格或普通链接的附件漏检且替换二进制内容不触发指纹变化 | ① `.line-editor` 增设 `44px`（约 3 汉字宽）纯输入点光标安全缓冲带（`cursor: text`），悬停操作胶囊外移不再抢占行末点击；② 任务持久化固定 `<!-- id:... -->` 与来源 `<!-- from:... -->` 注释（复制 Markdown 时自动剥离），跨日/转长任务自动记入 `.flownote/migrations.jsonl` 并在 `get_day_full`/`get_note_by_date`/`get_changes_since` 返回 `migratedOut`；③ `dailyDigest.ts` 移除全部条目 `.slice(...)` 丢弃与 `34` 字截断，保留完整父子路径（`父项 › 子项`）与作业号（如 `102521`）并附带 `<!-- ref:... -->` 原任务锚点（按用户决策不增加手动验收状态区分）；④ Rust 删除长任务或清空每日文件自动写入 `.flownote/deletions.jsonl`，`get_changes_since` 显式返回长任务 `archived` 布尔值、`deletedItems` 与 `migrations`；⑤ 全面升级 `extractAssetPaths`（兼容普通文件链接、含空格路径、`<...>`、`%20`、WikiLinks）、新增 `bundleSha256`（附件原地替换即变且纳入 `mtime` 增量扫描）及独立 `verify_assets` 工具 | 行末点光标零误触，彻底消除 Codex 日更归档漏项、截断、已归档/已删误判与附件静默失真 |
 
 ---
 
@@ -85,11 +86,12 @@ Timeflow/
 │       └── src/lib.rs               # 文件读写/监听、多窗口管理、边缘贴边、Toast 提醒、原生经纬度定位
 ├── packages/mcp-server/             # Codex CLI MCP Server v2（Node ESM）
 │   └── src/
-│       ├── index.ts                 # MCP 工具注册入口（get_day_full, get_changes_since, append_daily_note 等）
-│       ├── store.ts                 # 与桌面端完全一致的 Markdown 文件读写引擎
+│       ├── index.ts                 # MCP 工具注册入口（get_day_full, get_changes_since, verify_assets 等）
+│       ├── store.ts                 # 与桌面端完全一致的 Markdown 文件读写与迁移/删除/附件核验引擎
 │       └── test.ts                  # Node 原生单元测试（npm run test:mcp）
 ├── docs/
 │   ├── HANDOFF.md                   # 本文档（项目初衷、历代演进、架构与接手指南）
+│   ├── CODEX_RELEASE_v2.1.6.md      # v2.1.6 Codex 知识库管理员协议变更与验收说明
 │   └── codex-setup.md               # Codex MCP 接入说明
 ├── setup-codex-mcp.ps1              # 一键同步固定路径 MCP 到 %USERPROFILE%\FlowNote\mcp\ 并更新 config.toml
 ├── build-windows.ps1                # 本地 Windows 一键构建脚本
@@ -101,17 +103,19 @@ Timeflow/
 
 ```text
 %USERPROFILE%\FlowNote\
-├── daily\YYYY-MM-DD.md      # 每日文件（上半区 Time Flow 待办大纲；下半区每日随记）
-├── projects\<id>.md         # 独立长任务文件（大纲 + 进展手记 + ## 任务笔记）
-├── assets\img_*.png         # 粘贴的截图与科研插图（Markdown 中以相对路径 assets/img_xxx.png 引用）
-├── fonts\*.ttf|*.otf        # 用户自定义导入的本地书法字体
-├── mcp\timeflow-mcp.mjs     # 固定路径 MCP 入口（升级便携版永不断连）
-├── .flownote\history.log    # MCP 写入审计留痕日志
-└── settings.json            # 纯 UI 状态与偏好（主题、字体、折叠态、经纬度、时间线自定义卡片标签）
+├── daily\YYYY-MM-DD.md           # 每日文件（上半区 Time Flow 待办大纲；下半区每日随记）
+├── projects\<id>.md              # 独立长任务文件（大纲 + 进展手记 + ## 任务笔记）
+├── assets\img_*.png              # 粘贴的截图与科研附件（Markdown 中以相对路径 assets/... 引用）
+├── fonts\*.ttf|*.otf             # 用户自定义导入的本地书法字体
+├── mcp\timeflow-mcp.mjs          # 固定路径 MCP 入口（升级便携版永不断连）
+├── .flownote\history.log         # MCP 写入审计留痕日志
+├── .flownote\migrations.jsonl    # 跨日/转长任务迁出留痕账本（防止旧日漏项与次日重复统计）
+├── .flownote\deletions.jsonl     # 长任务删除与空日期文件移除事件账本（供增量同步感知删除）
+└── settings.json                 # 纯 UI 状态与偏好（主题、字体、折叠态、标签顺序、时间线自定义标签）
 ```
 
 > **红线 1 — `daily/YYYY-MM-DD.md` 锚点隔离**：
-> 每日待办大纲与每日随记通过 `<!-- flownote:day-note -->` 严格隔离（见 [utils.ts](file:///home/antigravity/Chen-jia-shu/Timeflow/apps/desktop/src/utils.ts) 与 [store.ts](file:///home/antigravity/Chen-jia-shu/Timeflow/packages/mcp-server/src/store.ts)）。**任何新功能严禁把纯 UI 状态塞进 `.md` 文件正文**；像 `collapsedDays`、`timelineCustomLabels`、`locationCoords` 等非笔记元数据必须存放在 `settings.json` 中，确保 Markdown 文件对 Obsidian 与 Codex MCP 始终干净可读。
+> 每日待办大纲与每日随记通过 `<!-- flownote:day-note -->` 严格隔离（见 [utils.ts](file:///home/antigravity/Chen-jia-shu/Timeflow/apps/desktop/src/utils.ts) 与 [store.ts](file:///home/antigravity/Chen-jia-shu/Timeflow/packages/mcp-server/src/store.ts)）。**任何新功能严禁把纯 UI 状态塞进 `.md` 文件可见正文**；跨日可追溯元数据（`<!-- id:... -->`、`<!-- from:... -->`、`<!-- ref:... -->`）仅允许作为行尾标准 HTML 注释存在且复制出剪贴板时自动剥离，像 `collapsedDays`、`timelineCustomLabels`、`projectTabOrder` 等纯 UI 状态必须存放在 `settings.json` 中。
 >
 > **红线 2 — 双端协议一致性**：
 > 只要修改了 `daily/*.md` 或 `projects/*.md` 的解析/序列化格式，**必须同步检查 `apps/desktop/src/utils.ts` / `projectUtils.ts` 与 `packages/mcp-server/src/store.ts`**，并运行 `npm run test:mcp` 验证通过。
