@@ -3,12 +3,17 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { FlowNoteStore, formatYMD, type TaskMigrationRecord } from "./store.js";
+import {
+  FlowNoteStore,
+  formatYMD,
+  type ProjectDayFootprintSummary,
+  type TaskMigrationRecord
+} from "./store.js";
 
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.1.7";
+const MCP_VERSION = "2.1.8";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -29,6 +34,7 @@ server.tool(
       dailyDir: store.dailyDir,
       projectsDir: store.projectsDir,
       assetsDir: store.assetsDir,
+      footprintsPath: store.footprintsPath,
       migrationsLogPath: store.migrationsLogPath,
       deletionsLogPath: store.deletionsLogPath,
       readOnly
@@ -64,6 +70,37 @@ function formatMigratedOutBlock(migratedOut?: TaskMigrationRecord[]): string {
   return `\n${lines.join("\n")}`;
 }
 
+function formatProjectFootprintsBlock(footprints?: ProjectDayFootprintSummary[]): string {
+  if (!footprints || footprints.length === 0) return "";
+  const lines: string[] = [
+    "### 当日长任务推进足迹（自动归集，原件见对应长任务页，请勿与上方日常短待办重复计数）"
+  ];
+  for (const fp of footprints) {
+    const archTag = fp.archived ? " [已归档]" : "";
+    lines.push(`- 长任务「${fp.projectTitle}」(${fp.projectId})${archTag}：`);
+    for (const item of fp.items) {
+      const stateTag =
+        item.state === "done"
+          ? "[x] 已完成"
+          : item.state === "doing"
+            ? "[-] 运行中"
+            : item.isNewlyAdded
+              ? "[+] 当日新增"
+              : "[ ] 待办";
+      const idSuffix = item.lineId ? ` <!-- ref:project:${fp.projectId}#${item.lineId} -->` : "";
+      lines.push(`  - ${stateTag} ${item.label} (${item.ts})${idSuffix}`);
+    }
+    for (const lg of fp.logsToday) {
+      lines.push(`  - [进展手记] ${lg}`);
+    }
+    if (fp.noteUpdate) {
+      const h = fp.noteUpdate.heading ? `：${fp.noteUpdate.heading}` : "";
+      lines.push(`  - [任务笔记更新] ${fp.noteUpdate.ts}${h}`);
+    }
+  }
+  return lines.join("\n");
+}
+
 function formatDailyText(
   date: string,
   weekday: string,
@@ -72,7 +109,7 @@ function formatDailyText(
 ): string {
   const migSuffix = formatMigratedOutBlock(migratedOut);
   if (lines.length === 0) {
-    return `## ${date} (${weekday})\n（无当前待办记录）${migSuffix}`;
+    return `## ${date} (${weekday})\n（无日常短待办记录）${migSuffix}`;
   }
   const numbered = lines.map((l, i) => `L${i + 1}: ${l}`).join("\n");
   return `## ${date} (${weekday})\n${numbered}${migSuffix}`;
@@ -136,13 +173,17 @@ server.tool(
 
 server.tool(
   "get_day_full",
-  "Read BOTH the Time Flow todo outline (plus migrated-out task provenance) AND the free-form '## 当日随记' Markdown daily note for a specific date (YYYY-MM-DD), along with file lastModified timestamp.",
+  "Read BOTH the Time Flow daily short-task outline (plus migrated-out task provenance and auto-aggregated Long-Term Task footprints on that day) AND the free-form '## 当日随记' Markdown daily note for a specific date (YYYY-MM-DD), along with file lastModified timestamp.",
   {
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Target date in YYYY-MM-DD format")
   },
   async ({ date }) => {
     const full = store.getDayFull(date);
     const parts = [formatDailyText(full.date, full.weekday, full.lines, full.migratedOut)];
+    const fpBlock = formatProjectFootprintsBlock(full.projectFootprints);
+    if (fpBlock) {
+      parts.push(fpBlock);
+    }
     if (full.dailyNote && full.dailyNote.trim()) {
       parts.push(`### 当日随记\n${full.dailyNote}`);
     } else {

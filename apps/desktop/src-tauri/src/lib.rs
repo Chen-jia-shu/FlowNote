@@ -436,6 +436,29 @@ fn save_settings(state: State<'_, AppState>, content: String) -> Result<(), Stri
 }
 
 #[tauri::command]
+fn load_footprints(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    ensure_layout(&state.base_dir)?;
+    let path = state.base_dir.join(".flownote").join("footprints.json");
+    if !path.exists() {
+        return Ok(None);
+    }
+    fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_footprints(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    content: String,
+) -> Result<(), String> {
+    ensure_layout(&state.base_dir)?;
+    let path = state.base_dir.join(".flownote").join("footprints.json");
+    atomic_write_file(&path, &content)?;
+    let _ = app.emit("flownote://footprints-changed", content);
+    Ok(())
+}
+
+#[tauri::command]
 fn list_custom_fonts(state: State<'_, AppState>) -> Result<Vec<CustomFontFile>, String> {
     ensure_layout(&state.base_dir)?;
     let fonts_dir = state.base_dir.join("fonts");
@@ -1444,6 +1467,8 @@ pub fn run() {
             append_meta_log,
             load_settings,
             save_settings,
+            load_footprints,
+            save_footprints,
             list_custom_fonts,
             open_flownote_dir,
             set_always_on_top,

@@ -365,3 +365,91 @@ test("v2.1.6 traceability: task migration provenance, explicit archived & deleti
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("v2.1.8: getDayFull aggregates Long-Term Task footprints without polluting daily short-task lines", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v218-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+      now.getDate()
+    ).padStart(2, "0")}`;
+
+    // 1. Add a short administrative meeting task on today's daily file
+    store.appendNote(today, "学院党支部组织生活会 15:00", true);
+
+    // 2. Create a Long-Term Task file with parent/child hierarchy & persisted footprints
+    const projId = "proj_f1_rebuild";
+    fs.writeFileSync(
+      path.join(store.projectsDir, `${projId}.md`),
+      [
+        "# F1 Rebuild 激子课题",
+        "",
+        "> 创建: `2026-11-20 10:00` · 状态: `进行中`",
+        "",
+        "- [ ] Rebuild 体系重算 <!-- id:ln_root -->",
+        `  - [x] S2 激发态计算 102521 <!-- id:ln_s2 --> <!-- done:${today} 14:20 -->`,
+        "  - [-] S3 BSE 吸收谱提交 <!-- id:ln_s3 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // Write desktop net-change entry for S3 doing state into .flownote/footprints.json
+    fs.writeFileSync(
+      store.footprintsPath,
+      JSON.stringify(
+        {
+          [today]: {
+            [projId]: {
+              projectId: projId,
+              projectTitle: "F1 Rebuild 激子课题",
+              items: {
+                ln_s3: {
+                  lineId: "ln_s3",
+                  baselineState: "todo",
+                  state: "doing",
+                  label: "Rebuild 体系重算 › S3 BSE 吸收谱提交",
+                  leafText: "S3 BSE 吸收谱提交",
+                  ancestorPath: "Rebuild 体系重算",
+                  ts: `${today} 16:05`
+                }
+              }
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    // 3. Append a project note via MCP (should also update footprints.json noteUpdate)
+    store.appendProjectNote(projId, `### ${today} 21:53 | qchen 环境配置与验收\n已完成双节点并行验证。`);
+
+    const full = store.getDayFull(today);
+    // Daily short tasks remain strictly isolated (only the 1 meeting item!)
+    assert.equal(full.lines.length, 1);
+    assert.ok(full.lines[0].includes("学院党支部组织生活会"));
+
+    // Long-Term Task footprints are cleanly surfaced in projectFootprints
+    assert.ok(full.projectFootprints && full.projectFootprints.length === 1);
+    const fp = full.projectFootprints[0];
+    assert.equal(fp.projectId, projId);
+    assert.equal(fp.projectTitle, "F1 Rebuild 激子课题");
+    assert.ok(
+      fp.items.some(
+        (it) => it.state === "done" && it.label.includes("Rebuild 体系重算 › S2 激发态计算 102521")
+      )
+    );
+    assert.ok(
+      fp.items.some(
+        (it) => it.state === "doing" && it.label.includes("Rebuild 体系重算 › S3 BSE 吸收谱提交")
+      )
+    );
+    assert.ok(fp.noteUpdate && (fp.noteUpdate.heading || "").includes("qchen 环境配置与验收"));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

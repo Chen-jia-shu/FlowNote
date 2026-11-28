@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { AppSettings, NoteLine, ProjectTask } from "../types";
+import type { AppSettings, NoteLine, ProjectFootprintsMap, ProjectTask } from "../types";
 import { buildDailyDigest } from "../dailyDigest";
 import {
   WEEKDAYS_SHORT,
@@ -21,6 +21,7 @@ interface DailyNotesViewProps {
   notes: Record<string, NoteLine[]>;
   dailyNotes: Record<string, string>;
   projects: ProjectTask[];
+  footprints?: ProjectFootprintsMap;
   settings: AppSettings;
   flowNoteDir: string;
   bgIsLight: boolean;
@@ -43,6 +44,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   notes,
   dailyNotes,
   projects,
+  footprints,
   settings,
   flowNoteDir,
   bgIsLight,
@@ -85,12 +87,13 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   }, [selectedYmd, todayYMD]);
 
   const dayLines = notes[selectedYmd] || [];
+  const dayFootprints = footprints?.[selectedYmd];
   const savedNoteValue = dailyNotes[selectedYmd] || "";
   const hasSavedNote = savedNoteValue.trim().length > 0;
 
   const digest = useMemo(
-    () => buildDailyDigest(selectedYmd, dayLines, projects, todayYMD, activeVariant),
-    [selectedYmd, dayLines, projects, todayYMD, activeVariant]
+    () => buildDailyDigest(selectedYmd, dayLines, projects, todayYMD, activeVariant, dayFootprints),
+    [selectedYmd, dayLines, projects, todayYMD, activeVariant, dayFootprints]
   );
 
   // Zero-disk-write auto-refinement preview:
@@ -129,7 +132,14 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   const handleRerefineOverwrite = () => {
     if (!digest.hasAnyActivity) return;
     const nextVariant = (activeVariant + 1) % DIGEST_STYLE_NAMES.length;
-    const nextDigest = buildDailyDigest(selectedYmd, dayLines, projects, todayYMD, nextVariant);
+    const nextDigest = buildDailyDigest(
+      selectedYmd,
+      dayLines,
+      projects,
+      todayYMD,
+      nextVariant,
+      dayFootprints
+    );
     const draft = nextDigest.markdownDraft.trim();
     if (!draft) return;
 

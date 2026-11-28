@@ -143,9 +143,43 @@ export interface AppSettings {
   projectTabOrder?: string[];
   /** Visual tree indentation guide style for multi-level outline items (default "rounded") */
   treeGuideStyle?: TreeGuideStyle;
+  /** Persisted folded state for individual project groups inside Time Flow's Daily Long-Term Footprint (`${ymd}:${projectId}` -> true) */
+  collapsedFootprintProjects?: Record<string, boolean>;
+  /** Persisted folded state for an entire day's Long-Term Footprint card (`${ymd}` -> true) */
+  collapsedFootprintDays?: Record<string, boolean>;
 }
 
 export type TreeGuideStyle = "rounded" | "minimal" | "classic" | "off";
+
+export type FootprintBaselineState = "todo" | "doing" | "done" | "absent";
+export type FootprintCurrentState = "todo" | "doing" | "done";
+
+export interface ProjectLineFootprint {
+  lineId: string;
+  baselineState: FootprintBaselineState;
+  state: FootprintCurrentState;
+  /** Full ancestor path + leaf label, e.g. "S1 体系 › GW+BSE01：103121" */
+  label: string;
+  /** Leaf task text without ancestor prefix */
+  leafText: string;
+  /** Ancestor path joined with " › ", if nested */
+  ancestorPath?: string;
+  /** Timestamp "YYYY-MM-DD HH:mm" when this state was recorded on that day */
+  ts: string;
+}
+
+export interface ProjectDayFootprintEntry {
+  projectId: string;
+  projectTitle: string;
+  items: Record<string, ProjectLineFootprint>;
+  noteUpdate?: {
+    ts: string;
+    heading?: string;
+  };
+}
+
+/** Keyed by YYYY-MM-DD -> projectId -> ProjectDayFootprintEntry */
+export type ProjectFootprintsMap = Record<string, Record<string, ProjectDayFootprintEntry>>;
 
 export interface ArchivedWeekGroup {
   key: string;

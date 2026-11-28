@@ -78,6 +78,7 @@ interface ProjectViewProps {
   onDetachWindow?: (id: string) => void;
   onFocusLine?: (lineId: string) => void;
   onToggleNotesFirstLineIndent?: () => void;
+  jumpTargetSignal?: { lineId?: string; focusNotes?: boolean; seq: number } | null;
 }
 
 export const ProjectView: React.FC<ProjectViewProps> = ({
@@ -98,7 +99,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onDeleteProject,
   onDetachWindow,
   onFocusLine,
-  onToggleNotesFirstLineIndent
+  onToggleNotesFirstLineIndent,
+  jumpTargetSignal
 }) => {
   const [showMatrix, setShowMatrix] = useState(false);
   const [logsExpanded, setLogsExpanded] = useState(true);
@@ -108,6 +110,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [notesFocusMode, setNotesFocusMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [localKeepOriginal, setLocalKeepOriginal] = useState(false);
+  const [flashedRowId, setFlashedRowId] = useState<string | null>(null);
   const [rowContextMenu, setRowContextMenu] = useState<{
     x: number;
     y: number;
@@ -115,6 +118,56 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     expandedIds: string[];
   } | null>(null);
   const lastSelectAnchorRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!jumpTargetSignal) return;
+    setNotesFocusMode(false);
+    if (jumpTargetSignal.focusNotes) {
+      window.requestAnimationFrame(() => {
+        document
+          .querySelector<HTMLElement>("[data-project-notes-section='true']")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      return;
+    }
+    const targetId = jumpTargetSignal.lineId;
+    if (!targetId) return;
+    // Automatically unfold any collapsed ancestor along the path to `targetId`
+    const idx = projectRef.current.lines.findIndex((l) => l.id === targetId);
+    if (idx >= 0) {
+      const targetDepth = projectRef.current.lines[idx].indent ?? 0;
+      if (targetDepth > 0) {
+        const unfoldIds: string[] = [];
+        let needed = targetDepth - 1;
+        for (let p = idx - 1; p >= 0 && needed >= 0; p--) {
+          const cand = projectRef.current.lines[p];
+          if (cand.type === "image") break;
+          const d = cand.indent ?? 0;
+          if (d === needed) {
+            unfoldIds.push(cand.id);
+            needed = d - 1;
+          }
+        }
+        if (unfoldIds.length > 0) {
+          setCollapsedParents((prev) => {
+            const next = { ...prev };
+            unfoldIds.forEach((uid0) => delete next[uid0]);
+            return next;
+          });
+        }
+      }
+    }
+    setFlashedRowId(targetId);
+    window.setTimeout(() => {
+      document
+        .querySelector<HTMLElement>(`[data-outline-row-id="${targetId}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 40);
+    const timer = window.setTimeout(() => {
+      setFlashedRowId((cur) => (cur === targetId ? null : cur));
+    }, 1700);
+    return () => window.clearTimeout(timer);
+  }, [jumpTargetSignal]);
 
   const effectiveToday = todayYMD || getTodayYMD();
   const effectiveWeekDates = useMemo(
@@ -1184,6 +1237,15 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           boxShadow: `inset 2px 0 0 ${hexToRgba(settings.headerColor, 0.78)}`
                         }
                       : undefined),
+                    ...(flashedRowId === line.id
+                      ? {
+                          backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.20 : 0.28),
+                          boxShadow: `inset 3px 0 0 ${settings.headerColor}, 0 0 0 1px ${hexToRgba(
+                            settings.headerColor,
+                            0.48
+                          )}`
+                        }
+                      : undefined),
                     ...(isTargetParent
                       ? {
                           backgroundColor: hexToRgba(
@@ -1552,29 +1614,31 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       )}
 
       {/* 4. Notion-Style Markdown Research Notes (A1: Edit / Split / Preview + Slash Menu + KaTeX + Code Copy + Paste Image) */}
-      <ProjectNotesEditor
-        projectId={project.id}
-        projectTitle={project.title}
-        value={project.notes || ""}
-        onChange={(nextNotes) =>
-          onUpdateProject((prev) => ({
-            ...prev,
-            updatedAt: nowProjectStamp(),
-            notes: nextNotes
-          }))
-        }
-        flowNoteDir={flowNoteDir}
-        accentColor={settings.headerColor}
-        bgIsLight={bgIsLight}
-        focusMode={notesFocusMode}
-        onToggleFocusMode={() => setNotesFocusMode((v) => !v)}
-        firstLineIndent={Boolean(settings.notesFirstLineIndent)}
-        onToggleFirstLineIndent={onToggleNotesFirstLineIndent}
-        onExportProjectMd={() => {
-          const md = projectToMarkdown(project);
-          navigator.clipboard?.writeText(md).catch(() => {});
-        }}
-      />
+      <div data-project-notes-section="true" className={notesFocusMode ? "flex-1 flex flex-col min-h-0" : ""}>
+        <ProjectNotesEditor
+          projectId={project.id}
+          projectTitle={project.title}
+          value={project.notes || ""}
+          onChange={(nextNotes) =>
+            onUpdateProject((prev) => ({
+              ...prev,
+              updatedAt: nowProjectStamp(),
+              notes: nextNotes
+            }))
+          }
+          flowNoteDir={flowNoteDir}
+          accentColor={settings.headerColor}
+          bgIsLight={bgIsLight}
+          focusMode={notesFocusMode}
+          onToggleFocusMode={() => setNotesFocusMode((v) => !v)}
+          firstLineIndent={Boolean(settings.notesFirstLineIndent)}
+          onToggleFirstLineIndent={onToggleNotesFirstLineIndent}
+          onExportProjectMd={() => {
+            const md = projectToMarkdown(project);
+            navigator.clipboard?.writeText(md).catch(() => {});
+          }}
+        />
+      </div>
 
       {/* 5. Quiet Project Lifecycle Footer (Archive / Delete) */}
       {!notesFocusMode && (

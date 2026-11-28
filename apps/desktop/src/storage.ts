@@ -7,6 +7,7 @@ import type {
   FontProfile,
   LocationCoords,
   NoteLine,
+  ProjectFootprintsMap,
   ProjectTask,
   TaskMigrationRecord
 } from "./types";
@@ -19,6 +20,7 @@ const WEB_PROJECTS_KEY = "flownote_desktop_web_projects_v1";
 const WEB_NOTES_KEY = "flownote_desktop_web_notes_v1";
 const WEB_DAILY_NOTES_KEY = "flownote_desktop_web_daily_notes_v1";
 const WEB_SETTINGS_KEY = "flownote_desktop_web_settings_v1";
+const WEB_FOOTPRINTS_KEY = "flownote_desktop_web_footprints_v1";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -52,7 +54,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notesFirstLineIndent: false,
   timelineCustomLabels: {},
   projectTabOrder: [],
-  treeGuideStyle: "rounded"
+  treeGuideStyle: "rounded",
+  collapsedFootprintProjects: {},
+  collapsedFootprintDays: {}
 };
 
 let cachedFlowNoteDir = "";
@@ -510,6 +514,60 @@ export async function recordTaskMigration(record: TaskMigrationRecord): Promise<
   } catch {
     // ignore
   }
+}
+
+export async function loadFootprints(): Promise<ProjectFootprintsMap> {
+  if (isTauriRuntime()) {
+    try {
+      const raw = await invoke<string | null>("load_footprints");
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? (parsed as ProjectFootprintsMap) : {};
+    } catch {
+      return {};
+    }
+  }
+  try {
+    const raw = localStorage.getItem(WEB_FOOTPRINTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as ProjectFootprintsMap) : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveFootprints(map: ProjectFootprintsMap): Promise<void> {
+  const serialized = JSON.stringify(map, null, 2);
+  if (isTauriRuntime()) {
+    try {
+      await invoke("save_footprints", { content: serialized });
+    } catch {
+      // ignore non-fatal footprint write error
+    }
+    return;
+  }
+  try {
+    localStorage.setItem(WEB_FOOTPRINTS_KEY, serialized);
+  } catch {
+    // ignore
+  }
+}
+
+export async function listenFootprintsChanges(
+  handler: (nextMap: ProjectFootprintsMap) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("flownote://footprints-changed", (ev) => {
+    try {
+      const parsed = JSON.parse(ev.payload);
+      if (parsed && typeof parsed === "object") {
+        handler(parsed as ProjectFootprintsMap);
+      }
+    } catch {
+      // ignore
+    }
+  });
 }
 
 export async function openProjectWindow(projectId: string): Promise<void> {

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { AppSettings, FontProfile, ProjectTask } from "../types";
+import type { AppSettings, FontProfile, ProjectFootprintsMap, ProjectTask } from "../types";
 import { BUILTIN_FONTS, buildEffectiveFontFamily } from "../themes";
 import {
   DEFAULT_SETTINGS,
@@ -9,19 +9,23 @@ import {
   emitSettingsPatch,
   getFlowNoteDir,
   isTauriRuntime,
+  listenFootprintsChanges,
   listenMaximizeChanged,
   listenProjectChanges,
   listenProjectDeleted,
   listenSettingsSync,
   loadAllProjects,
+  loadFootprints,
   loadSettings,
   loadUserCustomFonts,
+  saveFootprints,
   saveProject,
   startNativeResize,
   toggleMaximizeWindow
 } from "../storage";
-import { hexToRgba, isLightColor } from "../utils";
-import { computeProjectStats, markdownToProject, projectToMarkdown } from "../projectUtils";
+import { getTodayYMD, hexToRgba, isLightColor } from "../utils";
+import { computeProjectStats, markdownToProject, nowProjectStamp, projectToMarkdown } from "../projectUtils";
+import { recordProjectDiffFootprints } from "../projectFootprints";
 import { DoneStampFilterDefs } from "./DoneStamp";
 import { ProjectView } from "./ProjectView";
 import { CloseIcon, MaximizeIcon, PinIcon, RestoreIcon } from "./Icons";
@@ -41,21 +45,25 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   const saveTimerRef = useRef<number | null>(null);
   const selfSavedAtRef = useRef<number>(0);
   const lastSelfContentRef = useRef<string>("");
+  const footprintsRef = useRef<ProjectFootprintsMap>({});
+  const selfFootprintAtRef = useRef<number>(0);
   const windowLabel = `proj-${projectId}`;
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const [allProjs, loadedSettings, fonts, dir] = await Promise.all([
+      const [allProjs, loadedSettings, fonts, dir, loadedFp] = await Promise.all([
         loadAllProjects(),
         loadSettings(),
         loadUserCustomFonts(),
-        getFlowNoteDir()
+        getFlowNoteDir(),
+        loadFootprints()
       ]);
       if (!active) return;
       setSettings(loadedSettings);
       setCustomFonts(fonts);
       setFlowNoteDir(dir);
+      footprintsRef.current = loadedFp;
       if (allProjs[projectId]) {
         setProject(allProjs[projectId]);
         lastSelfContentRef.current = projectToMarkdown(allProjs[projectId]).trim();
@@ -69,6 +77,10 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   useEffect(() => {
     const cleanups: Array<() => void> = [];
     listenSettingsSync((next) => setSettings(next)).then((u) => u && cleanups.push(u));
+    listenFootprintsChanges((nextFp) => {
+      if (Date.now() - selfFootprintAtRef.current < 500) return;
+      footprintsRef.current = nextFp;
+    }).then((u) => u && cleanups.push(u));
     listenMaximizeChanged(({ label, maximized }) => {
       if (label === windowLabel) setIsMaximized(maximized);
     }).then((u) => u && cleanups.push(u));
@@ -109,12 +121,27 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
     setProject((prev) => {
       if (!prev) return prev;
       const next = updater(prev);
+      const nextFp = recordProjectDiffFootprints(
+        prev,
+        next,
+        footprintsRef.current,
+        getTodayYMD(),
+        nowProjectStamp()
+      );
+      const fpChanged = nextFp !== footprintsRef.current;
+      if (fpChanged) {
+        footprintsRef.current = nextFp;
+      }
       setStatusText("保存中…");
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(async () => {
         selfSavedAtRef.current = Date.now();
         lastSelfContentRef.current = projectToMarkdown(next).trim();
         await saveProject(next);
+        if (fpChanged) {
+          selfFootprintAtRef.current = Date.now();
+          await saveFootprints(footprintsRef.current);
+        }
         setStatusText("已同步落盘");
       }, 240);
       return next;

@@ -1,6 +1,6 @@
 [package]
 name = "flownote-desktop"
-version = "2.1.7"
+version = "2.1.8"
 description = "Timeflow - Always-On-Top Time Flow & Long-Term Research Notes with Codex MCP"
 authors = ["FlowNote"]
 edition = "2021"

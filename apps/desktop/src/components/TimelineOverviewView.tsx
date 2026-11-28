@@ -1,5 +1,12 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { DoneStampColor, DoneStampStyle, NoteLine, ProjectTask } from "../types";
+import type {
+  DoneStampColor,
+  DoneStampStyle,
+  NoteLine,
+  ProjectDayFootprintEntry,
+  ProjectFootprintsMap,
+  ProjectTask
+} from "../types";
 import {
   WEEKDAYS_SHORT,
   formatYMD,
@@ -25,6 +32,7 @@ interface TimelineOverviewViewProps {
   notes: Record<string, NoteLine[]>;
   dailyNotes: Record<string, string>;
   projects: ProjectTask[];
+  footprints?: ProjectFootprintsMap;
   customLabels: Record<string, string>;
   onUpdateCustomLabel: (ymd: string, label: string | null) => void;
   doneStampStyle: DoneStampStyle;
@@ -72,7 +80,8 @@ function summarizeDay(
   lines: NoteLine[] | undefined,
   dailyNote: string | undefined,
   projects: ProjectTask[],
-  customLabels: Record<string, string>
+  customLabels: Record<string, string>,
+  dayFootprints?: Record<string, ProjectDayFootprintEntry>
 ): DaySummaryRow {
   const valid = (lines || []).filter(
     (l) => l.type !== "image" && stripOriginTag(stripHtml(l.html)).trim().length > 0
@@ -118,7 +127,7 @@ function summarizeDay(
     }
   }
 
-  const projectActivities = getProjectDayActivities(ymd, projects);
+  const projectActivities = getProjectDayActivities(ymd, projects, dayFootprints);
   const compact = buildCompactDayLabel(ymd, todayYMD, lines, dailyNote, projectActivities);
   const rawCustom = (customLabels[ymd] || "").trim();
   const isCustomLabel = rawCustom.length > 0;
@@ -350,6 +359,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
   notes,
   dailyNotes,
   projects,
+  footprints,
   customLabels,
   onUpdateCustomLabel,
   doneStampStyle,
@@ -429,11 +439,21 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
     for (let i = 0; i < leadingBlanks; i++) cells.push(null);
     for (let day = 1; day <= daysInMonth; day++) {
       const ymd = formatYMD(new Date(viewYear, viewMonth, day));
-      cells.push(summarizeDay(ymd, todayYMD, notes[ymd], dailyNotes[ymd], projects, customLabels));
+      cells.push(
+        summarizeDay(
+          ymd,
+          todayYMD,
+          notes[ymd],
+          dailyNotes[ymd],
+          projects,
+          customLabels,
+          footprints?.[ymd]
+        )
+      );
     }
     while (cells.length % 7 !== 0) cells.push(null);
     return cells;
-  }, [viewYear, viewMonth, todayYMD, notes, dailyNotes, projects, customLabels]);
+  }, [viewYear, viewMonth, todayYMD, notes, dailyNotes, projects, customLabels, footprints]);
 
   const monthStats = useMemo(() => {
     let activeDays = 0;
@@ -460,23 +480,44 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
         const dt = parseYMD(todayYMD);
         dt.setDate(dt.getDate() - i);
         const ymd = formatYMD(dt);
-        out.push(summarizeDay(ymd, todayYMD, notes[ymd], dailyNotes[ymd], projects, customLabels));
+        out.push(
+          summarizeDay(
+            ymd,
+            todayYMD,
+            notes[ymd],
+            dailyNotes[ymd],
+            projects,
+            customLabels,
+            footprints?.[ymd]
+          )
+        );
       }
       return out;
     }
-    // "all": all dates that have Time Flow content, daily notes, or custom labels, descending
+    // "all": all dates that have Time Flow content, daily notes, footprints, or custom labels, descending
     const dateSet = new Set<string>([
       ...Object.keys(notes),
       ...Object.keys(dailyNotes),
+      ...Object.keys(footprints || {}),
       ...Object.keys(customLabels),
       todayYMD
     ]);
     return Array.from(dateSet)
       .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
       .sort((a, b) => b.localeCompare(a))
-      .map((ymd) => summarizeDay(ymd, todayYMD, notes[ymd], dailyNotes[ymd], projects, customLabels))
+      .map((ymd) =>
+        summarizeDay(
+          ymd,
+          todayYMD,
+          notes[ymd],
+          dailyNotes[ymd],
+          projects,
+          customLabels,
+          footprints?.[ymd]
+        )
+      )
       .filter((r) => r.hasContent || r.isCustomLabel || r.ymd === todayYMD);
-  }, [rangeMode, todayYMD, notes, dailyNotes, projects, customLabels]);
+  }, [rangeMode, todayYMD, notes, dailyNotes, projects, customLabels, footprints]);
 
   const hoveredRow = useMemo(() => {
     if (!hoveredCell) return null;

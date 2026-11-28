@@ -6,6 +6,7 @@ import {
   type FontProfile,
   type LineType,
   type NoteLine,
+  type ProjectFootprintsMap,
   type ProjectTask,
   type TaskMigrationItem,
   type TaskMigrationRecord
@@ -26,12 +27,14 @@ import {
   listenDockStateChanges,
   listenExternalNoteChanges,
   listenFocusProjectTab,
+  listenFootprintsChanges,
   listenMaximizeChanged,
   listenProjectChanges,
   listenProjectDeleted,
   listenSettingsPatch,
   loadAllDayData,
   loadAllProjects,
+  loadFootprints,
   loadSettings,
   loadUserCustomFonts,
   openAppearanceWindow,
@@ -41,6 +44,7 @@ import {
   recordTaskMigration,
   resolveAssetUrl,
   saveDayNote,
+  saveFootprints,
   saveImageAsset,
   saveProject,
   saveSettings,
@@ -67,6 +71,10 @@ import {
   projectToMarkdown,
   projectUid
 } from "./projectUtils";
+import {
+  buildDayProjectFootprintGroups,
+  recordProjectDiffFootprints
+} from "./projectFootprints";
 import {
   applySameListDrop,
   collectRowKeyRange,
@@ -136,6 +144,7 @@ import { DoneStamp, DoneStampFilterDefs, DoneTimeStamp } from "./components/Done
 import { OriginStamp } from "./components/OriginStamp";
 import { TriStateCheckbox } from "./components/TriStateCheckbox";
 import { ProjectView } from "./components/ProjectView";
+import { DailyProjectFootprintCard } from "./components/DailyProjectFootprintCard";
 import {
   DragGrip,
   NotionDragOverlay,
@@ -188,6 +197,13 @@ export default function App() {
   const [showQuickColorBar, setShowQuickColorBar] = useState(false);
   const [lastInlineColor, setLastInlineColor] = useState("#b84336");
   const [projects, setProjects] = useState<Record<string, ProjectTask>>({});
+  const [footprints, setFootprints] = useState<ProjectFootprintsMap>({});
+  const [projectJumpSignal, setProjectJumpSignal] = useState<{
+    projectId: string;
+    lineId?: string;
+    focusNotes?: boolean;
+    seq: number;
+  } | null>(null);
   const [activePageTab, setActivePageTab] = useState<string>("weekly");
   const [showArchivedProjects, setShowArchivedProjects] = useState(false);
   const [weeklyDrag, setWeeklyDrag] = useState<{
@@ -229,6 +245,8 @@ export default function App() {
   const projSaveTimersRef = useRef<Record<string, number>>({});
   const projSelfSavedAtRef = useRef<Record<string, number>>({});
   const projLastSelfContentRef = useRef<Record<string, string>>({});
+  const footprintSaveTimerRef = useRef<number | null>(null);
+  const selfFootprintAtRef = useRef<number>(0);
   const unpeekTimerRef = useRef<number | null>(null);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -247,6 +265,8 @@ export default function App() {
   collapsedParentsRef.current = collapsedParents;
   const projectsRef = useRef(projects);
   projectsRef.current = projects;
+  const footprintsRef = useRef<ProjectFootprintsMap>(footprints);
+  footprintsRef.current = footprints;
 
   const allFonts = useMemo(() => [...userFonts, ...BUILTIN_FONTS], [userFonts]);
 
@@ -265,17 +285,21 @@ export default function App() {
     const cleanups: Array<() => void> = [];
 
     (async () => {
-      const [loadedDayData, loadedProjects, loadedSettings, dir, customFonts] = await Promise.all([
-        loadAllDayData(),
-        loadAllProjects(),
-        loadSettings(),
-        getFlowNoteDir(),
-        loadUserCustomFonts()
-      ]);
+      const [loadedDayData, loadedProjects, loadedFootprints, loadedSettings, dir, customFonts] =
+        await Promise.all([
+          loadAllDayData(),
+          loadAllProjects(),
+          loadFootprints(),
+          loadSettings(),
+          getFlowNoteDir(),
+          loadUserCustomFonts()
+        ]);
       const loadedNotes = loadedDayData.notes;
       setNotes(loadedNotes);
       setDailyNotes(loadedDayData.dailyNotes);
       setProjects(loadedProjects);
+      setFootprints(loadedFootprints);
+      footprintsRef.current = loadedFootprints;
       Object.values(loadedProjects).forEach((p) => {
         projLastSelfContentRef.current[p.id] = projectToMarkdown(p).trim();
       });
@@ -333,6 +357,13 @@ export default function App() {
       });
       if (uMax) cleanups.push(uMax);
 
+      const uFp = await listenFootprintsChanges((incoming) => {
+        if (Date.now() - selfFootprintAtRef.current < 800) return;
+        footprintsRef.current = incoming;
+        setFootprints(incoming);
+      });
+      if (uFp) cleanups.push(uFp);
+
       const uProj = await listenProjectChanges(({ id, content }) => {
         const incomingTrimmed = (content || "").replace(/\r\n/g, "\n").trim();
         if (incomingTrimmed === projLastSelfContentRef.current[id]) return;
@@ -340,6 +371,22 @@ export default function App() {
         const extVer = Date.now();
         const parsed = markdownToProject(id, content);
         parsed.lines = parsed.lines.map((l) => ({ ...l, syncVersion: extVer }));
+        const prevProj = projectsRef.current[id];
+        if (prevProj) {
+          const nextFp = recordProjectDiffFootprints(
+            prevProj,
+            parsed,
+            footprintsRef.current,
+            getTodayYMD(),
+            nowProjectStamp()
+          );
+          if (nextFp !== footprintsRef.current) {
+            footprintsRef.current = nextFp;
+            setFootprints(nextFp);
+            selfFootprintAtRef.current = Date.now();
+            void saveFootprints(nextFp);
+          }
+        }
         projLastSelfContentRef.current[id] = incomingTrimmed;
         setProjects((prev) => ({ ...prev, [id]: parsed }));
       });
@@ -364,6 +411,7 @@ export default function App() {
     return () => {
       cleanups.forEach((fn) => fn());
       if (unpeekTimerRef.current) window.clearTimeout(unpeekTimerRef.current);
+      if (footprintSaveTimerRef.current) window.clearTimeout(footprintSaveTimerRef.current);
     };
   }, []);
 
@@ -501,6 +549,34 @@ export default function App() {
     [scheduleDaySave]
   );
 
+  const scheduleFootprintsSave = useCallback((nextFp: ProjectFootprintsMap) => {
+    if (footprintSaveTimerRef.current) {
+      window.clearTimeout(footprintSaveTimerRef.current);
+    }
+    footprintSaveTimerRef.current = window.setTimeout(() => {
+      selfFootprintAtRef.current = Date.now();
+      void saveFootprints(nextFp);
+    }, 220);
+  }, []);
+
+  const commitProjectFootprintDiff = useCallback(
+    (prevProj: ProjectTask | undefined, nextProj: ProjectTask) => {
+      const nextFp = recordProjectDiffFootprints(
+        prevProj,
+        nextProj,
+        footprintsRef.current,
+        getTodayYMD(),
+        nowProjectStamp()
+      );
+      if (nextFp !== footprintsRef.current) {
+        footprintsRef.current = nextFp;
+        setFootprints(nextFp);
+        scheduleFootprintsSave(nextFp);
+      }
+    },
+    [scheduleFootprintsSave]
+  );
+
   const scheduleProjectSave = useCallback((proj: ProjectTask) => {
     setStatusText("保存中…");
     if (projSaveTimersRef.current[proj.id]) {
@@ -521,10 +597,11 @@ export default function App() {
         if (!cur) return prev;
         const next = updater(cur);
         scheduleProjectSave(next);
+        commitProjectFootprintDiff(cur, next);
         return { ...prev, [id]: next };
       });
     },
-    [scheduleProjectSave]
+    [scheduleProjectSave, commitProjectFootprintDiff]
   );
 
   const toggleDayCollapse = useCallback(
@@ -536,6 +613,56 @@ export default function App() {
       updateSettings({ collapsedDays: nextMap });
     },
     [updateSettings]
+  );
+
+  const toggleFootprintCardCollapse = useCallback(
+    (ymd: string) => {
+      const cur = Boolean(settingsRef.current.collapsedFootprintDays?.[ymd]);
+      const nextMap = { ...(settingsRef.current.collapsedFootprintDays || {}) };
+      if (cur) delete nextMap[ymd];
+      else nextMap[ymd] = true;
+      updateSettings({ collapsedFootprintDays: nextMap });
+    },
+    [updateSettings]
+  );
+
+  const toggleFootprintProjectCollapse = useCallback(
+    (ymd: string, projectId: string) => {
+      const key = `${ymd}:${projectId}`;
+      const cur = Boolean(settingsRef.current.collapsedFootprintProjects?.[key]);
+      const nextMap = { ...(settingsRef.current.collapsedFootprintProjects || {}) };
+      if (cur) delete nextMap[key];
+      else nextMap[key] = true;
+      updateSettings({ collapsedFootprintProjects: nextMap });
+    },
+    [updateSettings]
+  );
+
+  const handleCycleProjectLineFromDaily = useCallback(
+    (projectId: string, lineId: string) => {
+      const stamp = nowProjectStamp();
+      mutateProject(projectId, (prev) => ({
+        ...prev,
+        updatedAt: stamp,
+        lines: prev.lines.map((l) =>
+          l.id === lineId ? cycleTodoLineState(l, stamp, true) : l
+        )
+      }));
+    },
+    [mutateProject]
+  );
+
+  const handleJumpToProjectFromDaily = useCallback(
+    (projectId: string, lineId?: string, focusNotes?: boolean) => {
+      setActivePageTab(projectId);
+      setProjectJumpSignal({
+        projectId,
+        lineId,
+        focusNotes,
+        seq: Date.now()
+      });
+    },
+    []
   );
 
   const toggleParentCollapse = useCallback(
@@ -579,10 +706,11 @@ export default function App() {
       projSelfSavedAtRef.current[id] = Date.now();
       projLastSelfContentRef.current[id] = projectToMarkdown(created).trim();
       saveProject(created);
+      commitProjectFootprintDiff(undefined, created);
       setActivePageTab(id);
       return id;
     },
-    []
+    [commitProjectFootprintDiff]
   );
 
   const handleImportMdFile = useCallback(async (file: File) => {
@@ -644,16 +772,39 @@ export default function App() {
     []
   );
 
-  const handleDeleteProject = useCallback(async (id: string) => {
-    const deletedTitle = projectsRef.current[id]?.title;
-    setProjects((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    setActivePageTab((cur) => (cur === id ? "weekly" : cur));
-    await deleteProject(id, deletedTitle);
-  }, []);
+  const handleDeleteProject = useCallback(
+    async (id: string) => {
+      const deletedTitle = projectsRef.current[id]?.title;
+      setProjects((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      const curFp = footprintsRef.current;
+      let fpChanged = false;
+      const nextFp: ProjectFootprintsMap = {};
+      for (const [dKey, bucket] of Object.entries(curFp)) {
+        if (bucket && id in bucket) {
+          fpChanged = true;
+          const nextBucket = { ...bucket };
+          delete nextBucket[id];
+          if (Object.keys(nextBucket).length > 0) {
+            nextFp[dKey] = nextBucket;
+          }
+        } else if (bucket) {
+          nextFp[dKey] = bucket;
+        }
+      }
+      if (fpChanged) {
+        footprintsRef.current = nextFp;
+        setFootprints(nextFp);
+        scheduleFootprintsSave(nextFp);
+      }
+      setActivePageTab((cur) => (cur === id ? "weekly" : cur));
+      await deleteProject(id, deletedTitle);
+    },
+    [scheduleFootprintsSave]
+  );
 
   const handleDetachProjectWindow = useCallback(async (id: string) => {
     if (!isTauriRuntime()) return;
@@ -4086,6 +4237,7 @@ export default function App() {
             notes={notes}
             dailyNotes={dailyNotes}
             projects={sortedProjects}
+            footprints={footprints}
             settings={settings}
             flowNoteDir={flowNoteDir}
             bgIsLight={bgIsLight}
@@ -4095,7 +4247,7 @@ export default function App() {
               setActivePageTab("weekly");
               jumpToDate(ymd);
             }}
-            onOpenProjectTab={(pid) => setActivePageTab(pid)}
+            onOpenProjectTab={(pid) => handleJumpToProjectFromDaily(pid)}
             onToggleNotesFirstLineIndent={() =>
               updateSettings({ notesFirstLineIndent: !settings.notesFirstLineIndent })
             }
@@ -4106,6 +4258,7 @@ export default function App() {
             notes={notes}
             dailyNotes={dailyNotes}
             projects={sortedProjects}
+            footprints={footprints}
             customLabels={settings.timelineCustomLabels || {}}
             onUpdateCustomLabel={handleUpdateTimelineCustomLabel}
             doneStampStyle={settings.doneStampStyle}
@@ -4149,6 +4302,9 @@ export default function App() {
             onToggleNotesFirstLineIndent={() =>
               updateSettings({ notesFirstLineIndent: !settings.notesFirstLineIndent })
             }
+            jumpTargetSignal={
+              projectJumpSignal?.projectId === activePageTab ? projectJumpSignal : null
+            }
           />
         ) : (
           <>
@@ -4156,13 +4312,31 @@ export default function App() {
           const wd = WEEKDAYS_SHORT[parseYMD(ymd).getDay()];
           const isToday = ymd === todayYMD;
           const lines = notes[ymd] || [];
-          const hasContent = dayHasContent(lines);
+          const dayFpGroups = buildDayProjectFootprintGroups(ymd, sortedProjects, footprints[ymd]);
+          const hasFpGroups = dayFpGroups.length > 0;
+          const hasShortContent = dayHasContent(lines);
+          const hasContent = hasShortContent || hasFpGroups;
           const isDayCollapsed = Boolean(settings.collapsedDays?.[ymd]);
           const showEditor = !isDayCollapsed && (hasContent || isToday || ymd === activeDay || !settings.compactEmpty);
           const isFlashed = flashedDay === ymd;
           const nonEmptyCount = lines.filter((l) => l.type === "image" || stripHtml(l.html) !== "").length;
           const todoCount = lines.filter((l) => l.type === "todo" && stripHtml(l.html) !== "").length;
           const doneTodoCount = lines.filter((l) => l.type === "todo" && l.done && stripHtml(l.html) !== "").length;
+
+          let fpDoneCount = 0;
+          let fpDoingCount = 0;
+          let fpAddedCount = 0;
+          for (const fg of dayFpGroups) {
+            fpDoneCount += fg.doneCountToday;
+            fpDoingCount += fg.doingCountToday;
+            fpAddedCount += fg.addedCountToday;
+          }
+          const fpPillParts: string[] = [`${dayFpGroups.length} 课题`];
+          if (fpDoneCount > 0) fpPillParts.push(`完成 ${fpDoneCount}`);
+          if (fpDoingCount > 0) fpPillParts.push(`运行中 ${fpDoingCount}`);
+          if (fpDoneCount === 0 && fpDoingCount === 0 && fpAddedCount > 0) {
+            fpPillParts.push(`新增 ${fpAddedCount}`);
+          }
 
           return (
             <section
@@ -4178,7 +4352,7 @@ export default function App() {
                 }}
                 className="flex items-center justify-between cursor-pointer group py-0.5"
               >
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                   {hasContent && (
                     <button
                       type="button"
@@ -4211,40 +4385,90 @@ export default function App() {
                       今天
                     </span>
                   )}
-                  {isDayCollapsed && hasContent && (
-                    <span className="text-[10.5px] px-1.5 py-0.5 rounded-full border border-current/15 opacity-60 font-ui tabular-nums">
-                      {todoCount > 0 ? `${doneTodoCount}/${todoCount} 已完成 · ${nonEmptyCount} 条` : `${nonEmptyCount} 条记录`}
+                  {isDayCollapsed && hasFpGroups && (
+                    <span
+                      className="text-[10.5px] px-1.5 py-0.5 rounded-full font-medium font-ui tabular-nums"
+                      style={{
+                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.13 : 0.2),
+                        color: resolveTreeThreadColor(settings.headerColor, bgIsLight),
+                        border: `1px solid ${hexToRgba(settings.headerColor, bgIsLight ? 0.24 : 0.3)}`
+                      }}
+                    >
+                      ◈ 长任务 {fpPillParts.join(" · ")}
+                    </span>
+                  )}
+                  {isDayCollapsed && hasShortContent && (
+                    <span className="text-[10.5px] px-1.5 py-0.5 rounded-full border border-current/15 opacity-65 font-ui tabular-nums">
+                      日常 {todoCount > 0 ? `${doneTodoCount}/${todoCount} 已完成` : `${nonEmptyCount} 条`}
                     </span>
                   )}
                 </div>
                 {!showEditor && !isDayCollapsed && (
-                  <span className="text-[11px] opacity-0 group-hover:opacity-55 transition-opacity font-ui">＋ 记录</span>
+                  <span className="text-[11px] opacity-0 group-hover:opacity-55 transition-opacity font-ui shrink-0">＋ 记录</span>
                 )}
                 {isDayCollapsed && (
-                  <span className="text-[10.5px] opacity-45 group-hover:opacity-85 transition-opacity font-ui">点击展开</span>
+                  <span className="text-[10.5px] opacity-45 group-hover:opacity-85 transition-opacity font-ui shrink-0">点击展开</span>
                 )}
               </div>
 
               {showEditor && (
-                <div
-                  data-outline-list={ymd}
-                  onMouseLeave={() => {
-                    setHoveredWeeklyRow((cur) => (cur?.ymd === ymd ? null : cur));
-                    setHoveredWeeklySpine((cur) => (cur?.ymd === ymd ? null : cur));
-                  }}
-                  className="mt-1.5"
-                >
-                  {renderDayLines(ymd, lines)}
-                  {lines.length === 0 && (
-                    <button
-                      type="button"
-                      onClick={() => activateDay(ymd)}
-                      className="text-left w-full text-[0.9em] opacity-40 hover:opacity-70 py-0.5 cursor-text"
-                    >
-                      • 点击此处随手记录…
-                    </button>
+                <>
+                  {/* Module 1 (Top): Auto-Aggregated Long-Term Task Progress Grouped by Project */}
+                  {hasFpGroups && (
+                    <div className="mt-1.5">
+                      <DailyProjectFootprintCard
+                        ymd={ymd}
+                        isToday={isToday}
+                        groups={dayFpGroups}
+                        settings={settings}
+                        bgIsLight={bgIsLight}
+                        headerIsLight={headerIsLight}
+                        cardCollapsed={Boolean(settings.collapsedFootprintDays?.[ymd])}
+                        collapsedProjectMap={settings.collapsedFootprintProjects || {}}
+                        onToggleCardCollapse={() => toggleFootprintCardCollapse(ymd)}
+                        onToggleProjectGroupCollapse={(pid) => toggleFootprintProjectCollapse(ymd, pid)}
+                        onCycleProjectLine={handleCycleProjectLineFromDaily}
+                        onJumpToProject={handleJumpToProjectFromDaily}
+                      />
+                    </div>
                   )}
-                </div>
+
+                  {/* Module 2 (Bottom): Manual Short Tasks (Meetings / Party & Admin / Quick Memos) */}
+                  <div
+                    data-outline-list={ymd}
+                    onMouseLeave={() => {
+                      setHoveredWeeklyRow((cur) => (cur?.ymd === ymd ? null : cur));
+                      setHoveredWeeklySpine((cur) => (cur?.ymd === ymd ? null : cur));
+                    }}
+                    className={hasFpGroups ? "mt-2 pt-1.5 border-t border-dashed border-current/10" : "mt-1.5"}
+                  >
+                    {hasFpGroups && (
+                      <div className="flex items-center justify-between gap-2 mb-1 px-0.5 select-none font-ui">
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-medium opacity-55 tracking-wide">
+                          <span>✎</span>
+                          <span>日常短事务（会议 · 党务教务 · 临时备忘）</span>
+                        </span>
+                        {hasShortContent && (
+                          <span className="text-[10px] opacity-45 tabular-nums">
+                            {todoCount > 0 ? `${doneTodoCount}/${todoCount} 已完成` : `${nonEmptyCount} 条`}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {renderDayLines(ymd, lines)}
+                    {lines.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => activateDay(ymd)}
+                        className="text-left w-full text-[0.9em] opacity-40 hover:opacity-70 py-0.5 cursor-text"
+                      >
+                        {hasFpGroups
+                          ? "• 点击此处记录会议、党务教务或临时短事项…"
+                          : "• 点击此处随手记录…"}
+                      </button>
+                    )}
+                  </div>
+                </>
               )}
             </section>
           );
@@ -4319,20 +4543,39 @@ export default function App() {
                       {g.days.map((d) => {
                         const wd = WEEKDAYS_SHORT[parseYMD(d).getDay()];
                         const dLines = (notes[d] || []).filter((l) => l.type === "image" || stripHtml(l.html) !== "");
+                        const dFpGroups = buildDayProjectFootprintGroups(d, sortedProjects, footprints[d]);
                         return (
-                          <div key={d} data-day-section={d} className="space-y-1">
+                          <div key={d} data-day-section={d} className="space-y-1.5">
                             <div className="text-[11px] opacity-55 font-medium tabular-nums">
                               {d.replace(/-/g, ".")} {wd}
                             </div>
-                            <div
-                              data-outline-list={d}
-                              onMouseLeave={() => {
-                                setHoveredWeeklyRow((cur) => (cur?.ymd === d ? null : cur));
-                                setHoveredWeeklySpine((cur) => (cur?.ymd === d ? null : cur));
-                              }}
-                            >
-                              {renderDayLines(d, dLines)}
-                            </div>
+                            {dFpGroups.length > 0 && (
+                              <DailyProjectFootprintCard
+                                ymd={d}
+                                isToday={false}
+                                groups={dFpGroups}
+                                settings={settings}
+                                bgIsLight={bgIsLight}
+                                headerIsLight={headerIsLight}
+                                cardCollapsed={Boolean(settings.collapsedFootprintDays?.[d])}
+                                collapsedProjectMap={settings.collapsedFootprintProjects || {}}
+                                onToggleCardCollapse={() => toggleFootprintCardCollapse(d)}
+                                onToggleProjectGroupCollapse={(pid) => toggleFootprintProjectCollapse(d, pid)}
+                                onCycleProjectLine={handleCycleProjectLineFromDaily}
+                                onJumpToProject={handleJumpToProjectFromDaily}
+                              />
+                            )}
+                            {dLines.length > 0 && (
+                              <div
+                                data-outline-list={d}
+                                onMouseLeave={() => {
+                                  setHoveredWeeklyRow((cur) => (cur?.ymd === d ? null : cur));
+                                  setHoveredWeeklySpine((cur) => (cur?.ymd === d ? null : cur));
+                                }}
+                              >
+                                {renderDayLines(d, dLines)}
+                              </div>
+                            )}
                           </div>
                         );
                       })}

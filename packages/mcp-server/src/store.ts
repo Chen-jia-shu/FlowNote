@@ -63,6 +63,21 @@ export interface AssetVerificationSummary {
   >;
 }
 
+export interface ProjectDayFootprintSummary {
+  projectId: string;
+  projectTitle: string;
+  archived: boolean;
+  items: Array<{
+    lineId: string;
+    state: "done" | "doing" | "todo";
+    isNewlyAdded: boolean;
+    label: string;
+    ts: string;
+  }>;
+  logsToday: string[];
+  noteUpdate?: { ts: string; heading?: string };
+}
+
 export interface DailyNote {
   date: string;
   weekday: string;
@@ -71,6 +86,7 @@ export interface DailyNote {
   dailyNote?: string;
   lastModified?: string;
   migratedOut?: TaskMigrationRecord[];
+  projectFootprints?: ProjectDayFootprintSummary[];
 }
 
 export type ChangeReason =
@@ -385,6 +401,7 @@ export class FlowNoteStore {
   public readonly historyLogPath: string;
   public readonly migrationsLogPath: string;
   public readonly deletionsLogPath: string;
+  public readonly footprintsPath: string;
 
   constructor(baseDir: string = getDefaultFlowNoteDir()) {
     this.baseDir = path.resolve(baseDir);
@@ -395,6 +412,7 @@ export class FlowNoteStore {
     this.historyLogPath = path.join(this.metaDir, "history.log");
     this.migrationsLogPath = path.join(this.metaDir, "migrations.jsonl");
     this.deletionsLogPath = path.join(this.metaDir, "deletions.jsonl");
+    this.footprintsPath = path.join(this.metaDir, "footprints.json");
     this.ensureDirs();
   }
 
@@ -692,8 +710,268 @@ export class FlowNoteStore {
     };
   }
 
+  private loadFootprintsMap(): Record<string, Record<string, any>> {
+    if (!fs.existsSync(this.footprintsPath)) return {};
+    try {
+      const raw = fs.readFileSync(this.footprintsPath, "utf8").trim();
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  protected recordProjectNoteFootprint(
+    projectId: string,
+    projectTitle: string,
+    appendedBody: string,
+    now: Date = new Date()
+  ): void {
+    const ymd = formatYMD(now);
+    const ts = `${ymd} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    let heading: string | undefined;
+    for (const rawLn of appendedBody.split(/\r?\n/)) {
+      const ln = rawLn.trim();
+      if (!ln || ln.startsWith("```") || ln.startsWith("<!--")) continue;
+      heading = ln
+        .replace(/^#{1,4}\s*/, "")
+        .replace(/\*+/g, "")
+        .replace(/^>\s*/, "")
+        .trim()
+        .slice(0, 48);
+      if (heading) break;
+    }
+
+    const map = this.loadFootprintsMap();
+    const dayBucket = { ...(map[ymd] || {}) };
+    const existing = dayBucket[projectId] || {
+      projectId,
+      projectTitle,
+      items: {}
+    };
+    dayBucket[projectId] = {
+      ...existing,
+      projectId,
+      projectTitle,
+      items: existing.items || {},
+      noteUpdate: {
+        ts,
+        ...(heading ? { heading } : {})
+      }
+    };
+    map[ymd] = dayBucket;
+    this.atomicWrite(this.footprintsPath, JSON.stringify(map, null, 2));
+  }
+
+  public getDayProjectFootprints(date: string): ProjectDayFootprintSummary[] {
+    parseYMD(date);
+    this.ensureDirs();
+    const [, mStr, dStr] = date.split("-");
+    const mdDot = `${mStr}.${dStr}`;
+    const mdCn = `${Number(mStr)}月${Number(dStr)}日`;
+    const matchesStamp = (s?: string): boolean => {
+      if (!s) return false;
+      const norm = s.trim().replace("T", " ");
+      return norm.startsWith(date) || norm.startsWith(`${mdDot} `) || norm === mdDot;
+    };
+
+    const fpMap = this.loadFootprintsMap();
+    const dayBucket = fpMap[date] || {};
+    const summaries: ProjectDayFootprintSummary[] = [];
+
+    const files = fs.readdirSync(this.projectsDir).filter((f) => f.endsWith(".md")).sort();
+    for (const file of files) {
+      const id = file.slice(0, -3);
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) continue;
+      const raw = fs.readFileSync(path.join(this.projectsDir, file), "utf8");
+      const meta = parseProjectMetaFlags(raw);
+      const title = meta.title || id;
+      const archived = meta.archived;
+
+      const notesAnchorIdx = raw.indexOf("<!-- flownote:notes-start -->");
+      const notesHdrIdx = raw.indexOf("\n## 任务笔记\n");
+      const notesSplit =
+        notesAnchorIdx >= 0 ? notesAnchorIdx : notesHdrIdx >= 0 ? notesHdrIdx : -1;
+      const beforeNotes = notesSplit >= 0 ? raw.slice(0, notesSplit) : raw;
+      const notesBody =
+        notesSplit >= 0
+          ? raw
+              .slice(notesSplit)
+              .replace(/^<!--\s*flownote:notes-start\s*-->\s*/i, "")
+              .replace(/^##\s*任务笔记\s*/m, "")
+              .trim()
+          : "";
+
+      const logSplit = beforeNotes.indexOf("\n## 进展手记");
+      const mainBody = logSplit >= 0 ? beforeNotes.slice(0, logSplit) : beforeNotes;
+      const logBody = logSplit >= 0 ? beforeNotes.slice(logSplit) : "";
+
+      // Parse outline rows for breadcrumbs & fallback timestamp matching
+      const parsedRows: Array<{
+        indent: number;
+        text: string;
+        lineId: string;
+        box?: string;
+        doneStamp?: string;
+        updStamp?: string;
+        creStamp?: string;
+      }> = [];
+
+      for (const rawLn of mainBody.split(/\r?\n/)) {
+        const trimmedStart = rawLn.trimStart();
+        if (!trimmedStart.startsWith("- ")) continue;
+        const indent = this.getLineIndent(rawLn);
+        const boxMatch = trimmedStart.match(/^-\s*\[([ xX\-~])\]\s*/);
+        const idMatch = rawLn.match(/<!--\s*id:([a-zA-Z0-9_-]+)\s*-->/);
+        const doneMatch = rawLn.match(/<!--\s*done:([^>]+?)\s*-->/);
+        const updMatch = rawLn.match(/<!--\s*updated:([^>]+?)\s*-->/);
+        const creMatch = rawLn.match(/<!--\s*created:([^>]+?)\s*-->/);
+        const cleanTxt = trimmedStart
+          .replace(/^-\s*(\[[ xX\-~]\]\s*)?/, "")
+          .replace(/\s*<!--[^>]*-->/g, "")
+          .replace(/<[^>]+>/g, "")
+          .trim();
+        if (!cleanTxt) continue;
+        parsedRows.push({
+          indent,
+          text: cleanTxt,
+          lineId: idMatch ? idMatch[1].trim() : "",
+          box: boxMatch ? boxMatch[1].toLowerCase() : undefined,
+          doneStamp: doneMatch?.[1]?.trim(),
+          updStamp: updMatch?.[1]?.trim(),
+          creStamp: creMatch?.[1]?.trim()
+        });
+      }
+
+      const buildBreadcrumb = (idx: number): string => {
+        const target = parsedRows[idx];
+        if (!target) return "";
+        if (target.indent <= 0) return target.text;
+        const ancestors: string[] = [];
+        let needed = target.indent - 1;
+        for (let p = idx - 1; p >= 0 && needed >= 0; p--) {
+          if (parsedRows[p].indent === needed) {
+            ancestors.unshift(parsedRows[p].text);
+            needed -= 1;
+          }
+        }
+        return ancestors.length > 0 ? `${ancestors.join(" › ")} › ${target.text}` : target.text;
+      };
+
+      const persisted = dayBucket[id];
+      const items: ProjectDayFootprintSummary["items"] = [];
+      const coveredIds = new Set<string>();
+
+      if (persisted?.items && typeof persisted.items === "object") {
+        for (const fp of Object.values<any>(persisted.items)) {
+          if (!fp || !fp.lineId) continue;
+          coveredIds.add(String(fp.lineId));
+          const rowIdx = parsedRows.findIndex((r) => r.lineId === fp.lineId);
+          const label = rowIdx >= 0 ? buildBreadcrumb(rowIdx) : String(fp.label || fp.leafText || "");
+          if (!label) continue;
+          items.push({
+            lineId: String(fp.lineId),
+            state: fp.state === "done" ? "done" : fp.state === "doing" ? "doing" : "todo",
+            isNewlyAdded: fp.baselineState === "absent",
+            label,
+            ts: String(fp.ts || date)
+          });
+        }
+      }
+
+      parsedRows.forEach((row, idx) => {
+        if (row.lineId && coveredIds.has(row.lineId)) return;
+        const label = buildBreadcrumb(idx);
+        if (row.box === "x" && (matchesStamp(row.doneStamp) || matchesStamp(row.updStamp))) {
+          items.push({
+            lineId: row.lineId,
+            state: "done",
+            isNewlyAdded: false,
+            label,
+            ts: row.doneStamp || row.updStamp || date
+          });
+        } else if (
+          (row.box === "-" || row.box === "~") &&
+          (matchesStamp(row.updStamp) || matchesStamp(row.creStamp))
+        ) {
+          items.push({
+            lineId: row.lineId,
+            state: "doing",
+            isNewlyAdded: false,
+            label,
+            ts: row.updStamp || row.creStamp || date
+          });
+        } else if (matchesStamp(row.creStamp)) {
+          items.push({
+            lineId: row.lineId,
+            state: "todo",
+            isNewlyAdded: true,
+            label,
+            ts: row.creStamp || date
+          });
+        }
+      });
+
+      const logsToday: string[] = [];
+      for (const rawLn of logBody.split(/\r?\n/)) {
+        const m = rawLn.trim().match(/^-\s*`([^`]+)`\s*(.+)$/);
+        if (m && matchesStamp(m[1])) {
+          logsToday.push(`${m[1]} ${m[2].trim()}`);
+        }
+      }
+
+      let noteUpdate: { ts: string; heading?: string } | undefined;
+      if (persisted?.noteUpdate && typeof persisted.noteUpdate === "object") {
+        noteUpdate = {
+          ts: String(persisted.noteUpdate.ts || date),
+          ...(persisted.noteUpdate.heading ? { heading: String(persisted.noteUpdate.heading) } : {})
+        };
+      } else if (notesBody) {
+        const nLines = notesBody.split(/\r?\n/);
+        for (let i = nLines.length - 1; i >= 0; i--) {
+          const ln = nLines[i].trim();
+          if (!ln) continue;
+          if (ln.includes(date) || ln.includes(mdDot) || ln.includes(mdCn)) {
+            const cleaned = ln
+              .replace(/^#{1,4}\s*/, "")
+              .replace(/\*+/g, "")
+              .replace(/^>\s*/, "")
+              .trim();
+            const titlePart = cleaned
+              .replace(
+                /^20\d{2}[-./]\d{1,2}[-./]\d{1,2}(?:\s+\d{1,2}:\d{2})?(?:\s*[（(][^）)]*[）)])?\s*[|｜·\-—:：]?\s*/,
+                ""
+              )
+              .trim();
+            noteUpdate = {
+              ts: date,
+              heading: (titlePart || cleaned).slice(0, 48)
+            };
+            break;
+          }
+        }
+      }
+
+      if (items.length > 0 || logsToday.length > 0 || noteUpdate) {
+        summaries.push({
+          projectId: id,
+          projectTitle: title,
+          archived,
+          items,
+          logsToday,
+          ...(noteUpdate ? { noteUpdate } : {})
+        });
+      }
+    }
+
+    return summaries;
+  }
+
   public getDayFull(date: string): DailyNote {
-    return this.getNoteByDate(date);
+    const base = this.getNoteByDate(date);
+    const projectFootprints = this.getDayProjectFootprints(date);
+    return projectFootprints.length > 0 ? { ...base, projectFootprints } : base;
   }
 
   public appendDailyNote(date: string, markdown: string): { date: string; appended: string; dailyNote: string } {
@@ -1187,6 +1465,7 @@ export class FlowNoteStore {
     if (!body) {
       throw new Error("Note markdown content cannot be empty.");
     }
+    const meta = parseProjectMetaFlags(prevRaw);
     const notesAnchor = "<!-- flownote:notes-start -->";
     let nextRaw: string;
     if (prevRaw.includes(notesAnchor) || prevRaw.includes("\n## 任务笔记\n")) {
@@ -1196,6 +1475,7 @@ export class FlowNoteStore {
     }
     this.recordHistory("append_project_note", id, prevRaw, nextRaw);
     this.atomicWrite(filePath, nextRaw);
+    this.recordProjectNoteFootprint(id, meta.title || id, body);
     return { id, appended: body };
   }
 }

@@ -1,0 +1,512 @@
+import type {
+  FootprintBaselineState,
+  FootprintCurrentState,
+  NoteLine,
+  ProjectDayFootprintEntry,
+  ProjectFootprintsMap,
+  ProjectLineFootprint,
+  ProjectTask
+} from "./types";
+import { stripOriginTag } from "./dateParser";
+import { computeProjectStats } from "./projectUtils";
+import { shortMD, stripHtml } from "./utils";
+
+function cleanLineText(html: string): string {
+  return stripOriginTag(stripHtml(html))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function splitLineBreadcrumb(
+  lines: NoteLine[],
+  index: number
+): { fullLabel: string; leafText: string; ancestorPath?: string } {
+  const target = lines[index];
+  if (!target || target.type === "image") {
+    return { fullLabel: "", leafText: "" };
+  }
+  const leafText = cleanLineText(target.html).replace(/^[•\-*\s]+/, "").trim();
+  const depth = target.indent ?? 0;
+  if (depth <= 0) {
+    return { fullLabel: leafText, leafText };
+  }
+
+  const ancestors: string[] = [];
+  let neededIndent = depth - 1;
+  for (let p = index - 1; p >= 0 && neededIndent >= 0; p--) {
+    const cand = lines[p];
+    if (cand.type === "image") break;
+    const ind = cand.indent ?? 0;
+    if (ind === neededIndent) {
+      const pTxt = cleanLineText(cand.html).replace(/^[•\-*\s]+/, "").trim();
+      if (pTxt) ancestors.unshift(pTxt);
+      neededIndent = ind - 1;
+    }
+  }
+  if (ancestors.length === 0) {
+    return { fullLabel: leafText, leafText };
+  }
+  const ancestorPath = ancestors.join(" › ");
+  return {
+    fullLabel: `${ancestorPath} › ${leafText}`,
+    leafText,
+    ancestorPath
+  };
+}
+
+function getEffectiveLineState(line?: NoteLine): FootprintBaselineState {
+  if (!line || line.type === "image") return "absent";
+  const txt = cleanLineText(line.html);
+  if (!txt) return "absent";
+  if (line.type !== "todo") return "todo";
+  if (line.done) return "done";
+  if (line.doing) return "doing";
+  return "todo";
+}
+
+function extractLatestNoteHeading(prevNotes: string, nextNotes: string): string | undefined {
+  const prevLines = new Set(
+    prevNotes
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+  );
+  const nextLines = nextNotes.split(/\r?\n/).map((l) => l.trim());
+
+  // 1. Prefer a newly added/modified Markdown heading or timestamped title line
+  for (let i = nextLines.length - 1; i >= 0; i--) {
+    const ln = nextLines[i];
+    if (!ln || prevLines.has(ln)) continue;
+    const hMatch = ln.match(/^#{1,4}\s+(.+)$/);
+    if (hMatch) {
+      return hMatch[1].replace(/\*+/g, "").trim().slice(0, 48);
+    }
+    if (/^\*{0,2}20\d{2}[-./]\d{1,2}[-./]\d{1,2}/.test(ln)) {
+      return ln.replace(/\*+/g, "").trim().slice(0, 48);
+    }
+  }
+
+  // 2. Fallback to the last Markdown heading anywhere in `nextNotes`
+  for (let i = nextLines.length - 1; i >= 0; i--) {
+    const hMatch = nextLines[i].match(/^#{1,4}\s+(.+)$/);
+    if (hMatch) {
+      return hMatch[1].replace(/\*+/g, "").trim().slice(0, 48);
+    }
+  }
+
+  // 3. Fallback to short preview of newly added non-empty text
+  for (let i = nextLines.length - 1; i >= 0; i--) {
+    const ln = nextLines[i];
+    if (ln && !prevLines.has(ln) && !ln.startsWith("```") && !ln.startsWith("<!--")) {
+      return ln.replace(/^[>\-*•\s]+/, "").trim().slice(0, 38);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Pure diff engine: compares `prevProj` -> `nextProj` on `ymd` and updates `prevMap`
+ * with automatic same-day net-zero cancelation (accidental clicks reverting to `baselineState`
+ * vanish cleanly) while preserving previous days' entries untouched!
+ * Pure typo edits (`prevState === nextState`) do NOT create noisy entries.
+ */
+export function recordProjectDiffFootprints(
+  prevProj: ProjectTask | undefined,
+  nextProj: ProjectTask,
+  prevMap: ProjectFootprintsMap,
+  ymd: string,
+  nowStamp: string
+): ProjectFootprintsMap {
+  const prevDayBucket = prevMap[ymd] || {};
+  const prevEntry = prevDayBucket[nextProj.id];
+
+  const nextItems: Record<string, ProjectLineFootprint> = prevEntry
+    ? { ...prevEntry.items }
+    : {};
+  let nextNoteUpdate = prevEntry?.noteUpdate ? { ...prevEntry.noteUpdate } : undefined;
+  let mutated = false;
+
+  const prevById = new Map<string, NoteLine>();
+  if (prevProj) {
+    for (const l of prevProj.lines) {
+      prevById.set(l.id, l);
+    }
+  }
+
+  const nextSeenIds = new Set<string>();
+  nextProj.lines.forEach((line, idx) => {
+    nextSeenIds.add(line.id);
+    const nextState = getEffectiveLineState(line);
+    const prevState = prevProj ? getEffectiveLineState(prevById.get(line.id)) : "absent";
+    const existing = nextItems[line.id];
+
+    if (nextState === "absent") {
+      // Line was cleared to empty text or is an image
+      if (existing) {
+        delete nextItems[line.id];
+        mutated = true;
+      }
+      return;
+    }
+
+    const { fullLabel, leafText, ancestorPath } = splitLineBreadcrumb(nextProj.lines, idx);
+
+    if (prevState !== nextState) {
+      const baseline: FootprintBaselineState = existing ? existing.baselineState : prevState;
+      // Same-day net-zero check: if user cycled back to the exact baseline state at start of day, cancel!
+      if (baseline !== "absent" && nextState === baseline) {
+        if (existing) {
+          delete nextItems[line.id];
+          mutated = true;
+        }
+      } else {
+        nextItems[line.id] = {
+          lineId: line.id,
+          baselineState: baseline,
+          state: nextState as FootprintCurrentState,
+          label: fullLabel,
+          leafText,
+          ancestorPath,
+          ts: nowStamp
+        };
+        mutated = true;
+      }
+    } else if (existing) {
+      // Status unchanged, but refresh label if text or parent breadcrumb was refined
+      if (
+        existing.label !== fullLabel ||
+        existing.leafText !== leafText ||
+        existing.ancestorPath !== ancestorPath
+      ) {
+        nextItems[line.id] = {
+          ...existing,
+          label: fullLabel,
+          leafText,
+          ancestorPath
+        };
+        mutated = true;
+      }
+    }
+  });
+
+  // Clean up lines deleted from `nextProj.lines`
+  for (const existingId of Object.keys(nextItems)) {
+    if (!nextSeenIds.has(existingId)) {
+      delete nextItems[existingId];
+      mutated = true;
+    }
+  }
+
+  // Detect `## 任务笔记` (`notes`) updates
+  const prevNotes = (prevProj?.notes || "").replace(/\r\n/g, "\n").trim();
+  const nextNotes = (nextProj.notes || "").replace(/\r\n/g, "\n").trim();
+  if (prevNotes !== nextNotes) {
+    if (!nextNotes) {
+      if (nextNoteUpdate) {
+        nextNoteUpdate = undefined;
+        mutated = true;
+      }
+    } else {
+      const heading = extractLatestNoteHeading(prevNotes, nextNotes);
+      nextNoteUpdate = {
+        ts: nowStamp,
+        heading
+      };
+      mutated = true;
+    }
+  }
+
+  const nextTitle = nextProj.title || "未命名长任务";
+  if (prevEntry && prevEntry.projectTitle !== nextTitle) {
+    mutated = true;
+  }
+
+  if (!mutated) {
+    return prevMap;
+  }
+
+  const nextDayBucket = { ...prevDayBucket };
+  const hasAnyContent = Object.keys(nextItems).length > 0 || Boolean(nextNoteUpdate);
+  if (hasAnyContent) {
+    nextDayBucket[nextProj.id] = {
+      projectId: nextProj.id,
+      projectTitle: nextTitle,
+      items: nextItems,
+      ...(nextNoteUpdate ? { noteUpdate: nextNoteUpdate } : {})
+    };
+  } else {
+    delete nextDayBucket[nextProj.id];
+  }
+
+  const nextMap = { ...prevMap };
+  if (Object.keys(nextDayBucket).length > 0) {
+    nextMap[ymd] = nextDayBucket;
+  } else {
+    delete nextMap[ymd];
+  }
+  return nextMap;
+}
+
+export function matchesDayStamp(stamp: string | undefined, ymd: string): boolean {
+  if (!stamp) return false;
+  const s = stamp.trim().replace("T", " ");
+  if (s.startsWith(ymd)) return true;
+  const md = shortMD(ymd); // e.g. "11.27"
+  if (s.startsWith(md + " ") || s === md) return true;
+  return false;
+}
+
+export function extractTimeHHMM(stamp: string | undefined): string {
+  if (!stamp) return "";
+  const m = stamp.trim().match(/(\d{2}:\d{2})/);
+  return m ? m[1] : "";
+}
+
+/** Find a dated section heading inside `proj.notes` matching `ymd` (e.g. "2026-11-27 21:53 | qchen 环境配置与验收") */
+function findNoteHeadingForDate(notes: string | undefined, ymd: string): { ts: string; heading: string } | null {
+  if (!notes || !notes.trim()) return null;
+  const [y, m, d] = ymd.split("-");
+  const mdDot = `${m}.${d}`;
+  const mdCn = `${Number(m)}月${Number(d)}日`;
+  const lines = notes.replace(/\r\n/g, "\n").split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const raw = lines[i].trim();
+    if (!raw) continue;
+    if (raw.includes(ymd) || raw.includes(mdDot) || raw.includes(mdCn)) {
+      const cleaned = raw
+        .replace(/^#{1,4}\s*/, "")
+        .replace(/\*+/g, "")
+        .replace(/^>\s*/, "")
+        .trim();
+      const timeMatch = cleaned.match(/(\d{2}:\d{2})/);
+      // Strip leading timestamp + separator if present to get clean title
+      const titlePart = cleaned
+        .replace(/^20\d{2}[-./]\d{1,2}[-./]\d{1,2}(?:\s+\d{1,2}:\d{2})?(?:\s*[（(][^）)]*[）)])?\s*[|｜·\-—:：]?\s*/, "")
+        .trim();
+      return {
+        ts: timeMatch ? `${ymd} ${timeMatch[1]}` : ymd,
+        heading: (titlePart || cleaned).slice(0, 48)
+      };
+    }
+  }
+  return null;
+}
+
+export interface DisplayFootprintItem {
+  lineId: string;
+  /** Recorded state on `ymd` ("done" | "doing" | "todo" where "todo" with baseline "absent" means newly added) */
+  recordedState: FootprintCurrentState;
+  isNewlyAdded: boolean;
+  leafText: string;
+  ancestorPath?: string;
+  fullLabel: string;
+  timeHHMM: string;
+  fullStamp: string;
+  /** Live NoteLine in `ProjectTask` if still present (enables bidirectional checkbox toggle!) */
+  liveLine?: NoteLine;
+}
+
+export interface DayProjectFootprintGroup {
+  projectId: string;
+  projectTitle: string;
+  archived: boolean;
+  percent: number;
+  doneCountToday: number;
+  doingCountToday: number;
+  addedCountToday: number;
+  items: DisplayFootprintItem[];
+  logsToday: Array<{ id: string; ts: string; timeHHMM: string; text: string }>;
+  noteUpdate?: { ts: string; timeHHMM: string; heading?: string };
+}
+
+/**
+ * Build the structured list of per-project footprint groups for `ymd`, fusing:
+ * 1) Exact net-change records in `.flownote/footprints.json` (`dayBucket`)
+ * 2) Automatic fallback timestamp inference from `projects` (so historical days before v2.1.8
+ *    and external Markdown edits immediately appear without manual re-entry!)
+ */
+export function buildDayProjectFootprintGroups(
+  ymd: string,
+  projects: ProjectTask[],
+  dayBucket?: Record<string, ProjectDayFootprintEntry>
+): DayProjectFootprintGroup[] {
+  const groups: DayProjectFootprintGroup[] = [];
+
+  for (const proj of projects) {
+    const persisted = dayBucket?.[proj.id];
+    const stats = computeProjectStats(proj.lines);
+    const lineIndexById = new Map<string, number>();
+    proj.lines.forEach((l, idx) => lineIndexById.set(l.id, idx));
+
+    const displayItems: DisplayFootprintItem[] = [];
+    const coveredLineIds = new Set<string>();
+
+    // 1. Add persisted footprint items (preserving outline order when line still exists)
+    if (persisted?.items) {
+      for (const fp of Object.values(persisted.items)) {
+        coveredLineIds.add(fp.lineId);
+        const liveIdx = lineIndexById.get(fp.lineId);
+        const liveLine = liveIdx !== undefined ? proj.lines[liveIdx] : undefined;
+        const freshCrumb =
+          liveIdx !== undefined ? splitLineBreadcrumb(proj.lines, liveIdx) : null;
+
+        const leafText = freshCrumb?.leafText || fp.leafText || fp.label;
+        const ancestorPath =
+          freshCrumb !== null ? freshCrumb.ancestorPath : fp.ancestorPath;
+        const fullLabel = freshCrumb?.fullLabel || fp.label;
+
+        displayItems.push({
+          lineId: fp.lineId,
+          recordedState: fp.state,
+          isNewlyAdded: fp.baselineState === "absent" && fp.state === "todo",
+          leafText,
+          ancestorPath,
+          fullLabel,
+          timeHHMM: extractTimeHHMM(fp.ts),
+          fullStamp: fp.ts,
+          liveLine
+        });
+      }
+    }
+
+    // 2. Fallback scan of `proj.lines` timestamps for pre-v2.1.8 history or external file edits
+    proj.lines.forEach((ln, idx) => {
+      if (coveredLineIds.has(ln.id)) return;
+      if (ln.type === "image") return;
+      const txt = cleanLineText(ln.html);
+      if (!txt) return;
+
+      const crumb = splitLineBreadcrumb(proj.lines, idx);
+      if (ln.type === "todo" && ln.done && matchesDayStamp(ln.doneAt, ymd)) {
+        coveredLineIds.add(ln.id);
+        displayItems.push({
+          lineId: ln.id,
+          recordedState: "done",
+          isNewlyAdded: false,
+          leafText: crumb.leafText,
+          ancestorPath: crumb.ancestorPath,
+          fullLabel: crumb.fullLabel,
+          timeHHMM: extractTimeHHMM(ln.doneAt),
+          fullStamp: ln.doneAt || ymd,
+          liveLine: ln
+        });
+      } else if (
+        ln.type === "todo" &&
+        ln.doing &&
+        !ln.done &&
+        matchesDayStamp(ln.updatedAt || ln.createdAt, ymd)
+      ) {
+        coveredLineIds.add(ln.id);
+        const stamp = ln.updatedAt || ln.createdAt || ymd;
+        displayItems.push({
+          lineId: ln.id,
+          recordedState: "doing",
+          isNewlyAdded: false,
+          leafText: crumb.leafText,
+          ancestorPath: crumb.ancestorPath,
+          fullLabel: crumb.fullLabel,
+          timeHHMM: extractTimeHHMM(stamp),
+          fullStamp: stamp,
+          liveLine: ln
+        });
+      } else if (
+        !ln.done &&
+        !ln.doing &&
+        matchesDayStamp(ln.createdAt, ymd) &&
+        !matchesDayStamp(proj.createdAt, ymd)
+      ) {
+        coveredLineIds.add(ln.id);
+        const stamp = ln.createdAt || ymd;
+        displayItems.push({
+          lineId: ln.id,
+          recordedState: "todo",
+          isNewlyAdded: true,
+          leafText: crumb.leafText,
+          ancestorPath: crumb.ancestorPath,
+          fullLabel: crumb.fullLabel,
+          timeHHMM: extractTimeHHMM(stamp),
+          fullStamp: stamp,
+          liveLine: ln
+        });
+      }
+    });
+
+    // Sort: preserved project outline order first if live, with done -> doing -> added tie-break
+    displayItems.sort((a, b) => {
+      const rank = (x: DisplayFootprintItem) =>
+        x.recordedState === "done" ? 0 : x.recordedState === "doing" ? 1 : 2;
+      const rDiff = rank(a) - rank(b);
+      if (rDiff !== 0) return rDiff;
+      const idxA = lineIndexById.get(a.lineId) ?? 9999;
+      const idxB = lineIndexById.get(b.lineId) ?? 9999;
+      return idxA - idxB;
+    });
+
+    // 3. Progress logs recorded on `ymd`
+    const logsToday = (proj.logs || [])
+      .filter((lg) => matchesDayStamp(lg.ts, ymd))
+      .map((lg) => ({
+        id: lg.id,
+        ts: lg.ts,
+        timeHHMM: extractTimeHHMM(lg.ts),
+        text: lg.text.trim()
+      }));
+
+    // 4. Project notes updated on `ymd`
+    let noteUpdate: DayProjectFootprintGroup["noteUpdate"];
+    if (persisted?.noteUpdate) {
+      noteUpdate = {
+        ts: persisted.noteUpdate.ts,
+        timeHHMM: extractTimeHHMM(persisted.noteUpdate.ts),
+        heading: persisted.noteUpdate.heading
+      };
+    } else {
+      const datedHeading = findNoteHeadingForDate(proj.notes, ymd);
+      if (datedHeading) {
+        noteUpdate = {
+          ts: datedHeading.ts,
+          timeHHMM: extractTimeHHMM(datedHeading.ts),
+          heading: datedHeading.heading
+        };
+      } else if (
+        matchesDayStamp(proj.updatedAt, ymd) &&
+        proj.notes &&
+        proj.notes.trim().length > 0 &&
+        displayItems.length === 0 &&
+        logsToday.length === 0
+      ) {
+        const fallbackH = extractLatestNoteHeading("", proj.notes);
+        noteUpdate = {
+          ts: proj.updatedAt || ymd,
+          timeHHMM: extractTimeHHMM(proj.updatedAt),
+          heading: fallbackH
+        };
+      }
+    }
+
+    if (displayItems.length > 0 || logsToday.length > 0 || noteUpdate) {
+      let doneCountToday = 0;
+      let doingCountToday = 0;
+      let addedCountToday = 0;
+      for (const it of displayItems) {
+        if (it.recordedState === "done") doneCountToday += 1;
+        else if (it.recordedState === "doing") doingCountToday += 1;
+        else addedCountToday += 1;
+      }
+      groups.push({
+        projectId: proj.id,
+        projectTitle: proj.title || persisted?.projectTitle || "未命名长任务",
+        archived: proj.archived,
+        percent: stats.percent,
+        doneCountToday,
+        doingCountToday,
+        addedCountToday,
+        items: displayItems,
+        logsToday,
+        noteUpdate
+      });
+    }
+  }
+
+  return groups;
+}

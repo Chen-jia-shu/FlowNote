@@ -51,7 +51,8 @@
 | **v2.1.4** | 2026-11-26 | 改用 Pointer Events 彻底修复 Windows 顶部长任务标签拖动调序 | Tauri v2 Windows WebView2 默认开启原生文件拖放拦截（`dragDropEnabled: true`），会吞掉 HTML5 `draggable` 元素的 `dragover`/`drop` 事件，导致 `v2.1.3` 顶部长任务标签在 Windows 上无法拖动换序 | ① 彻底移除 HTML5 `draggable` / `onDrag*`，改用与 `outlineDrag.ts` 一致的 Pointer Events（`onPointerDown` + `window` `pointermove`/`pointerup` + `setPointerCapture` + `getBoundingClientRect` 命中计算）；② 新增主题色高对比度竖向插入指示线、跟随指针的悬浮胶囊预览（拖出窗外切换为「↗ 松手弹出独立小窗」提示）、边缘自动横滚与 `Esc` 取消；③ 同步将 `SelectionActionBar`、`ProjectView`、`DailyNotesView`、`TimelineOverviewView` 中的长任务列表统一按 `sortedProjects` 自定义顺序展示 | Windows 桌面端顶部长任务标签左右拖动调序丝滑生效并持久化至 `settings.json`，同时与拖出独立小窗及周待办拖入长任务 100% 互不冲突 |
 | **v2.1.5** | 2026-11-27 | 多级子任务树枝落点预览与防抖磁吸 + 全屏就近折叠布局 + 修复回车新增不跳光标 | ① 多级子任务上下拖动时 `15px` 横向步长过窄易手滑串级，且全屏下横线过长、归属胶囊远在最右侧看不清落点；② 全屏时折叠胶囊 `[▾ x/y]` 与 `[+子项]` 被 `flex-1` 推到屏幕最右端，鼠标横跨半屏极不方便；③ 长任务页在待办后敲 `Enter` 只新增待办、光标不自动跳到新行 | ① 升级 `outlineDrag.ts` & `DragOverlay.tsx`：横向步长加宽至 `28px` 并设 `±18px` 原层级磁吸死区，支持按住 `Shift` 锁死原层级；用「`└─` 父子树枝虚线引导 + `L1..Ln` 档位标尺 + 左侧原位缩进虚线预览槽」取代全屏长细线，并在每行悬停新增一键 `←升级` / `→降级` 按钮；② 统一重构 `ProjectView.tsx` 与 `App.tsx` 行布局（方案 A）：行首复选框旁加 `▾/▸` 零距离折叠按钮，`[▾ x/y]` 与 `[←升级][→降级][+子项]` 紧贴文字末尾（点击空白仍聚焦行尾），时间戳与印章保留靠右；③ 修复 `ProjectView.tsx` 在 `setState(prev => ...)` 回调内给局部变量 `newId` 赋值导致的 React 19 异步批处理丢焦点 Bug，并统一 `focusLineEl` 的 `requestAnimationFrame` + `Range` 落焦 | 多级科研计算子任务改级/调序指哪打哪、全屏折叠零距离触达、回车连续录入丝滑无断档 |
 | **v2.1.6** | 2026-11-27 | 行末点光标防误触缓冲带 + Codex 日更链路四项可追溯性升级 | ① 文字紧贴悬停 `←升级`/`→降级` 按钮导致在行末点光标输入时偶发误触改级；② 响应 Codex 知识库管理员日更排查：任务迁入长任务后原日期漏项/次日重复统计、每日随记摘要截断任务数量与作业号、增量接口缺明确归档状态与文件删除记录、带空格或普通链接的附件漏检且替换二进制内容不触发指纹变化 | ① `.line-editor` 增设 `44px`（约 3 汉字宽）纯输入点光标安全缓冲带（`cursor: text`），悬停操作胶囊外移不再抢占行末点击；② 任务持久化固定 `<!-- id:... -->` 与来源 `<!-- from:... -->` 注释（复制 Markdown 时自动剥离），跨日/转长任务自动记入 `.flownote/migrations.jsonl` 并在 `get_day_full`/`get_note_by_date`/`get_changes_since` 返回 `migratedOut`；③ `dailyDigest.ts` 移除全部条目 `.slice(...)` 丢弃与 `34` 字截断，保留完整父子路径（`父项 › 子项`）与作业号（如 `102521`）并附带 `<!-- ref:... -->` 原任务锚点（按用户决策不增加手动验收状态区分）；④ Rust 删除长任务或清空每日文件自动写入 `.flownote/deletions.jsonl`，`get_changes_since` 显式返回长任务 `archived` 布尔值、`deletedItems` 与 `migrations`；⑤ 全面升级 `extractAssetPaths`（兼容普通文件链接、含空格路径、`<...>`、`%20`、WikiLinks）、新增 `bundleSha256`（附件原地替换即变且纳入 `mtime` 增量扫描）及独立 `verify_assets` 工具 | 行末点光标零误触，彻底消除 Codex 日更归档漏项、截断、已归档/已删误判与附件静默失真 |
-| **v2.1.7（当前）** | 2026-11-27 | 多级待办圆角连贯 Tree 树状导轨 + 族谱路径点亮 + 点击竖线随处折叠 + 固定列对齐 | ① 原先每行仅画断开的短 `border-l`，缺跨代连续主干 `│` 与收尾 `└─`；② 有子项父行多出的 `16px` `▾` 折叠箭头把勾选框往右挤，导致 L3 有子项行的勾选框与 L4 无子项行几乎重叠错位 | ① 新增 [`OutlineTreeGuides.tsx`](file:///home/antigravity/Chen-jia-shu/Timeflow/apps/desktop/src/components/OutlineTreeGuides.tsx) 并接入 `ProjectView.tsx` 与 `App.tsx`：采用 `24px` 固定缩进步长与绝对定位折叠小三角（`OutlineFoldChevron`），确保任意层级无论有无子项勾选框均 100% 垂直对齐；② 默认启用方案 A 圆角连贯 Tree（`│ + ├─ + ╰─`，自动适应折行多行父项并在最末子项精准封口）；③ 支持鼠标悬停或光标落焦时自动将单条「根 → 父 → 当前行」族谱链路点亮为主题色；④ 支持点击任意一级竖脊线直接一键折叠/展开对应父任务；⑤ 外观面板新增 `圆角树枝 / 极简竖轨 / 直角Tree / 关闭` 四态切换（存 `settings.json`，零污染 `.md`） | 多级科研计算大纲层次如 Linux `tree` 般一眼分明，兼具纸质书法便签的温润美感与长列表随处点线折叠效率 |
+| **v2.1.7** | 2026-11-27 | 多级待办圆角连贯 Tree 树状导轨 + 族谱路径点亮 + 点击竖线随处折叠 + 固定列对齐 | ① 原先每行仅画断开的短 `border-l`，缺跨代连续主干 `│` 与收尾 `└─`；② 有子项父行多出的 `16px` `▾` 折叠箭头把勾选框往右挤，导致 L3 有子项行的勾选框与 L4 无子项行几乎重叠错位 | ① 新增 [`OutlineTreeGuides.tsx`](file:///home/antigravity/Chen-jia-shu/Timeflow/apps/desktop/src/components/OutlineTreeGuides.tsx) 并接入 `ProjectView.tsx` 与 `App.tsx`：采用 `24px` 固定缩进步长与绝对定位折叠小三角（`OutlineFoldChevron`），确保任意层级无论有无子项勾选框均 100% 垂直对齐；② 默认启用方案 A 圆角连贯 Tree（`│ + ├─ + ╰─`，自动适应折行多行父项并在最末子项精准封口）；③ 支持鼠标悬停或光标落焦时自动将单条「根 → 父 → 当前行」族谱链路点亮为主题色；④ 支持点击任意一级竖脊线直接一键折叠/展开对应父任务；⑤ 外观面板新增 `圆角树枝 / 极简竖轨 / 直角Tree / 关闭` 四态切换（存 `settings.json`，零污染 `.md`） | 多级科研计算大纲层次如 Linux `tree` 般一眼分明，兼具纸质书法便签的温润美感与长列表随处点线折叠效率 |
+| **v2.1.8（当前）** | 2026-11-27 | `Time Flow` 每日双模块架构（长任务今日推进自动归集 + 日常短事务独立分区） + 双向勾选联动 | 引入长任务后科研工作全在独立长任务页推进，每日 `Time Flow` 只剩零星开会/党务或干脆空白，无法一眼回看“今天在哪些课题推进了哪一步”，而手动抄写又会导致 Obsidian/Codex 重复统计 | ① 将 `Time Flow` 每天拆分为上下双模块：**上模块「◈ 长任务今日推进」**（[`DailyProjectFootprintCard.tsx`](file:///home/antigravity/Chen-jia-shu/Timeflow/apps/desktop/src/components/DailyProjectFootprintCard.tsx)）按长任务来源自动分组展示当天勾选完成、标为运行中、新增步骤、进展手记及 `## 任务笔记` 更新摘要（无长任务变动的日期自动零高度隐身）；**下模块「✎ 日常短事务」** 专注记录开会、党务教务与临时备忘；② 新增 [`projectFootprints.ts`](file:///home/antigravity/Chen-jia-shu/Timeflow/apps/desktop/src/projectFootprints.ts) 净变化追踪引擎并持久化至 `.flownote/footprints.json`（严格不污染 `daily/YYYY-MM-DD.md` 正文杜绝重复计数；同日误点回到初始状态自动净零抵消，跨日状态演进保留各自当天历史足迹，纯改错别字不刷屏，并兼容旧日期时间戳与笔记日期标题回溯）；③ 支持在 `Time Flow` 上模块直接点击三态复选框**双向联动**修改原长任务状态与顶栏 `%` 进度，点击课题或条目一键跳转原长任务页对应行并高亮闪烁；④ 同步打通 `每日笔记`、`时间线总览` 与 Codex MCP `get_day_full` / `append_project_note` | 完美契合“科研全是长任务、行政开会是短事务”的真实科研心智模型，零重复录入即可在每日视图俯瞰全天科研推进足迹 |
 
 ---
 
@@ -62,20 +63,22 @@
 Timeflow/
 ├── apps/desktop/                    # Tauri v2 + React 19 + TypeScript + Tailwind v4 + Vite 6
 │   ├── src/
-│   │   ├── App.tsx                  # 主窗口核心状态、顶部标签栏、Time Flow 周视图、多选/拖拽/右键菜单调度
-│   │   ├── types.ts                 # 核心类型定义（NoteLine, ProjectTask, AppSettings 等）
+│   │   ├── App.tsx                  # 主窗口核心状态、顶部标签栏、Time Flow 双模块周视图、多选/拖拽/右键菜单调度
+│   │   ├── types.ts                 # 核心类型定义（NoteLine, ProjectTask, ProjectFootprintsMap, AppSettings 等）
 │   │   ├── storage.ts               # Tauri invoke/event 封装 + Web 预览模式 localStorage 降级
 │   │   ├── utils.ts                 # 日期计算、Markdown 序列化/反序列化、DAY_NOTE_ANCHOR 隔离解析
+│   │   ├── projectFootprints.ts     # 长任务每日推进足迹净变化追踪、同日净零抵消与历史时间戳融合引擎
 │   │   ├── dailyDigest.ts           # 每日非机械脉络提炼（3 套视角）+ 时间线 ~4 字智能精简引擎
 │   │   ├── projectUtils.ts          # 长任务 Markdown 协议、Notion MD 一键导入解析、进度矩阵计算
 │   │   ├── outlineDrag.ts           # Notion 风格二维拖拽与跨行多选范围算法
 │   │   ├── dateParser.ts            # 中文跨日日程识别与桌面提醒提取
 │   │   ├── markdownRender.ts        # marked + highlight.js + KaTeX + Callout 提示框离线渲染
 │   │   └── components/
+│   │       ├── DailyProjectFootprintCard.tsx # Time Flow 每日上模块：长任务推进足迹卡片（分组折叠、双向勾选、一键定位）
 │   │       ├── DailyNotesView.tsx       # 每日笔记页（自动提炼、重新提炼覆盖、一键还原、Markdown 随记）
 │   │       ├── TimelineOverviewView.tsx # 时间线总览（~4 字卡片、悬浮预览、自定义标签）
-│   │       ├── ProjectView.tsx          # 长任务页（大纲 + 进展手记 + 科研 Markdown 笔记）
-│   │       ├── ProjectWindowApp.tsx     # 独立弹出长任务窗口入口（label: proj-<id>）
+│   │       ├── ProjectView.tsx          # 长任务页（大纲 + 进展手记 + 科研 Markdown 笔记 + 外部定位闪烁）
+│   │       ├── ProjectWindowApp.tsx     # 独立弹出长任务窗口入口（label: proj-<id>，同步记录每日足迹）
 │   │       ├── ProjectNotesEditor.tsx   # A1 风格 Markdown 编辑器（/ 菜单、贴图、分屏、首行缩进）
 │   │       ├── OutlineTreeGuides.tsx    # 多级待办圆角 Tree 导轨、族谱路径点亮、点竖线折叠与固定列对齐引擎
 │   │       ├── HeaderGeoClock.tsx       # 顶栏经纬度与秒级实时时钟
@@ -89,7 +92,7 @@ Timeflow/
 ├── packages/mcp-server/             # Codex CLI MCP Server v2（Node ESM）
 │   └── src/
 │       ├── index.ts                 # MCP 工具注册入口（get_day_full, get_changes_since, verify_assets 等）
-│       ├── store.ts                 # 与桌面端完全一致的 Markdown 文件读写与迁移/删除/附件核验引擎
+│       ├── store.ts                 # 与桌面端完全一致的 Markdown 文件读写与足迹/迁移/删除/附件核验引擎
 │       └── test.ts                  # Node 原生单元测试（npm run test:mcp）
 ├── docs/
 │   ├── HANDOFF.md                   # 本文档（项目初衷、历代演进、架构与接手指南）
@@ -105,11 +108,12 @@ Timeflow/
 
 ```text
 %USERPROFILE%\FlowNote\
-├── daily\YYYY-MM-DD.md           # 每日文件（上半区 Time Flow 待办大纲；下半区每日随记）
-├── projects\<id>.md              # 独立长任务文件（大纲 + 进展手记 + ## 任务笔记）
+├── daily\YYYY-MM-DD.md           # 每日文件（仅存日常短事务大纲 + 下半区每日随记，严禁复制长任务正文以防重复计数）
+├── projects\<id>.md              # 独立长任务文件（大纲 + 进展手记 + ## 任务笔记，唯一真相源）
 ├── assets\img_*.png              # 粘贴的截图与科研附件（Markdown 中以相对路径 assets/... 引用）
 ├── fonts\*.ttf|*.otf             # 用户自定义导入的本地书法字体
 ├── mcp\timeflow-mcp.mjs          # 固定路径 MCP 入口（升级便携版永不断连）
+├── .flownote\footprints.json     # 长任务每日推进净变化足迹索引（供每日上模块/每日笔记/时间线/MCP 聚合展示）
 ├── .flownote\history.log         # MCP 写入审计留痕日志
 ├── .flownote\migrations.jsonl    # 跨日/转长任务迁出留痕账本（防止旧日漏项与次日重复统计）
 ├── .flownote\deletions.jsonl     # 长任务删除与空日期文件移除事件账本（供增量同步感知删除）

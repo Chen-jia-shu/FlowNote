@@ -1,6 +1,7 @@
-import type { NoteLine, ProjectTask } from "./types";
+import type { NoteLine, ProjectDayFootprintEntry, ProjectTask } from "./types";
 import { WEEKDAYS_SHORT, parseYMD, shortMD, stripHtml } from "./utils";
 import { stripOriginTag } from "./dateParser";
+import { buildDayProjectFootprintGroups } from "./projectFootprints";
 
 export interface DailyTodoSummaryItem {
   id: string;
@@ -159,7 +160,8 @@ export function buildDailyDigest(
   dayLines: NoteLine[],
   projects: ProjectTask[],
   todayYMD?: string,
-  variant = 0
+  variant = 0,
+  dayFootprints?: Record<string, ProjectDayFootprintEntry>
 ): DailyDigest {
   const styleIdx = ((variant % 3) + 3) % 3;
   const weekday = WEEKDAYS_SHORT[parseYMD(ymd).getDay()];
@@ -287,7 +289,7 @@ export function buildDailyDigest(
   const openHighlights = openRefs.map((r) => r.text);
 
   // Scan Long-Term Tasks for activity on `ymd`
-  const projectActivities = getProjectDayActivities(ymd, projects);
+  const projectActivities = getProjectDayActivities(ymd, projects, dayFootprints);
   const hasAnyActivity = validLines.length > 0 || projectActivities.length > 0;
 
   // Build main themes cleanly
@@ -544,57 +546,47 @@ export function buildDailyDigest(
   };
 }
 
-/** Collect all Long-Term Task activities that occurred on a given YYYY-MM-DD (preserving full untruncated descriptions) */
+/** Collect all Long-Term Task activities that occurred on a given YYYY-MM-DD (fusing persisted footprints + timestamps) */
 export function getProjectDayActivities(
   ymd: string,
-  projects: ProjectTask[]
+  projects: ProjectTask[],
+  dayFootprints?: Record<string, ProjectDayFootprintEntry>
 ): ProjectDayActivity[] {
+  const groups = buildDayProjectFootprintGroups(ymd, projects, dayFootprints);
   const projectActivities: ProjectDayActivity[] = [];
-  for (const proj of projects) {
+
+  for (const g of groups) {
     const doneEntries: ProjectActivityEntry[] = [];
     const updatedEntries: ProjectActivityEntry[] = [];
-    for (let idx = 0; idx < proj.lines.length; idx++) {
-      const ln = proj.lines[idx];
-      if (ln.type === "image") continue;
-      const txt = cleanText(ln.html);
-      if (!txt) continue;
-      const fullLabel = buildOutlineLineFullLabel(proj.lines, idx);
-      if (ln.type === "todo" && ln.done && matchesDateStamp(ln.doneAt, ymd)) {
-        doneEntries.push({ id: ln.id, text: fullLabel });
-      } else if (
-        matchesDateStamp(ln.updatedAt, ymd) ||
-        (matchesDateStamp(ln.createdAt, ymd) && !proj.createdAt.startsWith(ymd))
-      ) {
-        updatedEntries.push({ id: ln.id, text: fullLabel });
+
+    for (const it of g.items) {
+      if (it.recordedState === "done") {
+        doneEntries.push({ id: it.lineId, text: it.fullLabel });
+      } else {
+        const prefix = it.recordedState === "doing" ? "[运行中] " : "[新增] ";
+        updatedEntries.push({ id: it.lineId, text: `${prefix}${it.fullLabel}` });
       }
     }
 
     const doneToday = doneEntries.map((e) => e.text);
     const updatedToday = updatedEntries.map((e) => e.text);
+    const logsToday = g.logsToday.map((lg) => ({ ts: lg.ts, text: lg.text }));
+    const notesUpdatedToday = Boolean(g.noteUpdate);
+    const notesHeadings = g.noteUpdate?.heading ? [g.noteUpdate.heading] : [];
 
-    const logsToday = (proj.logs || [])
-      .filter((log) => matchesDateStamp(log.ts, ymd))
-      .map((log) => ({ ts: log.ts, text: log.text.trim() }));
-
-    const notesUpdatedToday = Boolean(
-      matchesDateStamp(proj.updatedAt, ymd) && proj.notes && proj.notes.trim().length > 0
-    );
-    const notesHeadings = notesUpdatedToday ? extractMarkdownHeadings(proj.notes, 5) : [];
-
-    if (doneToday.length > 0 || updatedToday.length > 0 || logsToday.length > 0 || notesUpdatedToday) {
-      projectActivities.push({
-        projectId: proj.id,
-        title: proj.title || "未命名长任务",
-        doneToday,
-        updatedToday,
-        doneEntries,
-        updatedEntries,
-        logsToday,
-        notesUpdatedToday,
-        notesHeadings
-      });
-    }
+    projectActivities.push({
+      projectId: g.projectId,
+      title: g.projectTitle,
+      doneToday,
+      updatedToday,
+      doneEntries,
+      updatedEntries,
+      logsToday,
+      notesUpdatedToday,
+      notesHeadings
+    });
   }
+
   return projectActivities;
 }
 
