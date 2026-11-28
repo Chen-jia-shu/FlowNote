@@ -306,6 +306,25 @@ export interface DisplayFootprintItem {
   liveLine?: NoteLine;
 }
 
+export interface FootprintTreeRow {
+  /** Unique row ID within this project group */
+  rowId: string;
+  /** Target `lineId` in `ProjectTask` when jumping or toggling */
+  lineId?: string;
+  /** Normalized tree depth (`0..MAX_INDENT`) inside the pruned project subtree */
+  indent: number;
+  /** Clean single-level text (never repeats parent prefixes) */
+  text: string;
+  /** True when this row is an unchanged parent/ancestor included once solely to group its active children */
+  isContextParent: boolean;
+  /** Present when `!isContextParent` (this specific node had a net change on `ymd`) */
+  footprint?: DisplayFootprintItem;
+  /** Live NoteLine in `ProjectTask` if present (enables bidirectional checkbox toggle) */
+  liveLine?: NoteLine;
+  /** Synthetic NoteLine passed to `computeOutlineTree` for Plan A tree guides */
+  treeNodeLine: NoteLine;
+}
+
 export interface DayProjectFootprintGroup {
   projectId: string;
   projectTitle: string;
@@ -315,6 +334,7 @@ export interface DayProjectFootprintGroup {
   doingCountToday: number;
   addedCountToday: number;
   items: DisplayFootprintItem[];
+  treeRows: FootprintTreeRow[];
   logsToday: Array<{ id: string; ts: string; timeHHMM: string; text: string }>;
   noteUpdate?: { ts: string; timeHHMM: string; heading?: string };
 }
@@ -324,6 +344,8 @@ export interface DayProjectFootprintGroup {
  * 1) Exact net-change records in `.flownote/footprints.json` (`dayBucket`)
  * 2) Automatic fallback timestamp inference from `projects` (so historical days before v2.1.8
  *    and external Markdown edits immediately appear without manual re-entry!)
+ * 3) Deduplicated nested `treeRows` in natural outline order so shared parent tasks appear
+ *    only ONCE as clean tree branches instead of repeating gray prefixes on every line.
  */
 export function buildDayProjectFootprintGroups(
   ymd: string,
@@ -431,15 +453,137 @@ export function buildDayProjectFootprintGroups(
       }
     });
 
-    // Sort: preserved project outline order first if live, with done -> doing -> added tie-break
+    // Sort `displayItems` in natural project outline order so parent & sibling tasks stay together
     displayItems.sort((a, b) => {
-      const rank = (x: DisplayFootprintItem) =>
-        x.recordedState === "done" ? 0 : x.recordedState === "doing" ? 1 : 2;
-      const rDiff = rank(a) - rank(b);
-      if (rDiff !== 0) return rDiff;
-      const idxA = lineIndexById.get(a.lineId) ?? 9999;
-      const idxB = lineIndexById.get(b.lineId) ?? 9999;
-      return idxA - idxB;
+      const idxA = lineIndexById.get(a.lineId) ?? 99999;
+      const idxB = lineIndexById.get(b.lineId) ?? 99999;
+      if (idxA !== idxB) return idxA - idxB;
+      return a.fullStamp.localeCompare(b.fullStamp);
+    });
+
+    // Build deduplicated nested `treeRows`
+    const itemByLineId = new Map<string, DisplayFootprintItem>();
+    for (const it of displayItems) {
+      itemByLineId.set(it.lineId, it);
+    }
+
+    const includedLiveIndices = new Set<number>();
+    const orphanItems: DisplayFootprintItem[] = [];
+
+    for (const it of displayItems) {
+      const liveIdx = lineIndexById.get(it.lineId);
+      if (liveIdx === undefined) {
+        orphanItems.push(it);
+        continue;
+      }
+      includedLiveIndices.add(liveIdx);
+      // Walk up `proj.lines` to include each ancestor once so the branch hierarchy is complete
+      const targetIndent = proj.lines[liveIdx]?.indent ?? 0;
+      let neededIndent = targetIndent - 1;
+      for (let p = liveIdx - 1; p >= 0 && neededIndent >= 0; p--) {
+        const cand = proj.lines[p];
+        if (cand.type === "image") break;
+        const ind = cand.indent ?? 0;
+        if (ind === neededIndent) {
+          if (cleanLineText(cand.html).length > 0) {
+            includedLiveIndices.add(p);
+          }
+          neededIndent = ind - 1;
+        }
+      }
+    }
+
+    const rawTreeRows: Omit<FootprintTreeRow, "treeNodeLine">[] = [];
+    const sortedLiveIndices = Array.from(includedLiveIndices).sort((a, b) => a - b);
+    for (const idx of sortedLiveIndices) {
+      const ln = proj.lines[idx];
+      if (!ln || ln.type === "image") continue;
+      const text = cleanLineText(ln.html).replace(/^[•\-*\s]+/, "").trim();
+      if (!text) continue;
+      const fp = itemByLineId.get(ln.id);
+      rawTreeRows.push({
+        rowId: ln.id,
+        lineId: ln.id,
+        indent: Math.max(0, ln.indent ?? 0),
+        text,
+        isContextParent: !fp,
+        footprint: fp,
+        liveLine: ln
+      });
+    }
+
+    // Also deduplicate any historical/deleted items whose `lineId` is no longer in `proj.lines`
+    if (orphanItems.length > 0) {
+      const emittedVirtualPrefixes = new Set<string>();
+      for (const it of orphanItems) {
+        const segs = it.ancestorPath
+          ? it.ancestorPath
+              .split(" › ")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : [];
+        segs.forEach((seg, segIdx) => {
+          const prefixKey = segs.slice(0, segIdx + 1).join(" › ");
+          if (!emittedVirtualPrefixes.has(prefixKey)) {
+            emittedVirtualPrefixes.add(prefixKey);
+            rawTreeRows.push({
+              rowId: `virt-anc:${prefixKey}`,
+              indent: segIdx,
+              text: seg,
+              isContextParent: true
+            });
+          }
+        });
+        rawTreeRows.push({
+          rowId: it.lineId,
+          lineId: it.lineId,
+          indent: segs.length,
+          text: it.leafText,
+          isContextParent: false,
+          footprint: it
+        });
+      }
+    }
+
+    // Stack-based indent normalization: preserves exact parent/sibling relationships even if an empty ancestor was skipped
+    const indentStack: Array<{ rawIndent: number; normIndent: number }> = [];
+    const treeRows: FootprintTreeRow[] = rawTreeRows.map((r) => {
+      while (
+        indentStack.length > 0 &&
+        indentStack[indentStack.length - 1].rawIndent >= r.indent
+      ) {
+        indentStack.pop();
+      }
+      const normIndent =
+        indentStack.length === 0
+          ? 0
+          : indentStack[indentStack.length - 1].normIndent + 1;
+      indentStack.push({ rawIndent: r.indent, normIndent });
+
+      const isTodo = r.liveLine
+        ? r.liveLine.type === "todo"
+        : Boolean(r.footprint);
+      const isDone = r.liveLine
+        ? Boolean(r.liveLine.done)
+        : r.footprint?.recordedState === "done";
+      const isDoing = r.liveLine
+        ? Boolean(r.liveLine.doing && !r.liveLine.done)
+        : r.footprint?.recordedState === "doing";
+
+      const treeNodeLine: NoteLine = {
+        id: r.rowId,
+        type: isTodo ? "todo" : "bullet",
+        done: isDone,
+        doing: isDoing,
+        indent: normIndent,
+        html: r.text
+      };
+
+      return {
+        ...r,
+        indent: normIndent,
+        treeNodeLine
+      };
     });
 
     // 3. Progress logs recorded on `ymd`
@@ -502,6 +646,7 @@ export function buildDayProjectFootprintGroups(
         doingCountToday,
         addedCountToday,
         items: displayItems,
+        treeRows,
         logsToday,
         noteUpdate
       });

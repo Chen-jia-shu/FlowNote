@@ -1,9 +1,15 @@
-import React from "react";
-import type { AppSettings } from "../types";
+import React, { useState } from "react";
+import type { AppSettings, NoteLine } from "../types";
 import type { DayProjectFootprintGroup } from "../projectFootprints";
 import { hexToRgba } from "../utils";
 import { DoneStamp } from "./DoneStamp";
-import { resolveTreeThreadColor } from "./OutlineTreeGuides";
+import {
+  OutlineFoldChevron,
+  OutlineRowTreeGuides,
+  computeOutlineTree,
+  getMarkerLeftPx,
+  resolveTreeThreadColor
+} from "./OutlineTreeGuides";
 import { TriStateCheckbox } from "./TriStateCheckbox";
 
 interface DailyProjectFootprintCardProps {
@@ -35,12 +41,22 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
   onCycleProjectLine,
   onJumpToProject
 }) => {
+  const [collapsedTreeNodes, setCollapsedTreeNodes] = useState<Record<string, boolean>>({});
+  const [hoveredTreeRow, setHoveredTreeRow] = useState<{
+    projectId: string;
+    rowId: string;
+  } | null>(null);
+  const [hoveredTreeSpine, setHoveredTreeSpine] = useState<{
+    projectId: string;
+    ownerId: string;
+  } | null>(null);
+
   if (groups.length === 0) return null;
 
   const accentText = resolveTreeThreadColor(settings.headerColor, bgIsLight);
   const treeStyle = settings.treeGuideStyle ?? "rounded";
-  const showConnectors = treeStyle !== "off";
-  const cornerRadius = treeStyle === "classic" ? "0px" : "5px";
+  const amberText = bgIsLight ? "#b4690e" : "#f2b45a";
+  const amberBg = bgIsLight ? "rgba(180, 105, 14, 0.11)" : "rgba(242, 180, 90, 0.15)";
 
   let totalDone = 0;
   let totalDoing = 0;
@@ -60,13 +76,14 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
   if (totalDoing > 0) statSegments.push(`运行中 ${totalDoing}`);
   if (totalAdded > 0) statSegments.push(`新增 ${totalAdded}`);
   if (totalLogs > 0) statSegments.push(`手记 ${totalLogs}`);
-  if (totalNotes > 0 && totalDone === 0 && totalDoing === 0) statSegments.push(`笔记更新 ${totalNotes}`);
+  if (totalNotes > 0 && totalDone === 0 && totalDoing === 0) {
+    statSegments.push(`笔记更新 ${totalNotes}`);
+  }
 
-  const connectorColor = bgIsLight
-    ? "rgba(32, 30, 26, 0.20)"
-    : "rgba(235, 238, 242, 0.20)";
-  const amberText = bgIsLight ? "#b4690e" : "#f2b45a";
-  const amberBg = bgIsLight ? "rgba(180, 105, 14, 0.11)" : "rgba(242, 180, 90, 0.15)";
+  const toggleNodeFold = (projectId: string, rowId: string) => {
+    const key = `${ymd}:${projectId}:${rowId}`;
+    setCollapsedTreeNodes((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   return (
     <div
@@ -109,11 +126,6 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
             const groupFoldKey = `${ymd}:${g.projectId}`;
             const isGroupFolded = Boolean(collapsedProjectMap[groupFoldKey]);
 
-            // Count total child rows rendered inside this project group so the last row gets a clean `╰─` cap
-            const totalRows =
-              g.items.length + g.logsToday.length + (g.noteUpdate ? 1 : 0);
-            let rowCursor = 0;
-
             const groupMiniStats: string[] = [];
             if (g.doneCountToday > 0) groupMiniStats.push(`完 ${g.doneCountToday}`);
             if (g.doingCountToday > 0) groupMiniStats.push(`跑 ${g.doingCountToday}`);
@@ -121,14 +133,30 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
             if (g.logsToday.length > 0) groupMiniStats.push(`记 ${g.logsToday.length}`);
             if (g.noteUpdate && groupMiniStats.length === 0) groupMiniStats.push("笔记已更新");
 
+            const treeLines: NoteLine[] = g.treeRows.map((r) => r.treeNodeLine);
+            const activeRowId =
+              hoveredTreeRow?.projectId === g.projectId ? hoveredTreeRow.rowId : null;
+            const activeSpineOwnerId =
+              hoveredTreeSpine?.projectId === g.projectId ? hoveredTreeSpine.ownerId : null;
+
+            const tree = computeOutlineTree(
+              treeLines,
+              (ln) => Boolean(collapsedTreeNodes[`${ymd}:${g.projectId}:${ln.id}`]),
+              activeRowId,
+              activeSpineOwnerId
+            );
+
+            const hasBodyRows =
+              g.treeRows.length > 0 || g.logsToday.length > 0 || Boolean(g.noteUpdate);
+
             return (
               <div
                 key={g.projectId}
                 className="rounded-lg border px-2 py-1.5"
                 style={{
                   backgroundColor: bgIsLight
-                    ? "rgba(255, 255, 255, 0.52)"
-                    : "rgba(0, 0, 0, 0.20)",
+                    ? "rgba(255, 255, 255, 0.54)"
+                    : "rgba(0, 0, 0, 0.22)",
                   borderColor: bgIsLight
                     ? "rgba(0, 0, 0, 0.075)"
                     : "rgba(255, 255, 255, 0.08)"
@@ -171,178 +199,204 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                   </button>
                 </div>
 
-                {/* Project Group Rows with Plan A Rounded Tree Connectors */}
-                {!isGroupFolded && totalRows > 0 && (
-                  <div className="pt-0.5">
-                    {g.items.map((it) => {
-                      rowCursor += 1;
-                      const isLast = rowCursor === totalRows;
-                      const canLiveCycle = Boolean(it.liveLine && it.liveLine.type === "todo");
-                      // On today (or when live state hasn't superseded a past day's state), reflect live checkbox;
-                      // on a past day where the task was "doing" that day and later finished, keep historical clarity
+                {/* Deduplicated Nested Tree Rows + Logs + Note Update */}
+                {!isGroupFolded && hasBodyRows && (
+                  <div
+                    className="pt-1"
+                    onMouseLeave={() => {
+                      setHoveredTreeRow((cur) =>
+                        cur?.projectId === g.projectId ? null : cur
+                      );
+                      setHoveredTreeSpine((cur) =>
+                        cur?.projectId === g.projectId ? null : cur
+                      );
+                    }}
+                  >
+                    {g.treeRows.map((row, idx) => {
+                      if (tree.hiddenIndices.has(idx)) return null;
+                      const info = tree.rowInfoById.get(row.rowId);
+                      const depth = info?.depth ?? row.indent;
+                      const markerLeft = getMarkerLeftPx(depth);
+                      const childStats = tree.parentStats.get(row.rowId);
+                      const fp = row.footprint;
+
+                      const canLiveCycle = Boolean(
+                        row.liveLine && row.liveLine.type === "todo" && row.lineId
+                      );
                       const supersededOnLaterDay =
                         !isToday &&
-                        it.recordedState !== "done" &&
-                        Boolean(it.liveLine?.done);
+                        fp !== undefined &&
+                        fp.recordedState !== "done" &&
+                        Boolean(row.liveLine?.done);
 
-                      const displayBoxLine = canLiveCycle
+                      const displayBoxLine: NoteLine | null = canLiveCycle
                         ? isToday || !supersededOnLaterDay
-                          ? it.liveLine!
+                          ? row.liveLine!
                           : {
-                              ...it.liveLine!,
-                              done: it.recordedState === "done",
-                              doing: it.recordedState === "doing"
+                              ...row.liveLine!,
+                              done: fp!.recordedState === "done",
+                              doing: fp!.recordedState === "doing"
                             }
-                        : null;
+                        : !row.isContextParent && fp
+                          ? row.treeNodeLine
+                          : null;
 
                       return (
                         <div
-                          key={it.lineId}
-                          className="relative flex items-start justify-between gap-2 pl-[22px] pr-1 py-[2.5px] rounded-md hover:bg-current/[0.045] transition-colors"
+                          key={row.rowId}
+                          onMouseEnter={() =>
+                            setHoveredTreeRow({ projectId: g.projectId, rowId: row.rowId })
+                          }
+                          className={`relative flex items-start justify-between gap-2 pr-1 py-[2px] rounded-md hover:bg-current/[0.045] transition-colors ${
+                            info?.inHoveredSpineSubtree ? "bg-current/[0.03]" : ""
+                          }`}
+                          style={{ paddingLeft: `${markerLeft}px` }}
                         >
-                          {showConnectors && (
-                            <>
-                              {!isLast && (
-                                <span
-                                  className="pointer-events-none absolute left-[6px] top-0 bottom-0 w-[1px]"
-                                  style={{ backgroundColor: connectorColor }}
-                                />
-                              )}
-                              <span
-                                className="pointer-events-none absolute left-[6px] top-0 w-[11px] h-[13px]"
-                                style={{
-                                  borderLeft: `1px solid ${connectorColor}`,
-                                  borderBottom: `1px solid ${connectorColor}`,
-                                  borderBottomLeftRadius: cornerRadius
-                                }}
-                              />
-                            </>
-                          )}
+                          <OutlineRowTreeGuides
+                            info={info}
+                            styleMode={treeStyle}
+                            threadColor={accentText}
+                            bgIsLight={bgIsLight}
+                            hoveredSpineOwnerId={activeSpineOwnerId}
+                            onHoverSpineOwner={(ownerId) =>
+                              setHoveredTreeSpine(
+                                ownerId ? { projectId: g.projectId, ownerId } : null
+                              )
+                            }
+                            onToggleCollapseById={(ownerId) =>
+                              toggleNodeFold(g.projectId, ownerId)
+                            }
+                          />
+
+                          <OutlineFoldChevron
+                            depth={depth}
+                            hasSubtasks={Boolean(info?.hasSubtasks)}
+                            isCollapsed={Boolean(info?.isCollapsed)}
+                            accentColor={accentText}
+                            onToggle={() => toggleNodeFold(g.projectId, row.rowId)}
+                          />
 
                           <div className="flex items-start gap-1.5 min-w-0 flex-1">
                             <span className="w-[15px] shrink-0 inline-flex items-start justify-center">
                               {displayBoxLine ? (
                                 <TriStateCheckbox
                                   line={displayBoxLine}
-                                  isChild={true}
+                                  isChild={depth > 0}
                                   accentColor={settings.headerColor}
                                   accentIsLight={headerIsLight}
                                   bgIsLight={bgIsLight}
-                                  onCycle={() => onCycleProjectLine(g.projectId, it.lineId)}
+                                  onCycle={() => {
+                                    if (canLiveCycle && row.lineId) {
+                                      onCycleProjectLine(g.projectId, row.lineId);
+                                    }
+                                  }}
                                 />
                               ) : (
-                                <span className="mt-[0.58em] w-[4.5px] h-[4.5px] rounded-full bg-current opacity-45" />
+                                <span className="mt-[0.58em] w-[4.5px] h-[4.5px] rounded-full bg-current opacity-55" />
                               )}
                             </span>
 
-                            <button
-                              type="button"
-                              onClick={() => onJumpToProject(g.projectId, it.lineId)}
-                              title={`点击定位到「${g.projectTitle}」中的原任务行`}
-                              className="text-left min-w-0 flex-1 text-[0.93em] leading-[1.52] cursor-pointer hover:underline decoration-current/30 underline-offset-2 break-words"
-                            >
-                              {it.ancestorPath && (
-                                <span className="opacity-60">{it.ancestorPath} › </span>
-                              )}
-                              <span className="opacity-95">{it.leafText}</span>
-                            </button>
-                          </div>
-
-                          {/* Right Status / Seal Badge */}
-                          <div className="shrink-0 flex items-center gap-1 pt-[1px] font-ui select-none">
-                            {it.recordedState === "done" ? (
-                              <DoneStamp
-                                styleType={settings.doneStampStyle}
-                                colorKey={settings.doneStampColor}
-                                bgIsLight={bgIsLight}
-                                doneAt={it.fullStamp}
-                                dayYmd={ymd}
-                                layout="merged"
-                                animate={false}
-                              />
-                            ) : it.recordedState === "doing" ? (
-                              <span
-                                className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[10px] font-medium tabular-nums"
-                                style={{ color: amberText, backgroundColor: amberBg }}
+                            <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                              <button
+                                type="button"
+                                onClick={() => onJumpToProject(g.projectId, row.lineId)}
+                                title={`点击定位到「${g.projectTitle}」中的原任务行`}
+                                className={`text-left min-w-0 text-[0.93em] leading-[1.52] cursor-pointer hover:underline decoration-current/30 underline-offset-2 break-words ${
+                                  info?.hasSubtasks && depth === 0 ? "font-medium" : ""
+                                }`}
                               >
-                                <span>◐ 运行中{it.timeHHMM ? ` ${it.timeHHMM}` : ""}</span>
-                                {supersededOnLaterDay && (
-                                  <span className="opacity-75">· 现已完</span>
-                                )}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center px-1.5 py-[1px] rounded text-[10px] border border-current/15 opacity-65 tabular-nums">
-                                ＋ 新增{it.timeHHMM ? ` ${it.timeHHMM}` : ""}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
+                                {row.text}
+                              </button>
 
-                    {/* Progress Journal Entries on `ymd` */}
-                    {g.logsToday.map((lg) => {
-                      rowCursor += 1;
-                      const isLast = rowCursor === totalRows;
-                      return (
-                        <div
-                          key={lg.id}
-                          onClick={() => onJumpToProject(g.projectId)}
-                          title="点击进入长任务查看完整进展手记"
-                          className="relative flex items-start justify-between gap-2 pl-[22px] pr-1 py-[2px] rounded-md hover:bg-current/[0.045] cursor-pointer text-[0.88em] opacity-85"
-                        >
-                          {showConnectors && (
-                            <>
-                              {!isLast && (
-                                <span
-                                  className="pointer-events-none absolute left-[6px] top-0 bottom-0 w-[1px]"
-                                  style={{ backgroundColor: connectorColor }}
-                                />
+                              {info?.hasSubtasks && info.isCollapsed && childStats && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleNodeFold(g.projectId, row.rowId);
+                                  }}
+                                  className="text-[10px] px-1.5 py-[0.5px] rounded-full border border-current/20 opacity-75 hover:opacity-100 cursor-pointer font-ui tabular-nums"
+                                >
+                                  ▸ {childStats.total} 子项
+                                </button>
                               )}
-                              <span
-                                className="pointer-events-none absolute left-[6px] top-0 w-[11px] h-[12px]"
-                                style={{
-                                  borderLeft: `1px solid ${connectorColor}`,
-                                  borderBottom: `1px solid ${connectorColor}`,
-                                  borderBottomLeftRadius: cornerRadius
-                                }}
-                              />
-                            </>
-                          )}
-                          <div className="min-w-0 flex-1 break-words">
-                            <span className="font-ui text-[10.5px] opacity-65 mr-1 tabular-nums">
-                              📝 手记{lg.timeHHMM ? ` ${lg.timeHHMM}` : ""}：
-                            </span>
-                            <span>{lg.text}</span>
+                            </div>
                           </div>
+
+                          {/* Right Status / Seal Badge (only for nodes with net change on `ymd`) */}
+                          {!row.isContextParent && fp && (
+                            <div className="shrink-0 flex items-center gap-1 pt-[1px] font-ui select-none">
+                              {fp.recordedState === "done" ? (
+                                <DoneStamp
+                                  styleType={settings.doneStampStyle}
+                                  colorKey={settings.doneStampColor}
+                                  bgIsLight={bgIsLight}
+                                  doneAt={fp.fullStamp}
+                                  dayYmd={ymd}
+                                  layout="merged"
+                                  animate={false}
+                                />
+                              ) : fp.recordedState === "doing" ? (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[10px] font-medium tabular-nums"
+                                  style={{ color: amberText, backgroundColor: amberBg }}
+                                >
+                                  <span>◐ 运行中{fp.timeHHMM ? ` ${fp.timeHHMM}` : ""}</span>
+                                  {supersededOnLaterDay && (
+                                    <span className="opacity-75">· 现已完</span>
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-1.5 py-[1px] rounded text-[10px] border border-current/15 opacity-70 tabular-nums">
+                                  ＋ 新增{fp.timeHHMM ? ` ${fp.timeHHMM}` : ""}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
 
-                    {/* Single Compact Pill for Project Research Notes Update */}
-                    {g.noteUpdate && (
+                    {/* Progress Journal Entries & Project Notes Update Footer */}
+                    {(g.logsToday.length > 0 || g.noteUpdate) && (
                       <div
-                        onClick={() => onJumpToProject(g.projectId, undefined, true)}
-                        title="点击直达该长任务的「任务笔记」区域"
-                        className="relative flex items-center justify-between gap-2 pl-[22px] pr-1 py-[2px] rounded-md hover:bg-current/[0.045] cursor-pointer text-[11px] font-ui opacity-80 hover:opacity-100"
+                        className={`space-y-0.5 ${
+                          g.treeRows.length > 0
+                            ? "mt-1 pt-1 border-t border-dashed border-current/10"
+                            : ""
+                        }`}
                       >
-                        {showConnectors && (
-                          <span
-                            className="pointer-events-none absolute left-[6px] top-0 w-[11px] h-[11px]"
-                            style={{
-                              borderLeft: `1px solid ${connectorColor}`,
-                              borderBottom: `1px solid ${connectorColor}`,
-                              borderBottomLeftRadius: cornerRadius
-                            }}
-                          />
+                        {g.logsToday.map((lg) => (
+                          <div
+                            key={lg.id}
+                            onClick={() => onJumpToProject(g.projectId)}
+                            title="点击进入长任务查看完整进展手记"
+                            className="flex items-start justify-between gap-2 pl-[15px] pr-1 py-[2px] rounded-md hover:bg-current/[0.045] cursor-pointer text-[0.88em]"
+                          >
+                            <div className="min-w-0 flex-1 break-words">
+                              <span className="font-ui text-[10.5px] opacity-70 mr-1 tabular-nums">
+                                📝 手记{lg.timeHHMM ? ` ${lg.timeHHMM}` : ""}：
+                              </span>
+                              <span>{lg.text}</span>
+                            </div>
+                          </div>
+                        ))}
+
+                        {g.noteUpdate && (
+                          <div
+                            onClick={() => onJumpToProject(g.projectId, undefined, true)}
+                            title="点击直达该长任务的「任务笔记」区域"
+                            className="flex items-center justify-between gap-2 pl-[15px] pr-1 py-[2px] rounded-md hover:bg-current/[0.045] cursor-pointer text-[11px] font-ui opacity-90 hover:opacity-100"
+                          >
+                            <span className="truncate">
+                              📄 任务笔记已更新
+                              {g.noteUpdate.heading ? `：${g.noteUpdate.heading}` : ""}
+                            </span>
+                            <span className="text-[10px] opacity-65 shrink-0 tabular-nums">
+                              {g.noteUpdate.timeHHMM ? `${g.noteUpdate.timeHHMM} · ` : ""}看笔记 ↗
+                            </span>
+                          </div>
                         )}
-                        <span className="truncate">
-                          📄 任务笔记已更新
-                          {g.noteUpdate.heading ? `：${g.noteUpdate.heading}` : ""}
-                        </span>
-                        <span className="text-[10px] opacity-65 shrink-0 tabular-nums">
-                          {g.noteUpdate.timeHHMM ? `${g.noteUpdate.timeHHMM} · ` : ""}看笔记 ↗
-                        </span>
                       </div>
                     )}
                   </div>
@@ -355,3 +409,4 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
     </div>
   );
 };
+
