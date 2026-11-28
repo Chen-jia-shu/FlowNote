@@ -456,7 +456,39 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
         {/* 5. Behavior & Data Directory */}
         <div className="space-y-2 pt-2 border-t border-white/10">
-          <div className="text-[11px] text-white/55 font-medium">周视图与窗口行为</div>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-white/55 font-medium">多级待办树状导轨（Tree）</span>
+            <span className="text-[10px] text-white/40">点竖线可折叠</span>
+          </div>
+          <div className="grid grid-cols-4 gap-1">
+            {(
+              [
+                { id: "rounded", label: "圆角树枝" },
+                { id: "minimal", label: "极简竖轨" },
+                { id: "classic", label: "直角Tree" },
+                { id: "off", label: "关闭" }
+              ] as const
+            ).map((opt) => {
+              const curStyle = settings.treeGuideStyle ?? "rounded";
+              const active = curStyle === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onUpdate({ treeGuideStyle: opt.id })}
+                  className={`py-1 px-1 rounded-md border text-[11px] cursor-pointer transition-colors ${
+                    active
+                      ? "border-[#63c76a] bg-white/14 font-semibold text-white"
+                      : "border-white/12 text-white/65 hover:bg-white/8"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="text-[11px] text-white/55 font-medium pt-1">周视图与窗口行为</div>
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"

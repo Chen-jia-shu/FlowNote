@@ -1,15 +1,15 @@
 import { MAX_INDENT, type NoteLine } from "./types";
 import { normalizeLineIndents, stripHtml, uid } from "./utils";
 
-export const DRAG_INDENT_STEP_PX = 28;
-export const DRAG_INDENT_DEADZONE_PX = 18;
+export const DRAG_INDENT_STEP_PX = 24;
+export const DRAG_INDENT_DEADZONE_PX = 16;
 
 /**
  * Compute desired target indent relative to the initial indent at drag start:
  * - Holding `Shift` locks the item strictly to its original indent level (pure vertical reorder).
- * - Within `±DRAG_INDENT_DEADZONE_PX` (±18px), magnetically holds the original indent so normal
+ * - Within `±DRAG_INDENT_DEADZONE_PX` (±16px), magnetically holds the original indent so normal
  *   vertical dragging never accidentally jumps levels.
- * - Beyond the deadzone, steps smoothly by 1 level per `DRAG_INDENT_STEP_PX` (28px).
+ * - Beyond the deadzone, steps smoothly by 1 level per `DRAG_INDENT_STEP_PX` (24px).
  */
 export function computeDesiredIndentFromDrag(
   startIndent: number,
@@ -133,7 +133,7 @@ export function computeListDropPlacement(params: {
   } = params;
 
   const listRect = listEl.getBoundingClientRect();
-  const indicatorBaseLeft = listRect.left + 18;
+  const indicatorBaseLeft = listRect.left + 15;
   const indicatorRight = Math.max(indicatorBaseLeft + 40, listRect.right - 4);
 
   const remEntries: RemainingEntry[] = [];
@@ -299,8 +299,7 @@ export function computeListDropPlacement(params: {
     indicatorTop = (visRows[effVisGap - 1].rect.bottom + visRows[effVisGap].rect.top) / 2;
   }
 
-  const indicatorLeft =
-    indicatorBaseLeft + targetIndent * 14 + (targetIndent > 0 ? 10 : 0);
+  const indicatorLeft = indicatorBaseLeft + targetIndent * DRAG_INDENT_STEP_PX;
 
   // Locate target parent line and its checkbox/marker anchor for `targetIndent > 0`
   let targetParentId: string | null = null;

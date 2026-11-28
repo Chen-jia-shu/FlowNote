@@ -141,7 +141,11 @@ export interface AppSettings {
   timelineCustomLabels?: Record<string, string>;
   /** User-defined display order of top Long-Term Task tabs (array of project IDs) */
   projectTabOrder?: string[];
+  /** Visual tree indentation guide style for multi-level outline items (default "rounded") */
+  treeGuideStyle?: TreeGuideStyle;
 }
+
+export type TreeGuideStyle = "rounded" | "minimal" | "classic" | "off";
 
 export interface ArchivedWeekGroup {
   key: string;

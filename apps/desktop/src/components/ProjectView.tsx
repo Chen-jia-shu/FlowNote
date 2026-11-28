@@ -43,6 +43,13 @@ import {
   ProjectItemTimeTag,
   type ActiveDragVisualState
 } from "./DragOverlay";
+import {
+  OutlineFoldChevron,
+  OutlineRowTreeGuides,
+  computeOutlineTree,
+  getMarkerLeftPx,
+  resolveTreeThreadColor
+} from "./OutlineTreeGuides";
 import { SelectionActionBar } from "./SelectionActionBar";
 import { ProjectNotesEditor } from "./ProjectNotesEditor";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
@@ -813,36 +820,28 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     });
   };
 
-  // Compute parent subtree progress & collapsed visibility
-  const { parentStats, hiddenIndices } = useMemo(() => {
-    const pStats = new Map<string, { total: number; todoTotal: number; todoDone: number; todoDoing: number }>();
-    const hidden = new Set<number>();
-    const stack: Array<{ id: string; indent: number; collapsed: boolean }> = [];
+  const [hoveredRowId, setHoveredRowId] = useState<string | null>(null);
+  const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
+  const [hoveredSpineOwnerId, setHoveredSpineOwnerId] = useState<string | null>(null);
 
-    project.lines.forEach((line, idx) => {
-      if (line.type === "image") return;
-      const depth = Math.max(0, Math.min(MAX_INDENT, line.indent ?? 0));
-      while (stack.length > 0 && stack[stack.length - 1].indent >= depth) {
-        stack.pop();
-      }
-      if (stack.some((a) => a.collapsed)) {
-        hidden.add(idx);
-      }
-      for (const anc of stack) {
-        const s = pStats.get(anc.id) || { total: 0, todoTotal: 0, todoDone: 0, todoDoing: 0 };
-        s.total += 1;
-        if (line.type === "todo") {
-          s.todoTotal += 1;
-          if (line.done) s.todoDone += 1;
-          else if (line.doing) s.todoDoing += 1;
-        }
-        pStats.set(anc.id, s);
-      }
-      stack.push({ id: line.id, indent: depth, collapsed: Boolean(collapsedParents[line.id]) });
-    });
+  const treeStyleMode = settings.treeGuideStyle ?? "rounded";
+  const treeThreadColor = useMemo(
+    () => resolveTreeThreadColor(settings.headerColor, bgIsLight),
+    [settings.headerColor, bgIsLight]
+  );
+  const activeThreadRowId = hoveredRowId ?? focusedRowId;
 
-    return { parentStats: pStats, hiddenIndices: hidden };
-  }, [project.lines, collapsedParents]);
+  // Compute parent subtree progress, collapsed visibility, and Plan A tree guides
+  const { rowInfoById, parentStats, hiddenIndices } = useMemo(
+    () =>
+      computeOutlineTree(
+        project.lines,
+        (line) => Boolean(collapsedParents[line.id]),
+        activeThreadRowId,
+        hoveredSpineOwnerId
+      ),
+    [project.lines, collapsedParents, activeThreadRowId, hoveredSpineOwnerId]
+  );
 
   const draggedSliceSet = useMemo(() => {
     const s = new Set<string>();
@@ -1084,8 +1083,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           <div
             ref={listRef}
             onPointerDown={handleListPointerDown}
+            onMouseLeave={() => {
+              setHoveredRowId(null);
+              setHoveredSpineOwnerId(null);
+            }}
             data-outline-list={`proj:${project.id}`}
-            className="space-y-1"
           >
             {project.lines.map((line, idx) => {
               const isBeingDragged = draggedSliceSet.has(line.id);
@@ -1099,19 +1101,20 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     data-outline-row-id={line.id}
                     data-outline-row-key={line.id}
                     onContextMenu={(e) => handleRowContextMenu(e, line.id)}
-                    style={
-                      isBlockSelected
+                    style={{
+                      paddingLeft: `${getMarkerLeftPx(0)}px`,
+                      ...(isBlockSelected
                         ? {
                             backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.22),
                             boxShadow: `inset 2px 0 0 ${hexToRgba(settings.headerColor, 0.78)}`
                           }
-                        : undefined
-                    }
+                        : undefined)
+                    }}
                     className={`relative flex items-start gap-1.5 rounded-md group/line my-1 ${
                       isBeingDragged ? "opacity-30" : ""
                     }`}
                   >
-                    <DragGrip onPointerDown={(e) => startRowDrag(e, idx)} />
+                    <DragGrip leftPx={1} onPointerDown={(e) => startRowDrag(e, idx)} />
                     <div className="relative group inline-block max-w-full">
                       <img
                         src={resolveAssetUrl(line.src, flowNoteDir)}
@@ -1148,6 +1151,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               const stat = parentStats.get(line.id);
               const hasSubtasks = Boolean(stat && stat.total > 0);
               const isCollapsed = Boolean(collapsedParents[line.id]);
+              const treeInfo = rowInfoById.get(line.id);
+              const markerLeftPx = getMarkerLeftPx(depth);
+              const gripLeftPx = hasSubtasks ? markerLeftPx - 26 : markerLeftPx - 14;
               const itemTimeline = formatProjectItemTimeline(line, project.createdAt);
               const hasRightBadges = Boolean(
                 itemTimeline || (line.type === "todo" && (line.doing || line.done))
@@ -1158,12 +1164,18 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   key={line.id}
                   data-outline-row-id={line.id}
                   data-outline-row-key={line.id}
+                  onMouseEnter={() => setHoveredRowId(line.id)}
                   onContextMenu={(e) => handleRowContextMenu(e, line.id)}
                   style={{
+                    paddingLeft: `${markerLeftPx}px`,
                     ...(isChild
                       ? {
-                          marginLeft: `${depth * 14}px`,
                           fontSize: depth === 1 ? "0.94em" : "0.90em"
+                        }
+                      : undefined),
+                    ...(treeInfo?.inHoveredSpineSubtree && !isBlockSelected && !isTargetParent
+                      ? {
+                          backgroundColor: hexToRgba(treeThreadColor, bgIsLight ? 0.055 : 0.085)
                         }
                       : undefined),
                     ...(isBlockSelected
@@ -1185,27 +1197,35 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         }
                       : undefined)
                   }}
-                  className={`relative flex items-start gap-1.5 rounded-md pr-1 py-[1px] transition-colors group/line ${
-                    isChild ? "pl-2.5 border-l border-current/15" : ""
-                  } ${isBeingDragged ? "opacity-30" : ""}`}
+                  className={`relative flex items-start gap-1.5 rounded-md pr-1 py-[2.5px] transition-colors group/line ${
+                    isBeingDragged ? "opacity-30" : ""
+                  }`}
                 >
-                  <DragGrip onPointerDown={(e) => startRowDrag(e, idx)} />
+                  <OutlineRowTreeGuides
+                    info={treeInfo}
+                    styleMode={treeStyleMode}
+                    threadColor={treeThreadColor}
+                    bgIsLight={bgIsLight}
+                    hoveredSpineOwnerId={hoveredSpineOwnerId}
+                    onHoverSpineOwner={setHoveredSpineOwnerId}
+                    onToggleCollapseById={(ownerId) =>
+                      setCollapsedParents((prev) => ({ ...prev, [ownerId]: !prev[ownerId] }))
+                    }
+                  />
 
-                  {hasSubtasks && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCollapsedParents((prev) => ({ ...prev, [line.id]: !prev[line.id] }))
-                      }
-                      title={isCollapsed ? "展开子任务" : "折叠子任务"}
-                      className="mt-[0.18em] w-4 h-4 -ml-0.5 rounded inline-flex items-center justify-center text-[11px] opacity-55 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 select-none transition-opacity"
-                      style={isCollapsed ? { color: settings.headerColor, opacity: 0.95 } : undefined}
-                    >
-                      {isCollapsed ? "▸" : "▾"}
-                    </button>
-                  )}
+                  <DragGrip leftPx={gripLeftPx} onPointerDown={(e) => startRowDrag(e, idx)} />
 
-                  <span data-checkbox-anchor className="shrink-0 inline-flex items-start">
+                  <OutlineFoldChevron
+                    depth={depth}
+                    hasSubtasks={hasSubtasks}
+                    isCollapsed={isCollapsed}
+                    accentColor={settings.headerColor}
+                    onToggle={() =>
+                      setCollapsedParents((prev) => ({ ...prev, [line.id]: !prev[line.id] }))
+                    }
+                  />
+
+                  <span data-checkbox-anchor className="w-[15px] shrink-0 inline-flex items-start justify-center">
                     {line.type === "todo" ? (
                       <TriStateCheckbox
                         line={line}
@@ -1227,7 +1247,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           isChild
                             ? "mt-[0.62em] w-[4px] h-[4px] opacity-40"
                             : "mt-[0.58em] w-[5px] h-[5px] opacity-50"
-                        } rounded-full bg-current shrink-0 select-none mx-[4px] cursor-pointer`}
+                        } rounded-full bg-current shrink-0 select-none cursor-pointer`}
                       />
                     ) : (
                       <span className="w-[4px] shrink-0" />
@@ -1255,7 +1275,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           ymd={`proj:${project.id}`}
                           line={line}
                           placeholder={isChild ? "写一条子步骤（如目录、作业号）…" : "写一条主阶段/构型…"}
-                          onFocusLine={(_y, lid) => onFocusLine?.(lid)}
+                          onFocusLine={(_y, lid) => {
+                            setFocusedRowId(lid);
+                            onFocusLine?.(lid);
+                          }}
                           onCommitHtml={(_y, lid, html) => {
                             const nowStamp = nowProjectStamp();
                             mutateLines((prev) =>

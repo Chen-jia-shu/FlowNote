@@ -7,13 +7,14 @@ const UNIFIED_BADGE_FONT = '"Microsoft YaHei UI", "PingFang SC", "Segoe UI", san
 interface DragGripProps {
   onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => void;
   isChild?: boolean;
+  leftPx?: number;
 }
 
 /**
  * Notion-style 6-dot block grip handle.
- * Absolutely positioned in the row's left gutter (row must be `relative`) so hovering never shifts text.
+ * Absolutely positioned so hovering never shifts text or checkboxes.
  */
-export const DragGrip: React.FC<DragGripProps> = ({ onPointerDown }) => {
+export const DragGrip: React.FC<DragGripProps> = ({ onPointerDown, leftPx = -14 }) => {
   return (
     <button
       type="button"
@@ -21,8 +22,9 @@ export const DragGrip: React.FC<DragGripProps> = ({ onPointerDown }) => {
       tabIndex={-1}
       onMouseDown={(e) => e.preventDefault()}
       onPointerDown={onPointerDown}
+      style={{ left: `${leftPx}px` }}
       title="按住拖动改序/改层级（按住 Shift 锁原层级 · 按住 Alt 单行抽离）· 单击选中该行（Shift 连选 / Ctrl 多选）"
-      className="absolute -left-[14px] top-[0.15em] w-3.5 h-[18px] z-10 inline-flex items-center justify-center rounded opacity-0 group-hover/line:opacity-40 hover:!opacity-95 hover:bg-current/10 cursor-grab active:cursor-grabbing select-none transition-opacity"
+      className="absolute top-[0.22em] w-3.5 h-[18px] z-20 inline-flex items-center justify-center rounded opacity-0 group-hover/line:opacity-45 hover:!opacity-95 hover:bg-current/12 cursor-grab active:cursor-grabbing select-none transition-opacity"
     >
       <svg width="8" height="12" viewBox="0 0 8 12" fill="currentColor" className="pointer-events-none">
         <circle cx="2.2" cy="2.2" r="1.05" />

@@ -141,6 +141,13 @@ import {
   NotionDragOverlay,
   type ActiveDragVisualState
 } from "./components/DragOverlay";
+import {
+  OutlineFoldChevron,
+  OutlineRowTreeGuides,
+  computeOutlineTree,
+  getMarkerLeftPx,
+  resolveTreeThreadColor
+} from "./components/OutlineTreeGuides";
 import { SelectionActionBar } from "./components/SelectionActionBar";
 import { HeaderGeoClock, formatCompactHM, formatCoordPair } from "./components/HeaderGeoClock";
 import { DailyNotesView } from "./components/DailyNotesView";
@@ -215,6 +222,8 @@ export default function App() {
   } | null>(null);
   const suppressNextTabClickRef = useRef(false);
   const tabStripRef = useRef<HTMLDivElement>(null);
+  const [hoveredWeeklyRow, setHoveredWeeklyRow] = useState<{ ymd: string; lineId: string } | null>(null);
+  const [hoveredWeeklySpine, setHoveredWeeklySpine] = useState<{ ymd: string; ownerId: string } | null>(null);
 
   const saveTimersRef = useRef<Record<string, number>>({});
   const projSaveTimersRef = useRef<Record<string, number>>({});
@@ -2813,35 +2822,23 @@ export default function App() {
   }
 
   const renderDayLines = (ymd: string, lines: NoteLine[]) => {
-    const parentStats = new Map<string, { total: number; todoTotal: number; todoDone: number }>();
-    const hiddenIndices = new Set<number>();
-    const ancestorStack: Array<{ id: string; indent: number; collapsed: boolean }> = [];
+    const treeStyleMode = settings.treeGuideStyle ?? "rounded";
+    const treeThreadColor = resolveTreeThreadColor(settings.headerColor, bgIsLight);
+    const activeThreadLineId =
+      hoveredWeeklyRow?.ymd === ymd
+        ? hoveredWeeklyRow.lineId
+        : activeDay === ymd
+          ? activeLineId
+          : null;
+    const dayHoveredSpineOwnerId =
+      hoveredWeeklySpine?.ymd === ymd ? hoveredWeeklySpine.ownerId : null;
 
-    lines.forEach((line, idx) => {
-      if (line.type === "image") return;
-      const depth = Math.max(0, Math.min(MAX_INDENT, line.indent ?? 0));
-      while (ancestorStack.length > 0 && ancestorStack[ancestorStack.length - 1].indent >= depth) {
-        ancestorStack.pop();
-      }
-      if (ancestorStack.some((anc) => anc.collapsed)) {
-        hiddenIndices.add(idx);
-      }
-      // Credit this line toward every ancestor's subtree progress stats
-      for (const anc of ancestorStack) {
-        const stat = parentStats.get(anc.id) || { total: 0, todoTotal: 0, todoDone: 0 };
-        stat.total += 1;
-        if (line.type === "todo") {
-          stat.todoTotal += 1;
-          if (line.done) stat.todoDone += 1;
-        }
-        parentStats.set(anc.id, stat);
-      }
-      ancestorStack.push({
-        id: line.id,
-        indent: depth,
-        collapsed: Boolean(collapsedParents[`${ymd}:${line.id}`])
-      });
-    });
+    const { rowInfoById, parentStats, hiddenIndices } = computeOutlineTree(
+      lines,
+      (line) => Boolean(collapsedParents[`${ymd}:${line.id}`]),
+      activeThreadLineId,
+      dayHoveredSpineOwnerId
+    );
 
     const draggedIds = new Set<string>();
     if (weeklyDrag && weeklyDrag.sourceYmd === ymd) {
@@ -2872,19 +2869,20 @@ export default function App() {
             data-outline-row-id={line.id}
             data-outline-row-key={rowKey}
             onContextMenu={(e) => handleWeeklyRowContextMenu(e, ymd, line.id)}
-            style={
-              isBlockSelected
+            style={{
+              paddingLeft: `${getMarkerLeftPx(0)}px`,
+              ...(isBlockSelected
                 ? {
                     backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.22),
                     boxShadow: `inset 2px 0 0 ${hexToRgba(settings.headerColor, 0.78)}`
                   }
-                : undefined
-            }
+                : undefined)
+            }}
             className={`relative flex items-start gap-1.5 rounded-md group/line my-1 ${
               isBeingDragged ? "opacity-30" : ""
             }`}
           >
-            <DragGrip onPointerDown={(e) => startWeeklyDrag(e, ymd, line.id)} />
+            <DragGrip leftPx={1} onPointerDown={(e) => startWeeklyDrag(e, ymd, line.id)} />
             <div className="relative group inline-block max-w-full">
               <img src={resolveAssetUrl(line.src, flowNoteDir)} alt={line.name || "便签图片"} className="max-h-40 rounded-lg border border-current/15 shadow-sm" />
               <button
@@ -2922,6 +2920,9 @@ export default function App() {
       const hasSubtasks = Boolean(stat && stat.total > 0);
       const collapseKey = `${ymd}:${line.id}`;
       const isCollapsed = Boolean(collapsedParents[collapseKey]);
+      const treeInfo = rowInfoById.get(line.id);
+      const markerLeftPx = getMarkerLeftPx(depth);
+      const gripLeftPx = hasSubtasks ? markerLeftPx - 26 : markerLeftPx - 14;
       const parsed = !line.done ? parseLineSchedule(line.html, ymd) : null;
       const canMoveDate = Boolean(parsed?.explicitDate && parsed.explicitDate !== ymd && !line.moveDismissed);
       const canPromote = stripHtml(line.html) !== "" && (depth === 0 || hasSubtasks);
@@ -2932,12 +2933,18 @@ export default function App() {
           key={line.id}
           data-outline-row-id={line.id}
           data-outline-row-key={rowKey}
+          onMouseEnter={() => setHoveredWeeklyRow({ ymd, lineId: line.id })}
           onContextMenu={(e) => handleWeeklyRowContextMenu(e, ymd, line.id)}
           style={{
+            paddingLeft: `${markerLeftPx}px`,
             ...(isChild
               ? {
-                  marginLeft: `${depth * 14}px`,
                   fontSize: depth === 1 ? "0.94em" : "0.90em"
+                }
+              : undefined),
+            ...(treeInfo?.inHoveredSpineSubtree && !isBlockSelected && !isTargetParent
+              ? {
+                  backgroundColor: hexToRgba(treeThreadColor, bgIsLight ? 0.055 : 0.085)
                 }
               : undefined),
             ...(isBlockSelected
@@ -2956,25 +2963,36 @@ export default function App() {
                 }
               : undefined)
           }}
-          className={`relative flex items-start gap-1.5 rounded-md pr-1 py-[1px] transition-colors group/line ${
-            isChild ? "pl-2.5 border-l border-current/15" : ""
-          } ${isBeingDragged ? "opacity-30" : ""}`}
+          className={`relative flex items-start gap-1.5 rounded-md pr-1 py-[2.5px] transition-colors group/line ${
+            isBeingDragged ? "opacity-30" : ""
+          }`}
         >
-          <DragGrip onPointerDown={(e) => startWeeklyDrag(e, ymd, line.id)} />
+          <OutlineRowTreeGuides
+            info={treeInfo}
+            styleMode={treeStyleMode}
+            threadColor={treeThreadColor}
+            bgIsLight={bgIsLight}
+            hoveredSpineOwnerId={dayHoveredSpineOwnerId}
+            onHoverSpineOwner={(ownerId) =>
+              setHoveredWeeklySpine(ownerId ? { ymd, ownerId } : null)
+            }
+            onToggleCollapseById={(ownerId) => {
+              const ownerLine = lines.find((l) => l.id === ownerId);
+              if (ownerLine) toggleParentCollapse(ymd, ownerLine);
+            }}
+          />
 
-          {hasSubtasks && (
-            <button
-              type="button"
-              onClick={() => toggleParentCollapse(ymd, line)}
-              title={isCollapsed ? "展开子任务" : "折叠子任务"}
-              className="mt-[0.18em] w-4 h-4 -ml-0.5 rounded inline-flex items-center justify-center text-[11px] opacity-55 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 select-none transition-opacity"
-              style={isCollapsed ? { color: settings.headerColor, opacity: 0.95 } : undefined}
-            >
-              {isCollapsed ? "▸" : "▾"}
-            </button>
-          )}
+          <DragGrip leftPx={gripLeftPx} onPointerDown={(e) => startWeeklyDrag(e, ymd, line.id)} />
 
-          <span data-checkbox-anchor className="shrink-0 inline-flex items-start">
+          <OutlineFoldChevron
+            depth={depth}
+            hasSubtasks={hasSubtasks}
+            isCollapsed={isCollapsed}
+            accentColor={settings.headerColor}
+            onToggle={() => toggleParentCollapse(ymd, line)}
+          />
+
+          <span data-checkbox-anchor className="w-[15px] shrink-0 inline-flex items-start justify-center">
             {line.type === "todo" ? (
               <TriStateCheckbox
                 line={line}
@@ -2993,7 +3011,7 @@ export default function App() {
               <span
                 className={`${
                   isChild ? "mt-[0.62em] w-[4px] h-[4px] opacity-40" : "mt-[0.58em] w-[5px] h-[5px] opacity-50"
-                } rounded-full bg-current shrink-0 select-none mx-[4px]`}
+                } rounded-full bg-current shrink-0 select-none`}
               />
             ) : (
               <span className="w-[4px] shrink-0" />
@@ -4208,7 +4226,14 @@ export default function App() {
               </div>
 
               {showEditor && (
-                <div data-outline-list={ymd} className="mt-2 space-y-1.5">
+                <div
+                  data-outline-list={ymd}
+                  onMouseLeave={() => {
+                    setHoveredWeeklyRow((cur) => (cur?.ymd === ymd ? null : cur));
+                    setHoveredWeeklySpine((cur) => (cur?.ymd === ymd ? null : cur));
+                  }}
+                  className="mt-1.5"
+                >
                   {renderDayLines(ymd, lines)}
                   {lines.length === 0 && (
                     <button
@@ -4299,7 +4324,13 @@ export default function App() {
                             <div className="text-[11px] opacity-55 font-medium tabular-nums">
                               {d.replace(/-/g, ".")} {wd}
                             </div>
-                            <div data-outline-list={d} className="space-y-1">
+                            <div
+                              data-outline-list={d}
+                              onMouseLeave={() => {
+                                setHoveredWeeklyRow((cur) => (cur?.ymd === d ? null : cur));
+                                setHoveredWeeklySpine((cur) => (cur?.ymd === d ? null : cur));
+                              }}
+                            >
                               {renderDayLines(d, dLines)}
                             </div>
                           </div>

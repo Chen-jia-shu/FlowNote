@@ -51,7 +51,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   locationCoords: null,
   notesFirstLineIndent: false,
   timelineCustomLabels: {},
-  projectTabOrder: []
+  projectTabOrder: [],
+  treeGuideStyle: "rounded"
 };
 
 let cachedFlowNoteDir = "";

@@ -8,7 +8,7 @@ import { FlowNoteStore, formatYMD, type TaskMigrationRecord } from "./store.js";
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.1.6";
+const MCP_VERSION = "2.1.7";
 
 const server = new McpServer({
   name: "flownote-mcp",
