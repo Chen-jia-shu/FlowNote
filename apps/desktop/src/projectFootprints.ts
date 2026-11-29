@@ -133,6 +133,7 @@ export function recordProjectDiffFootprints(
     }
   }
 
+  const nowMs = Date.now();
   const nextSeenIds = new Set<string>();
   nextProj.lines.forEach((line, idx) => {
     nextSeenIds.add(line.id);
@@ -167,7 +168,8 @@ export function recordProjectDiffFootprints(
           label: fullLabel,
           leafText,
           ancestorPath,
-          ts: nowStamp
+          ts: nowStamp,
+          updatedAtMs: nowMs
         };
         mutated = true;
       }
@@ -182,7 +184,8 @@ export function recordProjectDiffFootprints(
           ...existing,
           label: fullLabel,
           leafText,
-          ancestorPath
+          ancestorPath,
+          updatedAtMs: nowMs
         };
         mutated = true;
       }
@@ -210,7 +213,8 @@ export function recordProjectDiffFootprints(
       const heading = extractLatestNoteHeading(prevNotes, nextNotes);
       nextNoteUpdate = {
         ts: nowStamp,
-        heading
+        heading,
+        updatedAtMs: nowMs
       };
       mutated = true;
     }
@@ -227,15 +231,16 @@ export function recordProjectDiffFootprints(
 
   const nextDayBucket = { ...prevDayBucket };
   const hasAnyContent = Object.keys(nextItems).length > 0 || Boolean(nextNoteUpdate);
-  if (hasAnyContent) {
+  if (hasAnyContent || prevEntry) {
+    // When `prevEntry` existed and was net-zero cleared (`!hasAnyContent`), keep an empty items shell
+    // with `updatedAtMs: nowMs` so `get_changes_since` still sees that `ymd`'s footprint changed!
     nextDayBucket[nextProj.id] = {
       projectId: nextProj.id,
       projectTitle: nextTitle,
       items: nextItems,
-      ...(nextNoteUpdate ? { noteUpdate: nextNoteUpdate } : {})
+      ...(nextNoteUpdate ? { noteUpdate: nextNoteUpdate } : {}),
+      updatedAtMs: nowMs
     };
-  } else {
-    delete nextDayBucket[nextProj.id];
   }
 
   const nextMap = { ...prevMap };
@@ -399,7 +404,13 @@ export function buildDayProjectFootprintGroups(
       if (!txt) return;
 
       const crumb = splitLineBreadcrumb(proj.lines, idx);
-      if (ln.type === "todo" && ln.done && matchesDayStamp(ln.doneAt, ymd)) {
+      const doneStamp = ln.doneAt || ln.updatedAt;
+      const doingStamp = ln.doingAt || ln.updatedAt || ln.createdAt;
+      if (
+        ln.type === "todo" &&
+        ln.done &&
+        (ln.doneAt ? matchesDayStamp(ln.doneAt, ymd) : matchesDayStamp(ln.updatedAt, ymd))
+      ) {
         coveredLineIds.add(ln.id);
         displayItems.push({
           lineId: ln.id,
@@ -408,18 +419,18 @@ export function buildDayProjectFootprintGroups(
           leafText: crumb.leafText,
           ancestorPath: crumb.ancestorPath,
           fullLabel: crumb.fullLabel,
-          timeHHMM: extractTimeHHMM(ln.doneAt),
-          fullStamp: ln.doneAt || ymd,
+          timeHHMM: extractTimeHHMM(doneStamp),
+          fullStamp: doneStamp || ymd,
           liveLine: ln
         });
       } else if (
         ln.type === "todo" &&
         ln.doing &&
         !ln.done &&
-        matchesDayStamp(ln.updatedAt || ln.createdAt, ymd)
+        (ln.doingAt ? matchesDayStamp(ln.doingAt, ymd) : matchesDayStamp(doingStamp, ymd))
       ) {
         coveredLineIds.add(ln.id);
-        const stamp = ln.updatedAt || ln.createdAt || ymd;
+        const stamp = doingStamp || ymd;
         displayItems.push({
           lineId: ln.id,
           recordedState: "doing",

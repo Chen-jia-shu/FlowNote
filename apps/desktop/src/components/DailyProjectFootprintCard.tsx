@@ -223,19 +223,31 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                       const canLiveCycle = Boolean(
                         row.liveLine && row.liveLine.type === "todo" && row.lineId
                       );
-                      const supersededOnLaterDay =
+                      const liveState = row.liveLine
+                        ? row.liveLine.done
+                          ? "done"
+                          : row.liveLine.doing
+                            ? "doing"
+                            : "todo"
+                        : null;
+                      const laterProgressedToDone =
                         !isToday &&
                         fp !== undefined &&
                         fp.recordedState !== "done" &&
-                        Boolean(row.liveLine?.done);
+                        liveState === "done";
+                      const laterProgressedToDoing =
+                        !isToday &&
+                        fp !== undefined &&
+                        fp.recordedState === "todo" &&
+                        liveState === "doing";
 
                       const displayBoxLine: NoteLine | null = canLiveCycle
-                        ? isToday || !supersededOnLaterDay
+                        ? isToday || !fp
                           ? row.liveLine!
                           : {
                               ...row.liveLine!,
-                              done: fp!.recordedState === "done",
-                              doing: fp!.recordedState === "doing"
+                              done: fp.recordedState === "done",
+                              doing: fp.recordedState === "doing"
                             }
                         : !row.isContextParent && fp
                           ? row.treeNodeLine
@@ -342,13 +354,18 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                   style={{ color: amberText, backgroundColor: amberBg }}
                                 >
                                   <span>◐ 运行中{fp.timeHHMM ? ` ${fp.timeHHMM}` : ""}</span>
-                                  {supersededOnLaterDay && (
+                                  {laterProgressedToDone && (
                                     <span className="opacity-75">· 现已完</span>
                                   )}
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center px-1.5 py-[1px] rounded text-[10px] border border-current/15 opacity-70 tabular-nums">
-                                  ＋ 新增{fp.timeHHMM ? ` ${fp.timeHHMM}` : ""}
+                                <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[10px] border border-current/15 opacity-70 tabular-nums">
+                                  <span>＋ 新增{fp.timeHHMM ? ` ${fp.timeHHMM}` : ""}</span>
+                                  {laterProgressedToDone ? (
+                                    <span className="opacity-80">· 现已完</span>
+                                  ) : laterProgressedToDoing ? (
+                                    <span className="opacity-80">· 现运行中</span>
+                                  ) : null}
                                 </span>
                               )}
                             </div>

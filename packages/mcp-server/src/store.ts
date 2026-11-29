@@ -92,8 +92,11 @@ export interface DailyNote {
 export type ChangeReason =
   | "content"
   | "asset_modified"
+  | "asset_missing"
   | "content_and_asset"
-  | "migration_out";
+  | "migration_out"
+  | "project_footprint"
+  | "content_and_footprint";
 
 export interface ChangedFileEntry {
   kind: "daily" | "project";
@@ -106,6 +109,8 @@ export interface ChangedFileEntry {
   bundleSha256: string;
   outlineCount?: number;
   dailyNoteChars?: number;
+  projectFootprintCount?: number;
+  projectFootprints?: ProjectDayFootprintSummary[];
   assetPaths: string[];
   assets: AssetVerification[];
   migratedOut?: TaskMigrationRecord[];
@@ -221,8 +226,13 @@ export function extractAssetPaths(raw: string, baseDir?: string): string[] {
   return Array.from(found);
 }
 
-function computeBundleSha256(textSha256: string, assets: AssetVerification[]): string {
-  if (assets.length === 0) {
+function computeBundleSha256(
+  textSha256: string,
+  assets: AssetVerification[],
+  projectFootprints?: ProjectDayFootprintSummary[]
+): string {
+  const hasFootprints = Boolean(projectFootprints && projectFootprints.length > 0);
+  if (assets.length === 0 && !hasFootprints) {
     return textSha256;
   }
   const payload = JSON.stringify({
@@ -233,7 +243,8 @@ function computeBundleSha256(textSha256: string, assets: AssetVerification[]): s
       readable: a.readable,
       sizeBytes: a.sizeBytes ?? null,
       sha256: a.sha256 ?? null
-    }))
+    })),
+    ...(hasFootprints ? { projectFootprints } : {})
   });
   return sha256Hex(payload);
 }
@@ -402,6 +413,7 @@ export class FlowNoteStore {
   public readonly migrationsLogPath: string;
   public readonly deletionsLogPath: string;
   public readonly footprintsPath: string;
+  public readonly assetIndexPath: string;
 
   constructor(baseDir: string = getDefaultFlowNoteDir()) {
     this.baseDir = path.resolve(baseDir);
@@ -413,6 +425,7 @@ export class FlowNoteStore {
     this.migrationsLogPath = path.join(this.metaDir, "migrations.jsonl");
     this.deletionsLogPath = path.join(this.metaDir, "deletions.jsonl");
     this.footprintsPath = path.join(this.metaDir, "footprints.json");
+    this.assetIndexPath = path.join(this.metaDir, "asset-index.json");
     this.ensureDirs();
   }
 
@@ -637,6 +650,11 @@ export class FlowNoteStore {
     let okCount = 0;
     let missingCount = 0;
     let unreadableCount = 0;
+    const nowMs = Date.now();
+    const isFullScan = !opts?.date && !opts?.projectIdOrTitle;
+    const prevIdx = isFullScan ? this.loadAssetIndex() : {};
+    const nextIdx: Record<string, any> = isFullScan ? { ...prevIdx } : {};
+    let idxDirty = false;
 
     for (const [assetPath, referencedBy] of Array.from(refsMap.entries()).sort((a, b) =>
       a[0].localeCompare(b[0])
@@ -646,6 +664,45 @@ export class FlowNoteStore {
       else if (!status.readable) unreadableCount += 1;
       else okCount += 1;
       items.push({ ...status, referencedBy });
+
+      if (isFullScan) {
+        const prev = prevIdx[assetPath];
+        if (status.exists && status.readable) {
+          if (!prev || !prev.exists || prev.sha256 !== status.sha256 || prev.mtimeMs !== status.mtimeMs) {
+            nextIdx[assetPath] = {
+              exists: true,
+              readable: true,
+              sizeBytes: status.sizeBytes,
+              sha256: status.sha256,
+              mtimeMs: status.mtimeMs,
+              seenAtMs: nowMs
+            };
+            idxDirty = true;
+          }
+        } else if (prev && prev.exists && prev.readable) {
+          const dirMs = this.nearestExistingDirMtimeMs(assetPath);
+          nextIdx[assetPath] = {
+            exists: status.exists,
+            readable: status.readable,
+            deletedTransition: true,
+            missingSinceMs: Math.max(nowMs, dirMs),
+            seenAtMs: nowMs
+          };
+          idxDirty = true;
+        } else if (!prev) {
+          nextIdx[assetPath] = {
+            exists: status.exists,
+            readable: status.readable,
+            deletedTransition: false,
+            seenAtMs: nowMs
+          };
+          idxDirty = true;
+        }
+      }
+    }
+
+    if (isFullScan && idxDirty && process.env.FLOWNOTE_READONLY !== "true") {
+      this.saveAssetIndex(nextIdx);
     }
 
     return {
@@ -655,6 +712,45 @@ export class FlowNoteStore {
       unreadableCount,
       items
     };
+  }
+
+  private loadAssetIndex(): Record<string, any> {
+    if (!fs.existsSync(this.assetIndexPath)) return {};
+    try {
+      const raw = fs.readFileSync(this.assetIndexPath, "utf8").trim();
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private saveAssetIndex(index: Record<string, any>): void {
+    try {
+      this.atomicWrite(this.assetIndexPath, JSON.stringify(index, null, 2));
+    } catch {
+      // ignore if read-only filesystem
+    }
+  }
+
+  private nearestExistingDirMtimeMs(relPath: string): number {
+    const resolvedBase = path.resolve(this.baseDir);
+    let cur = path.dirname(path.resolve(resolvedBase, relPath));
+    while (cur.startsWith(resolvedBase)) {
+      try {
+        if (fs.existsSync(cur)) {
+          return fs.statSync(cur).mtimeMs;
+        }
+      } catch {
+        // continue walking up
+      }
+      if (cur === resolvedBase) break;
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+    return 0;
   }
 
   /** Atomic write: write to temp file in same directory then rename */
@@ -729,6 +825,7 @@ export class FlowNoteStore {
     now: Date = new Date()
   ): void {
     const ymd = formatYMD(now);
+    const nowMs = now.getTime();
     const ts = `${ymd} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     let heading: string | undefined;
     for (const rawLn of appendedBody.split(/\r?\n/)) {
@@ -757,8 +854,10 @@ export class FlowNoteStore {
       items: existing.items || {},
       noteUpdate: {
         ts,
-        ...(heading ? { heading } : {})
-      }
+        ...(heading ? { heading } : {}),
+        updatedAtMs: nowMs
+      },
+      updatedAtMs: nowMs
     };
     map[ymd] = dayBucket;
     this.atomicWrite(this.footprintsPath, JSON.stringify(map, null, 2));
@@ -813,6 +912,7 @@ export class FlowNoteStore {
         text: string;
         lineId: string;
         box?: string;
+        doingStamp?: string;
         doneStamp?: string;
         updStamp?: string;
         creStamp?: string;
@@ -824,6 +924,7 @@ export class FlowNoteStore {
         const indent = this.getLineIndent(rawLn);
         const boxMatch = trimmedStart.match(/^-\s*\[([ xX\-~])\]\s*/);
         const idMatch = rawLn.match(/<!--\s*id:([a-zA-Z0-9_-]+)\s*-->/);
+        const doingMatch = rawLn.match(/<!--\s*doing:([^>]+?)\s*-->/);
         const doneMatch = rawLn.match(/<!--\s*done:([^>]+?)\s*-->/);
         const updMatch = rawLn.match(/<!--\s*updated:([^>]+?)\s*-->/);
         const creMatch = rawLn.match(/<!--\s*created:([^>]+?)\s*-->/);
@@ -838,6 +939,7 @@ export class FlowNoteStore {
           text: cleanTxt,
           lineId: idMatch ? idMatch[1].trim() : "",
           box: boxMatch ? boxMatch[1].toLowerCase() : undefined,
+          doingStamp: doingMatch?.[1]?.trim(),
           doneStamp: doneMatch?.[1]?.trim(),
           updStamp: updMatch?.[1]?.trim(),
           creStamp: creMatch?.[1]?.trim()
@@ -883,26 +985,35 @@ export class FlowNoteStore {
       parsedRows.forEach((row, idx) => {
         if (row.lineId && coveredIds.has(row.lineId)) return;
         const label = buildBreadcrumb(idx);
-        if (row.box === "x" && (matchesStamp(row.doneStamp) || matchesStamp(row.updStamp))) {
-          items.push({
-            lineId: row.lineId,
-            state: "done",
-            isNewlyAdded: false,
-            label,
-            ts: row.doneStamp || row.updStamp || date
-          });
-        } else if (
-          (row.box === "-" || row.box === "~") &&
-          (matchesStamp(row.updStamp) || matchesStamp(row.creStamp))
-        ) {
-          items.push({
-            lineId: row.lineId,
-            state: "doing",
-            isNewlyAdded: false,
-            label,
-            ts: row.updStamp || row.creStamp || date
-          });
-        } else if (matchesStamp(row.creStamp)) {
+        if (row.box === "x") {
+          // Strict completion date check: if `doneStamp` exists, NEVER fall back to `updStamp`!
+          // That prevents post-completion typo/job-ID edits from falsely counting as newly done today.
+          const matchedDone = row.doneStamp
+            ? matchesStamp(row.doneStamp)
+            : matchesStamp(row.updStamp);
+          if (matchedDone) {
+            items.push({
+              lineId: row.lineId,
+              state: "done",
+              isNewlyAdded: false,
+              label,
+              ts: (row.doneStamp ? row.doneStamp : row.updStamp) || date
+            });
+          }
+        } else if (row.box === "-" || row.box === "~") {
+          // Single authoritative doing timestamp: prefer `doingStamp`, else `updStamp`, else `creStamp`.
+          // NEVER evaluate `matchesStamp(updStamp) || matchesStamp(creStamp)` which duplicated 29th's state onto 28th!
+          const effDoingStamp = row.doingStamp || row.updStamp || row.creStamp;
+          if (matchesStamp(effDoingStamp)) {
+            items.push({
+              lineId: row.lineId,
+              state: "doing",
+              isNewlyAdded: false,
+              label,
+              ts: effDoingStamp || date
+            });
+          }
+        } else if (matchesStamp(row.creStamp) && !matchesStamp(meta.createdAt)) {
           items.push({
             lineId: row.lineId,
             state: "todo",
@@ -989,6 +1100,30 @@ export class FlowNoteStore {
     return { date, appended: body, dailyNote: nextDailyNote };
   }
 
+  private parseFootprintStampMs(stamp: string | undefined, fallbackDate: string): number {
+    if (!stamp) return 0;
+    const s = stamp.trim().replace("T", " ");
+    const fullMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{1,2}):(\d{2}))?/);
+    if (fullMatch) {
+      const y = Number(fullMatch[1]);
+      const m = Number(fullMatch[2]) - 1;
+      const d = Number(fullMatch[3]);
+      const hh = fullMatch[4] !== undefined ? Number(fullMatch[4]) : 0;
+      const mm = fullMatch[5] !== undefined ? Number(fullMatch[5]) : 0;
+      return new Date(y, m, d, hh, mm, 0, 0).getTime();
+    }
+    const mdMatch = s.match(/^(\d{1,2})\.(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/);
+    if (mdMatch && DATE_RE.test(fallbackDate)) {
+      const y = Number(fallbackDate.slice(0, 4));
+      const m = Number(mdMatch[1]) - 1;
+      const d = Number(mdMatch[2]);
+      const hh = mdMatch[3] !== undefined ? Number(mdMatch[3]) : 0;
+      const mm = mdMatch[4] !== undefined ? Number(mdMatch[4]) : 0;
+      return new Date(y, m, d, hh, mm, 0, 0).getTime();
+    }
+    return 0;
+  }
+
   public getChangesReportSince(
     sinceIso: string,
     opts?: { includeArchived?: boolean }
@@ -998,62 +1133,150 @@ export class FlowNoteStore {
     if (!Number.isFinite(sinceMs)) {
       throw new Error(`Invalid ISO timestamp "${sinceIso}". Expected e.g. "2026-11-25T00:00:00+08:00".`);
     }
+    const sinceYmd = formatYMD(new Date(sinceMs));
+    const nowMs = Date.now();
     const includeArchived = opts?.includeArchived ?? true;
     const allMigrations = this.getMigrations();
     const migrationsSince = allMigrations.filter((m) => m.epochMs >= sinceMs);
     const deletedItems = this.getDeletionsSince(sinceMs);
     const entries: ChangedFileEntry[] = [];
 
-    for (const f of fs.readdirSync(this.dailyDir).filter((name) => name.endsWith(".md"))) {
-      const date = f.slice(0, -3);
-      if (!DATE_RE.test(date)) continue;
-      const fullPath = path.join(this.dailyDir, f);
-      const stat = fs.statSync(fullPath);
-      const raw = fs.readFileSync(fullPath, "utf8");
-      const assetPaths = extractAssetPaths(raw, this.baseDir);
-      const assets = assetPaths.map((p) => this.inspectAsset(p));
-      const dayMigrations = allMigrations.filter(
-        (m) => m.sourceKind === "daily" && m.sourceId === date
-      );
+    // Asset state ledger for detecting deleted/missing assets even when Markdown text wasn't edited
+    const prevAssetIndex = this.loadAssetIndex();
+    const nextAssetIndex: Record<string, any> = { ...prevAssetIndex };
+    let assetIndexDirty = false;
 
-      const contentChanged = stat.mtimeMs >= sinceMs;
-      const assetChanged = assets.some((a) => (a.mtimeMs ?? 0) >= sinceMs);
-      const migrationChanged = dayMigrations.some((m) => m.epochMs >= sinceMs);
+    const evaluateAssets = (assets: AssetVerification[], noteMtimeMs: number) => {
+      let modifiedChanged = false;
+      let missingChanged = false;
+      let maxAssetMs = 0;
 
-      if (contentChanged || assetChanged || migrationChanged) {
-        const { lines, dailyNote } = splitDailyRaw(raw);
-        const textSha = sha256Hex(raw);
-        const effectiveMs = Math.max(
-          stat.mtimeMs,
-          ...assets.map((a) => a.mtimeMs ?? 0),
-          ...dayMigrations.map((m) => m.epochMs)
-        );
-        const changeReason: ChangeReason =
-          contentChanged && assetChanged
-            ? "content_and_asset"
-            : assetChanged && !contentChanged
-              ? "asset_modified"
-              : !contentChanged && migrationChanged
-                ? "migration_out"
-                : "content";
-
-        entries.push({
-          kind: "daily",
-          id: date,
-          changeReason,
-          lastModified: new Date(effectiveMs).toISOString(),
-          sha256: textSha,
-          bundleSha256: computeBundleSha256(textSha, assets),
-          outlineCount: lines.length,
-          dailyNoteChars: dailyNote.trim().length,
-          assetPaths,
-          assets,
-          ...(dayMigrations.length > 0 ? { migratedOut: dayMigrations } : {}),
-          outlineLines: lines,
-          dailyNote
-        });
+      for (const a of assets) {
+        const prev = prevAssetIndex[a.path];
+        if (a.exists && a.readable) {
+          const mtimeHit = (a.mtimeMs ?? 0) >= sinceMs;
+          const restoredHit =
+            prev && (!prev.exists || !prev.readable) && (prev.missingSinceMs ?? 0) >= sinceMs;
+          if (mtimeHit || restoredHit) {
+            modifiedChanged = true;
+            maxAssetMs = Math.max(maxAssetMs, a.mtimeMs ?? nowMs);
+          }
+          if (
+            !prev ||
+            !prev.exists ||
+            !prev.readable ||
+            prev.sha256 !== a.sha256 ||
+            prev.mtimeMs !== a.mtimeMs
+          ) {
+            nextAssetIndex[a.path] = {
+              exists: true,
+              readable: true,
+              sizeBytes: a.sizeBytes,
+              sha256: a.sha256,
+              mtimeMs: a.mtimeMs,
+              seenAtMs: nowMs
+            };
+            assetIndexDirty = true;
+          }
+        } else {
+          const dirMs = this.nearestExistingDirMtimeMs(a.path);
+          if (prev && prev.exists && prev.readable) {
+            // Confirmed existing -> missing/unreadable transition!
+            const missingSinceMs = Math.max(nowMs, dirMs);
+            nextAssetIndex[a.path] = {
+              exists: a.exists,
+              readable: a.readable,
+              deletedTransition: true,
+              missingSinceMs,
+              seenAtMs: nowMs
+            };
+            assetIndexDirty = true;
+            if (missingSinceMs >= sinceMs) {
+              missingChanged = true;
+              maxAssetMs = Math.max(maxAssetMs, missingSinceMs);
+            }
+          } else if (prev && prev.deletedTransition && Number.isFinite(prev.missingSinceMs)) {
+            const missingSinceMs = Number(prev.missingSinceMs);
+            if (missingSinceMs >= sinceMs) {
+              missingChanged = true;
+              maxAssetMs = Math.max(maxAssetMs, missingSinceMs);
+            }
+          } else if (!prev && dirMs >= sinceMs && dirMs > noteMtimeMs) {
+            // Cold-start first scan: parent directory was modified after `sinceMs` and after `noteMtimeMs`
+            nextAssetIndex[a.path] = {
+              exists: a.exists,
+              readable: a.readable,
+              deletedTransition: true,
+              missingSinceMs: dirMs,
+              seenAtMs: nowMs
+            };
+            assetIndexDirty = true;
+            missingChanged = true;
+            maxAssetMs = Math.max(maxAssetMs, dirMs);
+          } else if (!prev) {
+            nextAssetIndex[a.path] = {
+              exists: a.exists,
+              readable: a.readable,
+              deletedTransition: false,
+              seenAtMs: nowMs
+            };
+            assetIndexDirty = true;
+          }
+        }
       }
-    }
+
+      return { modifiedChanged, missingChanged, maxAssetMs };
+    };
+
+    // Inspect `.flownote/footprints.json` so footprint-only updates trigger daily incremental entries
+    const fpMap = this.loadFootprintsMap();
+    const fpFileMtimeMs = fs.existsSync(this.footprintsPath)
+      ? fs.statSync(this.footprintsPath).mtimeMs
+      : 0;
+
+    const getDayFootprintMs = (date: string): number => {
+      const bucket = fpMap[date];
+      if (!bucket || typeof bucket !== "object") return 0;
+      let maxMs = 0;
+      let hasExplicitMs = false;
+      for (const projEntry of Object.values<any>(bucket)) {
+        if (!projEntry || typeof projEntry !== "object") continue;
+        if (Number.isFinite(projEntry.updatedAtMs)) {
+          hasExplicitMs = true;
+          maxMs = Math.max(maxMs, Number(projEntry.updatedAtMs));
+        }
+        if (projEntry.noteUpdate && typeof projEntry.noteUpdate === "object") {
+          if (Number.isFinite(projEntry.noteUpdate.updatedAtMs)) {
+            hasExplicitMs = true;
+            maxMs = Math.max(maxMs, Number(projEntry.noteUpdate.updatedAtMs));
+          } else {
+            const pMs = this.parseFootprintStampMs(projEntry.noteUpdate.ts, date);
+            maxMs = Math.max(maxMs, pMs);
+          }
+        }
+        if (projEntry.items && typeof projEntry.items === "object") {
+          for (const it of Object.values<any>(projEntry.items)) {
+            if (!it || typeof it !== "object") continue;
+            if (Number.isFinite(it.updatedAtMs)) {
+              hasExplicitMs = true;
+              maxMs = Math.max(maxMs, Number(it.updatedAtMs));
+            } else {
+              const pMs = this.parseFootprintStampMs(it.ts, date);
+              maxMs = Math.max(maxMs, pMs);
+            }
+          }
+        }
+      }
+      // For legacy/hand-written footprints.json entries lacking millisecond `updatedAtMs`,
+      // if footprints.json itself was modified >= sinceMs and `date >= sinceYmd`, credit `fpFileMtimeMs`
+      if (!hasExplicitMs && fpFileMtimeMs >= sinceMs && (date >= sinceYmd || maxMs + 60_000 >= sinceMs)) {
+        maxMs = Math.max(maxMs, fpFileMtimeMs);
+      }
+      return maxMs;
+    };
+
+    // Scan projects first so we also know if any modified project produced fallback footprints on `date >= sinceYmd`
+    const projectFootprintTouchedDates = new Map<string, number>();
 
     for (const f of fs.readdirSync(this.projectsDir).filter((name) => name.endsWith(".md"))) {
       const id = f.slice(0, -3);
@@ -1066,29 +1289,46 @@ export class FlowNoteStore {
 
       const assetPaths = extractAssetPaths(raw, this.baseDir);
       const assets = assetPaths.map((p) => this.inspectAsset(p));
+      const assetEval = evaluateAssets(assets, stat.mtimeMs);
       const projMigrations = allMigrations.filter(
         (m) => m.sourceKind === "project" && m.sourceId === id
       );
 
       const contentChanged = stat.mtimeMs >= sinceMs;
-      const assetChanged = assets.some((a) => (a.mtimeMs ?? 0) >= sinceMs);
+      const assetChanged = assetEval.modifiedChanged || assetEval.missingChanged;
       const migrationChanged = projMigrations.some((m) => m.epochMs >= sinceMs);
+
+      if (contentChanged) {
+        // Collect any explicit YYYY-MM-DD status stamps >= sinceYmd inside this modified project
+        const dateMatches = raw.matchAll(/<!--\s*(?:done|doing|created):(\d{4}-\d{2}-\d{2})(?:\s+\d{2}:\d{2})?\s*-->/g);
+        for (const dm of dateMatches) {
+          const d = dm[1];
+          if (d >= sinceYmd) {
+            projectFootprintTouchedDates.set(
+              d,
+              Math.max(projectFootprintTouchedDates.get(d) ?? 0, stat.mtimeMs)
+            );
+          }
+        }
+      }
 
       if (contentChanged || assetChanged || migrationChanged) {
         const textSha = sha256Hex(raw);
         const effectiveMs = Math.max(
           stat.mtimeMs,
-          ...assets.map((a) => a.mtimeMs ?? 0),
+          assetEval.maxAssetMs,
           ...projMigrations.map((m) => m.epochMs)
         );
         const changeReason: ChangeReason =
           contentChanged && assetChanged
             ? "content_and_asset"
-            : assetChanged && !contentChanged
-              ? "asset_modified"
-              : !contentChanged && migrationChanged
-                ? "migration_out"
-                : "content";
+            : assetEval.missingChanged && !contentChanged
+              ? "asset_missing"
+              : assetEval.modifiedChanged && !contentChanged
+                ? "asset_modified"
+                : !contentChanged && migrationChanged
+                  ? "migration_out"
+                  : "content";
 
         entries.push({
           kind: "project",
@@ -1105,6 +1345,94 @@ export class FlowNoteStore {
           content: raw
         });
       }
+    }
+
+    // Union of daily/*.md files, footprints.json date keys, and dates with modified project footprints
+    const candidateDailyDates = new Set<string>();
+    for (const f of fs.readdirSync(this.dailyDir).filter((name) => name.endsWith(".md"))) {
+      const date = f.slice(0, -3);
+      if (DATE_RE.test(date)) candidateDailyDates.add(date);
+    }
+    for (const d of Object.keys(fpMap)) {
+      if (DATE_RE.test(d)) candidateDailyDates.add(d);
+    }
+    for (const d of projectFootprintTouchedDates.keys()) {
+      if (DATE_RE.test(d)) candidateDailyDates.add(d);
+    }
+
+    for (const date of Array.from(candidateDailyDates).sort()) {
+      const fullPath = path.join(this.dailyDir, `${date}.md`);
+      const fileExists = fs.existsSync(fullPath);
+      const statMtimeMs = fileExists ? fs.statSync(fullPath).mtimeMs : 0;
+      const raw = fileExists ? fs.readFileSync(fullPath, "utf8") : "";
+      const assetPaths = raw ? extractAssetPaths(raw, this.baseDir) : [];
+      const assets = assetPaths.map((p) => this.inspectAsset(p));
+      const assetEval = evaluateAssets(assets, statMtimeMs);
+      const dayMigrations = allMigrations.filter(
+        (m) => m.sourceKind === "daily" && m.sourceId === date
+      );
+
+      const fpMs = Math.max(
+        getDayFootprintMs(date),
+        projectFootprintTouchedDates.get(date) ?? 0
+      );
+
+      const contentChanged = fileExists && statMtimeMs >= sinceMs;
+      const assetChanged = assetEval.modifiedChanged || assetEval.missingChanged;
+      const migrationChanged = dayMigrations.some((m) => m.epochMs >= sinceMs);
+      const footprintChanged = fpMs >= sinceMs;
+
+      if (contentChanged || assetChanged || migrationChanged || footprintChanged) {
+        const { lines, dailyNote } = splitDailyRaw(raw);
+        const dayFootprints = this.getDayProjectFootprints(date);
+        // If `!fileExists` and footprints were neither active nor explicitly recorded in `fpMap[date]`, skip false alarm
+        if (!fileExists && dayFootprints.length === 0 && !fpMap[date] && dayMigrations.length === 0) {
+          continue;
+        }
+        const textSha = sha256Hex(raw);
+        const effectiveMs = Math.max(
+          statMtimeMs,
+          fpMs,
+          assetEval.maxAssetMs,
+          ...dayMigrations.map((m) => m.epochMs)
+        );
+        const changeReason: ChangeReason =
+          contentChanged && assetChanged
+            ? "content_and_asset"
+            : contentChanged && footprintChanged
+              ? "content_and_footprint"
+              : assetEval.missingChanged && !contentChanged
+                ? "asset_missing"
+                : assetEval.modifiedChanged && !contentChanged
+                  ? "asset_modified"
+                  : footprintChanged && !contentChanged
+                    ? "project_footprint"
+                    : !contentChanged && migrationChanged
+                      ? "migration_out"
+                      : "content";
+
+        entries.push({
+          kind: "daily",
+          id: date,
+          changeReason,
+          lastModified: new Date(effectiveMs).toISOString(),
+          sha256: textSha,
+          bundleSha256: computeBundleSha256(textSha, assets, dayFootprints),
+          outlineCount: lines.length,
+          dailyNoteChars: dailyNote.trim().length,
+          projectFootprintCount: dayFootprints.length,
+          ...(dayFootprints.length > 0 ? { projectFootprints: dayFootprints } : {}),
+          assetPaths,
+          assets,
+          ...(dayMigrations.length > 0 ? { migratedOut: dayMigrations } : {}),
+          outlineLines: lines,
+          dailyNote
+        });
+      }
+    }
+
+    if (assetIndexDirty && process.env.FLOWNOTE_READONLY !== "true") {
+      this.saveAssetIndex(nextAssetIndex);
     }
 
     entries.sort((a, b) => b.lastModified.localeCompare(a.lastModified));

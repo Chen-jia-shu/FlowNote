@@ -13,7 +13,7 @@ import {
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.1.9";
+const MCP_VERSION = "2.1.10";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -35,6 +35,7 @@ server.tool(
       projectsDir: store.projectsDir,
       assetsDir: store.assetsDir,
       footprintsPath: store.footprintsPath,
+      assetIndexPath: store.assetIndexPath,
       migrationsLogPath: store.migrationsLogPath,
       deletionsLogPath: store.deletionsLogPath,
       readOnly
@@ -200,13 +201,13 @@ server.tool(
 
 server.tool(
   "get_changes_since",
-  "Return every Timeflow daily file and Long-Term Task file modified (content, referenced attachments, or task migrations) on or after a given ISO timestamp, along with explicit archived status, deleted files, task migrations, and per-asset existence/readability/sha256.",
+  "Return every Timeflow daily entry and Long-Term Task modified (content, Long-Term Task daily footprints, referenced attachments modified/deleted, or task migrations) on or after a given ISO timestamp, along with explicit archived status, deleted files, task migrations, and per-asset existence/readability/sha256.",
   {
     since_iso: z.string().min(10).describe("ISO-8601 timestamp, e.g. '2026-11-25T00:00:00+08:00'"),
     summary_only: z
       .boolean()
       .optional()
-      .describe("If true, return compact structured JSON manifest (items with archived/sha256/bundleSha256/assets, deletedItems, migrations) without full body text"),
+      .describe("If true, return compact structured JSON manifest (items with archived/sha256/bundleSha256/projectFootprintCount/assets, deletedItems, migrations) without full body text"),
     include_archived: z
       .boolean()
       .optional()
@@ -217,28 +218,35 @@ server.tool(
       includeArchived: include_archived ?? true
     });
     if (summary_only) {
-      const manifest = report.items.map((c) => ({
-        kind: c.kind,
-        id: c.id,
-        title: c.title,
-        ...(c.kind === "project" ? { archived: Boolean(c.archived) } : {}),
-        changeReason: c.changeReason,
-        lastModified: c.lastModified,
-        sha256: c.sha256,
-        bundleSha256: c.bundleSha256,
-        outlineCount: c.outlineCount,
-        dailyNoteChars: c.dailyNoteChars,
-        assetPaths: c.assetPaths,
-        assets: c.assets.map((a) => ({
-          path: a.path,
-          exists: a.exists,
-          readable: a.readable,
-          sizeBytes: a.sizeBytes ?? null,
-          sha256: a.sha256 ?? null,
-          lastModified: a.lastModified ?? null
-        })),
-        ...(c.migratedOut && c.migratedOut.length > 0 ? { migratedOutCount: c.migratedOut.length } : {})
-      }));
+      const manifest = report.items.map((c) => {
+        const missingAssetCount = c.assets.filter((a) => !a.exists || !a.readable).length;
+        return {
+          kind: c.kind,
+          id: c.id,
+          title: c.title,
+          ...(c.kind === "project" ? { archived: Boolean(c.archived) } : {}),
+          changeReason: c.changeReason,
+          lastModified: c.lastModified,
+          sha256: c.sha256,
+          bundleSha256: c.bundleSha256,
+          outlineCount: c.outlineCount,
+          dailyNoteChars: c.dailyNoteChars,
+          ...(c.kind === "daily"
+            ? { projectFootprintCount: c.projectFootprintCount ?? 0 }
+            : {}),
+          ...(missingAssetCount > 0 ? { missingAssetCount } : {}),
+          assetPaths: c.assetPaths,
+          assets: c.assets.map((a) => ({
+            path: a.path,
+            exists: a.exists,
+            readable: a.readable,
+            sizeBytes: a.sizeBytes ?? null,
+            sha256: a.sha256 ?? null,
+            lastModified: a.lastModified ?? null
+          })),
+          ...(c.migratedOut && c.migratedOut.length > 0 ? { migratedOutCount: c.migratedOut.length } : {})
+        };
+      });
       return {
         content: [
           {
@@ -267,7 +275,7 @@ server.tool(
       report.deletedItems.length === 0 &&
       report.migrations.length === 0
     ) {
-      return { content: [{ type: "text", text: `自 ${since_iso} 以来暂无文件、附件、迁移或删除变动。` }] };
+      return { content: [{ type: "text", text: `自 ${since_iso} 以来暂无文件、足迹、附件、迁移或删除变动。` }] };
     }
 
     const sections: string[] = [];
@@ -286,11 +294,14 @@ server.tool(
           : "";
       const metaSuffix = `reason=${c.changeReason} · sha256=${c.sha256.slice(0, 12)} · bundle=${c.bundleSha256.slice(0, 12)}${assetSummary}`;
       if (c.kind === "daily") {
-        const outline = c.outlineLines?.length ? c.outlineLines.join("\n") : "（无当前待办行）";
+        const outline = c.outlineLines?.length ? c.outlineLines.join("\n") : "（无日常短待办行）";
+        const fp = c.projectFootprints?.length
+          ? `\n\n${formatProjectFootprintsBlock(c.projectFootprints)}`
+          : "";
         const mig = formatMigratedOutBlock(c.migratedOut);
         const note = c.dailyNote ? `\n\n[当日随记]\n${c.dailyNote}` : "";
         sections.push(
-          `## [每日] ${c.id}（更新于 ${c.lastModified} · ${metaSuffix}）\n${outline}${mig}${note}`
+          `## [每日] ${c.id}（更新于 ${c.lastModified} · ${metaSuffix}）\n${outline}${fp}${mig}${note}`
         );
       } else {
         const archTag = c.archived ? "[已归档 archived=true]" : "[进行中 archived=false]";

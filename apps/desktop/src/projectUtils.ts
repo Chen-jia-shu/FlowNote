@@ -176,12 +176,33 @@ export function cycleTodoLineState(
       }
     : {};
   if (!line.done && !line.doing) {
-    return { ...line, ...lifecyclePatch, doing: true, done: false, doneAt: undefined };
+    return {
+      ...line,
+      ...lifecyclePatch,
+      doing: true,
+      done: false,
+      doingAt: nowStamp,
+      doneAt: undefined
+    };
   }
   if (line.doing && !line.done) {
-    return { ...line, ...lifecyclePatch, doing: false, done: true, doneAt: nowStamp };
+    return {
+      ...line,
+      ...lifecyclePatch,
+      doing: false,
+      done: true,
+      doingAt: undefined,
+      doneAt: nowStamp
+    };
   }
-  return { ...line, ...lifecyclePatch, doing: false, done: false, doneAt: undefined };
+  return {
+    ...line,
+    ...lifecyclePatch,
+    doing: false,
+    done: false,
+    doingAt: undefined,
+    doneAt: undefined
+  };
 }
 
 export function computeProjectStats(lines: NoteLine[]): {

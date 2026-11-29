@@ -24,6 +24,8 @@ export interface NoteLine {
   createdAt?: string;
   /** Item last update timestamp "YYYY-MM-DD HH:mm" (used on Long-Term Task items) */
   updatedAt?: string;
+  /** Timestamp "YYYY-MM-DD HH:mm" recorded when a todo transitions into doing [-] */
+  doingAt?: string;
   /** Completion timestamp "YYYY-MM-DD HH:mm" recorded when a todo is checked off */
   doneAt?: string;
   /** Persistent provenance pointer when moved across pages, e.g. "daily:2026-11-25" or "project:proj_xxx" */
@@ -166,6 +168,8 @@ export interface ProjectLineFootprint {
   ancestorPath?: string;
   /** Timestamp "YYYY-MM-DD HH:mm" when this state was recorded on that day */
   ts: string;
+  /** Epoch milliseconds when this footprint entry was last mutated (used by MCP get_changes_since) */
+  updatedAtMs?: number;
 }
 
 export interface ProjectDayFootprintEntry {
@@ -175,7 +179,10 @@ export interface ProjectDayFootprintEntry {
   noteUpdate?: {
     ts: string;
     heading?: string;
+    updatedAtMs?: number;
   };
+  /** Epoch milliseconds when this project's day footprint entry was last mutated (including net-zero clears) */
+  updatedAtMs?: number;
 }
 
 /** Keyed by YYYY-MM-DD -> projectId -> ProjectDayFootprintEntry */

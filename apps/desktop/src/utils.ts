@@ -89,7 +89,7 @@ export function normalizeLineIndents(lines: NoteLine[]): NoteLine[] {
 }
 
 const TRAILING_META_COMMENT_RE =
-  /\s*<!--\s*(?:(origin|created|updated|done):(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)|(id):([A-Za-z0-9_-]{2,64})|(from):([A-Za-z0-9_.:-]{2,80})|(nomove))\s*-->\s*$/;
+  /\s*<!--\s*(?:(origin|created|updated|doing|done):(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)|(id):([A-Za-z0-9_-]{2,64})|(from):([A-Za-z0-9_.:-]{2,80})|(nomove))\s*-->\s*$/;
 
 /** Serialize NoteLine[] into clean standard Markdown compatible with Codex MCP (2 spaces per level, up to 10 levels) */
 export function linesToMarkdown(
@@ -117,9 +117,13 @@ export function linesToMarkdown(
         const createdMeta = l.createdAt ? ` <!-- created:${l.createdAt} -->` : "";
         const updatedMeta =
           l.updatedAt && l.updatedAt !== l.createdAt ? ` <!-- updated:${l.updatedAt} -->` : "";
+        const doingMeta =
+          l.type === "todo" && l.doing && !l.done && l.doingAt
+            ? ` <!-- doing:${l.doingAt} -->`
+            : "";
         const doneMeta = l.type === "todo" && l.done && l.doneAt ? ` <!-- done:${l.doneAt} -->` : "";
         const noMoveMeta = l.moveDismissed ? " <!-- nomove -->" : "";
-        tailMeta = `${idMeta}${fromMeta}${originMeta}${createdMeta}${updatedMeta}${doneMeta}${noMoveMeta}`;
+        tailMeta = `${idMeta}${fromMeta}${originMeta}${createdMeta}${updatedMeta}${doingMeta}${doneMeta}${noMoveMeta}`;
       }
       if (l.type === "todo") {
         const mark = l.done ? "x" : l.doing ? "-" : " ";
@@ -150,6 +154,7 @@ export function markdownToLines(md: string): NoteLine[] {
       let origin: string | undefined;
       let createdAt: string | undefined;
       let updatedAt: string | undefined;
+      let doingAt: string | undefined;
       let doneAt: string | undefined;
       let moveDismissed = false;
       while (true) {
@@ -170,6 +175,8 @@ export function markdownToLines(md: string): NoteLine[] {
             createdAt = val;
           } else if (kind === "updated" && !updatedAt) {
             updatedAt = val;
+          } else if (kind === "doing" && !doingAt) {
+            doingAt = val;
           } else if (kind === "done" && !doneAt) {
             doneAt = val;
           }
@@ -209,6 +216,7 @@ export function markdownToLines(md: string): NoteLine[] {
           origin,
           createdAt,
           updatedAt,
+          doingAt: doing ? doingAt : undefined,
           doneAt: done ? doneAt : undefined,
           moveDismissed: moveDismissed || undefined
         };

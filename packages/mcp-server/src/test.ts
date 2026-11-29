@@ -453,3 +453,161 @@ test("v2.1.8: getDayFull aggregates Long-Term Task footprints without polluting 
   }
 });
 
+test("v2.1.10: fixes cross-day duplication & post-completion text edits, footprint-only incremental changes, and deleted-asset incremental detection", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v2110-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    fs.mkdirSync(store.assetsDir, { recursive: true });
+
+    // --- Issue 1: Cross-day duplication & post-completion text-edit false positive ---
+    const projId = "proj_yambo_530";
+    fs.writeFileSync(
+      path.join(store.projectsDir, `${projId}.md`),
+      [
+        "<!-- project-meta:created=2026-11-20T09:00 updated=2026-11-29T15:30 archived=false -->",
+        "# 软件安装和学习Qe+Yambo+Lumen",
+        "",
+        // Task A: created on 11-28, updated to doing [-] on 11-29 -> MUST NOT show 11-29's doing state on 11-28!
+        "- [-] GW 生产规模测试 <!-- id:ln_gw --> <!-- created:2026-11-28 10:15 --> <!-- updated:2026-11-29 14:20 --> <!-- doing:2026-11-29 14:20 -->",
+        // Legacy Task B (no `doing:` comment): created 11-28, updated 11-29 -> still MUST NOT duplicate onto 11-28!
+        "- [-] BSE 宽窗口验证 <!-- id:ln_bse --> <!-- created:2026-11-28 11:00 --> <!-- updated:2026-11-29 14:25 -->",
+        // Task C: completed on 11-25, text edited on 11-29 (e.g. fixing 103292/103293 job IDs) -> MUST NOT count as done on 11-29!
+        "- [x] 安装 CPU 编译版 103292 <!-- id:ln_cpu --> <!-- created:2026-11-24 09:00 --> <!-- updated:2026-11-29 15:30 --> <!-- done:2026-11-25 20:10 -->",
+        // Task D: doing since 11-26, text edited on 11-29 -> MUST NOT count as newly doing on 11-29!
+        "- [-] 排队脚本核对 <!-- id:ln_script --> <!-- created:2026-11-26 09:00 --> <!-- updated:2026-11-29 15:30 --> <!-- doing:2026-11-26 10:00 -->",
+        "",
+        "<!-- flownote:notes-start -->",
+        "## 任务笔记",
+        "",
+        "![测试谱图](assets/test_spec.png)",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    const specAssetPath = path.join(store.assetsDir, "test_spec.png");
+    fs.writeFileSync(specAssetPath, Buffer.from("PNG_INITIAL_DATA"));
+
+    const day28 = store.getDayFull("2026-11-28");
+    const day29 = store.getDayFull("2026-11-29");
+    const day25 = store.getDayFull("2026-11-25");
+
+    // 11-28 has NO doing items leaked from 11-29
+    assert.equal(day28.projectFootprints ?? undefined, undefined);
+
+    // 11-25 still accurately records Task C's completion
+    assert.ok(day25.projectFootprints && day25.projectFootprints.length === 1);
+    assert.equal(day25.projectFootprints[0].items.length, 1);
+    assert.equal(day25.projectFootprints[0].items[0].lineId, "ln_cpu");
+
+    // 11-29 ONLY contains ln_gw and ln_bse (doing on 11-29), NOT ln_cpu (done 11-25) and NOT ln_script (doing 11-26)!
+    assert.ok(day29.projectFootprints && day29.projectFootprints.length === 1);
+    const day29Ids = day29.projectFootprints[0].items.map((i) => i.lineId);
+    assert.deepEqual(day29Ids, ["ln_gw", "ln_bse"]);
+
+    // --- Issue 2: Footprint-only update (without touching daily/*.md or projects/*.md) triggers get_changes_since ---
+    await new Promise((r) => setTimeout(r, 25));
+    const sinceFootprintIso = new Date().toISOString();
+    await new Promise((r) => setTimeout(r, 25));
+
+    const nowMs = Date.now();
+    fs.writeFileSync(
+      store.footprintsPath,
+      JSON.stringify(
+        {
+          "2026-11-29": {
+            [projId]: {
+              projectId: projId,
+              projectTitle: "软件安装和学习Qe+Yambo+Lumen",
+              updatedAtMs: nowMs,
+              items: {
+                ln_gw: {
+                  lineId: "ln_gw",
+                  baselineState: "doing",
+                  state: "done",
+                  label: "GW 生产规模测试",
+                  leafText: "GW 生产规模测试",
+                  ts: "2026-11-29 15:45",
+                  updatedAtMs: nowMs
+                }
+              }
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    const fpReport = store.getChangesReportSince(sinceFootprintIso);
+    const fpDailyEntry = fpReport.items.find((it) => it.kind === "daily" && it.id === "2026-11-29");
+    assert.ok(fpDailyEntry, "Expected daily 2026-11-29 to be reported when footprints.json changes");
+    assert.equal(fpDailyEntry.changeReason, "project_footprint");
+    assert.ok(fpDailyEntry.projectFootprints && fpDailyEntry.projectFootprints.length === 1);
+
+    // --- Issue 3: Deleting an asset file without editing Markdown text triggers get_changes_since ---
+    const bundleBeforeDelete = store
+      .getChangesReportSince("2026-11-20T00:00:00Z")
+      .items.find((it) => it.kind === "project" && it.id === projId)?.bundleSha256;
+    assert.ok(bundleBeforeDelete);
+
+    await new Promise((r) => setTimeout(r, 25));
+    const sinceDeleteAssetIso = new Date().toISOString();
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Delete ONLY the image file on disk; leave `proj_yambo_530.md` completely untouched!
+    fs.unlinkSync(specAssetPath);
+
+    const delAssetReport = store.getChangesReportSince(sinceDeleteAssetIso);
+    const projAfterDelete = delAssetReport.items.find(
+      (it) => it.kind === "project" && it.id === projId
+    );
+    assert.ok(
+      projAfterDelete,
+      "Expected project to be reported in get_changes_since when referenced asset is deleted"
+    );
+    assert.equal(projAfterDelete.changeReason, "asset_missing");
+    assert.equal(projAfterDelete.assets[0].exists, false);
+    assert.notEqual(projAfterDelete.bundleSha256, bundleBeforeDelete);
+
+    // Repeated call with same since_iso remains idempotent
+    const delAssetReportRepeat = store.getChangesReportSince(sinceDeleteAssetIso);
+    assert.ok(
+      delAssetReportRepeat.items.some(
+        (it) => it.kind === "project" && it.id === projId && it.changeReason === "asset_missing"
+      )
+    );
+
+    // Cold-start test: even in a brand-new directory with NO prior asset-index.json, deleting an asset after since_iso is caught!
+    const coldDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-cold-asset-"));
+    try {
+      const coldStore = new FlowNoteStore(coldDir);
+      fs.mkdirSync(coldStore.assetsDir, { recursive: true });
+      const coldImg = path.join(coldStore.assetsDir, "cold_band.png");
+      fs.writeFileSync(coldImg, Buffer.from("COLD_IMG_DATA"));
+      fs.writeFileSync(
+        path.join(coldStore.dailyDir, "2026-11-28.md"),
+        "- [x] 能带检查\n\n<!-- flownote:day-note -->\n## 当日随记\n\n![band](assets/cold_band.png)\n",
+        "utf8"
+      );
+      await new Promise((r) => setTimeout(r, 25));
+      const coldSince = new Date().toISOString();
+      await new Promise((r) => setTimeout(r, 25));
+      fs.unlinkSync(coldImg);
+
+      const coldReport = coldStore.getChangesReportSince(coldSince);
+      const coldDaily = coldReport.items.find(
+        (it) => it.kind === "daily" && it.id === "2026-11-28"
+      );
+      assert.ok(coldDaily, "Cold-start asset deletion must also surface in getChangesReportSince");
+      assert.equal(coldDaily.changeReason, "asset_missing");
+    } finally {
+      fs.rmSync(coldDir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
+
