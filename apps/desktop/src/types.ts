@@ -74,9 +74,17 @@ export interface ProjectLogEntry {
   text: string;
 }
 
+export type ProjectKind = "task" | "topic";
+
 export interface ProjectTask {
   id: string;
   title: string;
+  /** "topic" = 课题收纳容器（可配细色条+分栏进度总览+总笔记）；默认 "task" = 具体长任务 */
+  kind?: ProjectKind;
+  /** Parent topic ID when this Long-Term Task belongs to a 课题 */
+  topicId?: string;
+  /** Optional fine stripe accent color (e.g. "#3f8f63") for a 课题 */
+  color?: string;
   /** Project creation timestamp "YYYY-MM-DD HH:mm" (backward-compatible with "YYYY-MM-DD") */
   createdAt: string;
   /** Project last update timestamp "YYYY-MM-DD HH:mm" */

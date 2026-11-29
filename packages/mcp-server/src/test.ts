@@ -649,6 +649,64 @@ test("v2.2.0: ordered project headings (1. ...) do not inflate todo counts and p
   }
 });
 
+test("v2.3.0: Topic (课题) metadata, child task aggregation, and getDayFull topic attribution", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v230-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const topicId = "p_topic_exciton";
+    const taskId = "p_task_band";
+    const today = "2026-11-29";
+
+    fs.writeFileSync(
+      path.join(store.projectsDir, `${topicId}.md`),
+      [
+        "# 激子体系主线研究",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false kind=topic color=#3f8f63 -->",
+        "",
+        "## 任务大纲",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    fs.writeFileSync(
+      path.join(store.projectsDir, `${taskId}.md`),
+      [
+        "# 能带窗口扩宽的计算",
+        `<!-- project-meta: created=2026-11-28T10:00 archived=false topic=${topicId} -->`,
+        "",
+        "## 任务大纲",
+        "- [x] GW 宽窗口收敛测试 <!-- id:ln_gw --> <!-- created:2026-11-29 09:00 --> <!-- done:2026-11-29 11:00 -->",
+        "- [ ] BSE 吸收谱提交 <!-- id:ln_bse --> <!-- created:2026-11-29 09:05 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    const all = store.listProjects(true);
+    const topic = all.find((p) => p.id === topicId);
+    const task = all.find((p) => p.id === taskId);
+    assert.ok(topic && task, "Both Topic and child Long-Term Task should be listed");
+    assert.equal(topic.kind, "topic");
+    assert.equal(topic.color, "#3f8f63");
+    assert.equal(topic.childTaskCount, 1);
+    assert.equal(topic.totalTodos, 2);
+    assert.equal(topic.doneCount, 1);
+    assert.equal(task.topicId, topicId);
+    assert.equal(task.topicTitle, "激子体系主线研究");
+
+    const full = store.getDayFull(today);
+    assert.ok(full.projectFootprints && full.projectFootprints.length === 1);
+    assert.equal(full.projectFootprints[0].projectId, taskId);
+    assert.equal(full.projectFootprints[0].topicId, topicId);
+    assert.equal(full.projectFootprints[0].topicTitle, "激子体系主线研究");
+    assert.equal(full.projectFootprints[0].topicColor, "#3f8f63");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

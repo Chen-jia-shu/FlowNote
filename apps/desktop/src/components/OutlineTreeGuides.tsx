@@ -41,6 +41,7 @@ export interface OutlineRowTreeInfo {
   depth: number;
   hasSubtasks: boolean;
   isCollapsed: boolean;
+  isNumbered?: boolean;
   /** Starter vertical stem right below an expanded parent's checkbox so wrapped multi-line parents still connect cleanly */
   showStarterStem: boolean;
   starterStemActive: boolean;
@@ -279,6 +280,7 @@ export function computeOutlineTree(
       depth,
       hasSubtasks: hasSub,
       isCollapsed: collapsed,
+      isNumbered: line.type === "numbered",
       showStarterStem,
       starterStemActive,
       inActiveAncestorChain: activeAncestorIds.has(line.id),
@@ -328,13 +330,13 @@ export const OutlineRowTreeGuides: React.FC<OutlineRowTreeGuidesProps> = ({
 
   return (
     <>
-      {/* 1. Starter stem under an expanded parent's checkbox (bridges multi-line wrapped parent text cleanly) */}
+      {/* 1. Starter stem under an expanded parent's marker (starts cleanly below ordered numerals & checkboxes) */}
       {info.showStarterStem && (
         <div
           className="pointer-events-none absolute bottom-0 transition-colors"
           style={{
             left: `${parentOwnSpineX}px`,
-            top: "21px",
+            top: info.isNumbered ? "calc(1.38em + 5px)" : "calc(1.18em + 4px)",
             width: info.starterStemActive ? "1.6px" : "1px",
             backgroundColor: info.starterStemActive ? threadColor : baseColor
           }}

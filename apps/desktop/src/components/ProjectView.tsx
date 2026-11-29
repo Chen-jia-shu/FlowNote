@@ -14,14 +14,18 @@ import {
   stripLeadingManualOrdinal
 } from "../numberStyles";
 import {
+  TOPIC_COLOR_PALETTE,
   buildAutoMatrix,
   computeProjectStats,
+  computeTopicAggregateStats,
   cycleTodoLineState,
   formatProjectHeaderTimeline,
   formatProjectItemTimeline,
   isMeaningfulUpdate,
+  isTopicProject,
   nowProjectStamp,
-  projectToMarkdown
+  projectToMarkdown,
+  resolveTopicColor
 } from "../projectUtils";
 import { resolveAssetUrl, saveImageAsset } from "../storage";
 import {
@@ -90,6 +94,10 @@ interface ProjectViewProps {
   ) => void;
   onUpdateProject: (updater: (prev: ProjectTask) => ProjectTask) => void;
   onDeleteProject: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
+  onCreateTaskInTopic?: (topicId: string) => void;
+  onAssignTaskToTopic?: (taskId: string, topicId: string | null) => void;
+  onSetTopicColor?: (topicId: string, colorHex: string) => void;
   onDetachWindow?: (id: string) => void;
   onFocusLine?: (lineId: string) => void;
   onToggleNotesFirstLineIndent?: () => void;
@@ -112,6 +120,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onTransferToProject,
   onUpdateProject,
   onDeleteProject,
+  onOpenProject,
+  onCreateTaskInTopic,
+  onAssignTaskToTopic,
+  onSetTopicColor,
   onDetachWindow,
   onFocusLine,
   onToggleNotesFirstLineIndent,
@@ -274,7 +286,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const applyRootMode = (
     mode: ProjectRootLineMode,
     style: NumberStyle,
-    convertExistingRoots: boolean
+    convertExistingRoots: boolean,
+    targetLineId?: string | null
   ) => {
     const stamp = nowProjectStamp();
     onUpdateProject((prev) => {
@@ -307,11 +320,41 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           }
           return l;
         });
-      } else if (mode === "numbered") {
-        // When switching numbering style while already using numbered root headings, update root numbered headings seamlessly
-        nextLines = prev.lines.map((l) =>
-          l.type === "numbered" && (l.indent ?? 0) === 0 ? { ...l, numberStyle: style } : l
-        );
+      } else {
+        // 1. If the user's cursor is currently focused on a specific line, immediately convert THAT line too!
+        // 2. When switching numbering style, also update existing root numbered headings seamlessly.
+        nextLines = prev.lines.map((l) => {
+          if (l.type === "image") return l;
+          if (targetLineId && l.id === targetLineId) {
+            if (mode === "numbered") {
+              const cleanedHtml = stripLeadingManualOrdinal(l.html);
+              return {
+                ...l,
+                type: "numbered",
+                done: false,
+                doing: false,
+                doingAt: undefined,
+                doneAt: undefined,
+                numberStyle: style,
+                html: cleanedHtml,
+                syncVersion: cleanedHtml !== l.html ? (l.syncVersion ?? 0) + 1 : l.syncVersion
+              };
+            }
+            if (l.type === "numbered") {
+              return {
+                ...l,
+                type: "todo",
+                done: false,
+                doing: false,
+                numberStyle: undefined
+              };
+            }
+          }
+          if (mode === "numbered" && l.type === "numbered" && (l.indent ?? 0) === 0) {
+            return { ...l, numberStyle: style };
+          }
+          return l;
+        });
       }
       return {
         ...prev,
@@ -1066,6 +1109,43 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       ? activeDrag.visual.placement.targetParentId
       : null;
 
+  const [topicCardsCollapsed, setTopicCardsCollapsed] = useState(false);
+  const [attachTaskMenuOpen, setAttachTaskMenuOpen] = useState(false);
+
+  const isTopic = isTopicProject(project);
+  const parentTopic = useMemo(() => {
+    if (isTopic || !project.topicId) return null;
+    const found = allProjects.find((p) => p.id === project.topicId);
+    return found && isTopicProject(found) ? found : null;
+  }, [isTopic, project.topicId, allProjects]);
+
+  const topicChildTasks = useMemo(() => {
+    if (!isTopic) return [];
+    return allProjects.filter(
+      (p) => p.id !== project.id && !isTopicProject(p) && p.topicId === project.id && !p.archived
+    );
+  }, [isTopic, project.id, allProjects]);
+
+  const unassignedTasks = useMemo(() => {
+    if (!isTopic) return [];
+    return allProjects.filter(
+      (p) => p.id !== project.id && !isTopicProject(p) && !p.topicId && !p.archived
+    );
+  }, [isTopic, project.id, allProjects]);
+
+  const effectiveStats = useMemo(() => {
+    if (isTopic) {
+      return computeTopicAggregateStats(project, topicChildTasks);
+    }
+    return { ...stats, taskCount: 0 };
+  }, [isTopic, project, topicChildTasks, stats]);
+
+  const stripeAccent = isTopic
+    ? resolveTopicColor(project, settings.headerColor)
+    : parentTopic
+      ? resolveTopicColor(parentTopic, settings.headerColor)
+      : settings.headerColor;
+
   const progressGreen = bgIsLight ? "#2d7d53" : "#5cc982";
   const runningAmber = bgIsLight ? "#b86e0c" : "#f0ad4e";
 
@@ -1079,16 +1159,71 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
       {!notesFocusMode && (
         <>
-      {/* 1. Project Header Card (Title + Start/Update Timestamps + Progress Bar + Mode Toggles) */}
+      {/* 0. Parent Topic Breadcrumb when viewing a Long-Term Task inside a 课题 */}
+      {parentTopic && (
+        <div
+          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border font-ui text-[11.5px] select-none"
+          style={{
+            backgroundColor: hexToRgba(stripeAccent, bgIsLight ? 0.055 : 0.09),
+            borderColor: hexToRgba(stripeAccent, bgIsLight ? 0.22 : 0.3)
+          }}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className="w-[3px] h-3.5 rounded-full shrink-0"
+              style={{ backgroundColor: stripeAccent }}
+            />
+            <button
+              type="button"
+              onClick={() => onOpenProject?.(parentTopic.id)}
+              title={`返回课题「${parentTopic.title}」总览页`}
+              className="font-medium opacity-75 hover:opacity-100 hover:underline truncate cursor-pointer"
+            >
+              {parentTopic.title || "未命名课题"}
+            </button>
+            <span className="opacity-45 shrink-0">›</span>
+            <span className="font-semibold truncate">{project.title || "未命名长任务"}</span>
+          </div>
+          {onOpenProject && (
+            <button
+              type="button"
+              onClick={() => onOpenProject(parentTopic.id)}
+              className="px-2 py-0.5 rounded-md border border-current/15 text-[10.5px] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0"
+            >
+              ← 课题总览
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 1. Project / Topic Header Card */}
       <div
-        className="rounded-xl p-3 border space-y-2"
+        className="relative overflow-hidden rounded-xl p-3 border space-y-2"
         style={{
-          backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.07 : 0.12),
-          borderColor: hexToRgba(settings.headerColor, bgIsLight ? 0.24 : 0.30)
+          backgroundColor: hexToRgba(stripeAccent, bgIsLight ? 0.07 : 0.12),
+          borderColor: hexToRgba(stripeAccent, bgIsLight ? 0.24 : 0.32)
         }}
       >
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex-1 min-w-0">
+        {(isTopic || parentTopic) && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3.5px]"
+            style={{ backgroundColor: stripeAccent }}
+          />
+        )}
+        <div className="flex items-start justify-between gap-2 pl-0.5">
+          <div className="flex-1 min-w-0 flex items-center gap-2">
+            {isTopic && (
+              <span
+                className="px-1.5 py-0.5 rounded text-[10px] font-ui font-semibold shrink-0 select-none"
+                style={{
+                  backgroundColor: hexToRgba(stripeAccent, bgIsLight ? 0.16 : 0.26),
+                  color: stripeAccent
+                }}
+              >
+                课题
+              </span>
+            )}
             <input
               type="text"
               value={project.title}
@@ -1097,7 +1232,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 const stamp = nowProjectStamp();
                 onUpdateProject((prev) => {
                   const isFirstNaming =
-                    prev.title === "新建长任务" &&
+                    (prev.title === "新建长任务" || prev.title === "新建课题") &&
                     prev.lines.every((l) => l.type !== "image" && stripHtml(l.html) === "");
                   return {
                     ...prev,
@@ -1107,32 +1242,53 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   };
                 });
               }}
-              placeholder="输入长期任务名称…"
+              placeholder={isTopic ? "输入课题名称…" : "输入长期任务名称…"}
               className="w-full bg-transparent font-semibold text-[15px] outline-none border-b border-transparent focus:border-current/25 pb-0.5"
             />
           </div>
           <div className="flex items-center gap-1 shrink-0 font-ui text-[10.5px] select-none">
-            <button
-              type="button"
-              onClick={() => setShowMatrix((v) => !v)}
-              title="将两级大纲自动投影为状态矩阵表（点击格子可直接切换状态）"
-              className={`px-2 py-0.5 rounded-md border cursor-pointer transition-colors ${
-                showMatrix
-                  ? "font-semibold"
-                  : "border-current/20 opacity-75 hover:opacity-100"
-              }`}
-              style={
-                showMatrix
-                  ? {
-                      backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
-                      borderColor: settings.headerColor
-                    }
-                  : undefined
-              }
-            >
-              {showMatrix ? "▾ 矩阵速览" : "⊞ 矩阵速览"}
-            </button>
-            {!standalone && onDetachWindow && (
+            {isTopic && onSetTopicColor && (
+              <div className="hidden sm:flex items-center gap-1 mr-1" title="切换细色条颜色">
+                {TOPIC_COLOR_PALETTE.map((sw) => {
+                  const active = stripeAccent.toLowerCase() === sw.hex.toLowerCase();
+                  return (
+                    <button
+                      key={sw.id}
+                      type="button"
+                      onClick={() => onSetTopicColor(project.id, sw.hex)}
+                      title={`细色条：${sw.label}`}
+                      className={`w-3.5 h-3.5 rounded-full cursor-pointer transition-transform ${
+                        active ? "scale-115 ring-1 ring-offset-1 ring-current/60" : "opacity-60 hover:opacity-100"
+                      }`}
+                      style={{ backgroundColor: sw.hex }}
+                    />
+                  );
+                })}
+              </div>
+            )}
+            {!isTopic && (
+              <button
+                type="button"
+                onClick={() => setShowMatrix((v) => !v)}
+                title="将两级大纲自动投影为状态矩阵表（点击格子可直接切换状态）"
+                className={`px-2 py-0.5 rounded-md border cursor-pointer transition-colors ${
+                  showMatrix
+                    ? "font-semibold"
+                    : "border-current/20 opacity-75 hover:opacity-100"
+                }`}
+                style={
+                  showMatrix
+                    ? {
+                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
+                        borderColor: settings.headerColor
+                      }
+                    : undefined
+                }
+              >
+                {showMatrix ? "▾ 矩阵速览" : "⊞ 矩阵速览"}
+              </button>
+            )}
+            {!standalone && !isTopic && onDetachWindow && (
               <button
                 type="button"
                 onClick={() => onDetachWindow(project.id)}
@@ -1146,7 +1302,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         </div>
 
         {/* Overall Progress Strip + Title Start / Last Update Timestamps */}
-        <div className="space-y-1 font-ui text-[11px] select-none">
+        <div className="space-y-1 font-ui text-[11px] select-none pl-0.5">
           <div
             className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 opacity-80 tabular-nums"
             title={headerTimeline.tooltip}
@@ -1161,33 +1317,195 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   · {headerTimeline.updateLabel}
                 </span>
               )}
+              {isTopic && <span>· 收纳 {topicChildTasks.length} 个长任务</span>}
               <span>
-                · 已完成 {stats.doneCount}/{stats.totalTodos}
+                · {isTopic ? "汇总已完成" : "已完成"} {effectiveStats.doneCount}/{effectiveStats.totalTodos}
               </span>
-              {stats.doingCount > 0 && (
+              {effectiveStats.doingCount > 0 && (
                 <span style={{ color: runningAmber }} className="font-medium">
-                  · ● 运行中 {stats.doingCount}
+                  · ● 运行中 {effectiveStats.doingCount}
                 </span>
               )}
             </span>
-            <span className="font-semibold">{stats.percent}%</span>
+            <span className="font-semibold">{effectiveStats.percent}%</span>
           </div>
           <div className="h-1.5 rounded-full overflow-hidden bg-current/12 flex">
             <div
               className="h-full transition-all duration-300"
-              style={{ width: `${stats.percent}%`, backgroundColor: progressGreen }}
+              style={{
+                width: `${effectiveStats.percent}%`,
+                backgroundColor: isTopic ? stripeAccent : progressGreen
+              }}
             />
-            {stats.totalTodos > 0 && stats.doingCount > 0 && (
+            {effectiveStats.totalTodos > 0 && effectiveStats.doingCount > 0 && (
               <div
                 className="h-full transition-all duration-300 opacity-80"
                 style={{
-                  width: `${Math.round((stats.doingCount / stats.totalTodos) * 100)}%`,
+                  width: `${Math.round((effectiveStats.doingCount / effectiveStats.totalTodos) * 100)}%`,
                   backgroundColor: runningAmber
                 }}
               />
             )}
           </div>
         </div>
+
+        {/* 1.5 Topic Overview Multi-Column Child Progress Cards Wall */}
+        {isTopic && (
+          <div className="pt-2 border-t border-current/10 space-y-2 pl-0.5 font-ui select-none">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setTopicCardsCollapsed((v) => !v)}
+                className="inline-flex items-center gap-1 font-medium opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                <span>{topicCardsCollapsed ? "▸" : "▾"}</span>
+                <span>旗下长任务分栏进度（共 {topicChildTasks.length} 个）</span>
+              </button>
+              <div className="relative flex items-center gap-1.5">
+                {unassignedTasks.length > 0 && onAssignTaskToTopic && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setAttachTaskMenuOpen((v) => !v)}
+                      className="px-2 py-0.5 rounded-md border border-current/15 text-[10.5px] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                    >
+                      + 归入已有长任务 ▾
+                    </button>
+                    {attachTaskMenuOpen && (
+                      <>
+                        <div className="fixed inset-0 z-40" onClick={() => setAttachTaskMenuOpen(false)} />
+                        <div
+                          className="absolute right-0 top-full mt-1 z-50 w-[230px] max-h-56 overflow-y-auto fine-scroll rounded-lg border border-current/15 shadow-xl p-1 text-[11.5px]"
+                          style={{
+                            backgroundColor: settings.bgColor,
+                            color: settings.textColor || undefined
+                          }}
+                        >
+                          <div className="px-2 py-1 text-[10px] opacity-55">
+                            选择未归类的独立长任务归入本课题
+                          </div>
+                          {unassignedTasks.map((ut) => (
+                            <button
+                              key={ut.id}
+                              type="button"
+                              onClick={() => {
+                                onAssignTaskToTopic(ut.id, project.id);
+                                setAttachTaskMenuOpen(false);
+                              }}
+                              className="w-full text-left px-2 py-1 rounded hover:bg-current/10 truncate cursor-pointer"
+                            >
+                              {ut.title || "未命名长任务"}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+                {onCreateTaskInTopic && (
+                  <button
+                    type="button"
+                    onClick={() => onCreateTaskInTopic(project.id)}
+                    className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md border border-dashed border-current/25 text-[10.5px] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                  >
+                    <PlusIcon size={10} />
+                    <span>新建长任务</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {!topicCardsCollapsed && (
+              topicChildTasks.length === 0 ? (
+                <div className="px-3 py-3 rounded-lg border border-dashed border-current/20 text-[11.5px] opacity-65 text-center">
+                  该课题暂未收纳长任务 — 点击右上角「新建长任务」或「归入已有长任务」，也可右键顶栏任意长任务标签将其归入本课题。
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {topicChildTasks.map((ct) => {
+                    const cs = computeProjectStats(ct.lines);
+                    return (
+                      <div
+                        key={ct.id}
+                        onClick={() => onOpenProject?.(ct.id)}
+                        title={`点击进入「${ct.title}」长任务详情页`}
+                        className="group/tcard relative overflow-hidden rounded-lg border p-2.5 cursor-pointer transition-all hover:shadow-sm space-y-1.5"
+                        style={{
+                          backgroundColor: bgIsLight ? "rgba(255,255,255,0.68)" : "rgba(0,0,0,0.22)",
+                          borderColor: bgIsLight ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.1)"
+                        }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3px]"
+                          style={{
+                            backgroundColor: stripeAccent,
+                            opacity: cs.percent > 0 || cs.doingCount > 0 ? 0.92 : 0.35
+                          }}
+                        />
+                        <div className="pl-1 flex items-start justify-between gap-2">
+                          <span className="font-medium text-[12.5px] leading-snug line-clamp-1">
+                            {ct.title || "未命名长任务"}
+                          </span>
+                          <span className="font-mono tabular-nums text-[11px] opacity-70 shrink-0">
+                            {cs.percent}%
+                          </span>
+                        </div>
+                        <div className="pl-1 h-1.5 rounded-full overflow-hidden bg-current/10 flex">
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${cs.percent}%`,
+                              backgroundColor: cs.percent === 100 ? progressGreen : stripeAccent
+                            }}
+                          />
+                          {cs.totalTodos > 0 && cs.doingCount > 0 && (
+                            <div
+                              className="h-full opacity-80"
+                              style={{
+                                width: `${Math.round((cs.doingCount / cs.totalTodos) * 100)}%`,
+                                backgroundColor: runningAmber
+                              }}
+                            />
+                          )}
+                        </div>
+                        <div className="pl-1 flex items-center justify-between gap-1 text-[10.5px] opacity-70">
+                          <span className="font-mono tabular-nums">
+                            {cs.doneCount}/{cs.totalTodos} 项
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            {cs.doingCount > 0 ? (
+                              <span style={{ color: runningAmber }} className="font-medium opacity-100">
+                                ● {cs.doingCount}跑中
+                              </span>
+                            ) : cs.totalTodos > 0 && cs.doneCount === cs.totalTodos ? (
+                              <span style={{ color: progressGreen }} className="font-medium opacity-100">
+                                ✓ 已完
+                              </span>
+                            ) : null}
+                            {onAssignTaskToTopic && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onAssignTaskToTopic(ct.id, null);
+                                }}
+                                title="从本课题移出（恢复为顶栏独立长任务）"
+                                className="opacity-0 group-hover/tcard:opacity-75 hover:!opacity-100 px-1 py-0.2 rounded hover:bg-current/10 cursor-pointer"
+                              >
+                                移出
+                              </button>
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            )}
+          </div>
+        )}
 
         {/* Automatic Interactive Matrix Projection (Toggleable!) */}
         {showMatrix && (
@@ -1270,11 +1588,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             <div className="inline-flex items-stretch rounded-md border border-current/15 overflow-hidden text-[10.5px] leading-none">
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
-                  applyRootMode("todo", rootNumStyle, false);
+                  applyRootMode("todo", rootNumStyle, false, focusedRowId);
                   setRootStyleMenuOpen(false);
                 }}
-                title="新增的一级项默认为 ☐ 三态待办"
+                title="切换为 ☐ 三态待办（若光标正停在有序标题行，会立即将该行转回待办）"
                 className={`px-1.5 py-1 cursor-pointer transition-colors ${
                   rootMode === "todo" ? "font-semibold" : "opacity-60 hover:opacity-100 hover:bg-current/10"
                 }`}
@@ -1288,8 +1607,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               </button>
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => setRootStyleMenuOpen((v) => !v)}
-                title="一级项作为有序标题（章节/子项目），其下子项默认为 ☐ 待办；点击选择序号样式"
+                title="切换为有序标题（点击选样式时，光标所在行会立即转换，后续新增一级项也将默认使用该样式）"
                 className={`px-1.5 py-1 cursor-pointer border-l border-current/15 transition-colors ${
                   rootMode === "numbered" ? "font-semibold" : "opacity-60 hover:opacity-100 hover:bg-current/10"
                 }`}
@@ -1306,14 +1626,16 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setRootStyleMenuOpen(false)} />
                 <div
-                  className="absolute right-0 top-full mt-1 z-50 w-[248px] rounded-lg border border-current/15 shadow-xl p-1.5 text-[11.5px]"
+                  className="absolute right-0 top-full mt-1 z-50 w-[256px] rounded-lg border border-current/15 shadow-xl p-1.5 text-[11.5px]"
                   style={{
                     backgroundColor: settings.bgColor,
                     color: settings.textColor || undefined
                   }}
                 >
                   <div className="px-1.5 pt-0.5 pb-1 text-[10.5px] opacity-55">
-                    一级项序号样式（自动编号，增删/拖动后自动重排）
+                    {focusedRowId
+                      ? "点选立即转换当前光标行，并设为默认一级序号"
+                      : "一级项序号样式（自动编号，增删/拖动后自动重排）"}
                   </div>
                   {NUMBER_STYLE_OPTIONS.map((opt) => {
                     const active = rootMode === "numbered" && rootNumStyle === opt.id;
@@ -1321,8 +1643,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       <button
                         key={opt.id}
                         type="button"
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
-                          applyRootMode("numbered", opt.id, false);
+                          applyRootMode("numbered", opt.id, false, focusedRowId);
                           setRootStyleMenuOpen(false);
                         }}
                         className="w-full flex items-center justify-between gap-2 px-1.5 py-1 rounded cursor-pointer hover:bg-current/10 text-left"
@@ -1345,25 +1668,27 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   <div className="my-1 border-t border-current/10" />
                   <button
                     type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
                       applyRootMode("numbered", rootNumStyle, true);
                       setRootStyleMenuOpen(false);
                     }}
                     className="w-full text-left px-1.5 py-1 rounded cursor-pointer hover:bg-current/10"
                   >
-                    ⇢ 将现有一级项统一转为「{formatOrderedMarker(1, rootNumStyle)}」标题
+                    ⇢ 将全部现有一级项统一转为「{formatOrderedMarker(1, rootNumStyle)}」标题
                     <span className="block text-[10px] opacity-50">自动去掉手写的 1. / 一、 前缀，子项不变</span>
                   </button>
                   {project.lines.some((l) => l.type === "numbered" && (l.indent ?? 0) === 0) && (
                     <button
                       type="button"
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         applyRootMode("todo", rootNumStyle, true);
                         setRootStyleMenuOpen(false);
                       }}
                       className="w-full text-left px-1.5 py-1 rounded cursor-pointer hover:bg-current/10"
                     >
-                      ⇠ 将一级有序标题转回 ☐ 待办方格
+                      ⇠ 将全部一级有序标题转回 ☐ 待办方格
                     </button>
                   )}
                 </div>
@@ -1545,7 +1870,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
                   <span
                     data-checkbox-anchor
-                    className={`${
+                    className={`relative z-10 ${
                       line.type === "numbered" ? "min-w-[15px]" : "w-[15px]"
                     } shrink-0 inline-flex items-start justify-center`}
                   >

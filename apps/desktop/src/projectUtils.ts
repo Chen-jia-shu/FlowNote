@@ -232,6 +232,47 @@ export function computeProjectStats(lines: NoteLine[]): {
   return { totalTodos, doingCount, doneCount, percent };
 }
 
+export const TOPIC_COLOR_PALETTE: Array<{ id: string; hex: string; label: string }> = [
+  { id: "jade", hex: "#3f8f63", label: "松石绿" },
+  { id: "indigo", hex: "#4f78c4", label: "靛青蓝" },
+  { id: "amber", hex: "#c98a2e", label: "琥珀金" },
+  { id: "plum", hex: "#8d5bb8", label: "紫檀紫" },
+  { id: "cinnabar", hex: "#c45a5a", label: "朱砂红" },
+  { id: "teal", hex: "#2f9499", label: "孔雀青" }
+];
+
+export function isTopicProject(proj?: ProjectTask | null): boolean {
+  return Boolean(proj && proj.kind === "topic");
+}
+
+export function resolveTopicColor(topic?: ProjectTask | null, fallbackHex = "#3f8f63"): string {
+  return (topic?.color && /^#[0-9a-fA-F]{6}$/.test(topic.color) ? topic.color : null) || fallbackHex;
+}
+
+export function computeTopicAggregateStats(
+  topic: ProjectTask,
+  childTasks: ProjectTask[]
+): {
+  totalTodos: number;
+  doingCount: number;
+  doneCount: number;
+  percent: number;
+  taskCount: number;
+} {
+  const own = computeProjectStats(topic.lines);
+  let totalTodos = own.totalTodos;
+  let doingCount = own.doingCount;
+  let doneCount = own.doneCount;
+  for (const child of childTasks) {
+    const cs = computeProjectStats(child.lines);
+    totalTodos += cs.totalTodos;
+    doingCount += cs.doingCount;
+    doneCount += cs.doneCount;
+  }
+  const percent = totalTodos > 0 ? Math.round((doneCount / totalTodos) * 100) : 0;
+  return { totalTodos, doingCount, doneCount, percent, taskCount: childTasks.length };
+}
+
 const PROJ_META_LINE_RE = /^<!--\s*project-meta:([^>]*)-->$/;
 const LOG_SECTION_HEADER = "## 进展手记";
 const NOTES_ANCHOR = "<!-- flownote:notes-start -->";
@@ -240,17 +281,24 @@ const NOTES_SECTION_HEADER = "## 任务笔记";
 /** Serialize a ProjectTask into a clean, human & Codex readable Markdown file */
 export function projectToMarkdown(proj: ProjectTask): string {
   const parts: string[] = [];
-  parts.push(`# ${(proj.title || "未命名长任务").trim()}`);
+  parts.push(`# ${(proj.title || (proj.kind === "topic" ? "未命名课题" : "未命名长任务")).trim()}`);
   const createdToken = (proj.createdAt || nowProjectStamp()).trim().replace(/\s+/g, "T");
   const updatedToken =
     proj.updatedAt && proj.updatedAt !== proj.createdAt
       ? ` updated=${proj.updatedAt.trim().replace(/\s+/g, "T")}`
       : "";
+  const kindToken = proj.kind === "topic" ? " kind=topic" : "";
+  const topicToken =
+    proj.kind !== "topic" && proj.topicId && /^[A-Za-z0-9_-]{2,64}$/.test(proj.topicId)
+      ? ` topic=${proj.topicId}`
+      : "";
+  const colorToken =
+    proj.color && /^#[0-9a-fA-F]{6}$/.test(proj.color) ? ` color=${proj.color}` : "";
   const rootModeToken = proj.rootLineMode === "numbered" ? " rootMode=numbered" : "";
   const numStyleToken =
     proj.rootNumberStyle && proj.rootNumberStyle !== "arabic" ? ` numStyle=${proj.rootNumberStyle}` : "";
   parts.push(
-    `<!-- project-meta: created=${createdToken}${updatedToken} archived=${proj.archived ? "true" : "false"}${rootModeToken}${numStyleToken} -->`
+    `<!-- project-meta: created=${createdToken}${updatedToken} archived=${proj.archived ? "true" : "false"}${kindToken}${topicToken}${colorToken}${rootModeToken}${numStyleToken} -->`
   );
   parts.push("");
   parts.push("## 任务大纲");
@@ -282,6 +330,9 @@ export function markdownToProject(id: string, md: string): ProjectTask {
   let createdAt = getTodayYMD();
   let updatedAt: string | undefined;
   let archived = false;
+  let kind: "topic" | "task" | undefined;
+  let topicId: string | undefined;
+  let color: string | undefined;
   let rootLineMode: ProjectRootLineMode | undefined;
   let rootNumberStyle: NumberStyle | undefined;
 
@@ -295,11 +346,17 @@ export function markdownToProject(id: string, md: string): ProjectTask {
     const cm = body.match(/created=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
     const um = body.match(/updated=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
     const am = body.match(/archived=(true|false)/);
+    const km = body.match(/kind=(topic|task)/);
+    const tm = body.match(/topic=([A-Za-z0-9_-]{2,64})/);
+    const colm = body.match(/color=(#[0-9a-fA-F]{6})/);
     const rm = body.match(/rootMode=(todo|numbered)/);
     const nm = body.match(/numStyle=(arabic|chinese|circled|paren|roman|alpha)/);
     if (cm) createdAt = cm[1].replace("T", " ");
     if (um) updatedAt = um[1].replace("T", " ");
     if (am) archived = am[1] === "true";
+    if (km && km[1] === "topic") kind = "topic";
+    if (tm && kind !== "topic") topicId = tm[1];
+    if (colm) color = colm[1];
     if (rm && rm[1] === "numbered") rootLineMode = "numbered";
     if (nm) rootNumberStyle = nm[1] as NumberStyle;
   }
@@ -351,7 +408,21 @@ export function markdownToProject(id: string, md: string): ProjectTask {
     }
   }
 
-  return { id, title, createdAt, updatedAt, archived, lines, logs, notes, rootLineMode, rootNumberStyle };
+  return {
+    id,
+    title,
+    kind,
+    topicId,
+    color,
+    createdAt,
+    updatedAt,
+    archived,
+    lines,
+    logs,
+    notes,
+    rootLineMode,
+    rootNumberStyle
+  };
 }
 
 function cleanImportedFileName(fileName: string): string {

@@ -7,16 +7,23 @@ import type {
   ProjectBarTitleWidth,
   ProjectTask
 } from "../types";
+import { TOPIC_COLOR_PALETTE, isTopicProject, resolveTopicColor } from "../projectUtils";
 import { hexToRgba } from "../utils";
 
 interface ProjectBarContextMenuProps {
   x: number;
   y: number;
   project: ProjectTask | null;
+  topics: ProjectTask[];
   settings: AppSettings;
   bgIsLight: boolean;
   canDetachWindow: boolean;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onOpenOverview?: (topicId: string) => void;
+  onCreateTaskInTopic?: (topicId: string) => void;
+  onSetTopicColor?: (topicId: string, colorHex: string) => void;
+  onAssignToTopic?: (taskId: string, topicId: string | null) => void;
+  onCreateTopicAndAssign?: (taskId: string) => void;
   onDetachWindow?: (projectId: string) => void;
   onToggleArchive?: (projectId: string) => void;
   onDeleteProject?: (projectId: string) => void;
@@ -50,10 +57,16 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
   x,
   y,
   project,
+  topics,
   settings,
   bgIsLight,
   canDetachWindow,
   onUpdateSettings,
+  onOpenOverview,
+  onCreateTaskInTopic,
+  onSetTopicColor,
+  onAssignToTopic,
+  onCreateTopicAndAssign,
   onDetachWindow,
   onToggleArchive,
   onDeleteProject,
@@ -62,6 +75,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [assignPickerOpen, setAssignPickerOpen] = useState(false);
 
   useLayoutEffect(() => {
     const el = menuRef.current;
@@ -74,7 +88,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
       left: Math.min(Math.max(pad, x), maxLeft),
       top: Math.min(Math.max(pad, y), maxTop)
     });
-  }, [x, y, project?.id, confirmingDelete]);
+  }, [x, y, project?.id, confirmingDelete, assignPickerOpen]);
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
@@ -105,7 +119,10 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
   const activeBg = hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28);
   const activeBorder = hexToRgba(settings.headerColor, bgIsLight ? 0.58 : 0.65);
 
-  const shortTitle = (project?.title || "未命名长任务").slice(0, 14);
+  const isTopic = isTopicProject(project);
+  const shortTitle = (project?.title || (isTopic ? "未命名课题" : "未命名长任务")).slice(0, 14);
+  const activeTopicColor = isTopic ? resolveTopicColor(project, settings.headerColor) : null;
+  const activeTopics = topics.filter((t) => !t.archived);
 
   return (
     <div
@@ -119,25 +136,159 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
         color: surfaceText,
         borderColor
       }}
-      className="fixed z-[95] w-[264px] rounded-xl border shadow-2xl backdrop-blur-md p-1.5 font-ui text-[12px] select-none"
+      className="fixed z-[95] w-[274px] max-h-[84vh] overflow-y-auto fine-scroll rounded-xl border shadow-2xl backdrop-blur-md p-1.5 font-ui text-[12px] select-none"
     >
       {project && (
         <>
-          <div className="px-2 pt-1 pb-1.5 text-[10.5px] opacity-55 truncate border-b border-current/10 mb-1">
-            {project.title || "未命名长任务"}
+          <div className="px-2 pt-1 pb-1.5 flex items-center gap-1.5 text-[10.5px] opacity-65 border-b border-current/10 mb-1">
+            {isTopic && activeTopicColor && (
+              <span
+                className="w-[3px] h-3.5 rounded-full shrink-0"
+                style={{ backgroundColor: activeTopicColor }}
+              />
+            )}
+            <span className="truncate font-medium">
+              {isTopic ? `课题 · ${project.title || "未命名课题"}` : project.title || "未命名长任务"}
+            </span>
           </div>
 
-          {canDetachWindow && onDetachWindow && (
-            <button
-              type="button"
-              onClick={() => {
-                onDetachWindow(project.id);
-                onClose();
-              }}
-              className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer transition-colors"
-            >
-              ↗ 弹出为独立置顶窗口
-            </button>
+          {isTopic ? (
+            <>
+              {onOpenOverview && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenOverview(project.id);
+                    onClose();
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer transition-colors"
+                >
+                  ◈ 打开课题总览页
+                </button>
+              )}
+              {onCreateTaskInTopic && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCreateTaskInTopic(project.id);
+                    onClose();
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer transition-colors"
+                >
+                  + 在本课题下新建长任务
+                </button>
+              )}
+              {onSetTopicColor && (
+                <div className="px-2 py-1.5 space-y-1">
+                  <div className="text-[10px] opacity-55">细色条颜色</div>
+                  <div className="flex items-center gap-1.5">
+                    {TOPIC_COLOR_PALETTE.map((swatch) => {
+                      const active = activeTopicColor?.toLowerCase() === swatch.hex.toLowerCase();
+                      return (
+                        <button
+                          key={swatch.id}
+                          type="button"
+                          title={swatch.label}
+                          onClick={() => onSetTopicColor(project.id, swatch.hex)}
+                          className="w-6 h-5 rounded-md border flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
+                          style={{
+                            borderColor: active ? swatch.hex : mutedBorder,
+                            backgroundColor: active ? hexToRgba(swatch.hex, 0.16) : "transparent"
+                          }}
+                        >
+                          <span
+                            className="w-[4px] h-3 rounded-full"
+                            style={{ backgroundColor: swatch.hex }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {onAssignToTopic && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setAssignPickerOpen((v) => !v)}
+                    className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer transition-colors"
+                  >
+                    <span>📁 {project.topicId ? "更改所属课题" : "归入课题"}</span>
+                    <span className="opacity-55 text-[10.5px]">{assignPickerOpen ? "▴" : "▾"}</span>
+                  </button>
+                  {assignPickerOpen && (
+                    <div className="mx-1.5 my-1 p-1 rounded-lg border border-current/10 space-y-0.5">
+                      {activeTopics.map((tp) => {
+                        const col = resolveTopicColor(tp, settings.headerColor);
+                        const isCur = project.topicId === tp.id;
+                        return (
+                          <button
+                            key={tp.id}
+                            type="button"
+                            onClick={() => {
+                              onAssignToTopic(project.id, tp.id);
+                              onClose();
+                            }}
+                            className="w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded-md hover:bg-current/10 cursor-pointer text-left text-[11.5px]"
+                            style={isCur ? { backgroundColor: activeBg, fontWeight: 600 } : undefined}
+                          >
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="w-[3px] h-3 rounded-full shrink-0"
+                                style={{ backgroundColor: col }}
+                              />
+                              <span className="truncate">{tp.title || "未命名课题"}</span>
+                            </span>
+                            {isCur && <span className="text-[10px] shrink-0">✓</span>}
+                          </button>
+                        );
+                      })}
+                      {onCreateTopicAndAssign && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onCreateTopicAndAssign(project.id);
+                            onClose();
+                          }}
+                          className="w-full text-left px-2 py-1 rounded-md hover:bg-current/10 cursor-pointer text-[11px] opacity-80"
+                        >
+                          + 新建课题并归入
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {project.topicId && onAssignToTopic && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAssignToTopic(project.id, null);
+                    onClose();
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer transition-colors"
+                >
+                  ⇠ 移出课题（独立显示在顶栏）
+                </button>
+              )}
+
+              {canDetachWindow && onDetachWindow && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDetachWindow(project.id);
+                    onClose();
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer transition-colors"
+                >
+                  ↗ 弹出为独立置顶窗口
+                </button>
+              )}
+            </>
           )}
 
           {onToggleArchive && (
@@ -149,7 +300,11 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
               }}
               className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer transition-colors"
             >
-              {project.archived ? "恢复显示（取消结项）" : "归档结项"}
+              {project.archived
+                ? "恢复显示（取消结项）"
+                : isTopic
+                  ? "归档课题"
+                  : "归档结项"}
             </button>
           )}
 
@@ -174,7 +329,13 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
                   : undefined
               }}
             >
-              {confirmingDelete ? `确认永久删除「${shortTitle}」及笔记？` : "删除长任务"}
+              {confirmingDelete
+                ? isTopic
+                  ? `确认删除课题「${shortTitle}」？（旗下长任务将保留为独立显示）`
+                  : `确认永久删除「${shortTitle}」及笔记？`
+                : isTopic
+                  ? "删除课题"
+                  : "删除长任务"}
             </button>
           )}
 
@@ -185,7 +346,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
       {/* Live Long-Term Task Bar Size & Style Controls (stays open while tweaking!) */}
       <div className="px-1.5 pt-0.5 pb-1 space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-[10.5px] font-semibold opacity-65">长任务栏尺寸与样式</span>
+          <span className="text-[10.5px] font-semibold opacity-65">顶栏尺寸与样式</span>
           <span className="text-[9.5px] opacity-45">实时生效 · 同步外观</span>
         </div>
 

@@ -65,13 +65,17 @@ import {
   type SavedTextSelection
 } from "./inlineFormat";
 import {
+  TOPIC_COLOR_PALETTE,
   computeProjectStats,
+  computeTopicAggregateStats,
   cycleTodoLineState,
   importMarkdownAsProject,
+  isTopicProject,
   markdownToProject,
   nowProjectStamp,
   projectToMarkdown,
-  projectUid
+  projectUid,
+  resolveTopicColor
 } from "./projectUtils";
 import {
   buildDayProjectFootprintGroups,
@@ -109,6 +113,7 @@ import {
   uid
 } from "./utils";
 import { ProjectBarContextMenu } from "./components/ProjectBarContextMenu";
+import { TopicHoverDrawer } from "./components/TopicHoverDrawer";
 import {
   collectUpcomingEvents,
   formatMoveBadgeLabel,
@@ -700,8 +705,90 @@ export default function App() {
     [updateSettings]
   );
 
+  const [hoveredTopicDrawer, setHoveredTopicDrawer] = useState<{
+    topicId: string;
+    leftPx: number;
+  } | null>(null);
+  const [newCreateMenuOpen, setNewCreateMenuOpen] = useState(false);
+  const drawerOpenTimerRef = useRef<number | null>(null);
+  const drawerCloseTimerRef = useRef<number | null>(null);
+
+  const cancelTopicDrawerClose = useCallback(() => {
+    if (drawerCloseTimerRef.current !== null) {
+      window.clearTimeout(drawerCloseTimerRef.current);
+      drawerCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelTopicDrawerOpen = useCallback(() => {
+    if (drawerOpenTimerRef.current !== null) {
+      window.clearTimeout(drawerOpenTimerRef.current);
+      drawerOpenTimerRef.current = null;
+    }
+  }, []);
+
+  const closeTopicDrawerImmediately = useCallback(() => {
+    cancelTopicDrawerOpen();
+    cancelTopicDrawerClose();
+    setHoveredTopicDrawer(null);
+  }, [cancelTopicDrawerOpen, cancelTopicDrawerClose]);
+
+  const scheduleTopicDrawerClose = useCallback(() => {
+    cancelTopicDrawerOpen();
+    cancelTopicDrawerClose();
+    drawerCloseTimerRef.current = window.setTimeout(() => {
+      setHoveredTopicDrawer(null);
+    }, 180);
+  }, [cancelTopicDrawerOpen, cancelTopicDrawerClose]);
+
+  const scheduleTopicDrawerOpen = useCallback(
+    (topicId: string, tabEl: HTMLElement) => {
+      cancelTopicDrawerClose();
+      cancelTopicDrawerOpen();
+      const stripEl = tabStripRef.current;
+      const stripRect = stripEl?.getBoundingClientRect();
+      const tabRect = tabEl.getBoundingClientRect();
+      const rawLeft = stripRect ? tabRect.left - stripRect.left : tabRect.left;
+      const maxLeft = Math.max(8, (stripRect?.width ?? window.innerWidth) - 364);
+      const clampedLeft = Math.max(8, Math.min(rawLeft, maxLeft));
+      drawerOpenTimerRef.current = window.setTimeout(() => {
+        setHoveredTopicDrawer({ topicId, leftPx: clampedLeft });
+      }, 95);
+    },
+    [cancelTopicDrawerClose, cancelTopicDrawerOpen]
+  );
+
+  const createNewTopic = useCallback(
+    (initialTitle = "新建课题") => {
+      const id = projectUid();
+      const stamp = nowProjectStamp();
+      const existingTopicCount = Object.values(projectsRef.current).filter((p) =>
+        isTopicProject(p)
+      ).length;
+      const color = TOPIC_COLOR_PALETTE[existingTopicCount % TOPIC_COLOR_PALETTE.length].hex;
+      const created: ProjectTask = {
+        id,
+        title: initialTitle,
+        kind: "topic",
+        color,
+        createdAt: stamp,
+        archived: false,
+        lines: [],
+        logs: [],
+        notes: ""
+      };
+      setProjects((prev) => ({ ...prev, [id]: created }));
+      projSelfSavedAtRef.current[id] = Date.now();
+      projLastSelfContentRef.current[id] = projectToMarkdown(created).trim();
+      saveProject(created);
+      setActivePageTab(id);
+      return id;
+    },
+    []
+  );
+
   const createNewProject = useCallback(
-    (initialTitle = "新建长任务", initialLines?: NoteLine[]) => {
+    (initialTitle = "新建长任务", initialLines?: NoteLine[], topicId?: string) => {
       const id = projectUid();
       const stamp = nowProjectStamp();
       const lines: NoteLine[] =
@@ -715,6 +802,7 @@ export default function App() {
       const created: ProjectTask = {
         id,
         title: initialTitle,
+        ...(topicId ? { topicId } : {}),
         createdAt: stamp,
         archived: false,
         lines: normalizeLineIndents(lines),
@@ -730,6 +818,42 @@ export default function App() {
       return id;
     },
     [commitProjectFootprintDiff]
+  );
+
+  const handleAssignTaskToTopic = useCallback(
+    (taskId: string, topicId: string | null) => {
+      const target = projectsRef.current[taskId];
+      if (!target || isTopicProject(target)) return;
+      const stamp = nowProjectStamp();
+      mutateProject(taskId, (prev) => ({
+        ...prev,
+        topicId: topicId || undefined,
+        updatedAt: stamp
+      }));
+      const topicTitle = topicId ? projectsRef.current[topicId]?.title || "课题" : "";
+      setStatusText(topicId ? `已归入课题「${topicTitle.slice(0, 12)}」✓` : "已移出课题（独立显示）✓");
+      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1600);
+    },
+    [mutateProject]
+  );
+
+  const handleCreateTopicAndAssign = useCallback(
+    (taskId: string) => {
+      const newTopicId = createNewTopic("新建课题");
+      handleAssignTaskToTopic(taskId, newTopicId);
+    },
+    [createNewTopic, handleAssignTaskToTopic]
+  );
+
+  const handleSetTopicColor = useCallback(
+    (topicId: string, colorHex: string) => {
+      mutateProject(topicId, (prev) => ({
+        ...prev,
+        color: colorHex,
+        updatedAt: nowProjectStamp()
+      }));
+    },
+    [mutateProject]
   );
 
   const handleImportMdFile = useCallback(async (file: File) => {
@@ -793,12 +917,30 @@ export default function App() {
 
   const handleDeleteProject = useCallback(
     async (id: string) => {
-      const deletedTitle = projectsRef.current[id]?.title;
+      const deletedObj = projectsRef.current[id];
+      const deletedTitle = deletedObj?.title;
+      const wasTopic = isTopicProject(deletedObj);
+      const detachedChildren: ProjectTask[] = [];
       setProjects((prev) => {
         const next = { ...prev };
         delete next[id];
+        if (wasTopic) {
+          const stamp = nowProjectStamp();
+          for (const [cid, cp] of Object.entries(next)) {
+            if (cp.topicId === id) {
+              const updatedChild: ProjectTask = { ...cp, topicId: undefined, updatedAt: stamp };
+              next[cid] = updatedChild;
+              detachedChildren.push(updatedChild);
+            }
+          }
+        }
         return next;
       });
+      for (const child of detachedChildren) {
+        projSelfSavedAtRef.current[child.id] = Date.now();
+        projLastSelfContentRef.current[child.id] = projectToMarkdown(child).trim();
+        void saveProject(child);
+      }
       const curFp = footprintsRef.current;
       let fpChanged = false;
       const nextFp: ProjectFootprintsMap = {};
@@ -819,6 +961,7 @@ export default function App() {
         setFootprints(nextFp);
         scheduleFootprintsSave(nextFp);
       }
+      setHoveredTopicDrawer((cur) => (cur?.topicId === id ? null : cur));
       setActivePageTab((cur) => (cur === id ? "weekly" : cur));
       await deleteProject(id, deletedTitle);
     },
@@ -3178,7 +3321,7 @@ export default function App() {
 
           <span
             data-checkbox-anchor
-            className={`${
+            className={`relative z-10 ${
               line.type === "numbered" ? "min-w-[15px]" : "w-[15px]"
             } shrink-0 inline-flex items-start justify-center`}
           >
@@ -4123,11 +4266,46 @@ export default function App() {
             : { border: "1px solid transparent" };
         };
 
+        const activeObj = activePageTab !== "weekly" && activePageTab !== "daily-notes" && activePageTab !== "timeline"
+          ? projects[activePageTab]
+          : undefined;
+        const activeParentTopicId =
+          activeObj && !isTopicProject(activeObj) && activeObj.topicId && isTopicProject(projects[activeObj.topicId])
+            ? activeObj.topicId
+            : null;
+
+        const topLevelTabs = sortedProjects.filter((p) => {
+          const belongsToValidTopic =
+            !isTopicProject(p) && Boolean(p.topicId && isTopicProject(projects[p.topicId]));
+          if (belongsToValidTopic) return false;
+          return (
+            showArchivedProjects ||
+            !p.archived ||
+            activePageTab === p.id ||
+            activeParentTopicId === p.id
+          );
+        });
+
+        const hoveredTopicObj =
+          hoveredTopicDrawer && projects[hoveredTopicDrawer.topicId] && isTopicProject(projects[hoveredTopicDrawer.topicId])
+            ? projects[hoveredTopicDrawer.topicId]
+            : null;
+        const hoveredTopicChildren = hoveredTopicObj
+          ? sortedProjects.filter(
+              (p) =>
+                !isTopicProject(p) &&
+                p.topicId === hoveredTopicObj.id &&
+                (showArchivedProjects || !p.archived || activePageTab === p.id)
+            )
+          : [];
+
         return (
+      <div className="relative z-20 shrink-0">
       <div
         ref={tabStripRef}
         onContextMenu={(e) => {
           e.preventDefault();
+          closeTopicDrawerImmediately();
           setWeeklyRowContextMenu(null);
           setProjectTabContextMenu({
             x: e.clientX,
@@ -4136,14 +4314,18 @@ export default function App() {
           });
         }}
         title="右键长任务栏任意位置可快捷调整标签尺寸、标题宽度、多行折行与样式"
-        className={`relative z-10 px-3 border-b border-current/10 flex items-center fine-scroll shrink-0 font-ui select-none ${stripTextCls} ${stripLayoutCls}`}
+        className={`relative px-3 border-b border-current/10 flex items-center fine-scroll font-ui select-none ${stripTextCls} ${stripLayoutCls}`}
         style={{
           backgroundColor: bgIsLight ? "rgba(0,0,0,0.035)" : "rgba(255,255,255,0.04)"
         }}
       >
         <button
           type="button"
-          onClick={() => setActivePageTab("weekly")}
+          onMouseEnter={() => scheduleTopicDrawerClose()}
+          onClick={() => {
+            closeTopicDrawerImmediately();
+            setActivePageTab("weekly");
+          }}
           className={`${corePadCls} rounded-md cursor-pointer transition-colors shrink-0 tracking-wide ${
             activePageTab === "weekly" ? "font-semibold shadow-xs" : "opacity-68 hover:opacity-100"
           }`}
@@ -4154,7 +4336,11 @@ export default function App() {
 
         <button
           type="button"
-          onClick={() => setActivePageTab("daily-notes")}
+          onMouseEnter={() => scheduleTopicDrawerClose()}
+          onClick={() => {
+            closeTopicDrawerImmediately();
+            setActivePageTab("daily-notes");
+          }}
           title="逐天笔记：自动从待办与长任务提炼今日脉络，支持切换历史日期查看当天待办摘要与 Markdown 随记"
           className={`inline-flex items-center gap-1 ${corePadCls} rounded-md cursor-pointer transition-colors shrink-0 ${
             activePageTab === "daily-notes" ? "font-semibold shadow-xs" : "opacity-68 hover:opacity-100"
@@ -4167,7 +4353,11 @@ export default function App() {
 
         <button
           type="button"
-          onClick={() => setActivePageTab("timeline")}
+          onMouseEnter={() => scheduleTopicDrawerClose()}
+          onClick={() => {
+            closeTopicDrawerImmediately();
+            setActivePageTab("timeline");
+          }}
           title="时间线总览：默认展示当月表格总览，可切换近两周 / 近30天 / 全部记录"
           className={`inline-flex items-center gap-1 ${corePadCls} rounded-md cursor-pointer transition-colors shrink-0 ${
             activePageTab === "timeline" ? "font-semibold shadow-xs" : "opacity-68 hover:opacity-100"
@@ -4180,27 +4370,62 @@ export default function App() {
 
         <span className="w-px h-3.5 bg-current opacity-15 mx-0.5 shrink-0" />
 
-        {sortedProjects
-          .filter((p) => showArchivedProjects || !p.archived || activePageTab === p.id)
-          .map((proj) => {
-            const pStats = computeProjectStats(proj.lines);
-            const active = activePageTab === proj.id;
+        {topLevelTabs.map((proj) => {
+            const isTopic = isTopicProject(proj);
+            const topicChildren = isTopic
+              ? sortedProjects.filter(
+                  (c) => !isTopicProject(c) && c.topicId === proj.id && (showArchivedProjects || !c.archived)
+                )
+              : [];
+            const pStats = isTopic
+              ? computeTopicAggregateStats(proj, topicChildren)
+              : computeProjectStats(proj.lines);
+            const stripeColor = isTopic
+              ? resolveTopicColor(proj, settings.headerColor)
+              : settings.headerColor;
+            const active = activePageTab === proj.id || (isTopic && activeParentTopicId === proj.id);
+            const isDrawerOpenHere = isTopic && hoveredTopicDrawer?.topicId === proj.id;
             const isDraggingThis = draggingProjectTabId === proj.id;
             const dropPos =
               projectTabDropIndicator?.targetId === proj.id
                 ? projectTabDropIndicator.position
                 : null;
+            const customSurfaceStyle: React.CSSProperties = isTopic && (active || isDrawerOpenHere)
+              ? barStyle === "line"
+                ? {
+                    borderBottom: `2px solid ${stripeColor}`,
+                    borderRadius: "4px 4px 0 0",
+                    backgroundColor: hexToRgba(stripeColor, bgIsLight ? 0.08 : 0.14)
+                  }
+                : {
+                    backgroundColor: hexToRgba(stripeColor, bgIsLight ? 0.14 : 0.24),
+                    border: `1px solid ${hexToRgba(stripeColor, 0.52)}`
+                  }
+              : getTabSurfaceStyle(active);
+
             return (
               <div
                 key={proj.id}
                 data-project-tab={proj.id}
                 data-project-title={proj.title || "未命名"}
-                onPointerDown={(e) =>
-                  startProjectTabPointerDrag(e, proj.id, proj.title || "未命名")
-                }
+                onMouseEnter={(e) => {
+                  if (isTopic) {
+                    scheduleTopicDrawerOpen(proj.id, e.currentTarget);
+                  } else {
+                    scheduleTopicDrawerClose();
+                  }
+                }}
+                onMouseLeave={() => {
+                  if (isTopic) scheduleTopicDrawerClose();
+                }}
+                onPointerDown={(e) => {
+                  if (isTopic) closeTopicDrawerImmediately();
+                  startProjectTabPointerDrag(e, proj.id, proj.title || "未命名");
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
+                  closeTopicDrawerImmediately();
                   setWeeklyRowContextMenu(null);
                   setProjectTabContextMenu({
                     x: e.clientX,
@@ -4208,15 +4433,20 @@ export default function App() {
                     projectId: proj.id
                   });
                 }}
-                title={`${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 按住左右拖动可调序 · 右键可归档/删除或调尺寸样式 · 拖出窗外或点 ↗ 可独立成置顶小窗）`}
+                title={
+                  isTopic
+                    ? `课题「${proj.title}」（收纳 ${topicChildren.length} 个长任务 · 汇总已完成 ${pStats.doneCount}/${pStats.totalTodos} · 悬停拉开长任务抽屉 · 点击进入课题总览 · 右键换细色条颜色/新建/归档）`
+                    : `${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 按住左右拖动可调序 · 右键可归入课题/归档/删除或调尺寸样式 · 拖出窗外或点 ↗ 可独立成置顶小窗）`
+                }
                 className={`group/ptab relative overflow-hidden inline-flex items-center gap-1 ${tabPadCls} rounded-md transition-all shrink-0 touch-none ${
                   isDraggingThis
                     ? "cursor-grabbing opacity-35 scale-[0.96]"
                     : "cursor-grab"
-                } ${active ? "font-semibold shadow-xs" : "opacity-75 hover:opacity-100"}`}
-                style={getTabSurfaceStyle(active)}
+                } ${active || isDrawerOpenHere ? "font-semibold shadow-xs" : "opacity-75 hover:opacity-100"}`}
+                style={customSurfaceStyle}
                 onClick={() => {
                   if (suppressNextTabClickRef.current) return;
+                  closeTopicDrawerImmediately();
                   setActivePageTab(proj.id);
                 }}
               >
@@ -4225,16 +4455,16 @@ export default function App() {
                     aria-hidden="true"
                     className="pointer-events-none absolute top-0.5 bottom-0.5 w-[2.5px] rounded-full z-20"
                     style={{
-                      backgroundColor: settings.headerColor,
-                      boxShadow: `0 0 6px ${hexToRgba(settings.headerColor, 0.65)}`,
+                      backgroundColor: stripeColor,
+                      boxShadow: `0 0 6px ${hexToRgba(stripeColor, 0.65)}`,
                       ...(dropPos === "before" ? { left: "0px" } : { right: "0px" })
                     }}
                   />
                 )}
-                {barStyle === "bar" && pStats.totalTodos > 0 && (
+                {(barStyle === "bar" || isTopic) && pStats.totalTodos > 0 && (
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute left-0 right-0 bottom-0 h-[2.5px]"
+                    className="pointer-events-none absolute left-0 right-0 bottom-0 h-[2px]"
                     style={{
                       backgroundColor: bgIsLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.1)"
                     }}
@@ -4243,16 +4473,28 @@ export default function App() {
                       className="block h-full transition-all"
                       style={{
                         width: `${Math.max(0, Math.min(100, pStats.percent))}%`,
-                        backgroundColor: settings.headerColor
+                        backgroundColor: stripeColor
                       }}
                     />
                   </span>
                 )}
-                <span className={titleMaxWCls}>{proj.title || "未命名"}</span>
+                {isTopic && (
+                  <span
+                    aria-hidden="true"
+                    className="w-[3px] h-3.5 rounded-full shrink-0"
+                    style={{ backgroundColor: stripeColor }}
+                  />
+                )}
+                <span className={titleMaxWCls}>{proj.title || (isTopic ? "未命名课题" : "未命名")}</span>
                 {pStats.totalTodos > 0 && (
                   <span className={`${pctCls} opacity-70 tabular-nums`}>{pStats.percent}%</span>
                 )}
-                {isTauriRuntime() && (
+                {isTopic && (
+                  <span className="text-[10px] opacity-60 leading-none">
+                    {isDrawerOpenHere ? "▴" : "▾"}
+                  </span>
+                )}
+                {!isTopic && isTauriRuntime() && (
                   <button
                     type="button"
                     onClick={(e) => {
@@ -4272,16 +4514,22 @@ export default function App() {
         <button
           type="button"
           data-project-tab="__new__"
-          onClick={() => createNewProject("新建长任务")}
-          title="新增一个独立的长期任务进度记录页（一页记一件事，不随周归档；也可把周待办拖到此按钮直接独立成页）"
-          className={`inline-flex items-center gap-0.5 ${tabPadCls} rounded-md border border-dashed border-current/25 opacity-70 hover:opacity-100 cursor-pointer shrink-0`}
+          onMouseEnter={() => scheduleTopicDrawerClose()}
+          onClick={(e) => {
+            e.stopPropagation();
+            closeTopicDrawerImmediately();
+            setNewCreateMenuOpen((v) => !v);
+          }}
+          title="点击选择新建「课题」（收纳多个长任务）或新建「长任务」（也可把周待办直接拖到此按钮独立成长任务）"
+          className={`inline-flex items-center gap-0.5 ${tabPadCls} rounded-md border border-dashed border-current/25 opacity-75 hover:opacity-100 cursor-pointer shrink-0`}
         >
           <PlusIcon size={iconSz} />
-          <span>长任务</span>
+          <span>新建 ▾</span>
         </button>
 
         <button
           type="button"
+          onMouseEnter={() => scheduleTopicDrawerClose()}
           onClick={() => mdImportInputRef.current?.click()}
           title="导入本地 Markdown 文件（支持 Notion 导出的任务清单或 Timeflow 长任务 .md），自动生成长任务页"
           className={`inline-flex items-center gap-1 ${tabPadCls} rounded-md border border-dashed border-current/25 opacity-70 hover:opacity-100 cursor-pointer shrink-0`}
@@ -4310,6 +4558,97 @@ export default function App() {
             {showArchivedProjects ? "隐藏已结项" : "已结项"}
           </button>
         )}
+      </div>
+
+      {/* New Topic / New Long-Term Task Picker Popover */}
+      {newCreateMenuOpen && (
+        <>
+          <div className="fixed inset-0 z-[65]" onClick={() => setNewCreateMenuOpen(false)} />
+          <div
+            className="absolute right-3 top-full mt-1 z-[75] w-[224px] rounded-xl border shadow-2xl backdrop-blur-md p-1.5 font-ui text-[12px] select-none"
+            style={{
+              backgroundColor: bgIsLight ? "rgba(252,251,247,0.98)" : "rgba(24,27,31,0.98)",
+              color: bgIsLight ? "#1f2328" : "#f0f2f5",
+              borderColor: bgIsLight ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.14)"
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setNewCreateMenuOpen(false);
+                createNewTopic("新建课题");
+              }}
+              className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-current/10 cursor-pointer transition-colors space-y-0.5"
+            >
+              <div className="font-semibold flex items-center gap-1.5">
+                <span
+                  className="w-[3px] h-3.5 rounded-full inline-block"
+                  style={{ backgroundColor: settings.headerColor }}
+                />
+                <span>新建课题</span>
+              </div>
+              <div className="text-[10.5px] opacity-55 pl-2.5">
+                收纳多个长任务 · 悬停树状抽屉 + 分栏进度总览
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNewCreateMenuOpen(false);
+                createNewProject("新建长任务");
+              }}
+              className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-current/10 cursor-pointer transition-colors space-y-0.5"
+            >
+              <div className="font-semibold">📄 新建长任务</div>
+              <div className="text-[10.5px] opacity-55 pl-4">
+                独立长任务页（10 级待办大纲 + 笔记，可随时归入课题）
+              </div>
+            </button>
+          </div>
+        </>
+      )}
+
+      {/* Hover Tree Drawer anchored cleanly beneath hovered 课题 tab */}
+      {hoveredTopicObj && hoveredTopicDrawer && (
+        <TopicHoverDrawer
+          topic={hoveredTopicObj}
+          childTasks={hoveredTopicChildren}
+          activePageTab={activePageTab}
+          anchorLeftPx={hoveredTopicDrawer.leftPx}
+          settings={settings}
+          bgIsLight={bgIsLight}
+          onMouseEnter={cancelTopicDrawerClose}
+          onMouseLeave={scheduleTopicDrawerClose}
+          onSelectTopicOverview={(tid) => {
+            closeTopicDrawerImmediately();
+            setActivePageTab(tid);
+          }}
+          onSelectTask={(taskId, lineId) => {
+            closeTopicDrawerImmediately();
+            setActivePageTab(taskId);
+            if (lineId) {
+              setProjectJumpSignal((prev) => ({
+                projectId: taskId,
+                lineId,
+                seq: (prev?.seq ?? 0) + 1
+              }));
+            }
+          }}
+          onCreateTaskInTopic={(tid) => {
+            closeTopicDrawerImmediately();
+            createNewProject("新建长任务", undefined, tid);
+          }}
+          onTaskContextMenu={(e, taskId) => {
+            closeTopicDrawerImmediately();
+            setWeeklyRowContextMenu(null);
+            setProjectTabContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              projectId: taskId
+            });
+          }}
+        />
+      )}
       </div>
         );
       })()}
@@ -4451,6 +4790,10 @@ export default function App() {
             }
             onUpdateProject={(updater) => mutateProject(activePageTab, updater)}
             onDeleteProject={handleDeleteProject}
+            onOpenProject={(pid) => setActivePageTab(pid)}
+            onCreateTaskInTopic={(tid) => createNewProject("新建长任务", undefined, tid)}
+            onAssignTaskToTopic={handleAssignTaskToTopic}
+            onSetTopicColor={handleSetTopicColor}
             onDetachWindow={handleDetachProjectWindow}
             onFocusLine={(lid) => {
               setActiveDay(`proj:${activePageTab}`);
@@ -4577,6 +4920,7 @@ export default function App() {
                         ymd={ymd}
                         isToday={isToday}
                         groups={dayFpGroups}
+                        allProjects={projects}
                         settings={settings}
                         bgIsLight={bgIsLight}
                         headerIsLight={headerIsLight}
@@ -4711,6 +5055,7 @@ export default function App() {
                                 ymd={d}
                                 isToday={false}
                                 groups={dFpGroups}
+                                allProjects={projects}
                                 settings={settings}
                                 bgIsLight={bgIsLight}
                                 headerIsLight={headerIsLight}
@@ -4907,10 +5252,16 @@ export default function App() {
               ? projects[projectTabContextMenu.projectId] || null
               : null
           }
+          topics={sortedProjects.filter((p) => isTopicProject(p))}
           settings={settings}
           bgIsLight={bgIsLight}
           canDetachWindow={isTauriRuntime()}
           onUpdateSettings={updateSettings}
+          onOpenOverview={(tid) => setActivePageTab(tid)}
+          onCreateTaskInTopic={(tid) => createNewProject("新建长任务", undefined, tid)}
+          onSetTopicColor={handleSetTopicColor}
+          onAssignToTopic={handleAssignTaskToTopic}
+          onCreateTopicAndAssign={handleCreateTopicAndAssign}
           onDetachWindow={(pid) => handleDetachProjectWindow(pid)}
           onToggleArchive={(pid) => {
             const proj = projects[pid];
@@ -4926,10 +5277,16 @@ export default function App() {
             }
           }}
           onDeleteProject={(pid) => {
-            const shortTitle = (projects[pid]?.title || "未命名长任务").slice(0, 14);
+            const target = projects[pid];
+            const wasTopic = isTopicProject(target);
+            const shortTitle = (target?.title || (wasTopic ? "未命名课题" : "未命名长任务")).slice(0, 14);
             handleDeleteProject(pid);
-            setStatusText(`已删除长任务「${shortTitle}」`);
-            window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+            setStatusText(
+              wasTopic
+                ? `已删除课题「${shortTitle}」（旗下长任务已保留为独立显示）`
+                : `已删除长任务「${shortTitle}」`
+            );
+            window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 2200);
           }}
           onClose={() => setProjectTabContextMenu(null)}
         />

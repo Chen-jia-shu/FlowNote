@@ -1,6 +1,7 @@
-import React, { useState } from "react";
-import type { AppSettings, NoteLine } from "../types";
+import React, { useMemo, useState } from "react";
+import type { AppSettings, NoteLine, ProjectTask } from "../types";
 import type { DayProjectFootprintGroup } from "../projectFootprints";
+import { isTopicProject, resolveTopicColor } from "../projectUtils";
 import { hexToRgba } from "../utils";
 import { DoneStamp } from "./DoneStamp";
 import {
@@ -16,6 +17,7 @@ interface DailyProjectFootprintCardProps {
   ymd: string;
   isToday: boolean;
   groups: DayProjectFootprintGroup[];
+  allProjects?: Record<string, ProjectTask>;
   settings: AppSettings;
   bgIsLight: boolean;
   headerIsLight: boolean;
@@ -31,6 +33,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
   ymd,
   isToday,
   groups,
+  allProjects = {},
   settings,
   bgIsLight,
   headerIsLight,
@@ -50,6 +53,37 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
     projectId: string;
     ownerId: string;
   } | null>(null);
+
+  const topicBuckets = useMemo(() => {
+    const buckets: Array<{
+      key: string;
+      topic: ProjectTask | null;
+      items: DayProjectFootprintGroup[];
+    }> = [];
+    const byTopicId = new Map<string, { key: string; topic: ProjectTask | null; items: DayProjectFootprintGroup[] }>();
+
+    for (const g of groups) {
+      const proj = allProjects[g.projectId];
+      const parentTopic =
+        proj && proj.kind !== "topic" && proj.topicId && isTopicProject(allProjects[proj.topicId])
+          ? allProjects[proj.topicId]
+          : proj && isTopicProject(proj)
+            ? proj
+            : null;
+      if (parentTopic) {
+        let bucket = byTopicId.get(parentTopic.id);
+        if (!bucket) {
+          bucket = { key: `topic:${parentTopic.id}`, topic: parentTopic, items: [] };
+          byTopicId.set(parentTopic.id, bucket);
+          buckets.push(bucket);
+        }
+        bucket.items.push(g);
+      } else {
+        buckets.push({ key: `solo:${g.projectId}`, topic: null, items: [g] });
+      }
+    }
+    return buckets;
+  }, [groups, allProjects]);
 
   if (groups.length === 0) return null;
 
@@ -71,7 +105,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
     if (g.noteUpdate) totalNotes += 1;
   }
 
-  const statSegments: string[] = [`${groups.length} 课题`];
+  const statSegments: string[] = [`${groups.length} 项`];
   if (totalDone > 0) statSegments.push(`完成 ${totalDone}`);
   if (totalDoing > 0) statSegments.push(`运行中 ${totalDoing}`);
   if (totalAdded > 0) statSegments.push(`新增 ${totalAdded}`);
@@ -85,44 +119,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
     setCollapsedTreeNodes((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  return (
-    <div
-      className="rounded-xl border px-2.5 py-2 space-y-1.5 transition-colors"
-      style={{
-        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.055 : 0.095),
-        borderColor: hexToRgba(settings.headerColor, bgIsLight ? 0.21 : 0.28)
-      }}
-    >
-      {/* Top Module Header */}
-      <div className="flex items-center justify-between gap-2 text-[11px] font-ui select-none">
-        <button
-          type="button"
-          onClick={onToggleCardCollapse}
-          title={cardCollapsed ? "展开长任务推进明细" : "收起长任务推进明细"}
-          className="flex items-center gap-1.5 min-w-0 cursor-pointer hover:opacity-85 text-left"
-        >
-          <span className="opacity-65 text-[10.5px]">{cardCollapsed ? "▸" : "▾"}</span>
-          <span className="font-semibold shrink-0" style={{ color: accentText }}>
-            ◈ {isToday ? "长任务今日推进" : "长任务当日推进"}
-          </span>
-          <span className="opacity-65 tabular-nums truncate">
-            {statSegments.join(" · ")}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleCardCollapse}
-          className="text-[10px] opacity-50 hover:opacity-90 cursor-pointer shrink-0"
-        >
-          {cardCollapsed ? "展开" : "收起"}
-        </button>
-      </div>
-
-      {/* Per-Project Classified Groups */}
-      {!cardCollapsed && (
-        <div className="space-y-1.5">
-          {groups.map((g) => {
+  const renderProjectGroupCard = (g: DayProjectFootprintGroup) => {
             const groupFoldKey = `${ymd}:${g.projectId}`;
             const isGroupFolded = Boolean(collapsedProjectMap[groupFoldKey]);
 
@@ -420,10 +417,108 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                 )}
               </div>
             );
+  };
+
+  return (
+    <div
+      className="rounded-xl border px-2.5 py-2 space-y-1.5 transition-colors"
+      style={{
+        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.055 : 0.095),
+        borderColor: hexToRgba(settings.headerColor, bgIsLight ? 0.21 : 0.28)
+      }}
+    >
+      {/* Top Module Header */}
+      <div className="flex items-center justify-between gap-2 text-[11px] font-ui select-none">
+        <button
+          type="button"
+          onClick={onToggleCardCollapse}
+          title={cardCollapsed ? "展开长任务推进明细" : "收起长任务推进明细"}
+          className="flex items-center gap-1.5 min-w-0 cursor-pointer hover:opacity-85 text-left"
+        >
+          <span className="opacity-65 text-[10.5px]">{cardCollapsed ? "▸" : "▾"}</span>
+          <span className="font-semibold shrink-0" style={{ color: accentText }}>
+            ◈ {isToday ? "长任务今日推进" : "长任务当日推进"}
+          </span>
+          <span className="opacity-65 tabular-nums truncate">
+            {statSegments.join(" · ")}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleCardCollapse}
+          className="text-[10px] opacity-50 hover:opacity-90 cursor-pointer shrink-0"
+        >
+          {cardCollapsed ? "展开" : "收起"}
+        </button>
+      </div>
+
+      {/* Topic-Grouped & Standalone Project Cards */}
+      {!cardCollapsed && (
+        <div className="space-y-1.5">
+          {topicBuckets.map((bucket) => {
+            if (!bucket.topic) {
+              return renderProjectGroupCard(bucket.items[0]);
+            }
+            const tp = bucket.topic;
+            const stripeColor = resolveTopicColor(tp, settings.headerColor);
+            const isOnlySelf = bucket.items.length === 1 && bucket.items[0].projectId === tp.id;
+            if (isOnlySelf) {
+              return (
+                <div key={bucket.key} className="relative overflow-hidden rounded-lg">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3px] z-10"
+                    style={{ backgroundColor: stripeColor }}
+                  />
+                  <div className="pl-1">{renderProjectGroupCard(bucket.items[0])}</div>
+                </div>
+              );
+            }
+            return (
+              <div
+                key={bucket.key}
+                className="relative overflow-hidden rounded-lg border px-2 py-1.5 space-y-1.5"
+                style={{
+                  backgroundColor: hexToRgba(stripeColor, bgIsLight ? 0.05 : 0.085),
+                  borderColor: hexToRgba(stripeColor, bgIsLight ? 0.22 : 0.3)
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3px]"
+                  style={{ backgroundColor: stripeColor }}
+                />
+                <div className="pl-1 flex items-center justify-between gap-2 font-ui text-[11px] select-none">
+                  <button
+                    type="button"
+                    onClick={() => onJumpToProject(tp.id)}
+                    title={`点击进入「${tp.title}」课题总览页`}
+                    className="inline-flex items-center gap-1.5 min-w-0 font-semibold hover:opacity-85 cursor-pointer text-left"
+                  >
+                    <span className="truncate">{tp.title || "未命名课题"}</span>
+                    <span className="text-[10px] font-normal opacity-60 shrink-0">
+                      · 推进 {bucket.items.length} 个长任务
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onJumpToProject(tp.id)}
+                    className="text-[10px] opacity-55 hover:opacity-100 cursor-pointer shrink-0"
+                  >
+                    课题总览 ↗
+                  </button>
+                </div>
+                <div className="pl-1 space-y-1.5">
+                  {bucket.items.map((g) => renderProjectGroupCard(g))}
+                </div>
+              </div>
+            );
           })}
         </div>
       )}
     </div>
   );
 };
+
 

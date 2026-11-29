@@ -67,6 +67,9 @@ export interface ProjectDayFootprintSummary {
   projectId: string;
   projectTitle: string;
   archived: boolean;
+  topicId?: string;
+  topicTitle?: string;
+  topicColor?: string;
   items: Array<{
     lineId: string;
     state: "done" | "doing" | "todo";
@@ -254,26 +257,41 @@ function parseProjectMetaFlags(raw: string): {
   createdAt?: string;
   updatedAt?: string;
   archived: boolean;
+  kind?: "topic" | "task";
+  topicId?: string;
+  color?: string;
 } {
   const titleMatch = raw.match(/^#\s+(.+)$/m);
   const metaBlock = raw.match(/<!--\s*project-meta:([^>]*)-->/);
   let createdAt: string | undefined;
   let updatedAt: string | undefined;
   let archived = false;
+  let kind: "topic" | "task" | undefined;
+  let topicId: string | undefined;
+  let color: string | undefined;
   if (metaBlock) {
     const body = metaBlock[1];
     const cm = body.match(/created=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
     const um = body.match(/updated=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
     const am = body.match(/archived=(true|false)/);
+    const km = body.match(/kind=(topic|task)/);
+    const tm = body.match(/topic=([A-Za-z0-9_-]{2,64})/);
+    const colm = body.match(/color=(#[0-9a-fA-F]{6})/);
     if (cm) createdAt = cm[1].replace("T", " ");
     if (um) updatedAt = um[1].replace("T", " ");
     if (am) archived = am[1] === "true";
+    if (km && km[1] === "topic") kind = "topic";
+    if (tm && kind !== "topic") topicId = tm[1];
+    if (colm) color = colm[1];
   }
   return {
     title: titleMatch ? titleMatch[1].trim() : undefined,
     createdAt,
     updatedAt,
-    archived
+    archived,
+    kind,
+    topicId,
+    color
   };
 }
 
@@ -392,6 +410,11 @@ export function getWeekDates(anchorDate: string, mode: WeekMode = "rolling", wee
 export interface ProjectSummary {
   id: string;
   title: string;
+  kind?: "topic" | "task";
+  topicId?: string;
+  topicTitle?: string;
+  color?: string;
+  childTaskCount?: number;
   createdAt: string;
   updatedAt?: string;
   archived: boolean;
@@ -880,6 +903,17 @@ export class FlowNoteStore {
     const summaries: ProjectDayFootprintSummary[] = [];
 
     const files = fs.readdirSync(this.projectsDir).filter((f) => f.endsWith(".md")).sort();
+    const topicMetaMap = new Map<string, { title: string; color?: string }>();
+    for (const file of files) {
+      const id = file.slice(0, -3);
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) continue;
+      const raw = fs.readFileSync(path.join(this.projectsDir, file), "utf8");
+      const meta = parseProjectMetaFlags(raw);
+      if (meta.kind === "topic") {
+        topicMetaMap.set(id, { title: meta.title || id, color: meta.color });
+      }
+    }
+
     for (const file of files) {
       const id = file.slice(0, -3);
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) continue;
@@ -887,6 +921,7 @@ export class FlowNoteStore {
       const meta = parseProjectMetaFlags(raw);
       const title = meta.title || id;
       const archived = meta.archived;
+      const parentTopic = meta.topicId ? topicMetaMap.get(meta.topicId) : undefined;
 
       const notesAnchorIdx = raw.indexOf("<!-- flownote:notes-start -->");
       const notesHdrIdx = raw.indexOf("\n## 任务笔记\n");
@@ -1073,6 +1108,13 @@ export class FlowNoteStore {
           projectId: id,
           projectTitle: title,
           archived,
+          ...(meta.topicId && parentTopic
+            ? {
+                topicId: meta.topicId,
+                topicTitle: parentTopic.title,
+                ...(parentTopic.color ? { topicColor: parentTopic.color } : {})
+              }
+            : {}),
           items,
           logsToday,
           ...(noteUpdate ? { noteUpdate } : {})
@@ -1726,6 +1768,9 @@ export class FlowNoteStore {
       out.push({
         id,
         title,
+        ...(meta.kind ? { kind: meta.kind } : {}),
+        ...(meta.topicId ? { topicId: meta.topicId } : {}),
+        ...(meta.color ? { color: meta.color } : {}),
         createdAt,
         updatedAt,
         archived,
@@ -1736,6 +1781,22 @@ export class FlowNoteStore {
         hasNotes,
         notesChars
       });
+    }
+
+    // Resolve topicTitle on child tasks and aggregate child task stats into each Topic summary
+    const byId = new Map<string, ProjectSummary>();
+    for (const p of out) byId.set(p.id, p);
+    for (const p of out) {
+      if (p.topicId) {
+        const parent = byId.get(p.topicId);
+        if (parent && parent.kind === "topic") {
+          p.topicTitle = parent.title;
+          parent.totalTodos += p.totalTodos;
+          parent.doingCount += p.doingCount;
+          parent.doneCount += p.doneCount;
+          parent.childTaskCount = (parent.childTaskCount ?? 0) + 1;
+        }
+      }
     }
     return out;
   }
