@@ -920,16 +920,20 @@ export class FlowNoteStore {
 
       for (const rawLn of mainBody.split(/\r?\n/)) {
         const trimmedStart = rawLn.trimStart();
-        if (!trimmedStart.startsWith("- ")) continue;
+        const isDash = trimmedStart.startsWith("- ");
+        const isNumbered = !isDash && /^\d+\.\s+/.test(trimmedStart);
+        if (!isDash && !isNumbered) continue;
         const indent = this.getLineIndent(rawLn);
-        const boxMatch = trimmedStart.match(/^-\s*\[([ xX\-~])\]\s*/);
+        const boxMatch = isDash ? trimmedStart.match(/^-\s*\[([ xX\-~])\]\s*/) : null;
         const idMatch = rawLn.match(/<!--\s*id:([a-zA-Z0-9_-]+)\s*-->/);
         const doingMatch = rawLn.match(/<!--\s*doing:([^>]+?)\s*-->/);
         const doneMatch = rawLn.match(/<!--\s*done:([^>]+?)\s*-->/);
         const updMatch = rawLn.match(/<!--\s*updated:([^>]+?)\s*-->/);
         const creMatch = rawLn.match(/<!--\s*created:([^>]+?)\s*-->/);
-        const cleanTxt = trimmedStart
-          .replace(/^-\s*(\[[ xX\-~]\]\s*)?/, "")
+        const cleanTxt = (isNumbered
+          ? trimmedStart.replace(/^\d+\.\s+/, "")
+          : trimmedStart.replace(/^-\s*(\[[ xX\-~]\]\s*)?/, "")
+        )
           .replace(/\s*<!--[^>]*-->/g, "")
           .replace(/<[^>]+>/g, "")
           .trim();

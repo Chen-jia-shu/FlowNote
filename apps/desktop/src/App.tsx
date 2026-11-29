@@ -6,11 +6,13 @@ import {
   type FontProfile,
   type LineType,
   type NoteLine,
+  type NumberStyle,
   type ProjectFootprintsMap,
   type ProjectTask,
   type TaskMigrationItem,
   type TaskMigrationRecord
 } from "./types";
+import { computeOrderedLineNumbers, formatOrderedMarker } from "./numberStyles";
 import { BUILTIN_FONTS, TEXT_SWATCHES, buildEffectiveFontFamily } from "./themes";
 import {
   DEFAULT_SETTINGS,
@@ -91,7 +93,9 @@ import {
 import {
   WEEKDAYS_SHORT,
   computeArchivedWeeks,
+  copyTextToClipboard,
   dayHasContent,
+  extractCopyableSnippet,
   getTodayYMD,
   getWeekRange,
   hexToRgba,
@@ -104,6 +108,7 @@ import {
   stripHtml,
   uid
 } from "./utils";
+import { ProjectBarContextMenu } from "./components/ProjectBarContextMenu";
 import {
   collectUpcomingEvents,
   formatMoveBadgeLabel,
@@ -223,8 +228,22 @@ export default function App() {
   const [projectTabContextMenu, setProjectTabContextMenu] = useState<{
     x: number;
     y: number;
-    projectId: string;
+    projectId: string | null;
   } | null>(null);
+  const [copiedWeeklyRowId, setCopiedWeeklyRowId] = useState<string | null>(null);
+  const copiedWeeklyTimerRef = useRef<number | null>(null);
+  const triggerCopyWeeklyPlain = useCallback((lineId: string | null, text: string) => {
+    const clean = (text || "").trim();
+    if (!clean) return;
+    void copyTextToClipboard(clean).then((ok) => {
+      if (!ok || !lineId) return;
+      setCopiedWeeklyRowId(lineId);
+      if (copiedWeeklyTimerRef.current !== null) window.clearTimeout(copiedWeeklyTimerRef.current);
+      copiedWeeklyTimerRef.current = window.setTimeout(() => {
+        setCopiedWeeklyRowId((cur) => (cur === lineId ? null : cur));
+      }, 1400);
+    });
+  }, []);
   const [draggingProjectTabId, setDraggingProjectTabId] = useState<string | null>(null);
   const [projectTabDropIndicator, setProjectTabDropIndicator] = useState<{
     targetId: string;
@@ -1224,11 +1243,25 @@ export default function App() {
   }, [updateSettings, applyColorToSavedSelection, clearSavedSelection]);
 
   const handleConvertPrefix = useCallback(
-    (ymd: string, lineId: string, newType: "todo" | "bullet", cleanedHtml: string) => {
+    (
+      ymd: string,
+      lineId: string,
+      newType: "todo" | "bullet" | "numbered",
+      cleanedHtml: string,
+      numberStyle?: NumberStyle
+    ) => {
       mutateDay(ymd, (prev) =>
         prev.map((l) =>
           l.id === lineId
-            ? { ...l, type: newType, done: false, html: cleanedHtml, syncVersion: (l.syncVersion ?? 0) + 1 }
+            ? {
+                ...l,
+                type: newType,
+                done: false,
+                doing: false,
+                numberStyle: newType === "numbered" ? numberStyle || "arabic" : undefined,
+                html: cleanedHtml,
+                syncVersion: (l.syncVersion ?? 0) + 1
+              }
             : l
         )
       );
@@ -3143,8 +3176,23 @@ export default function App() {
             onToggle={() => toggleParentCollapse(ymd, line)}
           />
 
-          <span data-checkbox-anchor className="w-[15px] shrink-0 inline-flex items-start justify-center">
-            {line.type === "todo" ? (
+          <span
+            data-checkbox-anchor
+            className={`${
+              line.type === "numbered" ? "min-w-[15px]" : "w-[15px]"
+            } shrink-0 inline-flex items-start justify-center`}
+          >
+            {line.type === "numbered" ? (
+              <span
+                className="font-ui font-semibold tabular-nums select-none whitespace-nowrap leading-[1.65em] text-[0.92em]"
+                style={{ color: settings.headerColor }}
+              >
+                {formatOrderedMarker(
+                  computeOrderedLineNumbers(fullList).get(line.id) ?? 1,
+                  line.numberStyle || "arabic"
+                )}
+              </span>
+            ) : line.type === "todo" ? (
               <TriStateCheckbox
                 line={line}
                 isChild={isChild}
@@ -3234,56 +3282,95 @@ export default function App() {
                   </button>
                 )}
 
-                {(canOutdent || canIndent || canAddSubtask || canPromote) && (
-                  <span className="inline-flex items-center gap-1 opacity-0 group-hover/line:opacity-100 transition-opacity font-ui select-none cursor-default">
-                    {canOutdent && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleIndentChange(ymd, line.id, -1);
-                          focusLineEl(line.id, "end");
-                        }}
-                        title="向左升级一级（Shift+Tab）"
-                        className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                      >
-                        ←升级
-                      </button>
-                    )}
-                    {canIndent && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleIndentChange(ymd, line.id, 1);
-                          focusLineEl(line.id, "end");
-                        }}
-                        title="向右降为上一行子项（Tab）"
-                        className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                      >
-                        →降级
-                      </button>
-                    )}
-                    {canAddSubtask && (
-                      <button
-                        type="button"
-                        onClick={() => addSubtaskUnder(ymd, line.id)}
-                        title={`添加第 ${depth + 2} 级子待办（最高支持 10 级，也可用 Tab 缩进）`}
-                        className="text-[10.5px] leading-none px-1.5 py-0.5 rounded-md opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                      >
-                        +子项
-                      </button>
-                    )}
-                    {canPromote && (
-                      <button
-                        type="button"
-                        onClick={() => promoteSubtreeToProject(ymd, line.id)}
-                        title="将此条目（连同全部子项）独立拆分为专属「长任务页」"
-                        className="text-[10px] leading-none px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                      >
-                        ↗长任务
-                      </button>
-                    )}
-                  </span>
-                )}
+                {(() => {
+                  const plainText = stripHtml(line.html);
+                  const hasCopyable = plainText.length > 0;
+                  const isJustCopied = copiedWeeklyRowId === line.id;
+                  const okGreen = bgIsLight ? "#2d7d53" : "#5cc982";
+                  if (!hasCopyable && !canOutdent && !canIndent && !canAddSubtask && !canPromote) {
+                    return null;
+                  }
+                  return (
+                    <span
+                      className={`inline-flex items-center gap-1 transition-opacity font-ui select-none cursor-default ${
+                        isJustCopied ? "opacity-100" : "opacity-0 group-hover/line:opacity-100"
+                      }`}
+                    >
+                      {hasCopyable && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            triggerCopyWeeklyPlain(line.id, plainText);
+                          }}
+                          title="一键复制本行纯文本内容（免拖动选择）"
+                          className={`text-[10px] leading-none px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+                            isJustCopied
+                              ? "font-semibold"
+                              : "border-current/20 opacity-75 hover:opacity-100 hover:bg-current/10"
+                          }`}
+                          style={
+                            isJustCopied
+                              ? {
+                                  color: okGreen,
+                                  borderColor: hexToRgba(okGreen, 0.55),
+                                  backgroundColor: hexToRgba(okGreen, bgIsLight ? 0.12 : 0.18)
+                                }
+                              : undefined
+                          }
+                        >
+                          {isJustCopied ? "✓ 已复制" : "复制"}
+                        </button>
+                      )}
+                      {canOutdent && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleIndentChange(ymd, line.id, -1);
+                            focusLineEl(line.id, "end");
+                          }}
+                          title="向左升级一级（Shift+Tab）"
+                          className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                        >
+                          ←升级
+                        </button>
+                      )}
+                      {canIndent && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleIndentChange(ymd, line.id, 1);
+                            focusLineEl(line.id, "end");
+                          }}
+                          title="向右降为上一行子项（Tab）"
+                          className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                        >
+                          →降级
+                        </button>
+                      )}
+                      {canAddSubtask && (
+                        <button
+                          type="button"
+                          onClick={() => addSubtaskUnder(ymd, line.id)}
+                          title={`添加第 ${depth + 2} 级子待办（最高支持 10 级，也可用 Tab 缩进）`}
+                          className="text-[10.5px] leading-none px-1.5 py-0.5 rounded-md opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                        >
+                          +子项
+                        </button>
+                      )}
+                      {canPromote && (
+                        <button
+                          type="button"
+                          onClick={() => promoteSubtreeToProject(ymd, line.id)}
+                          title="将此条目（连同全部子项）独立拆分为专属「长任务页」"
+                          className="text-[10px] leading-none px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                        >
+                          ↗长任务
+                        </button>
+                      )}
+                    </span>
+                  );
+                })()}
               </div>
 
               {hasRightBadges && (
@@ -3968,9 +4055,88 @@ export default function App() {
       )}
 
       {/* Page Mode Tab Strip: 3 Fixed Core Views (Time Flow | 每日笔记 | 时间线总览) + Long-Term Tasks + New / Import MD */}
+      {(() => {
+        const barSize = settings.projectBarSize || "sm";
+        const barWidth = settings.projectBarTitleWidth || "med";
+        const barLayout = settings.projectBarLayout || "scroll";
+        const barStyle = settings.projectBarStyle || "pill";
+
+        const stripTextCls =
+          barSize === "lg"
+            ? "text-[13.5px] py-2 gap-1.5"
+            : barSize === "md"
+              ? "text-[12.5px] py-1.5 gap-1.5"
+              : "text-[11px] py-1.5 gap-1";
+        const stripLayoutCls =
+          barLayout === "wrap" ? "flex-wrap overflow-x-hidden" : "flex-nowrap overflow-x-auto";
+        const tabPadCls =
+          barSize === "lg"
+            ? "px-3 py-1.5"
+            : barSize === "md"
+              ? "px-2.5 py-1"
+              : "px-2 py-0.5";
+        const corePadCls =
+          barSize === "lg"
+            ? "px-3 py-1.5"
+            : barSize === "md"
+              ? "px-2.5 py-1"
+              : "px-2 py-1";
+        const titleMaxWCls =
+          barWidth === "full"
+            ? "max-w-none"
+            : barWidth === "short"
+              ? "max-w-[105px] truncate"
+              : "max-w-[175px] truncate";
+        const pctCls =
+          barSize === "lg" ? "text-[11.5px]" : barSize === "md" ? "text-[11px]" : "text-[10px]";
+        const iconSz = barSize === "lg" ? 13 : barSize === "md" ? 12 : 11;
+
+        const getTabSurfaceStyle = (active: boolean): React.CSSProperties => {
+          if (barStyle === "line") {
+            return active
+              ? {
+                  borderBottom: `2px solid ${settings.headerColor}`,
+                  borderRadius: "4px 4px 0 0",
+                  backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.08 : 0.12)
+                }
+              : {
+                  borderBottom: "2px solid transparent",
+                  borderRadius: "4px 4px 0 0"
+                };
+          }
+          if (barStyle === "bar") {
+            return active
+              ? {
+                  backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.16 : 0.24),
+                  border: `1px solid ${hexToRgba(settings.headerColor, 0.48)}`
+                }
+              : {
+                  backgroundColor: bgIsLight ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.045)",
+                  border: `1px solid ${bgIsLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.08)"}`
+                };
+          }
+          return active
+            ? {
+                backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
+                border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
+              }
+            : { border: "1px solid transparent" };
+        };
+
+        return (
       <div
         ref={tabStripRef}
-        className="relative z-10 px-3 py-1.5 border-b border-current/10 flex items-center gap-1 overflow-x-auto fine-scroll shrink-0 font-ui text-[11px] select-none"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setWeeklyRowContextMenu(null);
+          setProjectTabContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            projectId: null
+          });
+        }}
+        title="右键长任务栏任意位置可快捷调整标签尺寸、标题宽度、多行折行与样式"
+        className={`relative z-10 px-3 border-b border-current/10 flex items-center fine-scroll shrink-0 font-ui select-none ${stripTextCls} ${stripLayoutCls}`}
         style={{
           backgroundColor: bgIsLight ? "rgba(0,0,0,0.035)" : "rgba(255,255,255,0.04)"
         }}
@@ -3978,17 +4144,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => setActivePageTab("weekly")}
-          className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors shrink-0 tracking-wide ${
+          className={`${corePadCls} rounded-md cursor-pointer transition-colors shrink-0 tracking-wide ${
             activePageTab === "weekly" ? "font-semibold shadow-xs" : "opacity-68 hover:opacity-100"
           }`}
-          style={
-            activePageTab === "weekly"
-              ? {
-                  backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
-                  border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
-                }
-              : { border: "1px solid transparent" }
-          }
+          style={getTabSurfaceStyle(activePageTab === "weekly")}
         >
           Time Flow
         </button>
@@ -3997,19 +4156,12 @@ export default function App() {
           type="button"
           onClick={() => setActivePageTab("daily-notes")}
           title="逐天笔记：自动从待办与长任务提炼今日脉络，支持切换历史日期查看当天待办摘要与 Markdown 随记"
-          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer transition-colors shrink-0 ${
+          className={`inline-flex items-center gap-1 ${corePadCls} rounded-md cursor-pointer transition-colors shrink-0 ${
             activePageTab === "daily-notes" ? "font-semibold shadow-xs" : "opacity-68 hover:opacity-100"
           }`}
-          style={
-            activePageTab === "daily-notes"
-              ? {
-                  backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
-                  border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
-                }
-              : { border: "1px solid transparent" }
-          }
+          style={getTabSurfaceStyle(activePageTab === "daily-notes")}
         >
-          <JournalIcon size={11} />
+          <JournalIcon size={iconSz} />
           <span>每日笔记</span>
         </button>
 
@@ -4017,19 +4169,12 @@ export default function App() {
           type="button"
           onClick={() => setActivePageTab("timeline")}
           title="时间线总览：默认展示当月表格总览，可切换近两周 / 近30天 / 全部记录"
-          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer transition-colors shrink-0 ${
+          className={`inline-flex items-center gap-1 ${corePadCls} rounded-md cursor-pointer transition-colors shrink-0 ${
             activePageTab === "timeline" ? "font-semibold shadow-xs" : "opacity-68 hover:opacity-100"
           }`}
-          style={
-            activePageTab === "timeline"
-              ? {
-                  backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
-                  border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
-                }
-              : { border: "1px solid transparent" }
-          }
+          style={getTabSurfaceStyle(activePageTab === "timeline")}
         >
-          <TimelineGridIcon size={11} />
+          <TimelineGridIcon size={iconSz} />
           <span>时间线总览</span>
         </button>
 
@@ -4063,20 +4208,13 @@ export default function App() {
                     projectId: proj.id
                   });
                 }}
-                title={`${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 按住左右拖动可调序 · 右键可归档/删除 · 拖出窗外或点 ↗ 可独立成置顶小窗）`}
-                className={`group/ptab relative inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 rounded-md transition-all shrink-0 touch-none ${
+                title={`${proj.title}（已完成 ${pStats.doneCount}/${pStats.totalTodos} · 按住左右拖动可调序 · 右键可归档/删除或调尺寸样式 · 拖出窗外或点 ↗ 可独立成置顶小窗）`}
+                className={`group/ptab relative overflow-hidden inline-flex items-center gap-1 ${tabPadCls} rounded-md transition-all shrink-0 touch-none ${
                   isDraggingThis
                     ? "cursor-grabbing opacity-35 scale-[0.96]"
                     : "cursor-grab"
-                } ${active ? "font-semibold shadow-xs" : "opacity-70 hover:opacity-100"}`}
-                style={
-                  active
-                    ? {
-                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
-                        border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
-                      }
-                    : { border: "1px solid transparent" }
-                }
+                } ${active ? "font-semibold shadow-xs" : "opacity-75 hover:opacity-100"}`}
+                style={getTabSurfaceStyle(active)}
                 onClick={() => {
                   if (suppressNextTabClickRef.current) return;
                   setActivePageTab(proj.id);
@@ -4089,13 +4227,30 @@ export default function App() {
                     style={{
                       backgroundColor: settings.headerColor,
                       boxShadow: `0 0 6px ${hexToRgba(settings.headerColor, 0.65)}`,
-                      ...(dropPos === "before" ? { left: "-3px" } : { right: "-3px" })
+                      ...(dropPos === "before" ? { left: "0px" } : { right: "0px" })
                     }}
                   />
                 )}
-                <span className="max-w-[105px] truncate">{proj.title || "未命名"}</span>
+                {barStyle === "bar" && pStats.totalTodos > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-0 right-0 bottom-0 h-[2.5px]"
+                    style={{
+                      backgroundColor: bgIsLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.1)"
+                    }}
+                  >
+                    <span
+                      className="block h-full transition-all"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, pStats.percent))}%`,
+                        backgroundColor: settings.headerColor
+                      }}
+                    />
+                  </span>
+                )}
+                <span className={titleMaxWCls}>{proj.title || "未命名"}</span>
                 {pStats.totalTodos > 0 && (
-                  <span className="text-[10px] opacity-70 tabular-nums">{pStats.percent}%</span>
+                  <span className={`${pctCls} opacity-70 tabular-nums`}>{pStats.percent}%</span>
                 )}
                 {isTauriRuntime() && (
                   <button
@@ -4119,9 +4274,9 @@ export default function App() {
           data-project-tab="__new__"
           onClick={() => createNewProject("新建长任务")}
           title="新增一个独立的长期任务进度记录页（一页记一件事，不随周归档；也可把周待办拖到此按钮直接独立成页）"
-          className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md border border-dashed border-current/25 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+          className={`inline-flex items-center gap-0.5 ${tabPadCls} rounded-md border border-dashed border-current/25 opacity-70 hover:opacity-100 cursor-pointer shrink-0`}
         >
-          <PlusIcon size={11} />
+          <PlusIcon size={iconSz} />
           <span>长任务</span>
         </button>
 
@@ -4129,9 +4284,9 @@ export default function App() {
           type="button"
           onClick={() => mdImportInputRef.current?.click()}
           title="导入本地 Markdown 文件（支持 Notion 导出的任务清单或 Timeflow 长任务 .md），自动生成长任务页"
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-dashed border-current/25 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+          className={`inline-flex items-center gap-1 ${tabPadCls} rounded-md border border-dashed border-current/25 opacity-70 hover:opacity-100 cursor-pointer shrink-0`}
         >
-          <ImportFileIcon size={11} />
+          <ImportFileIcon size={iconSz} />
           <span>导入MD</span>
         </button>
         <input
@@ -4156,6 +4311,8 @@ export default function App() {
           </button>
         )}
       </div>
+        );
+      })()}
 
       {/* Minimal Top Upcoming Meetings Strip (Next 3 Days Timed Uncompleted Items) */}
       {activePageTab === "weekly" && settings.showUpcomingBar && upcomingEvents.length > 0 && (
@@ -4644,25 +4801,60 @@ export default function App() {
               const found = (notes[ymd] || []).find((l) => l.id === lid);
               if (found) targetLines.push(found);
             }
-            const menuItems: ContextMenuItem[] = [
-              {
-                id: "copy-md",
+            const plainItems = targetLines
+              .filter((l) => l.type !== "image")
+              .map((l) => stripHtml(l.html))
+              .filter(Boolean);
+            const singlePlain = plainItems.length === 1 ? plainItems[0] : "";
+            const smartSnippet = singlePlain ? extractCopyableSnippet(singlePlain) : null;
+            const menuItems: ContextMenuItem[] = [];
+            if (plainItems.length > 0) {
+              menuItems.push({
+                id: "copy-plain",
                 label:
-                  weeklyRowContextMenu.targetKeys.length > 1
-                    ? `复制已选 ${weeklyRowContextMenu.targetKeys.length} 条为 Markdown`
-                    : "复制为 Markdown",
+                  plainItems.length > 1
+                    ? `复制已选 ${plainItems.length} 条纯文本`
+                    : "复制纯文本内容",
                 onClick: () => {
-                  const md = linesToMarkdown(normalizeSelectionSlice(targetLines, false), {
-                    stripMeta: true
-                  });
-                  if (md) {
-                    navigator.clipboard?.writeText(md).catch(() => {});
-                    setStatusText(`已复制 ${targetLines.length} 条 Markdown ✓`);
-                    window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1500);
-                  }
+                  triggerCopyWeeklyPlain(
+                    targetLines.length === 1 ? targetLines[0].id : null,
+                    plainItems.join("\n")
+                  );
+                  setStatusText("已复制纯文本内容 ✓");
+                  window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1400);
+                }
+              });
+            }
+            if (smartSnippet) {
+              const shortPreview =
+                smartSnippet.length > 26 ? `${smartSnippet.slice(0, 26)}…` : smartSnippet;
+              menuItems.push({
+                id: "copy-snippet",
+                label: `仅复制值：${shortPreview}`,
+                onClick: () => {
+                  triggerCopyWeeklyPlain(targetLines[0]?.id ?? null, smartSnippet);
+                  setStatusText("已复制路径/数值 ✓");
+                  window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1400);
+                }
+              });
+            }
+            menuItems.push({
+              id: "copy-md",
+              label:
+                weeklyRowContextMenu.targetKeys.length > 1
+                  ? `复制已选 ${weeklyRowContextMenu.targetKeys.length} 条为 Markdown`
+                  : "复制为 Markdown",
+              onClick: () => {
+                const md = linesToMarkdown(normalizeSelectionSlice(targetLines, false), {
+                  stripMeta: true
+                });
+                if (md) {
+                  void copyTextToClipboard(md);
+                  setStatusText(`已复制 ${targetLines.length} 条 Markdown ✓`);
+                  window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1500);
                 }
               }
-            ];
+            });
             if (hasExtraChildren) {
               menuItems.push({
                 id: "expand-subtrees",
@@ -4706,54 +4898,40 @@ export default function App() {
         />
       )}
 
-      {projectTabContextMenu && projects[projectTabContextMenu.projectId] && (
-        <ContextMenu
+      {projectTabContextMenu && (
+        <ProjectBarContextMenu
           x={projectTabContextMenu.x}
           y={projectTabContextMenu.y}
-          header={projects[projectTabContextMenu.projectId].title || "未命名长任务"}
-          accentColor={settings.headerColor}
+          project={
+            projectTabContextMenu.projectId
+              ? projects[projectTabContextMenu.projectId] || null
+              : null
+          }
+          settings={settings}
           bgIsLight={bgIsLight}
-          onClose={() => setProjectTabContextMenu(null)}
-          items={(() => {
-            const proj = projects[projectTabContextMenu.projectId];
-            const shortTitle = (proj.title || "未命名长任务").slice(0, 14);
-            const menuItems: ContextMenuItem[] = [];
-            if (isTauriRuntime()) {
-              menuItems.push({
-                id: "detach-window",
-                label: "↗ 弹出为独立置顶窗口",
-                onClick: () => handleDetachProjectWindow(proj.id)
-              });
+          canDetachWindow={isTauriRuntime()}
+          onUpdateSettings={updateSettings}
+          onDetachWindow={(pid) => handleDetachProjectWindow(pid)}
+          onToggleArchive={(pid) => {
+            const proj = projects[pid];
+            if (!proj) return;
+            const stamp = nowProjectStamp();
+            mutateProject(pid, (prev) => ({
+              ...prev,
+              archived: !prev.archived,
+              updatedAt: stamp
+            }));
+            if (!proj.archived && activePageTab === pid) {
+              setActivePageTab("weekly");
             }
-            menuItems.push({
-              id: "toggle-archive",
-              label: proj.archived ? "恢复显示（取消结项）" : "归档结项",
-              onClick: () => {
-                const stamp = nowProjectStamp();
-                mutateProject(proj.id, (prev) => ({
-                  ...prev,
-                  archived: !prev.archived,
-                  updatedAt: stamp
-                }));
-                if (!proj.archived && activePageTab === proj.id) {
-                  setActivePageTab("weekly");
-                }
-              }
-            });
-            menuItems.push({ id: "div-del", divider: true });
-            menuItems.push({
-              id: "delete-project",
-              label: "删除长任务",
-              danger: true,
-              confirmLabel: `确认永久删除「${shortTitle}」及其笔记文件？`,
-              onClick: () => {
-                handleDeleteProject(proj.id);
-                setStatusText(`已删除长任务「${shortTitle}」`);
-                window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
-              }
-            });
-            return menuItems;
-          })()}
+          }}
+          onDeleteProject={(pid) => {
+            const shortTitle = (projects[pid]?.title || "未命名长任务").slice(0, 14);
+            handleDeleteProject(pid);
+            setStatusText(`已删除长任务「${shortTitle}」`);
+            window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+          }}
+          onClose={() => setProjectTabContextMenu(null)}
         />
       )}
 

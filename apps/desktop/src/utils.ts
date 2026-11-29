@@ -1,5 +1,6 @@
-import type { ArchivedWeekGroup, NoteLine, WeekMode } from "./types";
+import type { ArchivedWeekGroup, NoteLine, NumberStyle, WeekMode } from "./types";
 import { htmlToInlineMarkdown, inlineMarkdownToHtml } from "./inlineFormat";
+import { computeOrderedLineNumbers } from "./numberStyles";
 
 export const WEEKDAYS_SHORT = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 export const WEEKDAYS_FULL = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
@@ -89,7 +90,7 @@ export function normalizeLineIndents(lines: NoteLine[]): NoteLine[] {
 }
 
 const TRAILING_META_COMMENT_RE =
-  /\s*<!--\s*(?:(origin|created|updated|doing|done):(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)|(id):([A-Za-z0-9_-]{2,64})|(from):([A-Za-z0-9_.:-]{2,80})|(nomove))\s*-->\s*$/;
+  /\s*<!--\s*(?:(origin|created|updated|doing|done):(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)|(id):([A-Za-z0-9_-]{2,64})|(from):([A-Za-z0-9_.:-]{2,80})|(nomove)|(num):(arabic|chinese|circled|paren|roman|alpha))\s*-->\s*$/;
 
 /** Serialize NoteLine[] into clean standard Markdown compatible with Codex MCP (2 spaces per level, up to 10 levels) */
 export function linesToMarkdown(
@@ -98,6 +99,7 @@ export function linesToMarkdown(
 ): string {
   const stripMeta = Boolean(options?.stripMeta);
   const valid = normalizeLineIndents(lines.filter((l) => l.type === "image" || stripHtml(l.html) !== ""));
+  const orderedMap = computeOrderedLineNumbers(valid);
   return valid
     .map((l) => {
       if (l.type === "image") {
@@ -122,12 +124,20 @@ export function linesToMarkdown(
             ? ` <!-- doing:${l.doingAt} -->`
             : "";
         const doneMeta = l.type === "todo" && l.done && l.doneAt ? ` <!-- done:${l.doneAt} -->` : "";
+        const numMeta =
+          l.type === "numbered" && l.numberStyle && l.numberStyle !== "arabic"
+            ? ` <!-- num:${l.numberStyle} -->`
+            : "";
         const noMoveMeta = l.moveDismissed ? " <!-- nomove -->" : "";
-        tailMeta = `${idMeta}${fromMeta}${originMeta}${createdMeta}${updatedMeta}${doingMeta}${doneMeta}${noMoveMeta}`;
+        tailMeta = `${idMeta}${fromMeta}${originMeta}${createdMeta}${updatedMeta}${doingMeta}${doneMeta}${numMeta}${noMoveMeta}`;
       }
       if (l.type === "todo") {
         const mark = l.done ? "x" : l.doing ? "-" : " ";
         return `${prefix}- [${mark}] ${text}${tailMeta}`;
+      }
+      if (l.type === "numbered") {
+        const seq = orderedMap.get(l.id) ?? 1;
+        return `${prefix}${seq}. ${text}${tailMeta}`;
       }
       if (l.type === "bullet") return `${prefix}- ${text}${tailMeta}`;
       return `${prefix}${text}${tailMeta}`;
@@ -156,12 +166,15 @@ export function markdownToLines(md: string): NoteLine[] {
       let updatedAt: string | undefined;
       let doingAt: string | undefined;
       let doneAt: string | undefined;
+      let parsedNumStyle: NumberStyle | undefined;
       let moveDismissed = false;
       while (true) {
         const metaMatch = trimmed.match(TRAILING_META_COMMENT_RE);
         if (!metaMatch) break;
         if (metaMatch[7] === "nomove") {
           moveDismissed = true;
+        } else if (metaMatch[8] === "num" && metaMatch[9]) {
+          if (!parsedNumStyle) parsedNumStyle = metaMatch[9].trim() as NumberStyle;
         } else if (metaMatch[3] === "id" && metaMatch[4]) {
           if (!parsedId) parsedId = metaMatch[4].trim();
         } else if (metaMatch[5] === "from" && metaMatch[6]) {
@@ -218,6 +231,22 @@ export function markdownToLines(md: string): NoteLine[] {
           updatedAt,
           doingAt: doing ? doingAt : undefined,
           doneAt: done ? doneAt : undefined,
+          moveDismissed: moveDismissed || undefined
+        };
+      }
+      const numMatch = trimmed.match(/^\d+\.\s+(.*)$/);
+      if (numMatch) {
+        return {
+          id: resolvedId,
+          type: "numbered",
+          done: false,
+          numberStyle: parsedNumStyle,
+          html: inlineMarkdownToHtml(numMatch[1]),
+          indent,
+          migratedFrom,
+          origin,
+          createdAt,
+          updatedAt,
           moveDismissed: moveDismissed || undefined
         };
       }
@@ -343,4 +372,51 @@ export function computeArchivedWeeks(
   return Array.from(buckets.values())
     .sort((a, b) => b.start.localeCompare(a.start))
     .map((g) => ({ ...g, days: [...g.days].sort() }));
+}
+
+/** Reliable plain-text clipboard copy (works in Tauri WebView & browsers with execCommand fallback) */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    ta.style.top = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Extract a smart copyable value when a line has a prefix label or embedded path/URL
+ * (e.g. `脚本目录：/home/qchen/cjs/transfer.sh` -> `/home/qchen/cjs/transfer.sh`,
+ * or `作业号：99451` -> `99451`). Returns null if the whole line is already clean.
+ */
+export function extractCopyableSnippet(plain: string): string | null {
+  const trimmed = (plain || "").trim();
+  if (!trimmed) return null;
+  const pathOrUrl = trimmed.match(/(?:https?:\/\/[^\s，。；、）)]+|(?:~?\/[A-Za-z0-9._/@~+-]+)+|[A-Za-z]:\\[^\s，。；、）)]+)/);
+  if (pathOrUrl && pathOrUrl[0].length < trimmed.length && pathOrUrl[0].length >= 4) {
+    return pathOrUrl[0];
+  }
+  const kv = trimmed.match(/^[^:：]{1,16}[:：]\s*(.+)$/);
+  if (kv && kv[1].trim() && kv[1].trim().length < trimmed.length) {
+    return kv[1].trim();
+  }
+  return null;
 }

@@ -609,5 +609,46 @@ test("v2.1.10: fixes cross-day duplication & post-completion text edits, footpri
   }
 });
 
+test("v2.2.0: ordered project headings (1. ...) do not inflate todo counts and preserve parent breadcrumbs", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v220-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "proj_cluster_skills";
+    const today = "2026-11-29";
+    fs.writeFileSync(
+      path.join(store.projectsDir, `${projId}.md`),
+      [
+        "# 集群使用技能拓展",
+        "<!-- project-meta: created=2026-11-29T09:00 archived=false rootMode=numbered numStyle=chinese -->",
+        "",
+        "## 任务大纲",
+        "1. copy文件脚本 <!-- id:h_copy --> <!-- num:chinese -->",
+        "  - [x] /home/qchen/cjs/transfer.sh <!-- id:t_script --> <!-- created:2026-11-29 09:10 --> <!-- done:2026-11-29 10:15 -->",
+        "  - [ ] 补写批量同步参数说明 <!-- id:t_doc --> <!-- created:2026-11-29 09:12 -->",
+        "2. 远程监控脚本 <!-- id:h_mon --> <!-- num:chinese -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    const projects = store.listProjects(true);
+    const skillProj = projects.find((p) => p.id === projId);
+    assert.ok(skillProj, "Project should be listed");
+    // Ordered headings must NOT count as todos (only the 2 child checkboxes count)
+    assert.equal(skillProj.totalTodos, 2);
+    assert.equal(skillProj.doneCount, 1);
+
+    const full = store.getDayFull(today);
+    assert.ok(full.projectFootprints && full.projectFootprints.length === 1);
+    const fp = full.projectFootprints[0];
+    assert.equal(fp.items.length, 1);
+    assert.equal(fp.items[0].lineId, "t_script");
+    assert.equal(fp.items[0].label, "copy文件脚本 › /home/qchen/cjs/transfer.sh");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 

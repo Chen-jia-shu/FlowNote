@@ -1,5 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { MAX_INDENT, type AppSettings, type NoteLine, type ProjectTask } from "../types";
+import {
+  MAX_INDENT,
+  type AppSettings,
+  type NoteLine,
+  type NumberStyle,
+  type ProjectRootLineMode,
+  type ProjectTask
+} from "../types";
+import {
+  NUMBER_STYLE_OPTIONS,
+  computeOrderedLineNumbers,
+  formatOrderedMarker,
+  stripLeadingManualOrdinal
+} from "../numberStyles";
 import {
   buildAutoMatrix,
   computeProjectStats,
@@ -24,7 +37,9 @@ import {
   type LineDropPlacement
 } from "../outlineDrag";
 import {
+  copyTextToClipboard,
   escapeHtml,
+  extractCopyableSnippet,
   getTodayYMD,
   getWeekRange,
   hexToRgba,
@@ -111,6 +126,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [localKeepOriginal, setLocalKeepOriginal] = useState(false);
   const [flashedRowId, setFlashedRowId] = useState<string | null>(null);
+  const [rootStyleMenuOpen, setRootStyleMenuOpen] = useState(false);
+  const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
   const [rowContextMenu, setRowContextMenu] = useState<{
     x: number;
     y: number;
@@ -118,6 +136,25 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     expandedIds: string[];
   } | null>(null);
   const lastSelectAnchorRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
+
+  const triggerCopyPlain = (lineId: string | null, text: string) => {
+    const clean = (text || "").trim();
+    if (!clean) return;
+    void copyTextToClipboard(clean).then((ok) => {
+      if (!ok || !lineId) return;
+      setCopiedRowId(lineId);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopiedRowId((cur) => (cur === lineId ? null : cur));
+      }, 1400);
+    });
+  };
 
   useEffect(() => {
     if (!jumpTargetSignal) return;
@@ -193,6 +230,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const stats = useMemo(() => computeProjectStats(project.lines), [project.lines]);
   const matrix = useMemo(() => buildAutoMatrix(project.lines), [project.lines]);
   const headerTimeline = useMemo(() => formatProjectHeaderTimeline(project), [project]);
+  const orderedNumbers = useMemo(() => computeOrderedLineNumbers(project.lines), [project.lines]);
+  const rootMode: ProjectRootLineMode = project.rootLineMode ?? "todo";
+  const rootNumStyle: NumberStyle = project.rootNumberStyle ?? "arabic";
 
   const focusLineEl = (lineId: string, toEnd = true) => {
     const placeCaret = (el: HTMLDivElement) => {
@@ -231,12 +271,101 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     }));
   };
 
+  const applyRootMode = (
+    mode: ProjectRootLineMode,
+    style: NumberStyle,
+    convertExistingRoots: boolean
+  ) => {
+    const stamp = nowProjectStamp();
+    onUpdateProject((prev) => {
+      let nextLines = prev.lines;
+      if (convertExistingRoots) {
+        nextLines = prev.lines.map((l) => {
+          if (l.type === "image" || (l.indent ?? 0) !== 0) return l;
+          if (mode === "numbered") {
+            const cleanedHtml = stripLeadingManualOrdinal(l.html);
+            return {
+              ...l,
+              type: "numbered",
+              done: false,
+              doing: false,
+              doingAt: undefined,
+              doneAt: undefined,
+              numberStyle: style,
+              html: cleanedHtml,
+              syncVersion: cleanedHtml !== l.html ? (l.syncVersion ?? 0) + 1 : l.syncVersion
+            };
+          }
+          if (l.type === "numbered") {
+            return {
+              ...l,
+              type: "todo",
+              done: false,
+              doing: false,
+              numberStyle: undefined
+            };
+          }
+          return l;
+        });
+      } else if (mode === "numbered") {
+        // When switching numbering style while already using numbered root headings, update root numbered headings seamlessly
+        nextLines = prev.lines.map((l) =>
+          l.type === "numbered" && (l.indent ?? 0) === 0 ? { ...l, numberStyle: style } : l
+        );
+      }
+      return {
+        ...prev,
+        rootLineMode: mode === "numbered" ? "numbered" : undefined,
+        rootNumberStyle: style !== "arabic" ? style : undefined,
+        updatedAt: stamp,
+        lines: nextLines
+      };
+    });
+  };
+
+  const convertLinesType = (
+    ids: string[],
+    targetType: "todo" | "bullet" | "numbered",
+    numStyle?: NumberStyle
+  ) => {
+    const idSet = new Set(ids);
+    mutateLines((prev) =>
+      prev.map((l) => {
+        if (!idSet.has(l.id) || l.type === "image") return l;
+        if (targetType === "numbered") {
+          const cleanedHtml = stripLeadingManualOrdinal(l.html);
+          return {
+            ...l,
+            type: "numbered",
+            done: false,
+            doing: false,
+            doingAt: undefined,
+            doneAt: undefined,
+            numberStyle: numStyle || rootNumStyle,
+            html: cleanedHtml,
+            syncVersion: cleanedHtml !== l.html ? (l.syncVersion ?? 0) + 1 : l.syncVersion
+          };
+        }
+        return {
+          ...l,
+          type: targetType,
+          done: targetType === "todo" ? l.done : false,
+          doing: targetType === "todo" ? l.doing : false,
+          doingAt: targetType === "todo" ? l.doingAt : undefined,
+          doneAt: targetType === "todo" ? l.doneAt : undefined,
+          numberStyle: undefined
+        };
+      })
+    );
+  };
+
   const addRootTodo = () => {
     const newLine: NoteLine = {
       id: uid(),
-      type: "todo",
+      type: rootMode === "numbered" ? "numbered" : "todo",
       done: false,
       doing: false,
+      numberStyle: rootMode === "numbered" ? rootNumStyle : undefined,
       html: "",
       indent: 0,
       syncVersion: 1
@@ -318,15 +447,36 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       }
       const diff = nextIndent - cur;
       const end = getSubtreeEndIndex(prev, idx);
-      return prev.map((l, i) =>
-        i >= idx && i < end
-          ? {
-              ...l,
-              indent: Math.max(0, Math.min(MAX_INDENT, (l.indent ?? 0) + diff)),
-              updatedAt: i === idx && stripHtml(l.html) !== "" ? nowStamp : l.updatedAt
-            }
-          : l
-      );
+      return prev.map((l, i) => {
+        if (i < idx || i >= end) return l;
+        const targetIndent = Math.max(0, Math.min(MAX_INDENT, (l.indent ?? 0) + diff));
+        // Smart Enter + Tab flow: indenting a root ordered heading into a subtask automatically makes it a ☐ todo;
+        // outdenting an empty depth-1 todo back to root in a numbered-root project restores the ordered heading!
+        let nextType = l.type;
+        let nextNumStyle = l.numberStyle;
+        if (i === idx && delta === 1 && cur === 0 && targetIndent === 1 && l.type === "numbered") {
+          nextType = "todo";
+          nextNumStyle = undefined;
+        } else if (
+          i === idx &&
+          delta === -1 &&
+          cur === 1 &&
+          targetIndent === 0 &&
+          rootMode === "numbered" &&
+          l.type === "todo" &&
+          stripHtml(l.html) === ""
+        ) {
+          nextType = "numbered";
+          nextNumStyle = rootNumStyle;
+        }
+        return {
+          ...l,
+          type: nextType,
+          numberStyle: nextNumStyle,
+          indent: targetIndent,
+          updatedAt: i === idx && stripHtml(l.html) !== "" ? nowStamp : l.updatedAt
+        };
+      });
     });
   };
 
@@ -351,6 +501,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         type: cur.type === "image" ? "todo" : cur.type,
         done: false,
         doing: false,
+        numberStyle: cur.type === "numbered" ? cur.numberStyle || rootNumStyle : undefined,
         html: afterHtml,
         indent: curIndent,
         createdAt: hasAfter ? nowStamp : undefined,
@@ -1110,18 +1261,123 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
       {/* 2. Form A: 10-Level Tri-State Task Outline with Notion 2D Drag & Per-Item Timestamps */}
       <div className="space-y-1">
-        <div className="flex items-center justify-between px-0.5 font-ui text-[11px] select-none">
-          <span className="opacity-60 font-medium">
+        <div className="flex items-center justify-between gap-2 px-0.5 font-ui text-[11px] select-none">
+          <span className="opacity-60 font-medium min-w-0">
             任务大纲（按住左侧 ⋮⋮ 拖动改序/改层级 · Shift 锁原层级 · Alt 单行 · 点框切换运行中/已完成）
           </span>
-          <button
-            type="button"
-            onClick={addRootTodo}
-            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer shrink-0"
-          >
-            <PlusIcon size={11} />
-            <span>新增项</span>
-          </button>
+          <div className="relative flex items-center gap-1 shrink-0">
+            <span className="opacity-50 hidden sm:inline">一级项</span>
+            <div className="inline-flex items-stretch rounded-md border border-current/15 overflow-hidden text-[10.5px] leading-none">
+              <button
+                type="button"
+                onClick={() => {
+                  applyRootMode("todo", rootNumStyle, false);
+                  setRootStyleMenuOpen(false);
+                }}
+                title="新增的一级项默认为 ☐ 三态待办"
+                className={`px-1.5 py-1 cursor-pointer transition-colors ${
+                  rootMode === "todo" ? "font-semibold" : "opacity-60 hover:opacity-100 hover:bg-current/10"
+                }`}
+                style={
+                  rootMode === "todo"
+                    ? { backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.16 : 0.24) }
+                    : undefined
+                }
+              >
+                ☐ 待办
+              </button>
+              <button
+                type="button"
+                onClick={() => setRootStyleMenuOpen((v) => !v)}
+                title="一级项作为有序标题（章节/子项目），其下子项默认为 ☐ 待办；点击选择序号样式"
+                className={`px-1.5 py-1 cursor-pointer border-l border-current/15 transition-colors ${
+                  rootMode === "numbered" ? "font-semibold" : "opacity-60 hover:opacity-100 hover:bg-current/10"
+                }`}
+                style={
+                  rootMode === "numbered"
+                    ? { backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.16 : 0.24) }
+                    : undefined
+                }
+              >
+                {formatOrderedMarker(1, rootNumStyle)} 有序标题 ▾
+              </button>
+            </div>
+            {rootStyleMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setRootStyleMenuOpen(false)} />
+                <div
+                  className="absolute right-0 top-full mt-1 z-50 w-[248px] rounded-lg border border-current/15 shadow-xl p-1.5 text-[11.5px]"
+                  style={{
+                    backgroundColor: settings.bgColor,
+                    color: settings.textColor || undefined
+                  }}
+                >
+                  <div className="px-1.5 pt-0.5 pb-1 text-[10.5px] opacity-55">
+                    一级项序号样式（自动编号，增删/拖动后自动重排）
+                  </div>
+                  {NUMBER_STYLE_OPTIONS.map((opt) => {
+                    const active = rootMode === "numbered" && rootNumStyle === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          applyRootMode("numbered", opt.id, false);
+                          setRootStyleMenuOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between gap-2 px-1.5 py-1 rounded cursor-pointer hover:bg-current/10 text-left"
+                        style={
+                          active
+                            ? { backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.16 : 0.24) }
+                            : undefined
+                        }
+                      >
+                        <span className="tabular-nums font-semibold" style={{ color: settings.headerColor }}>
+                          {opt.sequenceSample}
+                        </span>
+                        <span className="opacity-60 text-[10.5px]">
+                          {opt.label}
+                          {active ? " ✓" : ""}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  <div className="my-1 border-t border-current/10" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      applyRootMode("numbered", rootNumStyle, true);
+                      setRootStyleMenuOpen(false);
+                    }}
+                    className="w-full text-left px-1.5 py-1 rounded cursor-pointer hover:bg-current/10"
+                  >
+                    ⇢ 将现有一级项统一转为「{formatOrderedMarker(1, rootNumStyle)}」标题
+                    <span className="block text-[10px] opacity-50">自动去掉手写的 1. / 一、 前缀，子项不变</span>
+                  </button>
+                  {project.lines.some((l) => l.type === "numbered" && (l.indent ?? 0) === 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyRootMode("todo", rootNumStyle, true);
+                        setRootStyleMenuOpen(false);
+                      }}
+                      className="w-full text-left px-1.5 py-1 rounded cursor-pointer hover:bg-current/10"
+                    >
+                      ⇠ 将一级有序标题转回 ☐ 待办方格
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={addRootTodo}
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer shrink-0"
+            >
+              <PlusIcon size={11} />
+              <span>{rootMode === "numbered" ? "新增标题" : "新增项"}</span>
+            </button>
+          </div>
         </div>
 
         {project.lines.length === 0 ? (
@@ -1287,8 +1543,25 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     }
                   />
 
-                  <span data-checkbox-anchor className="w-[15px] shrink-0 inline-flex items-start justify-center">
-                    {line.type === "todo" ? (
+                  <span
+                    data-checkbox-anchor
+                    className={`${
+                      line.type === "numbered" ? "min-w-[15px]" : "w-[15px]"
+                    } shrink-0 inline-flex items-start justify-center`}
+                  >
+                    {line.type === "numbered" ? (
+                      <button
+                        type="button"
+                        onClick={(e) => handleRowContextMenu(e, line.id)}
+                        title="有序标题（自动编号）· 点击切换序号样式或转为待办"
+                        className={`font-ui tabular-nums whitespace-nowrap select-none cursor-pointer rounded px-0.5 -mx-0.5 hover:bg-current/10 transition-colors ${
+                          isChild ? "font-medium text-[0.9em]" : "font-semibold text-[0.95em]"
+                        }`}
+                        style={{ color: settings.headerColor, lineHeight: `${settings.lineHeight}em` }}
+                      >
+                        {formatOrderedMarker(orderedNumbers.get(line.id) ?? 1, line.numberStyle || rootNumStyle)}
+                      </button>
+                    ) : line.type === "todo" ? (
                       <TriStateCheckbox
                         line={line}
                         isChild={isChild}
@@ -1326,7 +1599,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       }}
                     >
                       <div
-                        className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
+                        className={`min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${
+                          line.type === "numbered" && !isChild ? "font-semibold" : ""
+                        }`}
                         onClick={(e) => {
                           if (e.target === e.currentTarget && !window.getSelection()?.toString()) {
                             focusLineEl(line.id, true);
@@ -1336,7 +1611,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         <EditableLine
                           ymd={`proj:${project.id}`}
                           line={line}
-                          placeholder={isChild ? "写一条子步骤（如目录、作业号）…" : "写一条主阶段/构型…"}
+                          placeholder={
+                            line.type === "numbered"
+                              ? "写一个章节/项目标题（Enter 下一个标题 · Tab 转为子待办）…"
+                              : isChild
+                                ? "写一条子步骤（如目录、作业号）…"
+                                : "写一条主阶段/构型…"
+                          }
                           onFocusLine={(_y, lid) => {
                             setFocusedRowId(lid);
                             onFocusLine?.(lid);
@@ -1365,7 +1646,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               })
                             );
                           }}
-                          onConvertPrefix={(_y, lid, newType, cleaned) => {
+                          onConvertPrefix={(_y, lid, newType, cleaned, numStyle) => {
                             const nowStamp = nowProjectStamp();
                             mutateLines((prev) =>
                               prev.map((l) =>
@@ -1375,6 +1656,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                       type: newType,
                                       done: false,
                                       doing: false,
+                                      doingAt: undefined,
+                                      doneAt: undefined,
+                                      numberStyle: newType === "numbered" ? numStyle || rootNumStyle : undefined,
                                       html: escapeHtml(cleaned),
                                       createdAt: l.createdAt || (cleaned.trim() ? nowStamp : undefined),
                                       syncVersion: (l.syncVersion ?? 0) + 1
@@ -1411,59 +1695,104 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                     backgroundColor: hexToRgba(
                                       settings.headerColor,
                                       bgIsLight ? 0.14 : 0.22
-                                    )
+                                    ),
+                                    ...(stat.todoTotal > 0 && stat.todoDone === stat.todoTotal
+                                      ? { color: progressGreen }
+                                      : undefined)
                                   }
-                                : undefined
+                                : stat.todoTotal > 0 && stat.todoDone === stat.todoTotal
+                                  ? { color: progressGreen, borderColor: hexToRgba(progressGreen, 0.45), opacity: 0.95 }
+                                  : undefined
                             }
                           >
                             <span>{isCollapsed ? "▸" : "▾"}</span>
                             <span>
-                              {stat.todoTotal > 0 ? `${stat.todoDone}/${stat.todoTotal}` : `${stat.total}项`}
+                              {stat.todoTotal > 0
+                                ? `${stat.todoDone === stat.todoTotal ? "✓ " : ""}${stat.todoDone}/${stat.todoTotal}`
+                                : `${stat.total}项`}
                               {isCollapsed ? " 已折叠" : ""}
                             </span>
                           </button>
                         )}
 
-                        {(canOutdent || canIndent || canAddSubtask) && (
-                          <span className="inline-flex items-center gap-1 opacity-0 group-hover/line:opacity-100 transition-opacity font-ui select-none cursor-default">
-                            {canOutdent && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  handleIndentChange("", line.id, -1);
-                                  focusLineEl(line.id, true);
-                                }}
-                                title="向左升级一级（Shift+Tab）"
-                                className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                              >
-                                ←升级
-                              </button>
-                            )}
-                            {canIndent && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  handleIndentChange("", line.id, 1);
-                                  focusLineEl(line.id, true);
-                                }}
-                                title="向右降为上一行子项（Tab）"
-                                className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                              >
-                                →降级
-                              </button>
-                            )}
-                            {canAddSubtask && (
-                              <button
-                                type="button"
-                                onClick={() => addSubtaskUnder(line.id)}
-                                title={`在此项下新增第 ${depth + 2} 级子步骤`}
-                                className="text-[10.5px] leading-none px-1.5 py-0.5 rounded-md opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                              >
-                                +子项
-                              </button>
-                            )}
-                          </span>
-                        )}
+                        {(() => {
+                          const plainText = stripHtml(line.html);
+                          const hasCopyable = plainText.length > 0;
+                          const isJustCopied = copiedRowId === line.id;
+                          if (!hasCopyable && !canOutdent && !canIndent && !canAddSubtask) return null;
+                          return (
+                            <span
+                              className={`inline-flex items-center gap-1 transition-opacity font-ui select-none cursor-default ${
+                                isJustCopied
+                                  ? "opacity-100"
+                                  : "opacity-0 group-hover/line:opacity-100"
+                              }`}
+                            >
+                              {hasCopyable && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    triggerCopyPlain(line.id, plainText);
+                                  }}
+                                  title="一键复制本行纯文本内容（免拖动选择）"
+                                  className={`text-[10px] leading-none px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+                                    isJustCopied
+                                      ? "font-semibold"
+                                      : "border-current/20 opacity-75 hover:opacity-100 hover:bg-current/10"
+                                  }`}
+                                  style={
+                                    isJustCopied
+                                      ? {
+                                          color: progressGreen,
+                                          borderColor: hexToRgba(progressGreen, 0.55),
+                                          backgroundColor: hexToRgba(progressGreen, bgIsLight ? 0.12 : 0.18)
+                                        }
+                                      : undefined
+                                  }
+                                >
+                                  {isJustCopied ? "✓ 已复制" : "复制"}
+                                </button>
+                              )}
+                              {canOutdent && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleIndentChange("", line.id, -1);
+                                    focusLineEl(line.id, true);
+                                  }}
+                                  title="向左升级一级（Shift+Tab）"
+                                  className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                                >
+                                  ←升级
+                                </button>
+                              )}
+                              {canIndent && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleIndentChange("", line.id, 1);
+                                    focusLineEl(line.id, true);
+                                  }}
+                                  title="向右降为上一行子项（Tab）"
+                                  className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                                >
+                                  →降级
+                                </button>
+                              )}
+                              {canAddSubtask && (
+                                <button
+                                  type="button"
+                                  onClick={() => addSubtaskUnder(line.id)}
+                                  title={`在此项下新增第 ${depth + 2} 级子步骤`}
+                                  className="text-[10.5px] leading-none px-1.5 py-0.5 rounded-md opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                                >
+                                  +子项
+                                </button>
+                              )}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       {hasRightBadges && (
@@ -1759,27 +2088,85 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             const targetSet = new Set(rowContextMenu.targetIds);
             const targetLines = project.lines.filter((l) => targetSet.has(l.id));
             const hasExtraChildren = rowContextMenu.expandedIds.length > rowContextMenu.targetIds.length;
-            const menuItems: ContextMenuItem[] = [
-              {
-                id: "copy-md",
+            const plainItems = targetLines
+              .filter((l) => l.type !== "image")
+              .map((l) => stripHtml(l.html))
+              .filter(Boolean);
+            const singlePlain = plainItems.length === 1 ? plainItems[0] : "";
+            const smartSnippet = singlePlain ? extractCopyableSnippet(singlePlain) : null;
+            const menuItems: ContextMenuItem[] = [];
+            if (plainItems.length > 0) {
+              menuItems.push({
+                id: "copy-plain",
                 label:
-                  rowContextMenu.targetIds.length > 1
-                    ? `复制已选 ${rowContextMenu.targetIds.length} 条为 Markdown`
-                    : "复制为 Markdown",
+                  plainItems.length > 1
+                    ? `复制已选 ${plainItems.length} 条纯文本`
+                    : "复制纯文本内容",
                 onClick: () => {
-                  const md = linesToMarkdown(normalizeSelectionSlice(targetLines, false), {
-                    stripMeta: true
-                  });
-                  if (md) navigator.clipboard?.writeText(md).catch(() => {});
+                  triggerCopyPlain(
+                    targetLines.length === 1 ? targetLines[0].id : null,
+                    plainItems.join("\n")
+                  );
                 }
+              });
+            }
+            if (smartSnippet) {
+              const shortPreview =
+                smartSnippet.length > 26 ? `${smartSnippet.slice(0, 26)}…` : smartSnippet;
+              menuItems.push({
+                id: "copy-snippet",
+                label: `仅复制值：${shortPreview}`,
+                onClick: () => {
+                  triggerCopyPlain(targetLines[0]?.id ?? null, smartSnippet);
+                }
+              });
+            }
+            menuItems.push({
+              id: "copy-md",
+              label:
+                rowContextMenu.targetIds.length > 1
+                  ? `复制已选 ${rowContextMenu.targetIds.length} 条为 Markdown`
+                  : "复制为 Markdown",
+              onClick: () => {
+                const md = linesToMarkdown(normalizeSelectionSlice(targetLines, false), {
+                  stripMeta: true
+                });
+                if (md) void copyTextToClipboard(md);
               }
-            ];
+            });
             if (hasExtraChildren) {
               menuItems.push({
                 id: "select-subtrees",
                 label: `选中含子项（共 ${rowContextMenu.expandedIds.length} 条）`,
                 onClick: () => setSelectedIds(rowContextMenu.expandedIds)
               });
+            }
+            const convertibleIds = targetLines.filter((l) => l.type !== "image").map((l) => l.id);
+            if (convertibleIds.length > 0) {
+              const single = targetLines.length === 1 ? targetLines[0] : null;
+              menuItems.push({ id: "div-type", divider: true });
+              menuItems.push({
+                id: "to-todo",
+                label: "转为三态待办 ☐",
+                hint: single?.type === "todo" ? "✓ 当前" : undefined,
+                onClick: () => convertLinesType(convertibleIds, "todo")
+              });
+              menuItems.push({
+                id: "to-bullet",
+                label: "转为普通要点 •",
+                hint: single?.type === "bullet" ? "✓ 当前" : undefined,
+                onClick: () => convertLinesType(convertibleIds, "bullet")
+              });
+              for (const opt of NUMBER_STYLE_OPTIONS) {
+                const isCur =
+                  single?.type === "numbered" && (single.numberStyle || rootNumStyle) === opt.id;
+                menuItems.push({
+                  id: `to-num-${opt.id}`,
+                  label: `转为有序标题  ${opt.sequenceSample}`,
+                  hint: isCur ? "✓ 当前" : opt.label,
+                  onClick: () => convertLinesType(convertibleIds, "numbered", opt.id)
+                });
+              }
             }
             menuItems.push({ id: "div-1", divider: true });
             menuItems.push({

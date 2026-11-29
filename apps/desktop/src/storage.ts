@@ -56,7 +56,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   projectTabOrder: [],
   treeGuideStyle: "rounded",
   collapsedFootprintProjects: {},
-  collapsedFootprintDays: {}
+  collapsedFootprintDays: {},
+  projectBarSize: "sm",
+  projectBarTitleWidth: "med",
+  projectBarLayout: "scroll",
+  projectBarStyle: "pill"
 };
 
 let cachedFlowNoteDir = "";

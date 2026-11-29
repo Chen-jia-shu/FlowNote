@@ -1,4 +1,10 @@
-export type LineType = "bullet" | "todo" | "plain" | "image";
+export type LineType = "bullet" | "todo" | "numbered" | "plain" | "image";
+export type NumberStyle = "arabic" | "chinese" | "circled" | "paren" | "roman" | "alpha";
+export type ProjectRootLineMode = "todo" | "numbered";
+export type ProjectBarSize = "sm" | "md" | "lg";
+export type ProjectBarTitleWidth = "short" | "med" | "full";
+export type ProjectBarLayout = "scroll" | "wrap";
+export type ProjectBarStyle = "pill" | "bar" | "line";
 export type TodoStatus = "todo" | "doing" | "done";
 export type WeekMode = "rolling" | "natural";
 export type DockedSide = "left" | "right" | "top" | null;
@@ -15,6 +21,8 @@ export interface NoteLine {
   done: boolean;
   /** Tri-state middle state: true when checkbox is clicked once ("运行中" [-]) */
   doing?: boolean;
+  /** Optional numbering format when `type === "numbered"` (falls back to project rootNumberStyle or "arabic") */
+  numberStyle?: NumberStyle;
   html: string;
   /** Nesting level 0..9 (up to 10 levels: 0 = top-level, 1..9 = nested subtasks) */
   indent?: number;
@@ -74,6 +82,10 @@ export interface ProjectTask {
   /** Project last update timestamp "YYYY-MM-DD HH:mm" */
   updatedAt?: string;
   archived: boolean;
+  /** Default mode for Level-1 (root) items in this project ("todo" | "numbered", default "todo") */
+  rootLineMode?: ProjectRootLineMode;
+  /** Preferred numbering style for ordered root headings in this project (default "arabic") */
+  rootNumberStyle?: NumberStyle;
   lines: NoteLine[];
   logs: ProjectLogEntry[];
   /** Free-form Notion-style Markdown research/project notes stored under `## 任务笔记` */
@@ -149,6 +161,14 @@ export interface AppSettings {
   collapsedFootprintProjects?: Record<string, boolean>;
   /** Persisted folded state for an entire day's Long-Term Footprint card (`${ymd}` -> true) */
   collapsedFootprintDays?: Record<string, boolean>;
+  /** Top Long-Term Task navigation bar font/padding size ("sm" | "md" | "lg") */
+  projectBarSize?: ProjectBarSize;
+  /** Top Long-Term Task tab max title width ("short" | "med" | "full") */
+  projectBarTitleWidth?: ProjectBarTitleWidth;
+  /** Top Long-Term Task strip wrapping mode ("scroll" | "wrap") */
+  projectBarLayout?: ProjectBarLayout;
+  /** Top Long-Term Task tab visual style ("pill" | "bar" | "line") */
+  projectBarStyle?: ProjectBarStyle;
 }
 
 export type TreeGuideStyle = "rounded" | "minimal" | "classic" | "off";

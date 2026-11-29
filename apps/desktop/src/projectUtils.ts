@@ -1,4 +1,11 @@
-import type { NoteLine, ProjectLogEntry, ProjectTask, TodoStatus } from "./types";
+import type {
+  NoteLine,
+  NumberStyle,
+  ProjectLogEntry,
+  ProjectRootLineMode,
+  ProjectTask,
+  TodoStatus
+} from "./types";
 import {
   WEEKDAYS_SHORT,
   formatYMD,
@@ -239,8 +246,11 @@ export function projectToMarkdown(proj: ProjectTask): string {
     proj.updatedAt && proj.updatedAt !== proj.createdAt
       ? ` updated=${proj.updatedAt.trim().replace(/\s+/g, "T")}`
       : "";
+  const rootModeToken = proj.rootLineMode === "numbered" ? " rootMode=numbered" : "";
+  const numStyleToken =
+    proj.rootNumberStyle && proj.rootNumberStyle !== "arabic" ? ` numStyle=${proj.rootNumberStyle}` : "";
   parts.push(
-    `<!-- project-meta: created=${createdToken}${updatedToken} archived=${proj.archived ? "true" : "false"} -->`
+    `<!-- project-meta: created=${createdToken}${updatedToken} archived=${proj.archived ? "true" : "false"}${rootModeToken}${numStyleToken} -->`
   );
   parts.push("");
   parts.push("## 任务大纲");
@@ -272,6 +282,8 @@ export function markdownToProject(id: string, md: string): ProjectTask {
   let createdAt = getTodayYMD();
   let updatedAt: string | undefined;
   let archived = false;
+  let rootLineMode: ProjectRootLineMode | undefined;
+  let rootNumberStyle: NumberStyle | undefined;
 
   const titleMatch = raw.match(/^#\s+(.+)$/m);
   if (titleMatch) {
@@ -283,9 +295,13 @@ export function markdownToProject(id: string, md: string): ProjectTask {
     const cm = body.match(/created=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
     const um = body.match(/updated=(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)/);
     const am = body.match(/archived=(true|false)/);
+    const rm = body.match(/rootMode=(todo|numbered)/);
+    const nm = body.match(/numStyle=(arabic|chinese|circled|paren|roman|alpha)/);
     if (cm) createdAt = cm[1].replace("T", " ");
     if (um) updatedAt = um[1].replace("T", " ");
     if (am) archived = am[1] === "true";
+    if (rm && rm[1] === "numbered") rootLineMode = "numbered";
+    if (nm) rootNumberStyle = nm[1] as NumberStyle;
   }
 
   // 1. Split off free-form Markdown notes FIRST so headings/todos inside notes never pollute outline or logs
@@ -335,7 +351,7 @@ export function markdownToProject(id: string, md: string): ProjectTask {
     }
   }
 
-  return { id, title, createdAt, updatedAt, archived, lines, logs, notes };
+  return { id, title, createdAt, updatedAt, archived, lines, logs, notes, rootLineMode, rootNumberStyle };
 }
 
 function cleanImportedFileName(fileName: string): string {

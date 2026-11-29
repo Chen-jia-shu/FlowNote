@@ -296,6 +296,131 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
           </div>
         </div>
 
+        {/* 1.8 Top Long-Term Task Navigation Bar Size & Style (synced with bar right-click menu) */}
+        <div className="space-y-2 pt-2 border-t border-white/10">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-white/55 font-medium">长任务导航栏尺寸与样式</span>
+            <span className="text-[10px] text-white/40">右键标签栏亦可快调</span>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] text-white/50 shrink-0">标签尺寸</span>
+              <div className="grid grid-cols-3 gap-1 flex-1 max-w-[186px]">
+                {(
+                  [
+                    { id: "sm", label: "紧凑 S" },
+                    { id: "md", label: "标准 M" },
+                    { id: "lg", label: "宽松 L" }
+                  ] as const
+                ).map((opt) => {
+                  const active = (settings.projectBarSize || "sm") === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdate({ projectBarSize: opt.id })}
+                      className={`py-1 px-1.5 rounded-md border text-[10.5px] cursor-pointer transition-colors ${
+                        active
+                          ? "border-[#63c76a] bg-white/16 text-white font-medium"
+                          : "border-white/10 bg-white/5 text-white/65 hover:bg-white/10"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] text-white/50 shrink-0">标题宽度</span>
+              <div className="grid grid-cols-3 gap-1 flex-1 max-w-[186px]">
+                {(
+                  [
+                    { id: "short", label: "短 ~7字" },
+                    { id: "med", label: "适中 12字" },
+                    { id: "full", label: "完整显示" }
+                  ] as const
+                ).map((opt) => {
+                  const active = (settings.projectBarTitleWidth || "med") === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdate({ projectBarTitleWidth: opt.id })}
+                      className={`py-1 px-1 rounded-md border text-[10.5px] cursor-pointer transition-colors ${
+                        active
+                          ? "border-[#63c76a] bg-white/16 text-white font-medium"
+                          : "border-white/10 bg-white/5 text-white/65 hover:bg-white/10"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] text-white/50 shrink-0">排布方式</span>
+              <div className="grid grid-cols-2 gap-1 flex-1 max-w-[186px]">
+                {(
+                  [
+                    { id: "scroll", label: "单行横滚" },
+                    { id: "wrap", label: "自动多行折行" }
+                  ] as const
+                ).map((opt) => {
+                  const active = (settings.projectBarLayout || "scroll") === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdate({ projectBarLayout: opt.id })}
+                      className={`py-1 px-1.5 rounded-md border text-[10.5px] cursor-pointer transition-colors ${
+                        active
+                          ? "border-[#63c76a] bg-white/16 text-white font-medium"
+                          : "border-white/10 bg-white/5 text-white/65 hover:bg-white/10"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] text-white/50 shrink-0">视觉样式</span>
+              <div className="grid grid-cols-3 gap-1 flex-1 max-w-[186px]">
+                {(
+                  [
+                    { id: "pill", label: "经典胶囊" },
+                    { id: "bar", label: "底进度条" },
+                    { id: "line", label: "极简下划" }
+                  ] as const
+                ).map((opt) => {
+                  const active = (settings.projectBarStyle || "pill") === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdate({ projectBarStyle: opt.id })}
+                      className={`py-1 px-1 rounded-md border text-[10.5px] cursor-pointer transition-colors ${
+                        active
+                          ? "border-[#63c76a] bg-white/16 text-white font-medium"
+                          : "border-white/10 bg-white/5 text-white/65 hover:bg-white/10"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* 2. 10 Curated Theme Presets */}
         <div className="space-y-2 pt-2 border-t border-white/10">
           <div className="flex items-center justify-between">

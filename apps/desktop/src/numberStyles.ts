@@ -1,0 +1,154 @@
+import type { NoteLine, NumberStyle } from "./types";
+
+export interface NumberStyleOption {
+  id: NumberStyle;
+  shortSample: string;
+  sequenceSample: string;
+  label: string;
+}
+
+export const NUMBER_STYLE_OPTIONS: NumberStyleOption[] = [
+  { id: "arabic", shortSample: "1.", sequenceSample: "1. 2. 3.", label: "阿拉伯数字" },
+  { id: "chinese", shortSample: "一、", sequenceSample: "一、 二、 三、", label: "中文序号" },
+  { id: "circled", shortSample: "❶", sequenceSample: "❶ ❷ ❸", label: "实心圆码" },
+  { id: "roman", shortSample: "I.", sequenceSample: "I. II. III.", label: "罗马数字" },
+  { id: "alpha", shortSample: "a.", sequenceSample: "a. b. c.", label: "英文字母" },
+  { id: "paren", shortSample: "(1)", sequenceSample: "(1) (2) (3)", label: "括号序号" }
+];
+
+const CN_DIGITS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+
+export function toChineseOrdinal(n: number): string {
+  const num = Math.max(1, Math.floor(n));
+  if (num < 10) return CN_DIGITS[num];
+  if (num < 20) {
+    return num === 10 ? "十" : `十${CN_DIGITS[num % 10]}`;
+  }
+  if (num < 100) {
+    const tens = Math.floor(num / 10);
+    const ones = num % 10;
+    return ones === 0 ? `${CN_DIGITS[tens]}十` : `${CN_DIGITS[tens]}十${CN_DIGITS[ones]}`;
+  }
+  if (num < 1000) {
+    const hundreds = Math.floor(num / 100);
+    const rem = num % 100;
+    if (rem === 0) return `${CN_DIGITS[hundreds]}百`;
+    if (rem < 10) return `${CN_DIGITS[hundreds]}百零${CN_DIGITS[rem]}`;
+    return `${CN_DIGITS[hundreds]}百${toChineseOrdinal(rem)}`;
+  }
+  return String(num);
+}
+
+export function toRomanOrdinal(n: number): string {
+  let num = Math.max(1, Math.min(3999, Math.floor(n)));
+  const table: Array<[number, string]> = [
+    [1000, "M"],
+    [900, "CM"],
+    [500, "D"],
+    [400, "CD"],
+    [100, "C"],
+    [90, "XC"],
+    [50, "L"],
+    [40, "XL"],
+    [10, "X"],
+    [9, "IX"],
+    [5, "V"],
+    [4, "IV"],
+    [1, "I"]
+  ];
+  let out = "";
+  for (const [val, sym] of table) {
+    while (num >= val) {
+      out += sym;
+      num -= val;
+    }
+  }
+  return out;
+}
+
+export function toAlphaOrdinal(n: number): string {
+  let num = Math.max(1, Math.floor(n));
+  let out = "";
+  while (num > 0) {
+    const rem = (num - 1) % 26;
+    out = String.fromCharCode(97 + rem) + out;
+    num = Math.floor((num - 1) / 26);
+  }
+  return out;
+}
+
+const CIRCLED_1_TO_20 = [
+  "❶",
+  "❷",
+  "❸",
+  "❹",
+  "❺",
+  "❻",
+  "❼",
+  "❽",
+  "❾",
+  "❿",
+  "⓫",
+  "⓬",
+  "⓭",
+  "⓮",
+  "⓯",
+  "⓰",
+  "⓱",
+  "⓲",
+  "⓳",
+  "⓴"
+];
+
+export function formatOrderedMarker(seq: number, style: NumberStyle = "arabic"): string {
+  const s = Math.max(1, Math.floor(seq));
+  switch (style) {
+    case "chinese":
+      return `${toChineseOrdinal(s)}、`;
+    case "circled":
+      return s <= CIRCLED_1_TO_20.length ? CIRCLED_1_TO_20[s - 1] : `${s}.`;
+    case "roman":
+      return `${toRomanOrdinal(s)}.`;
+    case "alpha":
+      return `${toAlphaOrdinal(s)}.`;
+    case "paren":
+      return `(${s})`;
+    case "arabic":
+    default:
+      return `${s}.`;
+  }
+}
+
+/**
+ * Compute 1-based ordered sibling numbers (`1, 2, 3...`) for all `type === "numbered"` lines.
+ * Deeper indent counters reset whenever an ancestor/shallower line is encountered so sub-sections
+ * restart cleanly at `1` under each chapter while root chapters count continuously across the project.
+ */
+export function computeOrderedLineNumbers(lines: NoteLine[]): Map<string, number> {
+  const result = new Map<string, number>();
+  const counters = new Array<number>(12).fill(0);
+  for (const line of lines) {
+    if (line.type === "image") continue;
+    const depth = Math.max(0, Math.min(9, line.indent ?? 0));
+    for (let d = depth + 1; d < counters.length; d++) {
+      counters[d] = 0;
+    }
+    if (line.type === "numbered") {
+      counters[depth] += 1;
+      result.set(line.id, counters[depth]);
+    }
+  }
+  return result;
+}
+
+/**
+ * Strip manually typed leading ordinal prefixes (like "1.copy...", "一、...", "❶ ...", "(1) ...", "a. ...")
+ * when converting an existing line into an auto-numbered heading so prefixes are never doubled.
+ */
+export function stripLeadingManualOrdinal(rawHtml: string): string {
+  if (!rawHtml) return rawHtml;
+  return rawHtml.replace(
+    /^\s*(?:\d{1,3}[.、．]\s*|[一二三四五六七八九十百]+[、.．]\s*|[❶❷❸❹❺❻❼❽❾❿⓫⓬⓭⓮⓯⓰⓱⓲⓳⓴]\s*|[（(]\d{1,3}[)）]\s*|(?:[IVXLCDM]{1,6}|[a-z])[.、．]\s+)/,
+    ""
+  );
+}

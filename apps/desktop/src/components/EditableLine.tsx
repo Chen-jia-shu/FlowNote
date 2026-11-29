@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import type { NoteLine } from "../types";
+import type { NoteLine, NumberStyle } from "../types";
 
 interface EditableLineProps {
   ymd: string;
@@ -7,7 +7,13 @@ interface EditableLineProps {
   placeholder?: string;
   onFocusLine: (ymd: string, lineId: string) => void;
   onCommitHtml: (ymd: string, lineId: string, html: string) => void;
-  onConvertPrefix: (ymd: string, lineId: string, newType: "todo" | "bullet", cleanedHtml: string) => void;
+  onConvertPrefix: (
+    ymd: string,
+    lineId: string,
+    newType: "todo" | "bullet" | "numbered",
+    cleanedHtml: string,
+    numberStyle?: NumberStyle
+  ) => void;
   onIndentChange: (ymd: string, lineId: string, delta: 1 | -1) => void;
   onSplitEnter: (ymd: string, lineId: string, beforeHtml: string, afterHtml: string) => void;
   onBackspaceEmptyOrStart: (ymd: string, lineId: string, isEmpty: boolean, remainingHtml: string) => void;
@@ -108,6 +114,25 @@ export const EditableLine: React.FC<EditableLineProps> = ({
       const cleaned = escapeHtml(plain.slice(2));
       onConvertPrefix(ymd, line.id, "bullet", cleaned);
       return;
+    }
+    if (line.type !== "numbered") {
+      const ORDERED_SHORTCUTS: Array<[RegExp, NumberStyle]> = [
+        [/^[1-9]\d?[.．]\s/, "arabic"],
+        [/^[一二三四五六七八九十]+、\s?/, "chinese"],
+        [/^[（(][1-9]\d?[)）]\s/, "paren"],
+        [/^(?:I|II|III|IV|V|VI|VII|VIII|IX|X)[.．]\s/, "roman"],
+        [/^[a-z][.．]\s/, "alpha"]
+      ];
+      for (const [re, style] of ORDERED_SHORTCUTS) {
+        const m = plain.match(re);
+        // Only fire right after the prefix is typed (≤1 trailing char), so existing text such as
+        // "a. 测试结构" is never silently converted on blur.
+        const restLen = m ? plain.length - m[0].length : 99;
+        if (m && restLen <= 1 && (style !== "chinese" || restLen === 1 || /\s$/.test(m[0]))) {
+          onConvertPrefix(ymd, line.id, "numbered", escapeHtml(plain.slice(m[0].length)), style);
+          return;
+        }
+      }
     }
 
     // Normalize empty trailing <br> left by browser after deleting all chars
