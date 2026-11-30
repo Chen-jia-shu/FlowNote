@@ -182,6 +182,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [userFonts, setUserFonts] = useState<FontProfile[]>([]);
   const [flowNoteDir, setFlowNoteDir] = useState("~/FlowNote");
+  const [loaded, setLoaded] = useState(false);
   const [weekOffset, setWeekOffset] = useState(0);
   const [activeDay, setActiveDay] = useState(todayYMD);
   const [activeLineId, setActiveLineId] = useState<string | null>(null);
@@ -347,6 +348,7 @@ export default function App() {
       emitSettingsSync(loadedSettings);
       setFlowNoteDir(dir);
       setUserFonts(customFonts);
+      setLoaded(true);
       await setWindowAlwaysOnTop(loadedSettings.pinned);
       await setEdgeAutoFoldEnabled(loadedSettings.edgeAutoFold);
 
@@ -1165,15 +1167,77 @@ export default function App() {
     [handleDetachProjectWindow, reorderProjectTabs]
   );
 
+  const [pastWeeksCount, setPastWeeksCount] = useState(2);
+  const [futureWeeksCount, setFutureWeeksCount] = useState(2);
+  const [collapsedWeekBlocks, setCollapsedWeekBlocks] = useState<Record<number, boolean>>({});
+  const didAutoScrollTodayRef = useRef(false);
+
   const currentWeekDates = useMemo(
     () => getWeekRange(todayYMD, settings.weekMode, weekOffset),
     [todayYMD, settings.weekMode, weekOffset]
   );
 
+  const visibleWeekBlocks = useMemo(() => {
+    const startOff = weekOffset - pastWeeksCount;
+    const endOff = weekOffset + futureWeeksCount;
+    const formatRelLabel = (off: number): string => {
+      if (off === 0) return "本周";
+      if (off === -1) return "上周";
+      if (off === -2) return "上上周";
+      if (off < -2) return `${Math.abs(off)}周前`;
+      if (off === 1) return "下周";
+      if (off === 2) return "下下周";
+      return `${off}周后`;
+    };
+    const blocks: Array<{
+      offset: number;
+      dates: string[];
+      kind: "past" | "current" | "future";
+      label: string;
+      rangeLabel: string;
+    }> = [];
+    for (let off = startOff; off <= endOff; off++) {
+      const dates = getWeekRange(todayYMD, settings.weekMode, off);
+      blocks.push({
+        offset: off,
+        dates,
+        kind: off < 0 ? "past" : off === 0 ? "current" : "future",
+        label: formatRelLabel(off),
+        rangeLabel: `${shortMD(dates[0])} – ${shortMD(dates[6])}`
+      });
+    }
+    return blocks;
+  }, [todayYMD, settings.weekMode, weekOffset, pastWeeksCount, futureWeeksCount]);
+
+  const visibleDateSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const blk of visibleWeekBlocks) {
+      for (const d of blk.dates) s.add(d);
+    }
+    return s;
+  }, [visibleWeekBlocks]);
+
   const archivedWeeks = useMemo(
     () => computeArchivedWeeks(notes, todayYMD, settings.weekMode),
     [notes, todayYMD, settings.weekMode]
   );
+
+  const olderArchivedWeeks = useMemo(
+    () => archivedWeeks.filter((g) => g.days.some((d) => !visibleDateSet.has(d))),
+    [archivedWeeks, visibleDateSet]
+  );
+
+  // Auto-position viewport cleanly onto Today / Current Week on initial load
+  useEffect(() => {
+    if (!loaded || activePageTab !== "weekly" || didAutoScrollTodayRef.current) return;
+    didAutoScrollTodayRef.current = true;
+    window.requestAnimationFrame(() => {
+      const target =
+        document.getElementById(`week-block-0`) ||
+        document.getElementById(`day-block-${todayYMD}`);
+      target?.scrollIntoView({ behavior: "auto", block: "start" });
+    });
+  }, [loaded, activePageTab, todayYMD]);
 
   const focusLineEl = useCallback((lineId: string, position: "end" | "start" = "end") => {
     const placeCaret = (el: HTMLElement) => {
@@ -1216,6 +1280,7 @@ export default function App() {
 
   const addQuickLineToToday = () => {
     setWeekOffset(0);
+    setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
     setActiveDay(todayYMD);
     const existing = notes[todayYMD] || [];
     const last = existing[existing.length - 1];
@@ -1245,13 +1310,18 @@ export default function App() {
       };
       offset = Math.round((getMon(target).getTime() - getMon(base).getTime()) / (7 * 86400000));
     }
-    setWeekOffset(offset);
+    const minVisible = weekOffset - pastWeeksCount;
+    const maxVisible = weekOffset + futureWeeksCount;
+    if (offset < minVisible || offset > maxVisible) {
+      setWeekOffset(offset);
+    }
+    setCollapsedWeekBlocks((prev) => (prev[offset] ? { ...prev, [offset]: false } : prev));
     setActiveDay(ymd);
     setPopover(null);
     setFlashedDay(ymd);
     window.setTimeout(() => {
-      document.getElementById(`day-block-${ymd}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }, 30);
+      document.getElementById(`day-block-${ymd}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 45);
     window.setTimeout(() => setFlashedDay(null), 1400);
   };
 
@@ -1789,16 +1859,15 @@ export default function App() {
     handleIndentChange(ymd, target.id, delta);
   };
 
-  const carryOverArchiveTodos = (archiveKey: string) => {
-    const g = archivedWeeks.find((x) => x.key === archiveKey);
-    if (!g) return;
+  const carryOverDaysToToday = (days: string[]) => {
     const now = new Date();
     const toMove: NoteLine[] = [];
     const existingTodayTexts = new Set(
       (notes[todayYMD] || []).map((l) => stripOriginTag(stripHtml(l.html)))
     );
 
-    g.days.forEach((d) => {
+    days.forEach((d) => {
+      if (d >= todayYMD) return;
       const list = notes[d] || [];
       let changed = false;
       const dayMoved: NoteLine[] = [];
@@ -1842,10 +1911,20 @@ export default function App() {
     });
 
     if (toMove.length > 0) {
+      setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
       mutateDay(todayYMD, (prev) => [...prev, ...toMove]);
       setFlashedDay(todayYMD);
+      window.setTimeout(() => {
+        document.getElementById(`day-block-${todayYMD}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 40);
       window.setTimeout(() => setFlashedDay(null), 1400);
     }
+  };
+
+  const carryOverArchiveTodos = (archiveKey: string) => {
+    const g = archivedWeeks.find((x) => x.key === archiveKey);
+    if (!g) return;
+    carryOverDaysToToday(g.days);
   };
 
   const searchHits = useMemo(() => {
@@ -3478,19 +3557,37 @@ export default function App() {
                           ←升级
                         </button>
                       )}
-                      {canIndent && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleIndentChange(ymd, line.id, 1);
-                            focusLineEl(line.id, "end");
-                          }}
-                          title="向右降为上一行子项（Tab）"
-                          className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                        >
-                          →降级
-                        </button>
-                      )}
+                      {(() => {
+                        const indentDisabledReason =
+                          depth >= MAX_INDENT
+                            ? `已达最大层级（第 ${MAX_INDENT + 1} 级），无法继续降级`
+                            : prevNonImageIndent < 0
+                              ? "第一项上方没有父级，无法降级"
+                              : "已是上一项的直属子级，不能再跳级降级";
+                        return (
+                          <button
+                            type="button"
+                            aria-disabled={!canIndent}
+                            onClick={(e) => {
+                              if (!canIndent) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                return;
+                              }
+                              handleIndentChange(ymd, line.id, 1);
+                              focusLineEl(line.id, "end");
+                            }}
+                            title={canIndent ? "向右降为上一行子项（Tab）" : indentDisabledReason}
+                            className={`text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 ${
+                              canIndent
+                                ? "opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                                : "opacity-30 cursor-not-allowed"
+                            }`}
+                          >
+                            →降级
+                          </button>
+                        );
+                      })()}
                       {canAddSubtask && (
                         <button
                           type="button"
@@ -3755,10 +3852,16 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setWeekOffset(0);
+                  setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
                   setActiveDay(todayYMD);
                   setSelectedDailyNoteYmd(todayYMD);
+                  window.setTimeout(() => {
+                    document
+                      .getElementById(`day-block-${todayYMD}`)
+                      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  }, 40);
                 }}
-                title="回到今天"
+                title="回到今天（平滑定位到本周今日）"
                 className="icon-btn px-2 h-7 text-[11px] font-semibold"
               >
                 今
@@ -3954,7 +4057,14 @@ export default function App() {
             setWeekOffset(0);
             setActiveDay(todayYMD);
             setSelectedDailyNoteYmd(todayYMD);
+            setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
             setPopover(null);
+            window.requestAnimationFrame(() => {
+              const target =
+                document.getElementById(`day-block-${todayYMD}`) ||
+                document.getElementById(`week-block-0`);
+              target?.scrollIntoView({ behavior: "smooth", block: "center" });
+            });
           }}
         />
       )}
@@ -4046,7 +4156,14 @@ export default function App() {
                       setWeekOffset(0);
                       setActiveDay(todayYMD);
                       setSelectedDailyNoteYmd(todayYMD);
+                      setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
                       setPopover(null);
+                      window.requestAnimationFrame(() => {
+                        const target =
+                          document.getElementById(`day-block-${todayYMD}`) ||
+                          document.getElementById(`week-block-0`);
+                        target?.scrollIntoView({ behavior: "smooth", block: "center" });
+                      });
                     }}
                     className="px-2.5 py-1 rounded-md border border-current/18 font-semibold hover:bg-current/8 cursor-pointer text-[10.5px]"
                   >
@@ -4072,7 +4189,14 @@ export default function App() {
                   setWeekOffset(0);
                   setActiveDay(todayYMD);
                   setSelectedDailyNoteYmd(todayYMD);
+                  setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
                   setPopover(null);
+                  window.requestAnimationFrame(() => {
+                    const target =
+                      document.getElementById(`day-block-${todayYMD}`) ||
+                      document.getElementById(`week-block-0`);
+                    target?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  });
                 }}
                 className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
               >
@@ -4808,175 +4932,407 @@ export default function App() {
           />
         ) : (
           <>
-        {currentWeekDates.map((ymd) => {
-          const wd = WEEKDAYS_SHORT[parseYMD(ymd).getDay()];
-          const isToday = ymd === todayYMD;
-          const lines = notes[ymd] || [];
-          const dayFpGroups = buildDayProjectFootprintGroups(ymd, sortedProjects, footprints[ymd]);
-          const hasFpGroups = dayFpGroups.length > 0;
-          const hasShortContent = dayHasContent(lines);
-          const hasContent = hasShortContent || hasFpGroups;
-          const isDayCollapsed = Boolean(settings.collapsedDays?.[ymd]);
-          const showEditor = !isDayCollapsed && (hasContent || isToday || ymd === activeDay || !settings.compactEmpty);
-          const isFlashed = flashedDay === ymd;
-          const nonEmptyCount = lines.filter((l) => l.type === "image" || stripHtml(l.html) !== "").length;
-          const todoCount = lines.filter((l) => l.type === "todo" && stripHtml(l.html) !== "").length;
-          const doneTodoCount = lines.filter((l) => l.type === "todo" && l.done && stripHtml(l.html) !== "").length;
-
-          let fpDoneCount = 0;
-          let fpDoingCount = 0;
-          let fpAddedCount = 0;
-          for (const fg of dayFpGroups) {
-            fpDoneCount += fg.doneCountToday;
-            fpDoingCount += fg.doingCountToday;
-            fpAddedCount += fg.addedCountToday;
-          }
-          const fpPillParts: string[] = [`${dayFpGroups.length} 课题`];
-          if (fpDoneCount > 0) fpPillParts.push(`完成 ${fpDoneCount}`);
-          if (fpDoingCount > 0) fpPillParts.push(`运行中 ${fpDoingCount}`);
-          if (fpDoneCount === 0 && fpDoingCount === 0 && fpAddedCount > 0) {
-            fpPillParts.push(`新增 ${fpAddedCount}`);
-          }
+        {(() => {
+          const prevWeekOff = weekOffset - pastWeeksCount - 1;
+          const prevWeekDates = getWeekRange(todayYMD, settings.weekMode, prevWeekOff);
+          const nextWeekOff = weekOffset + futureWeeksCount + 1;
+          const nextWeekDates = getWeekRange(todayYMD, settings.weekMode, nextWeekOff);
+          const scrollToTodayNow = () => {
+            setWeekOffset(0);
+            setActiveDay(todayYMD);
+            setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
+            window.requestAnimationFrame(() => {
+              const target =
+                document.getElementById(`day-block-${todayYMD}`) ||
+                document.getElementById(`week-block-0`);
+              target?.scrollIntoView({ behavior: "smooth", block: "center" });
+            });
+          };
 
           return (
-            <section
-              key={ymd}
-              id={`day-block-${ymd}`}
-              data-day-section={ymd}
-              className={`pb-3 border-b border-current/8 last:border-b-0 ${isFlashed ? "codex-flash" : ""}`}
-            >
-              <div
-                onClick={() => {
-                  if (isDayCollapsed) toggleDayCollapse(ymd);
-                  else activateDay(ymd);
-                }}
-                className="flex items-center justify-between cursor-pointer group py-0.5"
-              >
-                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                  {hasContent && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleDayCollapse(ymd);
-                      }}
-                      title={isDayCollapsed ? "展开当天全部内容" : "折叠收起当天内容"}
-                      className="w-4 h-4 -ml-1 rounded inline-flex items-center justify-center text-[11px] opacity-45 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 select-none"
-                    >
-                      {isDayCollapsed ? "▸" : "▾"}
-                    </button>
-                  )}
-                  <span
-                    className={`tabular-nums text-[0.94em] tracking-tight ${
-                      isToday ? "font-semibold" : hasContent ? "font-medium opacity-85" : "opacity-42 group-hover:opacity-80"
-                    }`}
-                  >
-                    {ymd.replace(/-/g, ".")}
+            <div className="space-y-3">
+              {/* Top Infinite Extension: Load Earlier Week */}
+              <div className="flex justify-center pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPastWeeksCount((c) => c + 1);
+                    window.requestAnimationFrame(() => {
+                      document
+                        .getElementById(`week-block-${prevWeekOff}`)
+                        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    });
+                  }}
+                  title="向上延展更早一周，可无限展开查看与补录"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-ui border border-dashed transition-all cursor-pointer opacity-65 hover:opacity-100"
+                  style={{
+                    borderColor: bgIsLight ? "rgba(120,136,158,0.42)" : "rgba(139,160,188,0.38)",
+                    backgroundColor: bgIsLight ? "rgba(120,136,158,0.06)" : "rgba(139,160,188,0.09)"
+                  }}
+                >
+                  <span>↑</span>
+                  <span>展开更早一周</span>
+                  <span className="opacity-70 tabular-nums">
+                    （{shortMD(prevWeekDates[0])} – {shortMD(prevWeekDates[6])}）
                   </span>
-                  <span className={`text-[0.82em] ${isToday ? "opacity-80 font-medium" : "opacity-45"}`}>{wd}</span>
-                  {isToday && (
-                    <span
-                      className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold leading-none font-ui"
-                      style={{
-                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.18 : 0.25),
-                        color: bgIsLight ? "#1c4f21" : "#8ef096"
-                      }}
-                    >
-                      今天
-                    </span>
-                  )}
-                  {isDayCollapsed && hasFpGroups && (
-                    <span
-                      className="text-[10.5px] px-1.5 py-0.5 rounded-full font-medium font-ui tabular-nums"
-                      style={{
-                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.13 : 0.2),
-                        color: resolveTreeThreadColor(settings.headerColor, bgIsLight),
-                        border: `1px solid ${hexToRgba(settings.headerColor, bgIsLight ? 0.24 : 0.3)}`
-                      }}
-                    >
-                      ◈ 长任务 {fpPillParts.join(" · ")}
-                    </span>
-                  )}
-                  {isDayCollapsed && hasShortContent && (
-                    <span className="text-[10.5px] px-1.5 py-0.5 rounded-full border border-current/15 opacity-65 font-ui tabular-nums">
-                      日常 {todoCount > 0 ? `${doneTodoCount}/${todoCount} 已完成` : `${nonEmptyCount} 条`}
-                    </span>
-                  )}
-                </div>
-                {!showEditor && !isDayCollapsed && (
-                  <span className="text-[11px] opacity-0 group-hover:opacity-55 transition-opacity font-ui shrink-0">＋ 记录</span>
-                )}
-                {isDayCollapsed && (
-                  <span className="text-[10.5px] opacity-45 group-hover:opacity-85 transition-opacity font-ui shrink-0">点击展开</span>
-                )}
+                </button>
               </div>
 
-              {showEditor && (
-                <>
-                  {/* Module 1 (Top): Auto-Aggregated Long-Term Task Progress Grouped by Project */}
-                  {hasFpGroups && (
-                    <div className="mt-1.5">
-                      <DailyProjectFootprintCard
-                        ymd={ymd}
-                        isToday={isToday}
-                        groups={dayFpGroups}
-                        allProjects={projects}
-                        settings={settings}
-                        bgIsLight={bgIsLight}
-                        headerIsLight={headerIsLight}
-                        cardCollapsed={Boolean(settings.collapsedFootprintDays?.[ymd])}
-                        collapsedProjectMap={settings.collapsedFootprintProjects || {}}
-                        onToggleCardCollapse={() => toggleFootprintCardCollapse(ymd)}
-                        onToggleProjectGroupCollapse={(pid) => toggleFootprintProjectCollapse(ymd, pid)}
-                        onCycleProjectLine={handleCycleProjectLineFromDaily}
-                        onJumpToProject={handleJumpToProjectFromDaily}
-                      />
-                    </div>
-                  )}
+              {/* Continuous Multi-Week Blocks (Past / Current / Future with Fine Left Color Stripes) */}
+              {visibleWeekBlocks.map((blk) => {
+                const isWeekCollapsed = Boolean(collapsedWeekBlocks[blk.offset]);
+                const weekTheme =
+                  blk.kind === "current"
+                    ? {
+                        stripe: settings.headerColor,
+                        bg: hexToRgba(settings.headerColor, bgIsLight ? 0.06 : 0.095),
+                        border: hexToRgba(settings.headerColor, bgIsLight ? 0.28 : 0.36),
+                        badgeBg: hexToRgba(settings.headerColor, bgIsLight ? 0.18 : 0.26),
+                        badgeColor: resolveTreeThreadColor(settings.headerColor, bgIsLight),
+                        hint: "当前工作周"
+                      }
+                    : blk.kind === "past"
+                      ? {
+                          stripe: bgIsLight ? "#78889e" : "#8ba0bc",
+                          bg: bgIsLight ? "rgba(120,136,158,0.055)" : "rgba(139,160,188,0.08)",
+                          border: bgIsLight ? "rgba(120,136,158,0.18)" : "rgba(139,160,188,0.20)",
+                          badgeBg: bgIsLight ? "rgba(120,136,158,0.16)" : "rgba(139,160,188,0.22)",
+                          badgeColor: bgIsLight ? "#55647a" : "#b8c7dc",
+                          hint: "往周 · 可回顾补录"
+                        }
+                      : {
+                          stripe: bgIsLight ? "#c98a2e" : "#e8ad4f",
+                          bg: bgIsLight ? "rgba(201,138,46,0.055)" : "rgba(232,173,79,0.08)",
+                          border: bgIsLight ? "rgba(201,138,46,0.22)" : "rgba(232,173,79,0.24)",
+                          badgeBg: bgIsLight ? "rgba(201,138,46,0.16)" : "rgba(232,173,79,0.22)",
+                          badgeColor: bgIsLight ? "#9c6716" : "#f3c575",
+                          hint: "后续周 · 可提前排期"
+                        };
 
-                  {/* Module 2 (Bottom): Manual Short Tasks (Meetings / Party & Admin / Quick Memos) */}
+                let weekOpenPastTodos = 0;
+                let weekActiveDays = 0;
+                for (const d of blk.dates) {
+                  const dLines = notes[d] || [];
+                  const dHasFp = buildDayProjectFootprintGroups(d, sortedProjects, footprints[d]).length > 0;
+                  if (dayHasContent(dLines) || dHasFp) weekActiveDays++;
+                  if (blk.kind === "past" && d < todayYMD) {
+                    for (const l of dLines) {
+                      if (l.type === "todo" && !l.done && stripHtml(l.html) !== "") {
+                        weekOpenPastTodos++;
+                      }
+                    }
+                  }
+                }
+
+                return (
                   <div
-                    data-outline-list={ymd}
-                    onMouseLeave={() => {
-                      setHoveredWeeklyRow((cur) => (cur?.ymd === ymd ? null : cur));
-                      setHoveredWeeklySpine((cur) => (cur?.ymd === ymd ? null : cur));
+                    key={blk.offset}
+                    id={`week-block-${blk.offset}`}
+                    className="relative overflow-hidden rounded-xl border transition-colors"
+                    style={{
+                      backgroundColor: weekTheme.bg,
+                      borderColor: weekTheme.border
                     }}
-                    className={hasFpGroups ? "mt-2 pt-1.5 border-t border-dashed border-current/10" : "mt-1.5"}
                   >
-                    {hasFpGroups && (
-                      <div className="flex items-center justify-between gap-2 mb-1 px-0.5 select-none font-ui">
-                        <span className="inline-flex items-center gap-1 text-[10.5px] font-medium opacity-55 tracking-wide">
-                          <span>✎</span>
-                          <span>日常短事务（会议 · 党务教务 · 临时备忘）</span>
-                        </span>
-                        {hasShortContent && (
-                          <span className="text-[10px] opacity-45 tabular-nums">
-                            {todoCount > 0 ? `${doneTodoCount}/${todoCount} 已完成` : `${nonEmptyCount} 条`}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    {renderDayLines(ymd, lines)}
-                    {lines.length === 0 && (
+                    {/* Fine Left Color Stripe (3.5px) */}
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-0 bottom-0 w-[3.5px]"
+                      style={{ backgroundColor: weekTheme.stripe }}
+                    />
+
+                    {/* Week Header Bar */}
+                    <div
+                      className={`pl-3.5 pr-3 py-1.5 flex items-center justify-between gap-2 select-none font-ui ${
+                        isWeekCollapsed ? "" : "border-b border-current/8"
+                      }`}
+                    >
                       <button
                         type="button"
-                        onClick={() => activateDay(ymd)}
-                        className="text-left w-full text-[0.9em] opacity-40 hover:opacity-70 py-0.5 cursor-text"
+                        onClick={() =>
+                          setCollapsedWeekBlocks((prev) => ({
+                            ...prev,
+                            [blk.offset]: !prev[blk.offset]
+                          }))
+                        }
+                        title={isWeekCollapsed ? "展开这一周" : "折叠收起这一周"}
+                        className="flex items-center gap-1.5 min-w-0 cursor-pointer group/wk text-left"
                       >
-                        {hasFpGroups
-                          ? "• 点击此处记录会议、党务教务或临时短事项…"
-                          : "• 点击此处随手记录…"}
+                        <span className="w-4 h-4 -ml-1 rounded inline-flex items-center justify-center text-[11px] opacity-55 group-hover/wk:opacity-100 group-hover/wk:bg-current/10 shrink-0">
+                          {isWeekCollapsed ? "▸" : "▾"}
+                        </span>
+                        <span
+                          className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-md leading-none shrink-0"
+                          style={{
+                            backgroundColor: weekTheme.badgeBg,
+                            color: weekTheme.badgeColor
+                          }}
+                        >
+                          {blk.kind === "current" ? `● ${blk.label}` : blk.label}
+                        </span>
+                        <span className="text-[11px] font-medium tabular-nums opacity-72 truncate">
+                          {blk.rangeLabel}
+                        </span>
+                        {isWeekCollapsed && weekActiveDays > 0 && (
+                          <span className="text-[10px] opacity-52 tabular-nums shrink-0">
+                            · {weekActiveDays} 天有记录
+                          </span>
+                        )}
                       </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {blk.kind === "past" && weekOpenPastTodos > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => carryOverDaysToToday(blk.dates)}
+                            title="将这一周未完成的日常待办一键搬运至今天"
+                            className="text-[10px] px-1.5 py-0.5 rounded-md border border-current/18 hover:bg-current/10 cursor-pointer opacity-80 hover:opacity-100 transition-opacity tabular-nums"
+                          >
+                            {weekOpenPastTodos} 未完 · 搬至今日
+                          </button>
+                        )}
+                        <span className="hidden sm:inline text-[10px] opacity-48">
+                          {weekTheme.hint}
+                        </span>
+                        {blk.kind !== "current" && (
+                          <button
+                            type="button"
+                            onClick={scrollToTodayNow}
+                            title="平滑滚动定位回本周今日"
+                            className="text-[10px] px-1.5 py-0.5 rounded-md border border-current/12 opacity-55 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-opacity"
+                          >
+                            回本周
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Days inside this week */}
+                    {!isWeekCollapsed && (
+                      <div className="pl-3.5 pr-3 pt-2 pb-1 space-y-2.5">
+                        {blk.dates.map((ymd) => {
+                          const wd = WEEKDAYS_SHORT[parseYMD(ymd).getDay()];
+                          const isToday = ymd === todayYMD;
+                          const lines = notes[ymd] || [];
+                          const dayFpGroups = buildDayProjectFootprintGroups(ymd, sortedProjects, footprints[ymd]);
+                          const hasFpGroups = dayFpGroups.length > 0;
+                          const hasShortContent = dayHasContent(lines);
+                          const hasContent = hasShortContent || hasFpGroups;
+                          const isDayCollapsed = Boolean(settings.collapsedDays?.[ymd]);
+                          const showEditor =
+                            !isDayCollapsed && (hasContent || isToday || ymd === activeDay || !settings.compactEmpty);
+                          const isFlashed = flashedDay === ymd;
+                          const nonEmptyCount = lines.filter(
+                            (l) => l.type === "image" || stripHtml(l.html) !== ""
+                          ).length;
+                          const todoCount = lines.filter(
+                            (l) => l.type === "todo" && stripHtml(l.html) !== ""
+                          ).length;
+                          const doneTodoCount = lines.filter(
+                            (l) => l.type === "todo" && l.done && stripHtml(l.html) !== ""
+                          ).length;
+
+                          let fpDoneCount = 0;
+                          let fpDoingCount = 0;
+                          let fpAddedCount = 0;
+                          for (const fg of dayFpGroups) {
+                            fpDoneCount += fg.doneCountToday;
+                            fpDoingCount += fg.doingCountToday;
+                            fpAddedCount += fg.addedCountToday;
+                          }
+                          const fpPillParts: string[] = [`${dayFpGroups.length} 课题`];
+                          if (fpDoneCount > 0) fpPillParts.push(`完成 ${fpDoneCount}`);
+                          if (fpDoingCount > 0) fpPillParts.push(`运行中 ${fpDoingCount}`);
+                          if (fpDoneCount === 0 && fpDoingCount === 0 && fpAddedCount > 0) {
+                            fpPillParts.push(`新增 ${fpAddedCount}`);
+                          }
+
+                          return (
+                            <section
+                              key={ymd}
+                              id={`day-block-${ymd}`}
+                              data-day-section={ymd}
+                              className={`pb-2.5 border-b border-current/8 last:border-b-0 last:pb-1.5 ${isFlashed ? "codex-flash" : ""}`}
+                            >
+                              <div
+                                onClick={() => {
+                                  if (isDayCollapsed) toggleDayCollapse(ymd);
+                                  else activateDay(ymd);
+                                }}
+                                className="flex items-center justify-between cursor-pointer group py-0.5"
+                              >
+                                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                  {hasContent && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleDayCollapse(ymd);
+                                      }}
+                                      title={isDayCollapsed ? "展开当天全部内容" : "折叠收起当天内容"}
+                                      className="w-4 h-4 -ml-1 rounded inline-flex items-center justify-center text-[11px] opacity-45 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 select-none"
+                                    >
+                                      {isDayCollapsed ? "▸" : "▾"}
+                                    </button>
+                                  )}
+                                  <span
+                                    className={`tabular-nums text-[0.94em] tracking-tight ${
+                                      isToday
+                                        ? "font-semibold"
+                                        : hasContent
+                                          ? "font-medium opacity-85"
+                                          : "opacity-42 group-hover:opacity-80"
+                                    }`}
+                                  >
+                                    {ymd.replace(/-/g, ".")}
+                                  </span>
+                                  <span className={`text-[0.82em] ${isToday ? "opacity-80 font-medium" : "opacity-45"}`}>
+                                    {wd}
+                                  </span>
+                                  {isToday && (
+                                    <span
+                                      className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold leading-none font-ui"
+                                      style={{
+                                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.18 : 0.25),
+                                        color: bgIsLight ? "#1c4f21" : "#8ef096"
+                                      }}
+                                    >
+                                      今天
+                                    </span>
+                                  )}
+                                  {isDayCollapsed && hasFpGroups && (
+                                    <span
+                                      className="text-[10.5px] px-1.5 py-0.5 rounded-full font-medium font-ui tabular-nums"
+                                      style={{
+                                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.13 : 0.2),
+                                        color: resolveTreeThreadColor(settings.headerColor, bgIsLight),
+                                        border: `1px solid ${hexToRgba(settings.headerColor, bgIsLight ? 0.24 : 0.3)}`
+                                      }}
+                                    >
+                                      ◈ 长任务 {fpPillParts.join(" · ")}
+                                    </span>
+                                  )}
+                                  {isDayCollapsed && hasShortContent && (
+                                    <span className="text-[10.5px] px-1.5 py-0.5 rounded-full border border-current/15 opacity-65 font-ui tabular-nums">
+                                      日常 {todoCount > 0 ? `${doneTodoCount}/${todoCount} 已完成` : `${nonEmptyCount} 条`}
+                                    </span>
+                                  )}
+                                </div>
+                                {!showEditor && !isDayCollapsed && (
+                                  <span className="text-[11px] opacity-0 group-hover:opacity-55 transition-opacity font-ui shrink-0">
+                                    ＋ 记录
+                                  </span>
+                                )}
+                                {isDayCollapsed && (
+                                  <span className="text-[10.5px] opacity-45 group-hover:opacity-85 transition-opacity font-ui shrink-0">
+                                    点击展开
+                                  </span>
+                                )}
+                              </div>
+
+                              {showEditor && (
+                                <>
+                                  {/* Module 1 (Top): Auto-Aggregated Long-Term Task Progress Grouped by Project */}
+                                  {hasFpGroups && (
+                                    <div className="mt-1.5">
+                                      <DailyProjectFootprintCard
+                                        ymd={ymd}
+                                        isToday={isToday}
+                                        groups={dayFpGroups}
+                                        allProjects={projects}
+                                        settings={settings}
+                                        bgIsLight={bgIsLight}
+                                        headerIsLight={headerIsLight}
+                                        cardCollapsed={Boolean(settings.collapsedFootprintDays?.[ymd])}
+                                        collapsedProjectMap={settings.collapsedFootprintProjects || {}}
+                                        onToggleCardCollapse={() => toggleFootprintCardCollapse(ymd)}
+                                        onToggleProjectGroupCollapse={(pid) => toggleFootprintProjectCollapse(ymd, pid)}
+                                        onCycleProjectLine={handleCycleProjectLineFromDaily}
+                                        onJumpToProject={handleJumpToProjectFromDaily}
+                                      />
+                                    </div>
+                                  )}
+
+                                  {/* Module 2 (Bottom): Manual Short Tasks (Meetings / Party & Admin / Quick Memos) */}
+                                  <div
+                                    data-outline-list={ymd}
+                                    onMouseLeave={() => {
+                                      setHoveredWeeklyRow((cur) => (cur?.ymd === ymd ? null : cur));
+                                      setHoveredWeeklySpine((cur) => (cur?.ymd === ymd ? null : cur));
+                                    }}
+                                    className={
+                                      hasFpGroups ? "mt-2 pt-1.5 border-t border-dashed border-current/10" : "mt-1.5"
+                                    }
+                                  >
+                                    {hasFpGroups && (
+                                      <div className="flex items-center justify-between gap-2 mb-1 px-0.5 select-none font-ui">
+                                        <span className="inline-flex items-center gap-1 text-[10.5px] font-medium opacity-55 tracking-wide">
+                                          <span>✎</span>
+                                          <span>日常短事务（会议 · 党务教务 · 临时备忘）</span>
+                                        </span>
+                                        {hasShortContent && (
+                                          <span className="text-[10px] opacity-45 tabular-nums">
+                                            {todoCount > 0 ? `${doneTodoCount}/${todoCount} 已完成` : `${nonEmptyCount} 条`}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                    {renderDayLines(ymd, lines)}
+                                    {lines.length === 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => activateDay(ymd)}
+                                        className="text-left w-full text-[0.9em] opacity-40 hover:opacity-70 py-0.5 cursor-text"
+                                      >
+                                        {hasFpGroups
+                                          ? "• 点击此处记录会议、党务教务或临时短事项…"
+                                          : "• 点击此处随手记录…"}
+                                      </button>
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </section>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
-                </>
-              )}
-            </section>
-          );
-        })}
+                );
+              })}
 
-        {/* Auto-Archived Past Weeks Section (collapsible/hideable entire drawer) */}
-        {weekOffset === 0 && archivedWeeks.length > 0 && (
+              {/* Bottom Infinite Extension: Load Later Week */}
+              <div className="flex justify-center pb-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFutureWeeksCount((c) => c + 1);
+                    window.requestAnimationFrame(() => {
+                      document
+                        .getElementById(`week-block-${nextWeekOff}`)
+                        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    });
+                  }}
+                  title="向下延展更晚一周，可无限展开提前排期"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-ui border border-dashed transition-all cursor-pointer opacity-65 hover:opacity-100"
+                  style={{
+                    borderColor: bgIsLight ? "rgba(201,138,46,0.45)" : "rgba(232,173,79,0.40)",
+                    backgroundColor: bgIsLight ? "rgba(201,138,46,0.06)" : "rgba(232,173,79,0.09)"
+                  }}
+                >
+                  <span>↓</span>
+                  <span>延展更晚一周</span>
+                  <span className="opacity-70 tabular-nums">
+                    （{shortMD(nextWeekDates[0])} – {shortMD(nextWeekDates[6])}）
+                  </span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Auto-Archived Older Past Weeks Section (deduplicated against visible week blocks) */}
+        {weekOffset === 0 && olderArchivedWeeks.length > 0 && (
           <div className="pt-3.5 mt-2 border-t border-dashed border-current/15 space-y-2 font-ui">
             <button
               type="button"
@@ -4991,12 +5347,12 @@ export default function App() {
                   className={`transition-transform ${settings.archivesSectionCollapsed ? "" : "rotate-90"}`}
                 />
                 <ArchiveIcon size={12} />
-                <span>往周自动折叠归档（{archivedWeeks.length} 周）</span>
+                <span>更早历史归档（{olderArchivedWeeks.length} 周）</span>
               </span>
               <span>{settings.archivesSectionCollapsed ? "已隐藏 · 点击展开" : "点击隐藏"}</span>
             </button>
 
-            {!settings.archivesSectionCollapsed && archivedWeeks.map((g) => {
+            {!settings.archivesSectionCollapsed && olderArchivedWeeks.map((g) => {
               const isOpen = Boolean(settings.expandedArchives[g.key]);
               return (
                 <div

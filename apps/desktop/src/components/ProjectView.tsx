@@ -1577,13 +1577,65 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         )}
       </div>
 
-      {/* 2. Form A: 10-Level Tri-State Task Outline with Notion 2D Drag & Per-Item Timestamps */}
+      {/* 2. Form A: 10-Level Tri-State Task Outline (shown for Long-Term Tasks; hidden on Topic overview pages) */}
+      {!isTopic && (
       <div className="space-y-1">
         <div className="flex items-center justify-between gap-2 px-0.5 font-ui text-[11px] select-none">
           <span className="opacity-60 font-medium min-w-0">
             任务大纲（按住左侧 ⋮⋮ 拖动改序/改层级 · Shift 锁原层级 · Alt 单行 · 点框切换运行中/已完成）
           </span>
-          <div className="relative flex items-center gap-1 shrink-0">
+          <div className="relative flex items-center gap-1.5 shrink-0">
+            {(() => {
+              const collapsibleIds: string[] = [];
+              for (const l of project.lines) {
+                const st = parentStats.get(l.id);
+                if (st && st.total > 0) collapsibleIds.push(l.id);
+              }
+              if (collapsibleIds.length === 0) return null;
+              const collapsedCount = collapsibleIds.filter((id) => Boolean(collapsedParents[id])).length;
+              const allCollapsed = collapsedCount === collapsibleIds.length;
+              const allExpanded = collapsedCount === 0;
+              return (
+                <div className="inline-flex items-stretch rounded-md border border-current/15 overflow-hidden text-[10.5px] leading-none">
+                  <button
+                    type="button"
+                    aria-disabled={allCollapsed}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      if (allCollapsed) return;
+                      const next: Record<string, boolean> = {};
+                      for (const id of collapsibleIds) next[id] = true;
+                      setCollapsedParents(next);
+                    }}
+                    title={allCollapsed ? "全部父项均已折叠" : "一键折叠全部子任务，仅保留顶层目录"}
+                    className={`px-1.5 py-1 transition-colors ${
+                      allCollapsed
+                        ? "opacity-35 cursor-not-allowed"
+                        : "opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                    }`}
+                  >
+                    ▸ 全折叠
+                  </button>
+                  <button
+                    type="button"
+                    aria-disabled={allExpanded}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      if (allExpanded) return;
+                      setCollapsedParents({});
+                    }}
+                    title={allExpanded ? "全部子任务均已展开" : "一键展开全部嵌套子任务"}
+                    className={`px-1.5 py-1 border-l border-current/15 transition-colors ${
+                      allExpanded
+                        ? "opacity-35 cursor-not-allowed"
+                        : "opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                    }`}
+                  >
+                    ▾ 全展开
+                  </button>
+                </div>
+              );
+            })()}
             <span className="opacity-50 hidden sm:inline">一级项</span>
             <div className="inline-flex items-stretch rounded-md border border-current/15 overflow-hidden text-[10.5px] leading-none">
               <button
@@ -2092,19 +2144,37 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                   ←升级
                                 </button>
                               )}
-                              {canIndent && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    handleIndentChange("", line.id, 1);
-                                    focusLineEl(line.id, true);
-                                  }}
-                                  title="向右降为上一行子项（Tab）"
-                                  className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                                >
-                                  →降级
-                                </button>
-                              )}
+                              {(() => {
+                                const indentDisabledReason =
+                                  depth >= MAX_INDENT
+                                    ? `已达最大层级（第 ${MAX_INDENT + 1} 级），无法继续降级`
+                                    : prevNonImageIndent < 0
+                                      ? "第一项上方没有父级，无法降级"
+                                      : "已是上一项的直属子级，不能再跳级降级";
+                                return (
+                                  <button
+                                    type="button"
+                                    aria-disabled={!canIndent}
+                                    onClick={(e) => {
+                                      if (!canIndent) {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        return;
+                                      }
+                                      handleIndentChange("", line.id, 1);
+                                      focusLineEl(line.id, true);
+                                    }}
+                                    title={canIndent ? "向右降为上一行子项（Tab）" : indentDisabledReason}
+                                    className={`text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 ${
+                                      canIndent
+                                        ? "opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                                        : "opacity-30 cursor-not-allowed"
+                                    }`}
+                                  >
+                                    →降级
+                                  </button>
+                                );
+                              })()}
                               {canAddSubtask && (
                                 <button
                                   type="button"
@@ -2193,6 +2263,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* 3. Form C: Collapsible Timestamped Progress Journal (进展手记) */}
       <div className="pt-2.5 border-t border-current/12 space-y-2 font-ui">
@@ -2202,7 +2273,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           className="w-full flex items-center justify-between text-[11.5px] font-semibold opacity-75 hover:opacity-100 cursor-pointer select-none"
         >
           <span>
-            {logsExpanded ? "▾" : "▸"} 进展手记（{project.logs.length} 条 · 按时间沉淀过程记录）
+            {logsExpanded ? "▾" : "▸"} {isTopic ? "课题进展手记" : "进展手记"}（{project.logs.length} 条 · 按时间沉淀过程记录）
           </span>
           <span className="text-[10px] font-normal opacity-65">{logsExpanded ? "收起" : "展开"}</span>
         </button>
@@ -2308,7 +2379,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           }
           className="px-2 py-0.5 rounded border border-current/20 hover:opacity-100 cursor-pointer"
         >
-          {project.archived ? "重新激活此长任务" : "✓ 标记结项收起"}
+          {project.archived
+            ? isTopic
+              ? "重新激活此课题"
+              : "重新激活此长任务"
+            : isTopic
+              ? "✓ 归档收起此课题"
+              : "✓ 标记结项收起"}
         </button>
 
         {!confirmDelete ? (
@@ -2317,11 +2394,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             onClick={() => setConfirmDelete(true)}
             className="px-2 py-0.5 rounded hover:bg-red-500/15 hover:text-red-500 cursor-pointer"
           >
-            删除此长任务页
+            {isTopic ? "删除此课题" : "删除此长任务页"}
           </button>
         ) : (
           <div className="flex items-center gap-1.5">
-            <span className="text-red-500 font-medium">确认删除？</span>
+            <span className="text-red-500 font-medium">
+              {isTopic ? "确认删除课题？（旗下长任务自动保留）" : "确认删除？"}
+            </span>
             <button
               type="button"
               onClick={() => onDeleteProject(project.id)}
