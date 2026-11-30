@@ -664,6 +664,20 @@ export default function App() {
     [updateSettings]
   );
 
+  const setFootprintProjectsCollapsedBatch = useCallback(
+    (ymd: string, projectIds: string[], collapsed: boolean) => {
+      if (projectIds.length === 0) return;
+      const nextMap = { ...(settingsRef.current.collapsedFootprintProjects || {}) };
+      for (const pid of projectIds) {
+        const key = `${ymd}:${pid}`;
+        if (collapsed) nextMap[key] = true;
+        else delete nextMap[key];
+      }
+      updateSettings({ collapsedFootprintProjects: nextMap });
+    },
+    [updateSettings]
+  );
+
   const handleCycleProjectLineFromDaily = useCallback(
     (projectId: string, lineId: string) => {
       const stamp = nowProjectStamp();
@@ -1170,6 +1184,8 @@ export default function App() {
   const [pastWeeksCount, setPastWeeksCount] = useState(2);
   const [futureWeeksCount, setFutureWeeksCount] = useState(2);
   const [collapsedWeekBlocks, setCollapsedWeekBlocks] = useState<Record<number, boolean>>({});
+  const [tfDateJumpOpen, setTfDateJumpOpen] = useState(false);
+  const [tfJumpDateValue, setTfJumpDateValue] = useState(todayYMD);
   const didAutoScrollTodayRef = useRef(false);
 
   const currentWeekDates = useMemo(
@@ -4941,16 +4957,178 @@ export default function App() {
             setWeekOffset(0);
             setActiveDay(todayYMD);
             setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
+            if (settings.collapsedDays?.[todayYMD]) toggleDayCollapse(todayYMD);
+            setFlashedDay(todayYMD);
             window.requestAnimationFrame(() => {
               const target =
                 document.getElementById(`day-block-${todayYMD}`) ||
                 document.getElementById(`week-block-0`);
               target?.scrollIntoView({ behavior: "smooth", block: "center" });
             });
+            window.setTimeout(() => setFlashedDay(null), 1300);
           };
+          const prevWeekFirstDay = getWeekRange(todayYMD, settings.weekMode, -1)[0];
+          const nextWeekFirstDay = getWeekRange(todayYMD, settings.weekMode, 1)[0];
 
           return (
             <div className="space-y-3">
+              {/* Sticky Quick-Navigation Bar (Always Handy During Multi-Week Scrolling) */}
+              <div
+                className="sticky top-0 z-20 -mx-0.5 px-2.5 py-1.5 rounded-xl border backdrop-blur-md flex flex-wrap items-center justify-between gap-2 font-ui select-none shadow-xs"
+                style={{
+                  backgroundColor: bgIsLight
+                    ? "rgba(252, 250, 245, 0.92)"
+                    : "rgba(24, 27, 33, 0.92)",
+                  borderColor: bgIsLight ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.12)"
+                }}
+              >
+                <div className="relative flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTfDateJumpOpen(false);
+                      scrollToTodayNow();
+                    }}
+                    title="一键平滑定位并高亮今天"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.22),
+                      borderColor: hexToRgba(settings.headerColor, bgIsLight ? 0.36 : 0.45),
+                      color: resolveTreeThreadColor(settings.headerColor, bgIsLight)
+                    }}
+                  >
+                    <span>◎</span>
+                    <span>定位今日</span>
+                    <span className="opacity-75 font-normal tabular-nums">{shortMD(todayYMD)}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTfJumpDateValue(activeDay && /^\d{4}-\d{2}-\d{2}$/.test(activeDay) ? activeDay : todayYMD);
+                      setTfDateJumpOpen((v) => !v);
+                    }}
+                    title="选择任意日期或前后周快速定位"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border border-current/15 hover:bg-current/8 cursor-pointer transition-colors"
+                  >
+                    <span>📅</span>
+                    <span>跳转日期</span>
+                    <span className="opacity-55 text-[10px]">▾</span>
+                  </button>
+
+                  {tfDateJumpOpen && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-20"
+                        onClick={() => setTfDateJumpOpen(false)}
+                      />
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute left-0 top-full mt-1.5 z-30 w-60 rounded-xl border p-2.5 space-y-2 shadow-xl"
+                        style={{
+                          backgroundColor: bgIsLight
+                            ? "rgba(252, 250, 245, 0.99)"
+                            : "rgba(26, 29, 36, 0.99)",
+                          borderColor: bgIsLight ? "rgba(0,0,0,0.14)" : "rgba(255,255,255,0.16)"
+                        }}
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-semibold">
+                          <span>快速跳转日期</span>
+                          <button
+                            type="button"
+                            onClick={() => setTfDateJumpOpen(false)}
+                            className="opacity-55 hover:opacity-100 cursor-pointer px-1"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="date"
+                            value={tfJumpDateValue}
+                            onChange={(e) => setTfJumpDateValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && /^\d{4}-\d{2}-\d{2}$/.test(tfJumpDateValue)) {
+                                setTfDateJumpOpen(false);
+                                jumpToDate(tfJumpDateValue);
+                              }
+                            }}
+                            className="flex-1 min-w-0 text-[11px] px-2 py-1 rounded-lg border border-current/20 bg-transparent outline-none tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (/^\d{4}-\d{2}-\d{2}$/.test(tfJumpDateValue)) {
+                                setTfDateJumpOpen(false);
+                                jumpToDate(tfJumpDateValue);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
+                            style={{
+                              backgroundColor: settings.headerColor,
+                              color: headerIsLight ? "#1b241c" : "#ffffff"
+                            }}
+                          >
+                            前往
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1 pt-1 border-t border-current/10 text-[10.5px]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTfDateJumpOpen(false);
+                              jumpToDate(prevWeekFirstDay);
+                            }}
+                            className="py-1 rounded-md border border-current/15 hover:bg-current/10 cursor-pointer"
+                          >
+                            上周
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTfDateJumpOpen(false);
+                              scrollToTodayNow();
+                            }}
+                            className="py-1 rounded-md border font-semibold cursor-pointer"
+                            style={{
+                              borderColor: hexToRgba(settings.headerColor, 0.45),
+                              backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.12 : 0.2)
+                            }}
+                          >
+                            今天
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTfDateJumpOpen(false);
+                              jumpToDate(nextWeekFirstDay);
+                            }}
+                            className="py-1 rounded-md border border-current/15 hover:bg-current/10 cursor-pointer"
+                          >
+                            下周
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <div className="hidden sm:flex items-center gap-2 text-[10.5px] opacity-60">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: bgIsLight ? "#78889e" : "#8ba0bc" }} />
+                    往周
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: settings.headerColor }} />
+                    本周
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: bgIsLight ? "#c98a2e" : "#e8ad4f" }} />
+                    后续周
+                  </span>
+                </div>
+              </div>
+
               {/* Top Infinite Extension: Load Earlier Week */}
               <div className="flex justify-center pt-0.5">
                 <button
@@ -5247,6 +5425,9 @@ export default function App() {
                                         collapsedProjectMap={settings.collapsedFootprintProjects || {}}
                                         onToggleCardCollapse={() => toggleFootprintCardCollapse(ymd)}
                                         onToggleProjectGroupCollapse={(pid) => toggleFootprintProjectCollapse(ymd, pid)}
+                                        onSetProjectGroupsCollapsed={(pids, collapsed) =>
+                                          setFootprintProjectsCollapsedBatch(ymd, pids, collapsed)
+                                        }
                                         onCycleProjectLine={handleCycleProjectLineFromDaily}
                                         onJumpToProject={handleJumpToProjectFromDaily}
                                       />
@@ -5419,6 +5600,9 @@ export default function App() {
                                 collapsedProjectMap={settings.collapsedFootprintProjects || {}}
                                 onToggleCardCollapse={() => toggleFootprintCardCollapse(d)}
                                 onToggleProjectGroupCollapse={(pid) => toggleFootprintProjectCollapse(d, pid)}
+                                onSetProjectGroupsCollapsed={(pids, collapsed) =>
+                                  setFootprintProjectsCollapsedBatch(d, pids, collapsed)
+                                }
                                 onCycleProjectLine={handleCycleProjectLineFromDaily}
                                 onJumpToProject={handleJumpToProjectFromDaily}
                               />

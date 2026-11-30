@@ -8,6 +8,7 @@ import type {
   ProjectTask
 } from "./types";
 import { stripOriginTag } from "./dateParser";
+import { computeOrderedLineNumbers, formatOrderedMarker } from "./numberStyles";
 import { computeProjectStats } from "./projectUtils";
 import { shortMD, stripHtml } from "./utils";
 
@@ -326,6 +327,8 @@ export interface FootprintTreeRow {
   footprint?: DisplayFootprintItem;
   /** Live NoteLine in `ProjectTask` if present (enables bidirectional checkbox toggle) */
   liveLine?: NoteLine;
+  /** Formatted ordered heading marker (e.g. "❶", "1.", "一、") when `liveLine.type === "numbered"` */
+  orderedMarker?: string;
   /** Synthetic NoteLine passed to `computeOutlineTree` for Plan A tree guides */
   treeNodeLine: NoteLine;
 }
@@ -557,6 +560,8 @@ export function buildDayProjectFootprintGroups(
     }
 
     // Stack-based indent normalization: preserves exact parent/sibling relationships even if an empty ancestor was skipped
+    const orderedNumbers = computeOrderedLineNumbers(proj.lines);
+    const rootNumStyle = proj.rootNumberStyle ?? "arabic";
     const indentStack: Array<{ rawIndent: number; normIndent: number }> = [];
     const treeRows: FootprintTreeRow[] = rawTreeRows.map((r) => {
       while (
@@ -571,6 +576,13 @@ export function buildDayProjectFootprintGroups(
           : indentStack[indentStack.length - 1].normIndent + 1;
       indentStack.push({ rawIndent: r.indent, normIndent });
 
+      const isNumbered = r.liveLine?.type === "numbered";
+      const orderedMarker = isNumbered
+        ? formatOrderedMarker(
+            orderedNumbers.get(r.liveLine!.id) ?? 1,
+            r.liveLine!.numberStyle || rootNumStyle
+          )
+        : undefined;
       const isTodo = r.liveLine
         ? r.liveLine.type === "todo"
         : Boolean(r.footprint);
@@ -583,9 +595,9 @@ export function buildDayProjectFootprintGroups(
 
       const treeNodeLine: NoteLine = {
         id: r.rowId,
-        type: isTodo ? "todo" : "bullet",
-        done: isDone,
-        doing: isDoing,
+        type: isNumbered ? "numbered" : isTodo ? "todo" : "bullet",
+        done: isNumbered ? false : isDone,
+        doing: isNumbered ? false : isDoing,
         indent: normIndent,
         html: r.text
       };
@@ -593,6 +605,7 @@ export function buildDayProjectFootprintGroups(
       return {
         ...r,
         indent: normIndent,
+        orderedMarker,
         treeNodeLine
       };
     });

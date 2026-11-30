@@ -25,6 +25,7 @@ interface DailyProjectFootprintCardProps {
   collapsedProjectMap: Record<string, boolean>;
   onToggleCardCollapse: () => void;
   onToggleProjectGroupCollapse: (projectId: string) => void;
+  onSetProjectGroupsCollapsed?: (projectIds: string[], collapsed: boolean) => void;
   onCycleProjectLine: (projectId: string, lineId: string) => void;
   onJumpToProject: (projectId: string, lineId?: string, focusNotes?: boolean) => void;
 }
@@ -41,10 +42,12 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
   collapsedProjectMap,
   onToggleCardCollapse,
   onToggleProjectGroupCollapse,
+  onSetProjectGroupsCollapsed,
   onCycleProjectLine,
   onJumpToProject
 }) => {
   const [collapsedTreeNodes, setCollapsedTreeNodes] = useState<Record<string, boolean>>({});
+  const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>({});
   const [hoveredTreeRow, setHoveredTreeRow] = useState<{
     projectId: string;
     rowId: string;
@@ -217,8 +220,11 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                       const childStats = tree.parentStats.get(row.rowId);
                       const fp = row.footprint;
 
+                      const isNumbered = Boolean(
+                        row.orderedMarker || row.liveLine?.type === "numbered"
+                      );
                       const canLiveCycle = Boolean(
-                        row.liveLine && row.liveLine.type === "todo" && row.lineId
+                        !isNumbered && row.liveLine && row.liveLine.type === "todo" && row.lineId
                       );
                       const liveState = row.liveLine
                         ? row.liveLine.done
@@ -238,17 +244,19 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                         fp.recordedState === "todo" &&
                         liveState === "doing";
 
-                      const displayBoxLine: NoteLine | null = canLiveCycle
-                        ? isToday || !fp
-                          ? row.liveLine!
-                          : {
-                              ...row.liveLine!,
-                              done: fp.recordedState === "done",
-                              doing: fp.recordedState === "doing"
-                            }
-                        : !row.isContextParent && fp
-                          ? row.treeNodeLine
-                          : null;
+                      const displayBoxLine: NoteLine | null = isNumbered
+                        ? null
+                        : canLiveCycle
+                          ? isToday || !fp
+                            ? row.liveLine!
+                            : {
+                                ...row.liveLine!,
+                                done: fp.recordedState === "done",
+                                doing: fp.recordedState === "doing"
+                              }
+                          : !row.isContextParent && fp
+                            ? row.treeNodeLine
+                            : null;
 
                       return (
                         <div
@@ -286,8 +294,19 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                           />
 
                           <div className="flex items-start gap-1.5 min-w-0 flex-1">
-                            <span className="w-[15px] shrink-0 inline-flex items-start justify-center">
-                              {displayBoxLine ? (
+                            <span
+                              className={`${
+                                isNumbered ? "min-w-[18px] px-0.5" : "w-[15px]"
+                              } shrink-0 inline-flex items-start justify-center`}
+                            >
+                              {isNumbered ? (
+                                <span
+                                  className="mt-[0.14em] text-[0.95em] font-semibold tabular-nums leading-snug select-none"
+                                  style={{ color: accentText }}
+                                >
+                                  {row.orderedMarker || "1."}
+                                </span>
+                              ) : displayBoxLine ? (
                                 <TriStateCheckbox
                                   line={displayBoxLine}
                                   isChild={depth > 0}
@@ -311,7 +330,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                 onClick={() => onJumpToProject(g.projectId, row.lineId)}
                                 title={`点击定位到「${g.projectTitle}」中的原任务行`}
                                 className={`text-left min-w-0 text-[0.93em] leading-[1.52] cursor-pointer hover:underline decoration-current/30 underline-offset-2 break-words ${
-                                  info?.hasSubtasks && depth === 0 ? "font-medium" : ""
+                                  isNumbered ? "font-semibold" : info?.hasSubtasks && depth === 0 ? "font-medium" : ""
                                 }`}
                               >
                                 {row.text}
@@ -419,6 +438,29 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
             );
   };
 
+  const collapsibleTopicKeys = topicBuckets
+    .filter((b) => Boolean(b.topic && !(b.items.length === 1 && b.items[0].projectId === b.topic.id)))
+    .map((b) => `${ymd}:${b.key}`);
+  const allTopicsCollapsed =
+    collapsibleTopicKeys.length > 0 &&
+    collapsibleTopicKeys.every((k) => Boolean(collapsedTopics[k]));
+
+  const allProjectIds = groups.map((g) => g.projectId);
+  const allProjectsCollapsed =
+    allProjectIds.length > 0 &&
+    allProjectIds.every((pid) => Boolean(collapsedProjectMap[`${ymd}:${pid}`]));
+
+  const setProjectsCollapsed = (projectIds: string[], collapsed: boolean) => {
+    if (onSetProjectGroupsCollapsed) {
+      onSetProjectGroupsCollapsed(projectIds, collapsed);
+      return;
+    }
+    for (const pid of projectIds) {
+      const isCur = Boolean(collapsedProjectMap[`${ymd}:${pid}`]);
+      if (isCur !== collapsed) onToggleProjectGroupCollapse(pid);
+    }
+  };
+
   return (
     <div
       className="rounded-xl border px-2.5 py-2 space-y-1.5 transition-colors"
@@ -428,7 +470,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
       }}
     >
       {/* Top Module Header */}
-      <div className="flex items-center justify-between gap-2 text-[11px] font-ui select-none">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-ui select-none">
         <button
           type="button"
           onClick={onToggleCardCollapse}
@@ -444,13 +486,59 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={onToggleCardCollapse}
-          className="text-[10px] opacity-50 hover:opacity-90 cursor-pointer shrink-0"
-        >
-          {cardCollapsed ? "展开" : "收起"}
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+          {!cardCollapsed && collapsibleTopicKeys.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const nextVal = !allTopicsCollapsed;
+                setCollapsedTopics((prev) => {
+                  const next = { ...prev };
+                  for (const k of collapsibleTopicKeys) {
+                    if (nextVal) next[k] = true;
+                    else delete next[k];
+                  }
+                  return next;
+                });
+              }}
+              title={allTopicsCollapsed ? "一键展开当天所有课题分组" : "一键折叠当天所有课题分组"}
+              className="text-[10px] px-1.5 py-0.5 rounded-md border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-opacity"
+            >
+              {allTopicsCollapsed ? "▾ 展开课题" : "▸ 折叠课题"}
+            </button>
+          )}
+          {!cardCollapsed && allProjectIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const nextVal = !allProjectsCollapsed;
+                if (!nextVal && collapsibleTopicKeys.length > 0) {
+                  setCollapsedTopics((prev) => {
+                    const next = { ...prev };
+                    for (const k of collapsibleTopicKeys) delete next[k];
+                    return next;
+                  });
+                }
+                setProjectsCollapsed(allProjectIds, nextVal);
+              }}
+              title={
+                allProjectsCollapsed
+                  ? "一键展开当天所有课题内的长任务明细"
+                  : "一键折叠当天所有课题内的长任务明细"
+              }
+              className="text-[10px] px-1.5 py-0.5 rounded-md border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-opacity"
+            >
+              {allProjectsCollapsed ? "▾ 展开全部长任务" : "▸ 折叠全部长任务"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleCardCollapse}
+            className="text-[10px] opacity-50 hover:opacity-90 cursor-pointer shrink-0"
+          >
+            {cardCollapsed ? "展开" : "收起"}
+          </button>
+        </div>
       </div>
 
       {/* Topic-Grouped & Standalone Project Cards */}
@@ -475,6 +563,26 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                 </div>
               );
             }
+            const topicFoldKey = `${ymd}:${bucket.key}`;
+            const isTopicFolded = Boolean(collapsedTopics[topicFoldKey]);
+            const bucketProjectIds = bucket.items.map((g) => g.projectId);
+            const bucketTasksAllFolded = bucketProjectIds.every((pid) =>
+              Boolean(collapsedProjectMap[`${ymd}:${pid}`])
+            );
+
+            let tpDone = 0;
+            let tpDoing = 0;
+            let tpAdded = 0;
+            for (const g of bucket.items) {
+              tpDone += g.doneCountToday;
+              tpDoing += g.doingCountToday;
+              tpAdded += g.addedCountToday;
+            }
+            const tpMiniStats: string[] = [];
+            if (tpDone > 0) tpMiniStats.push(`完 ${tpDone}`);
+            if (tpDoing > 0) tpMiniStats.push(`跑 ${tpDoing}`);
+            if (tpAdded > 0) tpMiniStats.push(`新 ${tpAdded}`);
+
             return (
               <div
                 key={bucket.key}
@@ -492,26 +600,58 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                 <div className="pl-1 flex items-center justify-between gap-2 font-ui text-[11px] select-none">
                   <button
                     type="button"
-                    onClick={() => onJumpToProject(tp.id)}
-                    title={`点击进入「${tp.title}」课题总览页`}
+                    onClick={() =>
+                      setCollapsedTopics((prev) => ({
+                        ...prev,
+                        [topicFoldKey]: !prev[topicFoldKey]
+                      }))
+                    }
+                    title={isTopicFolded ? `展开课题「${tp.title}」` : `折叠课题「${tp.title}」`}
                     className="inline-flex items-center gap-1.5 min-w-0 font-semibold hover:opacity-85 cursor-pointer text-left"
                   >
+                    <span className="w-3 text-center opacity-60 text-[10.5px] shrink-0">
+                      {isTopicFolded ? "▸" : "▾"}
+                    </span>
                     <span className="truncate">{tp.title || "未命名课题"}</span>
                     <span className="text-[10px] font-normal opacity-60 shrink-0">
                       · 推进 {bucket.items.length} 个长任务
                     </span>
+                    {isTopicFolded && tpMiniStats.length > 0 && (
+                      <span className="text-[10px] font-normal opacity-55 tabular-nums shrink-0">
+                        ({tpMiniStats.join(" · ")})
+                      </span>
+                    )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onJumpToProject(tp.id)}
-                    className="text-[10px] opacity-55 hover:opacity-100 cursor-pointer shrink-0"
-                  >
-                    课题总览 ↗
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!isTopicFolded && (
+                      <button
+                        type="button"
+                        onClick={() => setProjectsCollapsed(bucketProjectIds, !bucketTasksAllFolded)}
+                        title={
+                          bucketTasksAllFolded
+                            ? `一键展开「${tp.title}」内全部 ${bucket.items.length} 个长任务`
+                            : `一键折叠「${tp.title}」内全部 ${bucket.items.length} 个长任务`
+                        }
+                        className="text-[10px] px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-opacity"
+                      >
+                        {bucketTasksAllFolded ? "▾ 展开长任务" : "▸ 折叠长任务"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onJumpToProject(tp.id)}
+                      title={`点击进入「${tp.title}」课题总览页`}
+                      className="text-[10px] opacity-55 hover:opacity-100 cursor-pointer shrink-0"
+                    >
+                      课题总览 ↗
+                    </button>
+                  </div>
                 </div>
-                <div className="pl-1 space-y-1.5">
-                  {bucket.items.map((g) => renderProjectGroupCard(g))}
-                </div>
+                {!isTopicFolded && (
+                  <div className="pl-1 space-y-1.5">
+                    {bucket.items.map((g) => renderProjectGroupCard(g))}
+                  </div>
+                )}
               </div>
             );
           })}
