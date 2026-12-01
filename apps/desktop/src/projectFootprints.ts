@@ -292,15 +292,27 @@ function findNoteHeadingForDate(notes: string | undefined, ymd: string): { ts: s
   const structuredTsRe = new RegExp(`^${esc(y)}[-./]0?${Number(m)}[-./]0?${Number(d)}\\s+\\d{1,2}:\\d{2}\\s*[|｜·\\-—:：]`);
 
   const lines = notes.replace(/\r\n/g, "\n").split("\n");
-  let inCodeFence = false;
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
   const candidateLines: string[] = [];
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
-    if (/^```/.test(trimmed)) {
-      inCodeFence = !inCodeFence;
+    if (!fenceChar) {
+      const openMatch = trimmed.match(/^(`{3,}|~{3,})/);
+      if (openMatch) {
+        fenceChar = openMatch[1][0] as "`" | "~";
+        fenceLen = openMatch[1].length;
+        continue;
+      }
+    } else {
+      const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
+      if (closeRe.test(trimmed)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
       continue;
     }
-    if (inCodeFence || !trimmed) continue;
+    if (!trimmed) continue;
     candidateLines.push(trimmed);
   }
 

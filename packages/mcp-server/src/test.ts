@@ -807,6 +807,102 @@ test("v2.3.3: historical footprints preserve snapshot labels after rename, and p
   }
 });
 
+test("v2.3.4: detects old-mtime asset byte edits and old-mtime restorations past missing cursor, and ignores tilde code fences", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v234-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    fs.mkdirSync(store.assetsDir, { recursive: true });
+    const pngPath = path.join(store.assetsDir, "sample.png");
+    const pdfPath = path.join(store.assetsDir, "report.pdf");
+    const oldTime = new Date("2026-11-20T08:00:00Z");
+
+    fs.writeFileSync(pngPath, Buffer.from("PNG_BYTES_V1_0001"));
+    fs.writeFileSync(pdfPath, Buffer.from("PDF_BYTES_ORIG_01"));
+    fs.utimesSync(pngPath, oldTime, oldTime);
+    fs.utimesSync(pdfPath, oldTime, oldTime);
+
+    const projId = "proj_asset_edge";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 附件与波浪号围栏测试",
+        "<!-- project-meta: created=2026-11-20T08:00 archived=false -->",
+        "",
+        "## 任务笔记",
+        "![图1](assets/sample.png)",
+        "[报告](assets/report.pdf)",
+        "~~~markdown",
+        "### 2026-11-29 10:00 | 波浪号代码块里的假标题不应触发",
+        "~~~",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, oldTime, oldTime);
+
+    // 1. Tilde code fence MUST NOT trigger fake noteUpdate
+    const day29 = store.getDayProjectFootprints("2026-11-29");
+    assert.equal(day29.find((g) => g.projectId === projId), undefined);
+
+    // 2. Cold scan to build asset index
+    const initScan = store.getChangesReportSince("2026-11-19T00:00:00Z");
+    const initEntry = initScan.items.find((x) => x.kind === "project" && x.id === projId);
+    assert.ok(initEntry, "Initial scan should index project assets");
+    const origPngSha = initEntry.assets?.find((a) => a.path.endsWith("sample.png"))?.sha256;
+    assert.ok(origPngSha);
+
+    // Advance cursor past initial scan
+    const cursorAfterInit = new Date(Date.now() + 5).toISOString();
+    while (Date.now() < new Date(cursorAfterInit).getTime() + 10) {
+      // ensure wall clock advances past cursor
+    }
+
+    // 3. Modify PNG bytes with SAME byte length AND restore OLD mtime
+    fs.writeFileSync(pngPath, Buffer.from("PNG_BYTES_V2_9999"));
+    fs.utimesSync(pngPath, oldTime, oldTime);
+
+    const afterByteEdit = store.getChangesReportSince(cursorAfterInit);
+    const editedEntry = afterByteEdit.items.find((x) => x.kind === "project" && x.id === projId);
+    assert.ok(editedEntry, "Same-size old-mtime asset byte edit MUST surface in incremental changes");
+    assert.equal(editedEntry.changeReason, "asset_modified");
+    const newPngSha = editedEntry.assets?.find((a) => a.path.endsWith("sample.png"))?.sha256;
+    assert.notEqual(newPngSha, origPngSha);
+
+    // 4. Delete PDF -> observe asset_missing -> poll past missing cursor -> restore PDF with OLD mtime
+    const cursorBeforeDelete = new Date(Date.now() + 5).toISOString();
+    while (Date.now() < new Date(cursorBeforeDelete).getTime() + 10) {
+      // advance clock
+    }
+    fs.unlinkSync(pdfPath);
+    const afterDelete = store.getChangesReportSince(cursorBeforeDelete);
+    const deletedEntry = afterDelete.items.find((x) => x.kind === "project" && x.id === projId);
+    assert.ok(deletedEntry, "Deleted PDF should surface as asset_missing");
+    assert.equal(deletedEntry.changeReason, "asset_missing");
+
+    // Advance cursor strictly past the missing event timestamp
+    const cursorAfterMissing = new Date(new Date(deletedEntry.lastModified).getTime() + 10).toISOString();
+    while (Date.now() < new Date(cursorAfterMissing).getTime() + 10) {
+      // advance clock
+    }
+
+    // Restore PDF with its ORIGINAL OLD mtime
+    fs.writeFileSync(pdfPath, Buffer.from("PDF_BYTES_ORIG_01"));
+    fs.utimesSync(pdfPath, oldTime, oldTime);
+
+    const afterRestore = store.getChangesReportSince(cursorAfterMissing);
+    const restoredEntry = afterRestore.items.find((x) => x.kind === "project" && x.id === projId);
+    assert.ok(restoredEntry, "Restored PDF with old mtime past missing cursor MUST surface in incremental changes");
+    assert.equal(restoredEntry.changeReason, "asset_modified");
+    const restoredPdf = restoredEntry.assets?.find((a) => a.path.endsWith("report.pdf"));
+    assert.equal(restoredPdf?.exists, true);
+    assert.equal(restoredPdf?.readable, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

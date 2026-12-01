@@ -1112,15 +1112,27 @@ export class FlowNoteStore {
         );
 
         const nLines = notesBody.split(/\r?\n/);
-        let inCodeFence = false;
+        let fenceChar: "`" | "~" | null = null;
+        let fenceLen = 0;
         const candidateLines: string[] = [];
         for (const rawLn of nLines) {
           const ln = rawLn.trim();
-          if (/^```/.test(ln)) {
-            inCodeFence = !inCodeFence;
+          if (!fenceChar) {
+            const openMatch = ln.match(/^(`{3,}|~{3,})/);
+            if (openMatch) {
+              fenceChar = openMatch[1][0] as "`" | "~";
+              fenceLen = openMatch[1].length;
+              continue;
+            }
+          } else {
+            const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
+            if (closeRe.test(ln)) {
+              fenceChar = null;
+              fenceLen = 0;
+            }
             continue;
           }
-          if (inCodeFence || !ln) continue;
+          if (!ln) continue;
           candidateLines.push(ln);
         }
 
@@ -1251,19 +1263,45 @@ export class FlowNoteStore {
       for (const a of assets) {
         const prev = prevAssetIndex[a.path];
         if (a.exists && a.readable) {
+          const shaChanged = Boolean(
+            prev &&
+              prev.exists &&
+              prev.readable &&
+              prev.sha256 &&
+              a.sha256 &&
+              prev.sha256 !== a.sha256
+          );
+          const restoredTransition = Boolean(prev && (!prev.exists || !prev.readable));
+
+          const contentChangedAtMs: number | undefined = shaChanged
+            ? Math.max(nowMs, a.mtimeMs ?? 0)
+            : Number.isFinite(prev?.contentChangedAtMs)
+              ? Number(prev.contentChangedAtMs)
+              : undefined;
+          const restoredAtMs: number | undefined = restoredTransition
+            ? Math.max(nowMs, a.mtimeMs ?? 0)
+            : Number.isFinite(prev?.restoredAtMs)
+              ? Number(prev.restoredAtMs)
+              : undefined;
+
           const mtimeHit = (a.mtimeMs ?? 0) >= sinceMs;
-          const restoredHit =
-            prev && (!prev.exists || !prev.readable) && (prev.missingSinceMs ?? 0) >= sinceMs;
-          if (mtimeHit || restoredHit) {
+          const contentHit = contentChangedAtMs !== undefined && contentChangedAtMs >= sinceMs;
+          const restoredHit = restoredAtMs !== undefined && restoredAtMs >= sinceMs;
+
+          if (mtimeHit || contentHit || restoredHit) {
             modifiedChanged = true;
-            maxAssetMs = Math.max(maxAssetMs, a.mtimeMs ?? nowMs);
+            if (mtimeHit) maxAssetMs = Math.max(maxAssetMs, a.mtimeMs ?? nowMs);
+            if (contentHit) maxAssetMs = Math.max(maxAssetMs, contentChangedAtMs!);
+            if (restoredHit) maxAssetMs = Math.max(maxAssetMs, restoredAtMs!);
           }
           if (
             !prev ||
             !prev.exists ||
             !prev.readable ||
             prev.sha256 !== a.sha256 ||
-            prev.mtimeMs !== a.mtimeMs
+            prev.mtimeMs !== a.mtimeMs ||
+            shaChanged ||
+            restoredTransition
           ) {
             nextAssetIndex[a.path] = {
               exists: true,
@@ -1271,6 +1309,8 @@ export class FlowNoteStore {
               sizeBytes: a.sizeBytes,
               sha256: a.sha256,
               mtimeMs: a.mtimeMs,
+              ...(contentChangedAtMs !== undefined ? { contentChangedAtMs } : {}),
+              ...(restoredAtMs !== undefined ? { restoredAtMs } : {}),
               seenAtMs: nowMs
             };
             assetIndexDirty = true;
