@@ -1283,7 +1283,7 @@ export default function App() {
     setActiveDay(ymd);
     const existing = notes[ymd] || [];
     if (existing.length === 0) {
-      const newLine: NoteLine = { id: uid(), type: "bullet", done: false, html: "", syncVersion: 1 };
+      const newLine: NoteLine = { id: uid(), type: "todo", done: false, html: "", syncVersion: 1 };
       mutateDay(ymd, () => [newLine]);
       setActiveLineId(newLine.id);
       focusLineEl(newLine.id, "end");
@@ -1301,7 +1301,7 @@ export default function App() {
     const existing = notes[todayYMD] || [];
     const last = existing[existing.length - 1];
     if (!last || last.type === "image" || stripHtml(last.html) !== "") {
-      const newLine: NoteLine = { id: uid(), type: "bullet", done: false, html: "", syncVersion: 1 };
+      const newLine: NoteLine = { id: uid(), type: "todo", done: false, html: "", syncVersion: 1 };
       mutateDay(todayYMD, (prev) => [...prev, newLine]);
       setActiveLineId(newLine.id);
       focusLineEl(newLine.id, "end");
@@ -3445,13 +3445,38 @@ export default function App() {
                 }}
               />
             ) : line.type === "bullet" ? (
-              <span
-                className={`${
-                  isChild ? "mt-[0.62em] w-[4px] h-[4px] opacity-40" : "mt-[0.58em] w-[5px] h-[5px] opacity-50"
-                } rounded-full bg-current shrink-0 select-none`}
-              />
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  mutateDay(ymd, (prev) =>
+                    prev.map((l) => (l.id === line.id ? { ...l, type: "todo", done: false, doing: false } : l))
+                  );
+                }}
+                title="点击转为 ☐ 待办复选框"
+                className="group/dot w-[15px] h-[1.55em] inline-flex items-center justify-center cursor-pointer select-none"
+              >
+                <span
+                  className={`${
+                    isChild ? "w-[4px] h-[4px] opacity-40" : "w-[5px] h-[5px] opacity-50"
+                  } rounded-full bg-current group-hover/dot:hidden`}
+                />
+                <span className="hidden group-hover/dot:inline-block w-[11px] h-[11px] rounded-[3px] border border-current/60 opacity-85" />
+              </button>
             ) : (
-              <span className="w-[4px] shrink-0" />
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  mutateDay(ymd, (prev) =>
+                    prev.map((l) => (l.id === line.id ? { ...l, type: "todo", done: false, doing: false } : l))
+                  );
+                }}
+                title="点击转为 ☐ 待办复选框"
+                className="group/plain w-[15px] h-[1.55em] inline-flex items-center justify-center cursor-pointer select-none"
+              >
+                <span className="w-[11px] h-[11px] rounded-[3px] border border-current/45 opacity-0 group-hover/line:opacity-45 group-hover/plain:opacity-90 transition-opacity" />
+              </button>
             )}
           </span>
 
@@ -5748,6 +5773,42 @@ export default function App() {
                   window.getSelection()?.removeAllRanges();
                   clearSavedSelection();
                   setSelectedRowKeys(weeklyRowContextMenu.expandedKeys);
+                }
+              });
+            }
+            const convertibleLines = targetLines.filter((l) => l.type !== "image");
+            if (convertibleLines.length > 0) {
+              const allAreTodo = convertibleLines.every((l) => l.type === "todo");
+              menuItems.push({
+                id: "toggle-weekly-todo-type",
+                label: allAreTodo
+                  ? convertibleLines.length > 1
+                    ? `• 转为普通圆点（${convertibleLines.length} 条）`
+                    : "• 转为普通圆点"
+                  : convertibleLines.length > 1
+                    ? `☐ 转为待办（${convertibleLines.length} 条）`
+                    : "☐ 转为待办",
+                onClick: () => {
+                  const byDay = new Map<string, Set<string>>();
+                  for (const k of weeklyRowContextMenu.targetKeys) {
+                    const sep = k.indexOf(":");
+                    if (sep <= 0) continue;
+                    const dayKey = k.slice(0, sep);
+                    const lid = k.slice(sep + 1);
+                    if (!byDay.has(dayKey)) byDay.set(dayKey, new Set());
+                    byDay.get(dayKey)!.add(lid);
+                  }
+                  for (const [dayKey, ids] of byDay.entries()) {
+                    mutateDay(dayKey, (prev) =>
+                      prev.map((l) =>
+                        ids.has(l.id) && l.type !== "image"
+                          ? allAreTodo
+                            ? { ...l, type: "bullet", done: false, doing: false }
+                            : { ...l, type: "todo", done: false, doing: false }
+                          : l
+                      )
+                    );
+                  }
                 }
               });
             }

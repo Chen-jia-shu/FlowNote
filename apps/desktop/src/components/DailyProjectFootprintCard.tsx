@@ -328,7 +328,11 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                               <button
                                 type="button"
                                 onClick={() => onJumpToProject(g.projectId, row.lineId)}
-                                title={`点击定位到「${g.projectTitle}」中的原任务行`}
+                                title={
+                                  fp?.currentLeafText
+                                    ? `当时记录：「${row.text}」 · 当前已改为：「${fp.currentLeafText}」（点击定位原行）`
+                                    : `点击定位到「${g.projectTitle}」中的原任务行`
+                                }
                                 className={`text-left min-w-0 text-[0.93em] leading-[1.52] cursor-pointer hover:underline decoration-current/30 underline-offset-2 break-words ${
                                   isNumbered ? "font-semibold" : info?.hasSubtasks && depth === 0 ? "font-medium" : ""
                                 }`}

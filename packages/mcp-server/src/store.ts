@@ -66,6 +66,7 @@ export interface AssetVerificationSummary {
 export interface ProjectDayFootprintSummary {
   projectId: string;
   projectTitle: string;
+  currentProjectTitle?: string;
   archived: boolean;
   topicId?: string;
   topicTitle?: string;
@@ -75,10 +76,13 @@ export interface ProjectDayFootprintSummary {
     state: "done" | "doing" | "todo";
     isNewlyAdded: boolean;
     label: string;
+    leafText?: string;
+    ancestorPath?: string;
+    currentLabel?: string;
     ts: string;
   }>;
   logsToday: string[];
-  noteUpdate?: { ts: string; heading?: string };
+  noteUpdate?: { ts: string; heading?: string; source?: "event" | "dated_heading" };
 }
 
 export interface DailyNote {
@@ -1009,13 +1013,30 @@ export class FlowNoteStore {
           if (!fp || !fp.lineId) continue;
           coveredIds.add(String(fp.lineId));
           const rowIdx = parsedRows.findIndex((r) => r.lineId === fp.lineId);
-          const label = rowIdx >= 0 ? buildBreadcrumb(rowIdx) : String(fp.label || fp.leafText || "");
-          if (!label) continue;
+          const liveLabel = rowIdx >= 0 ? buildBreadcrumb(rowIdx) : "";
+
+          // Strictly preserve the historical snapshot recorded at event time;
+          // only fall back to the live breadcrumb if a legacy snapshot lacks label text.
+          const savedLeaf = typeof fp.leafText === "string" ? fp.leafText.trim() : "";
+          const savedAnc = typeof fp.ancestorPath === "string" ? fp.ancestorPath.trim() : "";
+          const savedLabel = typeof fp.label === "string" ? fp.label.trim() : "";
+          const snapshotLabel =
+            savedLabel ||
+            (savedAnc && savedLeaf ? `${savedAnc} › ${savedLeaf}` : savedLeaf) ||
+            liveLabel;
+          if (!snapshotLabel) continue;
+
+          const currentLabel =
+            liveLabel && liveLabel !== snapshotLabel ? liveLabel : undefined;
+
           items.push({
             lineId: String(fp.lineId),
             state: fp.state === "done" ? "done" : fp.state === "doing" ? "doing" : "todo",
             isNewlyAdded: fp.baselineState === "absent",
-            label,
+            label: snapshotLabel,
+            ...(savedLeaf ? { leafText: savedLeaf } : {}),
+            ...(savedAnc ? { ancestorPath: savedAnc } : {}),
+            ...(currentLabel ? { currentLabel } : {}),
             ts: String(fp.ts || date)
           });
         }
@@ -1071,42 +1092,72 @@ export class FlowNoteStore {
         }
       }
 
-      let noteUpdate: { ts: string; heading?: string } | undefined;
+      let noteUpdate: { ts: string; heading?: string; source?: "event" | "dated_heading" } | undefined;
       if (persisted?.noteUpdate && typeof persisted.noteUpdate === "object") {
         noteUpdate = {
           ts: String(persisted.noteUpdate.ts || date),
-          ...(persisted.noteUpdate.heading ? { heading: String(persisted.noteUpdate.heading) } : {})
+          ...(persisted.noteUpdate.heading ? { heading: String(persisted.noteUpdate.heading) } : {}),
+          source: "event"
         };
       } else if (notesBody) {
+        // Legacy fallback ONLY for explicit dated Markdown headings or structured timestamp headers.
+        // Ordinary prose, list items, blockquotes, or code fences mentioning a date MUST NOT trigger noteUpdate.
+        const [y, m, d] = date.split("-");
+        const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const datePrefix = `(?:${esc(y)}[-./]0?${Number(m)}[-./]0?${Number(d)}|0?${Number(m)}\\.0?${Number(d)}|${Number(m)}月0?${Number(d)}日)`;
+        const mdHeadingRe = new RegExp(`^#{1,4}\\s+(?:\\*\\*)?${datePrefix}(?![0-9.])`);
+        const boldHeaderRe = new RegExp(`^\\*\\*${datePrefix}(?![0-9.]).*\\*\\*$`);
+        const structuredTsRe = new RegExp(
+          `^${esc(y)}[-./]0?${Number(m)}[-./]0?${Number(d)}\\s+\\d{1,2}:\\d{2}\\s*[|｜·\\-—:：]`
+        );
+
         const nLines = notesBody.split(/\r?\n/);
-        for (let i = nLines.length - 1; i >= 0; i--) {
-          const ln = nLines[i].trim();
-          if (!ln) continue;
-          if (ln.includes(date) || ln.includes(mdDot) || ln.includes(mdCn)) {
-            const cleaned = ln
-              .replace(/^#{1,4}\s*/, "")
-              .replace(/\*+/g, "")
-              .replace(/^>\s*/, "")
-              .trim();
-            const titlePart = cleaned
-              .replace(
-                /^20\d{2}[-./]\d{1,2}[-./]\d{1,2}(?:\s+\d{1,2}:\d{2})?(?:\s*[（(][^）)]*[）)])?\s*[|｜·\-—:：]?\s*/,
-                ""
-              )
-              .trim();
-            noteUpdate = {
-              ts: date,
-              heading: (titlePart || cleaned).slice(0, 48)
-            };
-            break;
+        let inCodeFence = false;
+        const candidateLines: string[] = [];
+        for (const rawLn of nLines) {
+          const ln = rawLn.trim();
+          if (/^```/.test(ln)) {
+            inCodeFence = !inCodeFence;
+            continue;
           }
+          if (inCodeFence || !ln) continue;
+          candidateLines.push(ln);
+        }
+
+        for (let i = candidateLines.length - 1; i >= 0; i--) {
+          const ln = candidateLines[i];
+          if (!mdHeadingRe.test(ln) && !boldHeaderRe.test(ln) && !structuredTsRe.test(ln)) {
+            continue;
+          }
+          const cleaned = ln
+            .replace(/^#{1,4}\s*/, "")
+            .replace(/\*+/g, "")
+            .trim();
+          const timeMatch = cleaned.match(/(\d{2}:\d{2})/);
+          const titlePart = cleaned
+            .replace(
+              /^(?:20\d{2}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}\.\d{1,2}|\d{1,2}月\d{1,2}日)(?:\s+\d{1,2}:\d{2})?(?:\s*[（(][^）)]*[）)])?\s*[|｜·\-—:：]?\s*/,
+              ""
+            )
+            .trim();
+          noteUpdate = {
+            ts: timeMatch ? `${date} ${timeMatch[1]}` : date,
+            heading: (titlePart || cleaned).slice(0, 48),
+            source: "dated_heading"
+          };
+          break;
         }
       }
 
       if (items.length > 0 || logsToday.length > 0 || noteUpdate) {
+        const snapshotProjectTitle =
+          typeof persisted?.projectTitle === "string" && persisted.projectTitle.trim()
+            ? persisted.projectTitle.trim()
+            : title;
         summaries.push({
           projectId: id,
-          projectTitle: title,
+          projectTitle: snapshotProjectTitle,
+          ...(snapshotProjectTitle !== title ? { currentProjectTitle: title } : {}),
           archived,
           ...(meta.topicId && parentTopic
             ? {

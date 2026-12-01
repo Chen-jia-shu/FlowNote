@@ -268,32 +268,62 @@ export function extractTimeHHMM(stamp: string | undefined): string {
   return m ? m[1] : "";
 }
 
-/** Find a dated section heading inside `proj.notes` matching `ymd` (e.g. "2026-11-27 21:53 | qchen 环境配置与验收") */
+/**
+ * Find an EXPLICIT dated section heading or structured timestamp header inside `proj.notes` matching `ymd`
+ * (e.g. "### 2026-11-29 21:53 | qchen 环境配置", "**2026-11-29 21:53｜...**", or "2026-11-29 21:53 | ...").
+ * Ordinary body paragraphs, bullet items, blockquotes, or fenced code blocks that merely mention a date
+ * MUST NOT trigger a false-positive `noteUpdate`.
+ */
 function findNoteHeadingForDate(notes: string | undefined, ymd: string): { ts: string; heading: string } | null {
   if (!notes || !notes.trim()) return null;
   const [y, m, d] = ymd.split("-");
-  const mdDot = `${m}.${d}`;
-  const mdCn = `${Number(m)}月${Number(d)}日`;
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const datePatterns = [
+    `${esc(y)}[-./]0?${Number(m)}[-./]0?${Number(d)}`,
+    `0?${Number(m)}\\.0?${Number(d)}`,
+    `${Number(m)}月0?${Number(d)}日`
+  ];
+  const datePrefix = `(?:${datePatterns.join("|")})`;
+  // 1. Markdown heading starting with date: e.g. "### 2026-11-29 21:53 | ..." or "## 11.29 ..."
+  const mdHeadingRe = new RegExp(`^#{1,4}\\s+(?:\\*\\*)?${datePrefix}(?![0-9.])`);
+  // 2. Standalone bold date header line: e.g. "**2026-11-29 21:53 | ...**"
+  const boldHeaderRe = new RegExp(`^\\*\\*${datePrefix}(?![0-9.]).*\\*\\*$`);
+  // 3. Explicit structured timestamp header at start of line: e.g. "2026-11-29 21:53 | ..."
+  const structuredTsRe = new RegExp(`^${esc(y)}[-./]0?${Number(m)}[-./]0?${Number(d)}\\s+\\d{1,2}:\\d{2}\\s*[|｜·\\-—:：]`);
+
   const lines = notes.replace(/\r\n/g, "\n").split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const raw = lines[i].trim();
-    if (!raw) continue;
-    if (raw.includes(ymd) || raw.includes(mdDot) || raw.includes(mdCn)) {
-      const cleaned = raw
-        .replace(/^#{1,4}\s*/, "")
-        .replace(/\*+/g, "")
-        .replace(/^>\s*/, "")
-        .trim();
-      const timeMatch = cleaned.match(/(\d{2}:\d{2})/);
-      // Strip leading timestamp + separator if present to get clean title
-      const titlePart = cleaned
-        .replace(/^20\d{2}[-./]\d{1,2}[-./]\d{1,2}(?:\s+\d{1,2}:\d{2})?(?:\s*[（(][^）)]*[）)])?\s*[|｜·\-—:：]?\s*/, "")
-        .trim();
-      return {
-        ts: timeMatch ? `${ymd} ${timeMatch[1]}` : ymd,
-        heading: (titlePart || cleaned).slice(0, 48)
-      };
+  let inCodeFence = false;
+  const candidateLines: string[] = [];
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (/^```/.test(trimmed)) {
+      inCodeFence = !inCodeFence;
+      continue;
     }
+    if (inCodeFence || !trimmed) continue;
+    candidateLines.push(trimmed);
+  }
+
+  for (let i = candidateLines.length - 1; i >= 0; i--) {
+    const raw = candidateLines[i];
+    if (!mdHeadingRe.test(raw) && !boldHeaderRe.test(raw) && !structuredTsRe.test(raw)) {
+      continue;
+    }
+    const cleaned = raw
+      .replace(/^#{1,4}\s*/, "")
+      .replace(/\*+/g, "")
+      .trim();
+    const timeMatch = cleaned.match(/(\d{2}:\d{2})/);
+    const titlePart = cleaned
+      .replace(
+        /^(?:20\d{2}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}\.\d{1,2}|\d{1,2}月\d{1,2}日)(?:\s+\d{1,2}:\d{2})?(?:\s*[（(][^）)]*[）)])?\s*[|｜·\-—:：]?\s*/,
+        ""
+      )
+      .trim();
+    return {
+      ts: timeMatch ? `${ymd} ${timeMatch[1]}` : ymd,
+      heading: (titlePart || cleaned).slice(0, 48)
+    };
   }
   return null;
 }
@@ -306,6 +336,9 @@ export interface DisplayFootprintItem {
   leafText: string;
   ancestorPath?: string;
   fullLabel: string;
+  /** Present when the live line in the project has since been renamed or reparented */
+  currentLeafText?: string;
+  currentFullLabel?: string;
   timeHHMM: string;
   fullStamp: string;
   /** Live NoteLine in `ProjectTask` if still present (enables bidirectional checkbox toggle!) */
@@ -371,7 +404,7 @@ export function buildDayProjectFootprintGroups(
     const displayItems: DisplayFootprintItem[] = [];
     const coveredLineIds = new Set<string>();
 
-    // 1. Add persisted footprint items (preserving outline order when line still exists)
+    // 1. Add persisted footprint items (strictly preserving historical snapshot text & ancestry!)
     if (persisted?.items) {
       for (const fp of Object.values(persisted.items)) {
         coveredLineIds.add(fp.lineId);
@@ -380,10 +413,37 @@ export function buildDayProjectFootprintGroups(
         const freshCrumb =
           liveIdx !== undefined ? splitLineBreadcrumb(proj.lines, liveIdx) : null;
 
-        const leafText = freshCrumb?.leafText || fp.leafText || fp.label;
-        const ancestorPath =
-          freshCrumb !== null ? freshCrumb.ancestorPath : fp.ancestorPath;
-        const fullLabel = freshCrumb?.fullLabel || fp.label;
+        // Strictly prefer historical snapshot saved at event time; only fall back to live breadcrumb if legacy snapshot is missing.
+        const savedLeaf = (fp.leafText || "").trim();
+        const savedAnc = (fp.ancestorPath || "").trim();
+        const savedLabel = (fp.label || "").trim();
+        let leafText = savedLeaf;
+        let ancestorPath: string | undefined = savedAnc || undefined;
+        let fullLabel = savedLabel;
+
+        if (!leafText && savedLabel) {
+          const parts = savedLabel.split(" › ").map((s) => s.trim()).filter(Boolean);
+          leafText = parts[parts.length - 1] || savedLabel;
+          if (!ancestorPath && parts.length > 1) {
+            ancestorPath = parts.slice(0, -1).join(" › ");
+          }
+        }
+        if (!leafText && freshCrumb) {
+          leafText = freshCrumb.leafText;
+          if (ancestorPath === undefined) ancestorPath = freshCrumb.ancestorPath;
+        }
+        if (!fullLabel) {
+          fullLabel = ancestorPath ? `${ancestorPath} › ${leafText}` : leafText;
+        }
+
+        const currentLeafText =
+          freshCrumb?.leafText && freshCrumb.leafText !== leafText
+            ? freshCrumb.leafText
+            : undefined;
+        const currentFullLabel =
+          freshCrumb?.fullLabel && freshCrumb.fullLabel !== fullLabel
+            ? freshCrumb.fullLabel
+            : undefined;
 
         displayItems.push({
           lineId: fp.lineId,
@@ -392,6 +452,8 @@ export function buildDayProjectFootprintGroups(
           leafText,
           ancestorPath,
           fullLabel,
+          currentLeafText,
+          currentFullLabel,
           timeHHMM: extractTimeHHMM(fp.ts),
           fullStamp: fp.ts,
           liveLine
@@ -512,9 +574,10 @@ export function buildDayProjectFootprintGroups(
     for (const idx of sortedLiveIndices) {
       const ln = proj.lines[idx];
       if (!ln || ln.type === "image") continue;
-      const text = cleanLineText(ln.html).replace(/^[•\-*\s]+/, "").trim();
-      if (!text) continue;
       const fp = itemByLineId.get(ln.id);
+      const liveText = cleanLineText(ln.html).replace(/^[•\-*\s]+/, "").trim();
+      const text = fp?.leafText || liveText;
+      if (!text) continue;
       rawTreeRows.push({
         rowId: ln.id,
         lineId: ln.id,

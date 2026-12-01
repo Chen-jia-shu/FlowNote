@@ -706,6 +706,108 @@ test("v2.3.0: Topic (课题) metadata, child task aggregation, and getDayFull to
   }
 });
 
+test("v2.3.3: historical footprints preserve snapshot labels after rename, and prose mentioning dates never triggers fake noteUpdate", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v233-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "proj_hist_guard";
+
+    // Project file with renamed line on 11-30 AND old notes (mtime 11-27) whose prose mentions 2026-11-29 / 11.29 / 11月29日
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 新课题名（30日改名后）",
+        "<!-- project-meta: created=2026-11-25T10:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [ ] 新父分组 <!-- id:ln_parent -->",
+        "  - [x] S1 上层作业 103652（30日已改新名） <!-- id:ln_item --> <!-- created:2026-11-29 10:00 --> <!-- done:2026-11-29 18:30 --> <!-- updated:2026-11-30 09:15 -->",
+        "",
+        "## 任务笔记",
+        "参考 2026-11-29 的参数设置，以及 11.29 和 11月29日 的集群日志对比。",
+        "- 计划把 2026-11-29 算完的数据统一整理",
+        "> 引用 2026-11-29 的原始输入文件",
+        "```text",
+        "### 2026-11-29 10:00 | 代码块里的假标题也不应触发",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    const oldMtime = new Date("2026-11-27T12:00:00Z");
+    fs.utimesSync(projPath, oldMtime, oldMtime);
+
+    // Persisted 2026-11-29 footprint captured the original name & ancestry at event time (no noteUpdate on 11-29!)
+    fs.writeFileSync(
+      store.footprintsPath,
+      JSON.stringify(
+        {
+          "2026-11-29": {
+            [projId]: {
+              projectId: projId,
+              projectTitle: "旧课题名（29日当时）",
+              items: {
+                ln_item: {
+                  lineId: "ln_item",
+                  baselineState: "todo",
+                  state: "done",
+                  label: "旧父分组 › S1 上层作业 104652（29日旧名）",
+                  leafText: "S1 上层作业 104652（29日旧名）",
+                  ancestorPath: "旧父分组",
+                  ts: "2026-11-29 18:30"
+                }
+              }
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    const day29 = store.getDayProjectFootprints("2026-11-29");
+    assert.equal(day29.length, 1);
+    assert.equal(day29[0].projectTitle, "旧课题名（29日当时）");
+    assert.equal(day29[0].currentProjectTitle, "新课题名（30日改名后）");
+    assert.equal(day29[0].items.length, 1);
+    assert.equal(day29[0].items[0].label, "旧父分组 › S1 上层作业 104652（29日旧名）");
+    assert.equal(day29[0].items[0].leafText, "S1 上层作业 104652（29日旧名）");
+    assert.equal(day29[0].items[0].ancestorPath, "旧父分组");
+    assert.equal(day29[0].items[0].currentLabel, "新父分组 › S1 上层作业 103652（30日已改新名）");
+    assert.equal(day29[0].items[0].ts, "2026-11-29 18:30");
+
+    // Prose / bullet / blockquote / fenced code mentioning 2026-11-29 MUST NOT produce a fake noteUpdate
+    assert.equal(day29[0].noteUpdate, undefined);
+
+    // Explicit dated Markdown heading (legacy note fallback) SHOULD still be recognized cleanly
+    const projExplicitId = "proj_explicit_heading";
+    fs.writeFileSync(
+      path.join(store.projectsDir, `${projExplicitId}.md`),
+      [
+        "# 显式带日期标题旧笔记",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务笔记",
+        "### 2026-11-29 21:53 | 集群参数验收结论",
+        "正文内容。",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    const day29WithHeading = store.getDayProjectFootprints("2026-11-29");
+    const explicitSummary = day29WithHeading.find((g) => g.projectId === projExplicitId);
+    assert.ok(explicitSummary?.noteUpdate, "Explicit dated Markdown heading should still be detected");
+    assert.equal(explicitSummary.noteUpdate?.source, "dated_heading");
+    assert.equal(explicitSummary.noteUpdate?.ts, "2026-11-29 21:53");
+    assert.equal(explicitSummary.noteUpdate?.heading, "集群参数验收结论");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 
