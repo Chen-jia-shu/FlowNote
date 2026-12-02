@@ -342,9 +342,13 @@ function findNoteHeadingForDate(notes: string | undefined, ymd: string): { ts: s
 
 export interface DisplayFootprintItem {
   lineId: string;
-  /** Recorded state on `ymd` ("done" | "doing" | "todo" where "todo" with baseline "absent" means newly added) */
+  /** Recorded state on `ymd` ("done" | "doing" | "todo" where "todo" with baseline "absent" means newly added or re-entered) */
   recordedState: FootprintCurrentState;
   isNewlyAdded: boolean;
+  /** True when an older task (created before `ymd`) re-entered this project on `ymd` */
+  isReentered?: boolean;
+  /** Original creation timestamp when `liveLine.createdAt` is present */
+  originalCreatedAt?: string;
   leafText: string;
   ancestorPath?: string;
   fullLabel: string;
@@ -392,6 +396,20 @@ export interface DayProjectFootprintGroup {
   noteUpdate?: { ts: string; timeHHMM: string; heading?: string };
 }
 
+function extractStampYmd(stamp: string | undefined, fallbackYear: string): string | null {
+  if (!stamp) return null;
+  const s = stamp.trim();
+  const full = s.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+  if (full) {
+    return `${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`;
+  }
+  const md = s.match(/^(\d{1,2})\.(\d{1,2})(?:\s|$)/);
+  if (md) {
+    return `${fallbackYear}-${md[1].padStart(2, "0")}-${md[2].padStart(2, "0")}`;
+  }
+  return null;
+}
+
 /**
  * Build the structured list of per-project footprint groups for `ymd`, fusing:
  * 1) Exact net-change records in `.flownote/footprints.json` (`dayBucket`)
@@ -406,6 +424,7 @@ export function buildDayProjectFootprintGroups(
   dayBucket?: Record<string, ProjectDayFootprintEntry>
 ): DayProjectFootprintGroup[] {
   const groups: DayProjectFootprintGroup[] = [];
+  const ymdYear = ymd.slice(0, 4);
 
   for (const proj of projects) {
     const persisted = dayBucket?.[proj.id];
@@ -457,10 +476,18 @@ export function buildDayProjectFootprintGroups(
             ? freshCrumb.fullLabel
             : undefined;
 
+        const originalCreatedAt = liveLine?.createdAt || liveLine?.origin || undefined;
+        const createdYmd = extractStampYmd(originalCreatedAt, ymdYear);
+        const isReentered = Boolean(
+          fp.baselineState === "absent" && createdYmd && createdYmd < ymd
+        );
+
         displayItems.push({
           lineId: fp.lineId,
           recordedState: fp.state,
-          isNewlyAdded: fp.baselineState === "absent" && fp.state === "todo",
+          isNewlyAdded: fp.baselineState === "absent" && fp.state === "todo" && !isReentered,
+          ...(isReentered ? { isReentered: true } : {}),
+          ...(originalCreatedAt ? { originalCreatedAt } : {}),
           leafText,
           ancestorPath,
           fullLabel,

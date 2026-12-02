@@ -902,6 +902,149 @@ test("v2.3.4: detects old-mtime asset byte edits and old-mtime restorations past
   }
 });
 
+test("v2.3.5: full verify_assets never eats get_changes_since events, unrelated project edits do not re-emit old dates, and re-entered old tasks are not labeled newly added", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v235-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    fs.mkdirSync(store.assetsDir, { recursive: true });
+    const oldTime = new Date("2026-11-20T08:00:00Z");
+
+    // 1. Setup daily note with attachment for verify_assets -> get_changes_since test
+    const pngPath = path.join(store.assetsDir, "chart.png");
+    fs.writeFileSync(pngPath, Buffer.from("CHART_V1_123456"));
+    fs.utimesSync(pngPath, oldTime, oldTime);
+    const notePath = path.join(store.dailyDir, "2026-11-25.md");
+    fs.writeFileSync(notePath, "- [x] 核对图表 ![图](assets/chart.png)\n", "utf8");
+    fs.utimesSync(notePath, oldTime, oldTime);
+
+    // Cold scan to build index
+    const init = store.getChangesReportSince("2026-11-19T00:00:00Z");
+    assert.ok(init.items.some((x) => x.kind === "daily" && x.id === "2026-11-25"));
+
+    const cursor1 = new Date(Date.now() + 5).toISOString();
+    while (Date.now() < new Date(cursor1).getTime() + 10) {
+      // advance clock
+    }
+
+    // Replace bytes keeping same size & OLD mtime, then run FULL verify_assets FIRST!
+    fs.writeFileSync(pngPath, Buffer.from("CHART_V2_654321"));
+    fs.utimesSync(pngPath, oldTime, oldTime);
+    const verifyRes1 = store.verifyAssets();
+    assert.equal(verifyRes1.okCount, 1);
+
+    // Subsequent get_changes_since MUST STILL report asset_modified!
+    const afterVerifyEdit = store.getChangesReportSince(cursor1);
+    const editedDaily = afterVerifyEdit.items.find((x) => x.kind === "daily" && x.id === "2026-11-25");
+    assert.ok(editedDaily, "Full verify_assets before get_changes_since MUST NOT eat old-mtime byte edit");
+    assert.equal(editedDaily.changeReason, "asset_modified");
+
+    // Delete asset -> observe asset_missing -> advance cursor -> restore with OLD mtime -> FULL verify_assets -> get_changes_since
+    const cursorBeforeDel = new Date(Date.now() + 5).toISOString();
+    while (Date.now() < new Date(cursorBeforeDel).getTime() + 10) {
+      // advance clock
+    }
+    fs.unlinkSync(pngPath);
+    const afterDel = store.getChangesReportSince(cursorBeforeDel);
+    const delDaily = afterDel.items.find((x) => x.kind === "daily" && x.id === "2026-11-25");
+    assert.ok(delDaily && delDaily.changeReason === "asset_missing");
+
+    const cursorAfterDel = new Date(new Date(delDaily.lastModified).getTime() + 10).toISOString();
+    while (Date.now() < new Date(cursorAfterDel).getTime() + 10) {
+      // advance clock
+    }
+    fs.writeFileSync(pngPath, Buffer.from("CHART_V2_654321"));
+    fs.utimesSync(pngPath, oldTime, oldTime);
+
+    // Run FULL verify_assets FIRST!
+    const verifyRes2 = store.verifyAssets();
+    assert.equal(verifyRes2.okCount, 1);
+
+    // Subsequent get_changes_since MUST STILL report the restoration!
+    const afterVerifyRestore = store.getChangesReportSince(cursorAfterDel);
+    const restoredDaily = afterVerifyRestore.items.find((x) => x.kind === "daily" && x.id === "2026-11-25");
+    assert.ok(restoredDaily, "Full verify_assets before get_changes_since MUST NOT eat old-mtime restoration");
+    assert.equal(restoredDaily.changeReason, "asset_modified");
+
+    // 2. Unrelated project note edit on Dec 2 MUST NOT re-emit unchanged Dec 1 11:00 completed task when cursor is Dec 1 21:24
+    const projId = "proj_no_reemit";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    const dec1DoneTime = new Date(2026, 11, 1, 11, 0, 0);
+    const dec1Cursor = new Date(2026, 11, 1, 21, 24, 0);
+    const dec2EditTime = new Date(2026, 11, 2, 19, 3, 0);
+
+    const dec1DailyPath = path.join(store.dailyDir, "2026-12-01.md");
+    fs.writeFileSync(dec1DailyPath, "- [x] 昨日例会\n", "utf8");
+    fs.utimesSync(dec1DailyPath, dec1DoneTime, dec1DoneTime);
+
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 无关编辑防重报测试",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [x] 12月1日上午已完成旧任务 <!-- id:ln_dec1 --> <!-- created:2026-11-24 21:02 --> <!-- done:2026-12-01 11:00 -->",
+        "- [ ] 11月24日创建的旧任务 <!-- id:ln_old_reenter --> <!-- created:2026-11-24 21:02 -->",
+        "",
+        "## 任务笔记",
+        "12月2日补充一段与旧任务无关的笔记。",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, dec2EditTime, dec2EditTime);
+
+    const changesSinceDec1Night = store.getChangesReportSince(dec1Cursor.toISOString());
+    assert.ok(
+      changesSinceDec1Night.items.some((x) => x.kind === "project" && x.id === projId),
+      "Modified project itself should be returned"
+    );
+    assert.equal(
+      changesSinceDec1Night.items.find((x) => x.kind === "daily" && x.id === "2026-12-01"),
+      undefined,
+      "Unrelated project edit on Dec 2 MUST NOT re-emit unchanged Dec 1 daily entry"
+    );
+
+    // 3. Old task (created 2026-11-24) re-entering 2026-12-02 footprint MUST be marked isReentered, not isNewlyAdded
+    fs.writeFileSync(
+      store.footprintsPath,
+      JSON.stringify(
+        {
+          "2026-12-02": {
+            [projId]: {
+              projectId: projId,
+              projectTitle: "无关编辑防重报测试",
+              items: {
+                ln_old_reenter: {
+                  lineId: "ln_old_reenter",
+                  baselineState: "absent",
+                  state: "todo",
+                  label: "11月24日创建的旧任务",
+                  leafText: "11月24日创建的旧任务",
+                  ts: "2026-12-02 20:37",
+                  updatedAtMs: dec2EditTime.getTime()
+                }
+              }
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    const dec2Fps = store.getDayProjectFootprints("2026-12-02");
+    const reenteredItem = dec2Fps.find((g) => g.projectId === projId)?.items.find((i) => i.lineId === "ln_old_reenter");
+    assert.ok(reenteredItem, "Re-entered item should appear in Dec 2 footprints");
+    assert.equal(reenteredItem.isNewlyAdded, false);
+    assert.equal(reenteredItem.isReentered, true);
+    assert.equal(reenteredItem.createdAt, "2026-11-24 21:02");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

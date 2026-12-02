@@ -75,6 +75,8 @@ export interface ProjectDayFootprintSummary {
     lineId: string;
     state: "done" | "doing" | "todo";
     isNewlyAdded: boolean;
+    isReentered?: boolean;
+    createdAt?: string;
     label: string;
     leafText?: string;
     ancestorPath?: string;
@@ -695,13 +697,43 @@ export class FlowNoteStore {
       if (isFullScan) {
         const prev = prevIdx[assetPath];
         if (status.exists && status.readable) {
-          if (!prev || !prev.exists || prev.sha256 !== status.sha256 || prev.mtimeMs !== status.mtimeMs) {
+          const shaChanged = Boolean(
+            prev &&
+              prev.exists &&
+              prev.readable &&
+              prev.sha256 &&
+              status.sha256 &&
+              prev.sha256 !== status.sha256
+          );
+          const restoredTransition = Boolean(prev && (!prev.exists || !prev.readable));
+          const contentChangedAtMs: number | undefined = shaChanged
+            ? Math.max(nowMs, status.mtimeMs ?? 0)
+            : Number.isFinite(prev?.contentChangedAtMs)
+              ? Number(prev.contentChangedAtMs)
+              : undefined;
+          const restoredAtMs: number | undefined = restoredTransition
+            ? Math.max(nowMs, status.mtimeMs ?? 0)
+            : Number.isFinite(prev?.restoredAtMs)
+              ? Number(prev.restoredAtMs)
+              : undefined;
+
+          if (
+            !prev ||
+            !prev.exists ||
+            !prev.readable ||
+            prev.sha256 !== status.sha256 ||
+            prev.mtimeMs !== status.mtimeMs ||
+            shaChanged ||
+            restoredTransition
+          ) {
             nextIdx[assetPath] = {
               exists: true,
               readable: true,
               sizeBytes: status.sizeBytes,
               sha256: status.sha256,
               mtimeMs: status.mtimeMs,
+              ...(contentChangedAtMs !== undefined ? { contentChangedAtMs } : {}),
+              ...(restoredAtMs !== undefined ? { restoredAtMs } : {}),
               seenAtMs: nowMs
             };
             idxDirty = true;
@@ -1029,10 +1061,26 @@ export class FlowNoteStore {
           const currentLabel =
             liveLabel && liveLabel !== snapshotLabel ? liveLabel : undefined;
 
+          const liveCreStamp = rowIdx >= 0 ? parsedRows[rowIdx]?.creStamp?.trim() : "";
+          const creYmdMatch = liveCreStamp
+            ? liveCreStamp.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/) ||
+              liveCreStamp.match(/^(\d{1,2})\.(\d{1,2})(?:\s|$)/)
+            : null;
+          const createdYmd = creYmdMatch
+            ? creYmdMatch.length === 4
+              ? `${creYmdMatch[1]}-${creYmdMatch[2].padStart(2, "0")}-${creYmdMatch[3].padStart(2, "0")}`
+              : `${date.slice(0, 4)}-${creYmdMatch[1].padStart(2, "0")}-${creYmdMatch[2].padStart(2, "0")}`
+            : null;
+          const isReentered = Boolean(
+            fp.baselineState === "absent" && createdYmd && createdYmd < date
+          );
+
           items.push({
             lineId: String(fp.lineId),
             state: fp.state === "done" ? "done" : fp.state === "doing" ? "doing" : "todo",
-            isNewlyAdded: fp.baselineState === "absent",
+            isNewlyAdded: fp.baselineState === "absent" && !isReentered,
+            ...(isReentered ? { isReentered: true } : {}),
+            ...(liveCreStamp ? { createdAt: liveCreStamp } : {}),
             label: snapshotLabel,
             ...(savedLeaf ? { leafText: savedLeaf } : {}),
             ...(savedAnc ? { ancestorPath: savedAnc } : {}),
@@ -1405,14 +1453,18 @@ export class FlowNoteStore {
         }
       }
       // For legacy/hand-written footprints.json entries lacking millisecond `updatedAtMs`,
-      // if footprints.json itself was modified >= sinceMs and `date >= sinceYmd`, credit `fpFileMtimeMs`
-      if (!hasExplicitMs && fpFileMtimeMs >= sinceMs && (date >= sinceYmd || maxMs + 60_000 >= sinceMs)) {
+      // only credit `fpFileMtimeMs` when there is no earlier explicit HH:mm timestamp strictly before `sinceMs`
+      if (
+        !hasExplicitMs &&
+        fpFileMtimeMs >= sinceMs &&
+        (maxMs === 0 ? date >= sinceYmd : maxMs + 60_000 >= sinceMs)
+      ) {
         maxMs = Math.max(maxMs, fpFileMtimeMs);
       }
       return maxMs;
     };
 
-    // Scan projects first so we also know if any modified project produced fallback footprints on `date >= sinceYmd`
+    // Scan projects first so we also know if any modified project produced fallback footprints with stamps >= sinceMs
     const projectFootprintTouchedDates = new Map<string, number>();
 
     for (const f of fs.readdirSync(this.projectsDir).filter((name) => name.endsWith(".md"))) {
@@ -1436,14 +1488,19 @@ export class FlowNoteStore {
       const migrationChanged = projMigrations.some((m) => m.epochMs >= sinceMs);
 
       if (contentChanged) {
-        // Collect any explicit YYYY-MM-DD status stamps >= sinceYmd inside this modified project
-        const dateMatches = raw.matchAll(/<!--\s*(?:done|doing|created):(\d{4}-\d{2}-\d{2})(?:\s+\d{2}:\d{2})?\s*-->/g);
+        // Collect ONLY explicit status stamps whose actual timestamp >= sinceMs (never inflate older dates with project mtime!)
+        const dateMatches = raw.matchAll(
+          /<!--\s*(?:done|doing|created):(\d{4}-\d{2}-\d{2})(\s+\d{2}:\d{2})?\s*-->/g
+        );
         for (const dm of dateMatches) {
           const d = dm[1];
-          if (d >= sinceYmd) {
+          const hhmm = dm[2] ? dm[2].trim() : "";
+          const fullStamp = hhmm ? `${d} ${hhmm}` : d;
+          const stampMs = this.parseFootprintStampMs(fullStamp, d);
+          if (hhmm ? stampMs >= sinceMs : d > sinceYmd) {
             projectFootprintTouchedDates.set(
               d,
-              Math.max(projectFootprintTouchedDates.get(d) ?? 0, stat.mtimeMs)
+              Math.max(projectFootprintTouchedDates.get(d) ?? 0, stampMs)
             );
           }
         }

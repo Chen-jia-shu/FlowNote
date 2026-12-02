@@ -379,8 +379,18 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                   )}
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[10px] border border-current/15 opacity-70 tabular-nums">
-                                  <span>＋ 新增{fp.timeHHMM ? ` ${fp.timeHHMM}` : ""}</span>
+                                <span
+                                  title={
+                                    fp.isReentered && fp.originalCreatedAt
+                                      ? `原创建于 ${fp.originalCreatedAt}，当日重新纳入`
+                                      : undefined
+                                  }
+                                  className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[10px] border border-current/15 opacity-70 tabular-nums"
+                                >
+                                  <span>
+                                    {fp.isReentered ? "↺ 重纳" : "＋ 新增"}
+                                    {fp.timeHHMM ? ` ${fp.timeHHMM}` : ""}
+                                  </span>
                                   {laterProgressedToDone ? (
                                     <span className="opacity-80">· 现已完</span>
                                   ) : laterProgressedToDoing ? (
