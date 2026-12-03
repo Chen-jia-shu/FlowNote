@@ -1044,6 +1044,183 @@ test("v2.3.5: full verify_assets never eats get_changes_since events, unrelated 
   }
 });
 
+test("v2.3.8: direct Markdown backfill of old-date task emits daily incremental entry while unrelated edit does not, and removing live line preserves historical isReentered", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v238-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "proj_backfill_reenter";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    const dec2DailyPath = path.join(store.dailyDir, "2026-12-02.md");
+
+    const dec2Morning = new Date(2026, 11, 2, 10, 0, 0);
+    const dec2Cursor = new Date(2026, 11, 2, 20, 41, 0);
+    const dec3Edit1 = new Date(2026, 11, 3, 10, 0, 0);
+    const dec3Edit2 = new Date(2026, 11, 3, 19, 30, 0);
+
+    // 1. Setup initial Dec 2 daily & project, then seed digest index via cold scan
+    fs.writeFileSync(dec2DailyPath, "- [x] 12月2日日常记录\n", "utf8");
+    fs.utimesSync(dec2DailyPath, dec2Morning, dec2Morning);
+
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 回填与历史重纳测试",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [x] 12月2日已完成原任务 <!-- id:ln_orig --> <!-- created:2026-11-24 21:02 --> <!-- done:2026-12-02 10:00 -->",
+        "- [ ] 11月24日旧任务（待重纳） <!-- id:ln_legacy_reenter --> <!-- created:2026-11-24 21:02 -->",
+        "",
+        "## 任务笔记",
+        "初始笔记。",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, dec2Morning, dec2Morning);
+
+    // Seed footprint digest index (baseline before Dec 2 20:41 cursor)
+    const baseline = store.getChangesReportSince("2026-11-01T00:00:00Z");
+    assert.ok(baseline.items.some((x) => x.kind === "project" && x.id === projId));
+
+    // Control 1: Unrelated prose edit on Dec 3 MUST NOT re-emit 2026-12-02!
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 回填与历史重纳测试",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [x] 12月2日已完成原任务 <!-- id:ln_orig --> <!-- created:2026-11-24 21:02 --> <!-- done:2026-12-02 10:00 -->",
+        "- [ ] 11月24日旧任务（待重纳） <!-- id:ln_legacy_reenter --> <!-- created:2026-11-24 21:02 -->",
+        "",
+        "## 任务笔记",
+        "初始笔记。",
+        "12月3日补充无关文字，旧任务行未改动。",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, dec3Edit1, dec3Edit1);
+
+    const afterUnrelated = store.getChangesReportSince(dec2Cursor.toISOString());
+    assert.ok(afterUnrelated.items.some((x) => x.kind === "project" && x.id === projId));
+    assert.equal(
+      afterUnrelated.items.find((x) => x.kind === "daily" && x.id === "2026-12-02"),
+      undefined,
+      "Unrelated project edit on Dec 3 MUST NOT emit unchanged 2026-12-02"
+    );
+
+    // Control 2: Real direct Markdown backfill on Dec 3 for 2026-12-02 12:00 (no footprints.json event, daily/2026-12-02.md untouched)
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 回填与历史重纳测试",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [x] 12月2日已完成原任务 <!-- id:ln_orig --> <!-- created:2026-11-24 21:02 --> <!-- done:2026-12-02 10:00 -->",
+        "- [x] 12月3日补录的12月2日回填任务 <!-- id:ln_backfill --> <!-- created:2026-12-02 11:30 --> <!-- done:2026-12-02 12:00 -->",
+        "- [ ] 11月24日旧任务（待重纳） <!-- id:ln_legacy_reenter --> <!-- created:2026-11-24 21:02 -->",
+        "",
+        "## 任务笔记",
+        "初始笔记。",
+        "12月3日补充无关文字，旧任务行未改动。",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, dec3Edit2, dec3Edit2);
+
+    const afterBackfill = store.getChangesReportSince(dec2Cursor.toISOString());
+    const dec2Entry = afterBackfill.items.find((x) => x.kind === "daily" && x.id === "2026-12-02");
+    assert.ok(dec2Entry, "Direct Markdown backfill for 2026-12-02 MUST emit daily 2026-12-02 in get_changes_since");
+    assert.equal(dec2Entry.changeReason, "project_footprint");
+    const backfilledItem = dec2Entry.projectFootprints
+      ?.find((g) => g.projectId === projId)
+      ?.items.find((i) => i.lineId === "ln_backfill");
+    assert.ok(backfilledItem, "Backfilled item should appear inside 2026-12-02 projectFootprints");
+    assert.equal(backfilledItem.ts, "2026-12-02 12:00");
+
+    // 2. Removing the live line from project .md MUST NOT flip a re-entered historical task back to isNewlyAdded
+    fs.writeFileSync(
+      store.footprintsPath,
+      JSON.stringify(
+        {
+          "2026-12-02": {
+            [projId]: {
+              projectId: projId,
+              projectTitle: "回填与历史重纳测试",
+              items: {
+                // Case A: v2.3.8 native persisted snapshot with createdAt & isReentered
+                ln_native_reenter: {
+                  lineId: "ln_native_reenter",
+                  baselineState: "absent",
+                  state: "todo",
+                  label: "11月24日旧任务（原生快照）",
+                  leafText: "11月24日旧任务（原生快照）",
+                  ts: "2026-12-02 20:37",
+                  createdAt: "2026-11-24 21:02",
+                  isReentered: true,
+                  updatedAtMs: dec2Cursor.getTime()
+                },
+                // Case B: legacy v2.3.7 snapshot without fp.createdAt/isReentered, relying on indexed lineCreatedAt
+                ln_legacy_reenter: {
+                  lineId: "ln_legacy_reenter",
+                  baselineState: "absent",
+                  state: "todo",
+                  label: "11月24日旧任务（待重纳）",
+                  leafText: "11月24日旧任务（待重纳）",
+                  ts: "2026-12-02 20:37",
+                  updatedAtMs: dec2Cursor.getTime()
+                }
+              }
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    // Delete BOTH live lines from the project .md (keeping the project and footprints.json intact)
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 回填与历史重纳测试",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [x] 12月2日已完成原任务 <!-- id:ln_orig --> <!-- created:2026-11-24 21:02 --> <!-- done:2026-12-02 10:00 -->",
+        "",
+        "## 任务笔记",
+        "已移除旧任务当前行。",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    const dec2AfterDelete = store.getDayProjectFootprints("2026-12-02");
+    const group = dec2AfterDelete.find((g) => g.projectId === projId);
+    assert.ok(group);
+
+    const nativeItem = group.items.find((i) => i.lineId === "ln_native_reenter");
+    assert.ok(nativeItem);
+    assert.equal(nativeItem.isNewlyAdded, false, "Native persisted snapshot must stay isNewlyAdded=false after live line removal");
+    assert.equal(nativeItem.isReentered, true);
+    assert.equal(nativeItem.createdAt, "2026-11-24 21:02");
+
+    const legacyItem = group.items.find((i) => i.lineId === "ln_legacy_reenter");
+    assert.ok(legacyItem);
+    assert.equal(legacyItem.isNewlyAdded, false, "Legacy snapshot backed by digest index must also stay isNewlyAdded=false after live line removal");
+    assert.equal(legacyItem.isReentered, true);
+    assert.equal(legacyItem.createdAt, "2026-11-24 21:02");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

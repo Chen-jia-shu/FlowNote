@@ -443,6 +443,7 @@ export class FlowNoteStore {
   public readonly deletionsLogPath: string;
   public readonly footprintsPath: string;
   public readonly assetIndexPath: string;
+  public readonly footprintDigestIndexPath: string;
 
   constructor(baseDir: string = getDefaultFlowNoteDir()) {
     this.baseDir = path.resolve(baseDir);
@@ -455,6 +456,7 @@ export class FlowNoteStore {
     this.deletionsLogPath = path.join(this.metaDir, "deletions.jsonl");
     this.footprintsPath = path.join(this.metaDir, "footprints.json");
     this.assetIndexPath = path.join(this.metaDir, "asset-index.json");
+    this.footprintDigestIndexPath = path.join(this.metaDir, "footprint-digest-index.json");
     this.ensureDirs();
   }
 
@@ -793,6 +795,49 @@ export class FlowNoteStore {
     }
   }
 
+  private loadFootprintDigestIndex(): {
+    byProjectDate: Record<string, { sha256: string; changedAtMs: number; maxStampMs: number }>;
+    projectsSeen: Record<string, number>;
+    lineCreatedAt: Record<string, string>;
+  } {
+    const empty = { byProjectDate: {}, projectsSeen: {}, lineCreatedAt: {} };
+    if (!fs.existsSync(this.footprintDigestIndexPath)) return empty;
+    try {
+      const raw = fs.readFileSync(this.footprintDigestIndexPath, "utf8").trim();
+      if (!raw) return empty;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return empty;
+      return {
+        byProjectDate:
+          parsed.byProjectDate && typeof parsed.byProjectDate === "object"
+            ? parsed.byProjectDate
+            : {},
+        projectsSeen:
+          parsed.projectsSeen && typeof parsed.projectsSeen === "object"
+            ? parsed.projectsSeen
+            : {},
+        lineCreatedAt:
+          parsed.lineCreatedAt && typeof parsed.lineCreatedAt === "object"
+            ? parsed.lineCreatedAt
+            : {}
+      };
+    } catch {
+      return empty;
+    }
+  }
+
+  private saveFootprintDigestIndex(index: {
+    byProjectDate: Record<string, { sha256: string; changedAtMs: number; maxStampMs: number }>;
+    projectsSeen: Record<string, number>;
+    lineCreatedAt: Record<string, string>;
+  }): void {
+    try {
+      this.atomicWrite(this.footprintDigestIndexPath, JSON.stringify(index, null, 2));
+    } catch {
+      // ignore if read-only filesystem
+    }
+  }
+
   private nearestExistingDirMtimeMs(relPath: string): number {
     const resolvedBase = path.resolve(this.baseDir);
     let cur = path.dirname(path.resolve(resolvedBase, relPath));
@@ -935,6 +980,7 @@ export class FlowNoteStore {
     };
 
     const fpMap = this.loadFootprintsMap();
+    const digestIndex = this.loadFootprintDigestIndex();
     const dayBucket = fpMap[date] || {};
     const summaries: ProjectDayFootprintSummary[] = [];
 
@@ -1061,26 +1107,31 @@ export class FlowNoteStore {
           const currentLabel =
             liveLabel && liveLabel !== snapshotLabel ? liveLabel : undefined;
 
-          const liveCreStamp = rowIdx >= 0 ? parsedRows[rowIdx]?.creStamp?.trim() : "";
-          const creYmdMatch = liveCreStamp
-            ? liveCreStamp.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/) ||
-              liveCreStamp.match(/^(\d{1,2})\.(\d{1,2})(?:\s|$)/)
+          const savedCreStamp = typeof fp.createdAt === "string" ? fp.createdAt.trim() : "";
+          const liveCreStamp = rowIdx >= 0 ? (parsedRows[rowIdx]?.creStamp?.trim() ?? "") : "";
+          const indexedCreStamp =
+            digestIndex.lineCreatedAt[`${id}:${String(fp.lineId)}`]?.trim() ?? "";
+          const effectiveCreStamp = savedCreStamp || liveCreStamp || indexedCreStamp;
+          const creYmdMatch = effectiveCreStamp
+            ? effectiveCreStamp.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/) ||
+              effectiveCreStamp.match(/^(\d{1,2})\.(\d{1,2})(?:\s|$)/)
             : null;
           const createdYmd = creYmdMatch
             ? creYmdMatch.length === 4
               ? `${creYmdMatch[1]}-${creYmdMatch[2].padStart(2, "0")}-${creYmdMatch[3].padStart(2, "0")}`
               : `${date.slice(0, 4)}-${creYmdMatch[1].padStart(2, "0")}-${creYmdMatch[2].padStart(2, "0")}`
             : null;
-          const isReentered = Boolean(
-            fp.baselineState === "absent" && createdYmd && createdYmd < date
-          );
+          const isReentered =
+            typeof fp.isReentered === "boolean"
+              ? fp.isReentered
+              : Boolean(fp.baselineState === "absent" && createdYmd && createdYmd < date);
 
           items.push({
             lineId: String(fp.lineId),
             state: fp.state === "done" ? "done" : fp.state === "doing" ? "doing" : "todo",
             isNewlyAdded: fp.baselineState === "absent" && !isReentered,
             ...(isReentered ? { isReentered: true } : {}),
-            ...(liveCreStamp ? { createdAt: liveCreStamp } : {}),
+            ...(effectiveCreStamp ? { createdAt: effectiveCreStamp } : {}),
             label: snapshotLabel,
             ...(savedLeaf ? { leafText: savedLeaf } : {}),
             ...(savedAnc ? { ancestorPath: savedAnc } : {}),
@@ -1464,8 +1515,15 @@ export class FlowNoteStore {
       return maxMs;
     };
 
-    // Scan projects first so we also know if any modified project produced fallback footprints with stamps >= sinceMs
+    // Scan projects first so we also know if any modified project produced fallback footprints or backfilled old dates
     const projectFootprintTouchedDates = new Map<string, number>();
+    const prevDigestIndex = this.loadFootprintDigestIndex();
+    const nextDigestIndex = {
+      byProjectDate: { ...prevDigestIndex.byProjectDate },
+      projectsSeen: { ...prevDigestIndex.projectsSeen },
+      lineCreatedAt: { ...prevDigestIndex.lineCreatedAt }
+    };
+    let digestIndexDirty = false;
 
     for (const f of fs.readdirSync(this.projectsDir).filter((name) => name.endsWith(".md"))) {
       const id = f.slice(0, -3);
@@ -1487,23 +1545,151 @@ export class FlowNoteStore {
       const assetChanged = assetEval.modifiedChanged || assetEval.missingChanged;
       const migrationChanged = projMigrations.some((m) => m.epochMs >= sinceMs);
 
-      if (contentChanged) {
-        // Collect ONLY explicit status stamps whose actual timestamp >= sinceMs (never inflate older dates with project mtime!)
-        const dateMatches = raw.matchAll(
+      // Parse dated outline status lines & progress log lines to compute per-(projectId, date) footprint digests
+      const notesAnchorIdx = raw.indexOf("<!-- flownote:notes-start -->");
+      const notesHdrIdx = raw.indexOf("\n## 任务笔记\n");
+      const notesSplit =
+        notesAnchorIdx >= 0 ? notesAnchorIdx : notesHdrIdx >= 0 ? notesHdrIdx : -1;
+      const beforeNotes = notesSplit >= 0 ? raw.slice(0, notesSplit) : raw;
+      const logSplit = beforeNotes.indexOf("\n## 进展手记");
+      const mainBody = logSplit >= 0 ? beforeNotes.slice(0, logSplit) : beforeNotes;
+      const logBody = logSplit >= 0 ? beforeNotes.slice(logSplit) : "";
+
+      const dateBuckets = new Map<
+        string,
+        { lines: Set<string>; maxStampMs: number; stampHit: boolean }
+      >();
+      const recordDatedLine = (d: string, hhmm: string, signature: string) => {
+        if (!DATE_RE.test(d)) return;
+        const fullStamp = hhmm ? `${d} ${hhmm}` : d;
+        const stampMs = this.parseFootprintStampMs(fullStamp, d);
+        const hit = contentChanged && (hhmm ? stampMs >= sinceMs : d > sinceYmd);
+        let bucket = dateBuckets.get(d);
+        if (!bucket) {
+          bucket = { lines: new Set<string>(), maxStampMs: 0, stampHit: false };
+          dateBuckets.set(d, bucket);
+        }
+        bucket.lines.add(signature);
+        if (stampMs > bucket.maxStampMs) bucket.maxStampMs = stampMs;
+        if (hit) bucket.stampHit = true;
+      };
+
+      for (const rawLn of mainBody.split(/\r?\n/)) {
+        const trimmed = rawLn.trim();
+        if (!trimmed) continue;
+        const idMatch = trimmed.match(/<!--\s*id:([a-zA-Z0-9_-]+)\s*-->/);
+        const creMatch = trimmed.match(/<!--\s*created:([^>]+?)\s*-->/);
+        if (idMatch && creMatch) {
+          const lineKey = `${id}:${idMatch[1].trim()}`;
+          const creVal = creMatch[1].trim();
+          if (creVal && nextDigestIndex.lineCreatedAt[lineKey] !== creVal) {
+            nextDigestIndex.lineCreatedAt[lineKey] = creVal;
+            digestIndexDirty = true;
+          }
+        }
+        const stampMatches = trimmed.matchAll(
           /<!--\s*(?:done|doing|created):(\d{4}-\d{2}-\d{2})(\s+\d{2}:\d{2})?\s*-->/g
         );
-        for (const dm of dateMatches) {
-          const d = dm[1];
-          const hhmm = dm[2] ? dm[2].trim() : "";
-          const fullStamp = hhmm ? `${d} ${hhmm}` : d;
-          const stampMs = this.parseFootprintStampMs(fullStamp, d);
-          if (hhmm ? stampMs >= sinceMs : d > sinceYmd) {
+        for (const sm of stampMatches) {
+          recordDatedLine(sm[1], sm[2] ? sm[2].trim() : "", trimmed);
+        }
+      }
+
+      for (const rawLn of logBody.split(/\r?\n/)) {
+        const trimmed = rawLn.trim();
+        const lm = trimmed.match(/^-\s*`(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?[^`]*`\s*(.+)$/);
+        if (lm) {
+          recordDatedLine(lm[1], lm[2] ?? "", trimmed);
+        }
+      }
+
+      const projectPreviouslySeen = prevDigestIndex.projectsSeen[id] !== undefined;
+      for (const [d, bucket] of dateBuckets.entries()) {
+        const digest = sha256Hex(Array.from(bucket.lines).sort().join("\n"));
+        const key = `${id}:${d}`;
+        const prev = prevDigestIndex.byProjectDate[key];
+        if (prev && prev.sha256 === digest) {
+          // Unchanged date bucket: emit ONLY if its previously recorded change/stamp is >= sinceMs
+          if (prev.changedAtMs >= sinceMs) {
             projectFootprintTouchedDates.set(
               d,
-              Math.max(projectFootprintTouchedDates.get(d) ?? 0, stampMs)
+              Math.max(projectFootprintTouchedDates.get(d) ?? 0, prev.changedAtMs)
+            );
+          } else if (bucket.stampHit) {
+            projectFootprintTouchedDates.set(
+              d,
+              Math.max(projectFootprintTouchedDates.get(d) ?? 0, bucket.maxStampMs)
+            );
+          }
+        } else if (prev && prev.sha256 !== digest) {
+          // Real modification or backfill on an existing date bucket!
+          const changedAtMs = Math.max(nowMs, stat.mtimeMs);
+          nextDigestIndex.byProjectDate[key] = {
+            sha256: digest,
+            changedAtMs,
+            maxStampMs: bucket.maxStampMs
+          };
+          digestIndexDirty = true;
+          if (changedAtMs >= sinceMs) {
+            projectFootprintTouchedDates.set(
+              d,
+              Math.max(projectFootprintTouchedDates.get(d) ?? 0, changedAtMs)
+            );
+          }
+        } else if (projectPreviouslySeen && contentChanged) {
+          // Project was already indexed and a brand-new dated line (e.g. direct Markdown backfill of an old date) appeared!
+          const changedAtMs = Math.max(nowMs, stat.mtimeMs);
+          nextDigestIndex.byProjectDate[key] = {
+            sha256: digest,
+            changedAtMs,
+            maxStampMs: bucket.maxStampMs
+          };
+          digestIndexDirty = true;
+          if (changedAtMs >= sinceMs) {
+            projectFootprintTouchedDates.set(
+              d,
+              Math.max(projectFootprintTouchedDates.get(d) ?? 0, changedAtMs)
+            );
+          }
+        } else {
+          // Cold start for this project: seed changedAtMs with actual stamp timestamp so historical dates never false-alarm
+          nextDigestIndex.byProjectDate[key] = {
+            sha256: digest,
+            changedAtMs: bucket.maxStampMs,
+            maxStampMs: bucket.maxStampMs
+          };
+          digestIndexDirty = true;
+          if (bucket.stampHit) {
+            projectFootprintTouchedDates.set(
+              d,
+              Math.max(projectFootprintTouchedDates.get(d) ?? 0, bucket.maxStampMs)
             );
           }
         }
+      }
+
+      if (projectPreviouslySeen && contentChanged) {
+        const prefix = `${id}:`;
+        for (const existingKey of Object.keys(prevDigestIndex.byProjectDate)) {
+          if (!existingKey.startsWith(prefix)) continue;
+          const existingDate = existingKey.slice(prefix.length);
+          if (!dateBuckets.has(existingDate)) {
+            delete nextDigestIndex.byProjectDate[existingKey];
+            digestIndexDirty = true;
+            const changedAtMs = Math.max(nowMs, stat.mtimeMs);
+            if (changedAtMs >= sinceMs) {
+              projectFootprintTouchedDates.set(
+                existingDate,
+                Math.max(projectFootprintTouchedDates.get(existingDate) ?? 0, changedAtMs)
+              );
+            }
+          }
+        }
+      }
+
+      if (nextDigestIndex.projectsSeen[id] !== stat.mtimeMs) {
+        nextDigestIndex.projectsSeen[id] = stat.mtimeMs;
+        digestIndexDirty = true;
       }
 
       if (contentChanged || assetChanged || migrationChanged) {
@@ -1627,6 +1813,9 @@ export class FlowNoteStore {
 
     if (assetIndexDirty && process.env.FLOWNOTE_READONLY !== "true") {
       this.saveAssetIndex(nextAssetIndex);
+    }
+    if (digestIndexDirty && process.env.FLOWNOTE_READONLY !== "true") {
+      this.saveFootprintDigestIndex(nextDigestIndex);
     }
 
     entries.sort((a, b) => b.lastModified.localeCompare(a.lastModified));

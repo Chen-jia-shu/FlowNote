@@ -196,6 +196,10 @@ export interface ProjectLineFootprint {
   ancestorPath?: string;
   /** Timestamp "YYYY-MM-DD HH:mm" when this state was recorded on that day */
   ts: string;
+  /** Original creation timestamp captured at event time so removing the live line preserves re-entry history */
+  createdAt?: string;
+  /** True when an older task (created before the footprint date) re-entered this project on that day */
+  isReentered?: boolean;
   /** Epoch milliseconds when this footprint entry was last mutated (used by MCP get_changes_since) */
   updatedAtMs?: number;
 }

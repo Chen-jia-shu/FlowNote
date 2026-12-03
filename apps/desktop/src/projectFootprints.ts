@@ -105,6 +105,20 @@ function extractLatestNoteHeading(prevNotes: string, nextNotes: string): string 
   return undefined;
 }
 
+function extractStampYmd(stamp: string | undefined, fallbackYear: string): string | null {
+  if (!stamp) return null;
+  const s = stamp.trim();
+  const full = s.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+  if (full) {
+    return `${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`;
+  }
+  const md = s.match(/^(\d{1,2})\.(\d{1,2})(?:\s|$)/);
+  if (md) {
+    return `${fallbackYear}-${md[1].padStart(2, "0")}-${md[2].padStart(2, "0")}`;
+  }
+  return null;
+}
+
 /**
  * Pure diff engine: compares `prevProj` -> `nextProj` on `ymd` and updates `prevMap`
  * with automatic same-day net-zero cancelation (accidental clicks reverting to `baselineState`
@@ -135,6 +149,7 @@ export function recordProjectDiffFootprints(
   }
 
   const nowMs = Date.now();
+  const ymdYear = ymd.slice(0, 4);
   const nextSeenIds = new Set<string>();
   nextProj.lines.forEach((line, idx) => {
     nextSeenIds.add(line.id);
@@ -152,9 +167,16 @@ export function recordProjectDiffFootprints(
     }
 
     const { fullLabel, leafText, ancestorPath } = splitLineBreadcrumb(nextProj.lines, idx);
+    const origCreatedAt =
+      (existing?.createdAt || line.createdAt || line.origin || "").trim() || undefined;
+    const createdYmd = extractStampYmd(origCreatedAt, ymdYear);
 
     if (prevState !== nextState) {
       const baseline: FootprintBaselineState = existing ? existing.baselineState : prevState;
+      const isReentered =
+        typeof existing?.isReentered === "boolean"
+          ? existing.isReentered
+          : Boolean(baseline === "absent" && createdYmd && createdYmd < ymd);
       // Same-day net-zero check: if user cycled back to the exact baseline state at start of day, cancel!
       if (baseline !== "absent" && nextState === baseline) {
         if (existing) {
@@ -170,22 +192,34 @@ export function recordProjectDiffFootprints(
           leafText,
           ancestorPath,
           ts: nowStamp,
+          ...(origCreatedAt ? { createdAt: origCreatedAt } : {}),
+          ...(isReentered ? { isReentered: true } : {}),
           updatedAtMs: nowMs
         };
         mutated = true;
       }
     } else if (existing) {
       // Status unchanged, but refresh label if text or parent breadcrumb was refined
+      const nextIsReentered =
+        typeof existing.isReentered === "boolean"
+          ? existing.isReentered
+          : Boolean(existing.baselineState === "absent" && createdYmd && createdYmd < ymd);
+      const needsMetaBackfill =
+        (!existing.createdAt && Boolean(origCreatedAt)) ||
+        (existing.isReentered === undefined && nextIsReentered);
       if (
         existing.label !== fullLabel ||
         existing.leafText !== leafText ||
-        existing.ancestorPath !== ancestorPath
+        existing.ancestorPath !== ancestorPath ||
+        needsMetaBackfill
       ) {
         nextItems[line.id] = {
           ...existing,
           label: fullLabel,
           leafText,
           ancestorPath,
+          ...(origCreatedAt ? { createdAt: origCreatedAt } : {}),
+          ...(nextIsReentered ? { isReentered: true } : {}),
           updatedAtMs: nowMs
         };
         mutated = true;
@@ -396,20 +430,6 @@ export interface DayProjectFootprintGroup {
   noteUpdate?: { ts: string; timeHHMM: string; heading?: string };
 }
 
-function extractStampYmd(stamp: string | undefined, fallbackYear: string): string | null {
-  if (!stamp) return null;
-  const s = stamp.trim();
-  const full = s.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
-  if (full) {
-    return `${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`;
-  }
-  const md = s.match(/^(\d{1,2})\.(\d{1,2})(?:\s|$)/);
-  if (md) {
-    return `${fallbackYear}-${md[1].padStart(2, "0")}-${md[2].padStart(2, "0")}`;
-  }
-  return null;
-}
-
 /**
  * Build the structured list of per-project footprint groups for `ymd`, fusing:
  * 1) Exact net-change records in `.flownote/footprints.json` (`dayBucket`)
@@ -476,11 +496,13 @@ export function buildDayProjectFootprintGroups(
             ? freshCrumb.fullLabel
             : undefined;
 
-        const originalCreatedAt = liveLine?.createdAt || liveLine?.origin || undefined;
+        const originalCreatedAt =
+          fp.createdAt || liveLine?.createdAt || liveLine?.origin || undefined;
         const createdYmd = extractStampYmd(originalCreatedAt, ymdYear);
-        const isReentered = Boolean(
-          fp.baselineState === "absent" && createdYmd && createdYmd < ymd
-        );
+        const isReentered =
+          typeof fp.isReentered === "boolean"
+            ? fp.isReentered
+            : Boolean(fp.baselineState === "absent" && createdYmd && createdYmd < ymd);
 
         displayItems.push({
           lineId: fp.lineId,
