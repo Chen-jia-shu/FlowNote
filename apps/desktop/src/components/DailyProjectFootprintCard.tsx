@@ -301,13 +301,13 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                 isPureNumbered
                                   ? "min-w-[18px] px-0.5"
                                   : isNumberedTodo
-                                    ? "inline-flex items-start gap-1 shrink-0"
+                                    ? "inline-flex items-center gap-1 shrink-0"
                                     : "w-[15px]"
-                              } shrink-0 inline-flex items-start justify-center`}
+                              } h-[1.52em] shrink-0 inline-flex items-center justify-center`}
                             >
                               {isPureNumbered ? (
                                 <span
-                                  className="mt-[0.14em] text-[0.95em] font-semibold tabular-nums leading-snug select-none"
+                                  className="text-[0.95em] font-semibold tabular-nums leading-none select-none"
                                   style={{ color: accentText }}
                                 >
                                   {row.orderedMarker || "1."}
@@ -316,7 +316,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                 <>
                                   {isNumberedTodo && row.orderedMarker && (
                                     <span
-                                      className="mt-[0.14em] text-[0.92em] font-semibold tabular-nums leading-snug select-none"
+                                      className="text-[0.92em] font-semibold tabular-nums leading-none select-none"
                                       style={{ color: accentText }}
                                     >
                                       {row.orderedMarker}
@@ -336,7 +336,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                   />
                                 </>
                               ) : (
-                                <span className="mt-[0.58em] w-[4.5px] h-[4.5px] rounded-full bg-current opacity-55" />
+                                <span className="w-[4.5px] h-[4.5px] rounded-full bg-current opacity-55" />
                               )}
                             </span>
 

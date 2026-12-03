@@ -2084,19 +2084,20 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       line.type === "numbered"
                         ? "min-w-[15px]"
                         : line.type === "todo" && line.numberStyle
-                          ? "inline-flex items-start gap-1 shrink-0"
+                          ? "inline-flex items-center gap-1 shrink-0"
                           : "w-[15px]"
-                    } shrink-0 inline-flex items-start justify-center`}
+                    } shrink-0 inline-flex items-center justify-center`}
+                    style={{ height: `${settings.lineHeight}em` }}
                   >
                     {line.type === "numbered" ? (
                       <button
                         type="button"
                         onClick={(e) => handleRowContextMenu(e, line.id)}
                         title="有序标题（自动编号）· 点击切换序号样式或转为待办"
-                        className={`tabular-nums whitespace-nowrap select-none cursor-pointer rounded px-0.5 -mx-0.5 hover:bg-current/10 transition-colors ${
+                        className={`tabular-nums whitespace-nowrap select-none cursor-pointer rounded px-0.5 -mx-0.5 hover:bg-current/10 transition-colors leading-none ${
                           isChild ? "font-medium text-[0.95em]" : "font-semibold text-[1em]"
                         }`}
-                        style={{ color: settings.headerColor, lineHeight: `${settings.lineHeight}em` }}
+                        style={{ color: settings.headerColor }}
                       >
                         {formatOrderedMarker(orderedNumbers.get(line.id) ?? 1, line.numberStyle || rootNumStyle)}
                       </button>
@@ -2107,10 +2108,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             type="button"
                             onClick={(e) => handleRowContextMenu(e, line.id)}
                             title="序号 + 待办组合（自动编号）· 点击切换序号样式"
-                            className={`tabular-nums whitespace-nowrap select-none cursor-pointer rounded px-0.5 -mx-0.5 hover:bg-current/10 transition-colors ${
+                            className={`tabular-nums whitespace-nowrap select-none cursor-pointer rounded px-0.5 -mx-0.5 hover:bg-current/10 transition-colors leading-none ${
                               isChild ? "font-medium text-[0.94em]" : "font-semibold text-[0.98em]"
                             }`}
-                            style={{ color: settings.headerColor, lineHeight: `${settings.lineHeight}em` }}
+                            style={{ color: settings.headerColor }}
                           >
                             {formatOrderedMarker(orderedNumbers.get(line.id) ?? 1, line.numberStyle)}
                           </button>
@@ -2134,8 +2135,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         title="点击可转为三态待办勾选框"
                         className={`${
                           isChild
-                            ? "mt-[0.62em] w-[4px] h-[4px] opacity-40"
-                            : "mt-[0.58em] w-[5px] h-[5px] opacity-50"
+                            ? "w-[4px] h-[4px] opacity-40"
+                            : "w-[5px] h-[5px] opacity-50"
                         } rounded-full bg-current shrink-0 select-none cursor-pointer`}
                       />
                     ) : (

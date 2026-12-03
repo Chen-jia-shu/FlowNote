@@ -25,8 +25,8 @@ export const TriStateCheckbox: React.FC<TriStateCheckboxProps> = ({
   onCycle
 }) => {
   const sizeClass = isChild
-    ? "mt-[4.5px] w-[13.5px] h-[13.5px] rounded-[3.5px]"
-    : "mt-[4px] w-[15px] h-[15px] rounded-[4px]";
+    ? "w-[13.5px] h-[13.5px] rounded-[3.5px]"
+    : "w-[15px] h-[15px] rounded-[4px]";
 
   if (line.done) {
     return (

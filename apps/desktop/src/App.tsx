@@ -3427,7 +3427,8 @@ export default function App() {
             data-checkbox-anchor
             className={`relative z-10 ${
               line.type === "numbered" ? "min-w-[15px]" : "w-[15px]"
-            } shrink-0 inline-flex items-start justify-center`}
+            } shrink-0 inline-flex items-center justify-center`}
+            style={{ height: `${settings.lineHeight}em` }}
           >
             {line.type === "numbered" ? (
               <span
