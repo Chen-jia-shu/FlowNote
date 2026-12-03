@@ -1243,14 +1243,20 @@ export default function App() {
     [archivedWeeks, visibleDateSet]
   );
 
-  // Auto-position viewport cleanly onto Today / Current Week on initial load
+  // Auto-position viewport cleanly onto Today whenever entering/returning to Time Flow
   useEffect(() => {
-    if (!loaded || activePageTab !== "weekly" || didAutoScrollTodayRef.current) return;
-    didAutoScrollTodayRef.current = true;
+    if (!loaded || activePageTab !== "weekly") return;
+    if (didAutoScrollTodayRef.current) {
+      // One-shot skip when jumpToDate explicitly targeted another date
+      didAutoScrollTodayRef.current = false;
+      return;
+    }
+    setWeekOffset(0);
+    setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
     window.requestAnimationFrame(() => {
       const target =
-        document.getElementById(`week-block-0`) ||
-        document.getElementById(`day-block-${todayYMD}`);
+        document.getElementById(`day-block-${todayYMD}`) ||
+        document.getElementById(`week-block-0`);
       target?.scrollIntoView({ behavior: "auto", block: "start" });
     });
   }, [loaded, activePageTab, todayYMD]);
@@ -1312,6 +1318,9 @@ export default function App() {
   };
 
   const jumpToDate = (ymd: string) => {
+    if (ymd !== todayYMD) {
+      didAutoScrollTodayRef.current = true;
+    }
     const target = parseYMD(ymd);
     const base = parseYMD(todayYMD);
     let offset = 0;
@@ -3422,7 +3431,7 @@ export default function App() {
           >
             {line.type === "numbered" ? (
               <span
-                className="font-ui font-semibold tabular-nums select-none whitespace-nowrap leading-[1.65em] text-[0.92em]"
+                className="font-semibold tabular-nums select-none whitespace-nowrap leading-[1.65em] text-[0.95em]"
                 style={{ color: settings.headerColor }}
               >
                 {formatOrderedMarker(
@@ -5355,7 +5364,7 @@ export default function App() {
                               key={ymd}
                               id={`day-block-${ymd}`}
                               data-day-section={ymd}
-                              className={`pb-2.5 border-b border-current/8 last:border-b-0 last:pb-1.5 ${isFlashed ? "codex-flash" : ""}`}
+                              className={`scroll-mt-12 pb-2.5 border-b border-current/8 last:border-b-0 last:pb-1.5 ${isFlashed ? "codex-flash" : ""}`}
                             >
                               <div
                                 onClick={() => {

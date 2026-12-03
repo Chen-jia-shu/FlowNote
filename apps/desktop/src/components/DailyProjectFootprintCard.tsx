@@ -220,11 +220,13 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                       const childStats = tree.parentStats.get(row.rowId);
                       const fp = row.footprint;
 
-                      const isNumbered = Boolean(
-                        row.orderedMarker || row.liveLine?.type === "numbered"
+                      const isPureNumbered = Boolean(row.liveLine?.type === "numbered");
+                      const isNumberedTodo = Boolean(
+                        row.liveLine?.type === "todo" && row.orderedMarker
                       );
+                      const isNumbered = isPureNumbered;
                       const canLiveCycle = Boolean(
-                        !isNumbered && row.liveLine && row.liveLine.type === "todo" && row.lineId
+                        !isPureNumbered && row.liveLine && row.liveLine.type === "todo" && row.lineId
                       );
                       const liveState = row.liveLine
                         ? row.liveLine.done
@@ -244,7 +246,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                         fp.recordedState === "todo" &&
                         liveState === "doing";
 
-                      const displayBoxLine: NoteLine | null = isNumbered
+                      const displayBoxLine: NoteLine | null = isPureNumbered
                         ? null
                         : canLiveCycle
                           ? isToday || !fp
@@ -296,10 +298,14 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                           <div className="flex items-start gap-1.5 min-w-0 flex-1">
                             <span
                               className={`${
-                                isNumbered ? "min-w-[18px] px-0.5" : "w-[15px]"
+                                isPureNumbered
+                                  ? "min-w-[18px] px-0.5"
+                                  : isNumberedTodo
+                                    ? "inline-flex items-start gap-1 shrink-0"
+                                    : "w-[15px]"
                               } shrink-0 inline-flex items-start justify-center`}
                             >
-                              {isNumbered ? (
+                              {isPureNumbered ? (
                                 <span
                                   className="mt-[0.14em] text-[0.95em] font-semibold tabular-nums leading-snug select-none"
                                   style={{ color: accentText }}
@@ -307,18 +313,28 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                   {row.orderedMarker || "1."}
                                 </span>
                               ) : displayBoxLine ? (
-                                <TriStateCheckbox
-                                  line={displayBoxLine}
-                                  isChild={depth > 0}
-                                  accentColor={settings.headerColor}
-                                  accentIsLight={headerIsLight}
-                                  bgIsLight={bgIsLight}
-                                  onCycle={() => {
-                                    if (canLiveCycle && row.lineId) {
-                                      onCycleProjectLine(g.projectId, row.lineId);
-                                    }
-                                  }}
-                                />
+                                <>
+                                  {isNumberedTodo && row.orderedMarker && (
+                                    <span
+                                      className="mt-[0.14em] text-[0.92em] font-semibold tabular-nums leading-snug select-none"
+                                      style={{ color: accentText }}
+                                    >
+                                      {row.orderedMarker}
+                                    </span>
+                                  )}
+                                  <TriStateCheckbox
+                                    line={displayBoxLine}
+                                    isChild={depth > 0}
+                                    accentColor={settings.headerColor}
+                                    accentIsLight={headerIsLight}
+                                    bgIsLight={bgIsLight}
+                                    onCycle={() => {
+                                      if (canLiveCycle && row.lineId) {
+                                        onCycleProjectLine(g.projectId, row.lineId);
+                                      }
+                                    }}
+                                  />
+                                </>
                               ) : (
                                 <span className="mt-[0.58em] w-[4.5px] h-[4.5px] rounded-full bg-current opacity-55" />
                               )}

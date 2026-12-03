@@ -43,7 +43,7 @@ function buildLineTree(task: ProjectTask): OutlineTreeNode[] {
       text,
       depth,
       orderedMarker:
-        line.type === "numbered"
+        line.type === "numbered" || (line.type === "todo" && Boolean(line.numberStyle))
           ? formatOrderedMarker(orderedMap.get(line.id) ?? 1, line.numberStyle || rootNumStyle)
           : undefined,
       children: []

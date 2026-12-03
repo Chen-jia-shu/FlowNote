@@ -679,12 +679,14 @@ export function buildDayProjectFootprintGroups(
       indentStack.push({ rawIndent: r.indent, normIndent });
 
       const isNumbered = r.liveLine?.type === "numbered";
-      const orderedMarker = isNumbered
-        ? formatOrderedMarker(
-            orderedNumbers.get(r.liveLine!.id) ?? 1,
-            r.liveLine!.numberStyle || rootNumStyle
-          )
-        : undefined;
+      const isNumberedTodo = Boolean(r.liveLine?.type === "todo" && r.liveLine?.numberStyle);
+      const orderedMarker =
+        isNumbered || isNumberedTodo
+          ? formatOrderedMarker(
+              orderedNumbers.get(r.liveLine!.id) ?? 1,
+              r.liveLine!.numberStyle || rootNumStyle
+            )
+          : undefined;
       const isTodo = r.liveLine
         ? r.liveLine.type === "todo"
         : Boolean(r.footprint);

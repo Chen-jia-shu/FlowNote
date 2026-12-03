@@ -125,7 +125,8 @@ export function linesToMarkdown(
             : "";
         const doneMeta = l.type === "todo" && l.done && l.doneAt ? ` <!-- done:${l.doneAt} -->` : "";
         const numMeta =
-          l.type === "numbered" && l.numberStyle && l.numberStyle !== "arabic"
+          (l.type === "numbered" && l.numberStyle && l.numberStyle !== "arabic") ||
+          (l.type === "todo" && l.numberStyle)
             ? ` <!-- num:${l.numberStyle} -->`
             : "";
         const noMoveMeta = l.moveDismissed ? " <!-- nomove -->" : "";
@@ -223,6 +224,7 @@ export function markdownToLines(md: string): NoteLine[] {
           type: "todo",
           done,
           doing,
+          numberStyle: parsedNumStyle,
           html: inlineMarkdownToHtml(todoMatch[2]),
           indent,
           migratedFrom,

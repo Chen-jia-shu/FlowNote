@@ -133,7 +133,7 @@ export function computeOrderedLineNumbers(lines: NoteLine[]): Map<string, number
     for (let d = depth + 1; d < counters.length; d++) {
       counters[d] = 0;
     }
-    if (line.type === "numbered") {
+    if (line.type === "numbered" || (line.type === "todo" && Boolean(line.numberStyle))) {
       counters[depth] += 1;
       result.set(line.id, counters[depth]);
     }
