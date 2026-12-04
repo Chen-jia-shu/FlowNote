@@ -749,7 +749,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.6.3";
+  return "2.6.4";
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
@@ -757,8 +757,8 @@ export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
     return invoke<UpdateCheckResult>("check_github_update");
   }
   return {
-    currentVersion: "2.6.3",
-    latestVersion: "2.6.3",
+    currentVersion: "2.6.4",
+    latestVersion: "2.6.4",
     hasUpdate: false,
     releaseUrl: "https://github.com/Chen-jia-shu/Timeflow/releases",
     notes: "",

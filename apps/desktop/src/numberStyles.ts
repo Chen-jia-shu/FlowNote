@@ -152,3 +152,116 @@ export function stripLeadingManualOrdinal(rawHtml: string): string {
     ""
   );
 }
+
+/**
+ * Infer the line type & numberStyle from the nearest sibling at `targetIndent` within the same parent block
+ * around `anchorIndex` (bounded by any shallower line with indent < targetIndent).
+ */
+export function inferSiblingTemplate(
+  lines: NoteLine[],
+  targetIndent: number,
+  anchorIndex: number,
+  excludeId?: string
+): { type: "todo" | "bullet" | "numbered"; numberStyle?: NumberStyle } | null {
+  const depth = Math.max(0, targetIndent);
+  if (lines.length === 0) return null;
+  const clampedAnchor = Math.max(0, Math.min(lines.length - 1, anchorIndex));
+
+  const toTemplate = (
+    l: NoteLine
+  ): { type: "todo" | "bullet" | "numbered"; numberStyle?: NumberStyle } | null => {
+    if (l.type === "image" || (excludeId && l.id === excludeId)) return null;
+    if (l.type === "numbered") {
+      return { type: "numbered", numberStyle: l.numberStyle || "arabic" };
+    }
+    if (l.type === "todo") {
+      return { type: "todo", numberStyle: l.numberStyle };
+    }
+    return { type: "bullet", numberStyle: undefined };
+  };
+
+  // 1. Walk backward from anchorIndex within the same parent block
+  for (let i = clampedAnchor; i >= 0; i--) {
+    const l = lines[i];
+    if (l.type === "image") {
+      if (depth > 0) break;
+      continue;
+    }
+    const ind = Math.max(0, l.indent ?? 0);
+    if (ind < depth) break;
+    if (ind === depth) {
+      const tpl = toTemplate(l);
+      if (tpl) return tpl;
+    }
+  }
+
+  // 2. Fallback: walk forward from anchorIndex + 1 within the same parent block
+  for (let i = clampedAnchor + 1; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.type === "image") {
+      if (depth > 0) break;
+      continue;
+    }
+    const ind = Math.max(0, l.indent ?? 0);
+    if (ind < depth) break;
+    if (ind === depth) {
+      const tpl = toTemplate(l);
+      if (tpl) return tpl;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Infer the preferred NumberStyle for a sibling group at `targetIndent` around `anchorIndex`.
+ * Prioritizes any sibling in the same group that already uses numbering (pure numbered or numbered-todo).
+ */
+export function inferSiblingNumberStyle(
+  lines: NoteLine[],
+  targetIndent: number,
+  anchorIndex: number,
+  fallback: NumberStyle,
+  excludeId?: string
+): NumberStyle {
+  const depth = Math.max(0, targetIndent);
+  if (lines.length === 0) return depth === 0 ? fallback : "arabic";
+  const clampedAnchor = Math.max(0, Math.min(lines.length - 1, anchorIndex));
+
+  const extractStyle = (l: NoteLine): NumberStyle | null => {
+    if (l.type === "image" || (excludeId && l.id === excludeId)) return null;
+    if (l.type === "numbered") return l.numberStyle || (depth === 0 ? fallback : "arabic");
+    if (l.type === "todo" && l.numberStyle) return l.numberStyle;
+    return null;
+  };
+
+  for (let i = clampedAnchor; i >= 0; i--) {
+    const l = lines[i];
+    if (l.type === "image") {
+      if (depth > 0) break;
+      continue;
+    }
+    const ind = Math.max(0, l.indent ?? 0);
+    if (ind < depth) break;
+    if (ind === depth) {
+      const st = extractStyle(l);
+      if (st) return st;
+    }
+  }
+
+  for (let i = clampedAnchor + 1; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.type === "image") {
+      if (depth > 0) break;
+      continue;
+    }
+    const ind = Math.max(0, l.indent ?? 0);
+    if (ind < depth) break;
+    if (ind === depth) {
+      const st = extractStyle(l);
+      if (st) return st;
+    }
+  }
+
+  return depth === 0 ? fallback : "arabic";
+}

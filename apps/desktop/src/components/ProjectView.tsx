@@ -11,6 +11,8 @@ import {
   NUMBER_STYLE_OPTIONS,
   computeOrderedLineNumbers,
   formatOrderedMarker,
+  inferSiblingNumberStyle,
+  inferSiblingTemplate,
   stripLeadingManualOrdinal
 } from "../numberStyles";
 import {
@@ -474,10 +476,15 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   ) => {
     const idSet = new Set(ids);
     mutateLines((prev) =>
-      prev.map((l) => {
+      prev.map((l, idx) => {
         if (!idSet.has(l.id) || l.type === "image") return l;
+        const depth = Math.max(0, l.indent ?? 0);
         if (targetType === "numbered") {
           const cleanedHtml = stripLeadingManualOrdinal(l.html);
+          const resolvedStyle =
+            numStyle ||
+            l.numberStyle ||
+            inferSiblingNumberStyle(prev, depth, idx, rootNumStyle, l.id);
           return {
             ...l,
             type: "numbered",
@@ -485,13 +492,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             doing: false,
             doingAt: undefined,
             doneAt: undefined,
-            numberStyle: numStyle || l.numberStyle || rootNumStyle,
+            numberStyle: resolvedStyle,
             html: cleanedHtml,
             syncVersion: cleanedHtml !== l.html ? (l.syncVersion ?? 0) + 1 : l.syncVersion
           };
         }
         if (targetType === "numbered-todo") {
           const cleanedHtml = stripLeadingManualOrdinal(l.html);
+          const resolvedStyle =
+            numStyle ||
+            l.numberStyle ||
+            inferSiblingNumberStyle(prev, depth, idx, rootNumStyle, l.id);
           return {
             ...l,
             type: "todo",
@@ -499,7 +510,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             doing: l.type === "todo" ? l.doing : false,
             doingAt: l.type === "todo" ? l.doingAt : undefined,
             doneAt: l.type === "todo" ? l.doneAt : undefined,
-            numberStyle: numStyle || l.numberStyle || rootNumStyle,
+            numberStyle: resolvedStyle,
             html: cleanedHtml,
             syncVersion: cleanedHtml !== l.html ? (l.syncVersion ?? 0) + 1 : l.syncVersion
           };
@@ -545,18 +556,31 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   };
 
   const addRootTodo = () => {
-    const newLine: NoteLine = {
-      id: uid(),
-      type: rootMode === "numbered" ? "numbered" : "todo",
-      done: false,
-      doing: false,
-      numberStyle: rootMode === "numbered" ? rootNumStyle : undefined,
-      html: "",
-      indent: 0,
-      syncVersion: 1
-    };
-    mutateLines((prev) => [...prev, newLine], false);
-    focusLineEl(newLine.id, false);
+    const newId = uid();
+    mutateLines((prev) => {
+      const siblingTpl =
+        prev.length > 0 ? inferSiblingTemplate(prev, 0, prev.length - 1) : null;
+      const newLine: NoteLine = {
+        id: newId,
+        type: siblingTpl
+          ? siblingTpl.type
+          : rootMode === "numbered"
+            ? "numbered"
+            : "todo",
+        done: false,
+        doing: false,
+        numberStyle: siblingTpl
+          ? siblingTpl.numberStyle
+          : rootMode === "numbered"
+            ? rootNumStyle
+            : undefined,
+        html: "",
+        indent: 0,
+        syncVersion: 1
+      };
+      return [...prev, newLine];
+    }, false);
+    focusLineEl(newId, false);
   };
 
   const addSubtaskUnder = (parentId: string) => {
@@ -572,14 +596,18 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       if (idx === -1) return prev;
       const parentIndent = Math.max(0, Math.min(MAX_INDENT, prev[idx].indent ?? 0));
       if (parentIndent >= MAX_INDENT) return prev;
+      const childIndent = parentIndent + 1;
       const insertAt = getSubtreeEndIndex(prev, idx);
+      const siblingTpl =
+        insertAt > idx + 1 ? inferSiblingTemplate(prev, childIndent, insertAt - 1) : null;
       const child: NoteLine = {
         id: createdId,
-        type: "todo",
+        type: siblingTpl ? siblingTpl.type : "todo",
         done: false,
         doing: false,
+        numberStyle: siblingTpl ? siblingTpl.numberStyle : undefined,
         html: "",
-        indent: parentIndent + 1,
+        indent: childIndent,
         syncVersion: 1
       };
       const next = [...prev];
@@ -621,20 +649,20 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     ) {
       parentSubEnd++;
     }
+    const targetParentIndent = Math.max(0, cur - 1);
+    const parentSiblingTpl = inferSiblingTemplate(prev, targetParentIndent, idx - 1, prev[idx].id);
     const moved = prev.slice(idx, ownSubEnd).map((l, relIdx) => {
       const targetIndent = Math.max(0, (l.indent ?? 0) - 1);
       let nextType = l.type;
       let nextNumStyle = l.numberStyle;
-      if (
-        relIdx === 0 &&
-        cur === 1 &&
-        targetIndent === 0 &&
-        rootMode === "numbered" &&
-        l.type === "todo" &&
-        stripHtml(l.html) === ""
-      ) {
-        nextType = "numbered";
-        nextNumStyle = rootNumStyle;
+      if (relIdx === 0 && l.type === "todo" && !l.numberStyle && stripHtml(l.html) === "") {
+        if (parentSiblingTpl && (parentSiblingTpl.type === "numbered" || parentSiblingTpl.numberStyle)) {
+          nextType = parentSiblingTpl.type;
+          nextNumStyle = parentSiblingTpl.numberStyle;
+        } else if (cur === 1 && targetIndent === 0 && rootMode === "numbered") {
+          nextType = "numbered";
+          nextNumStyle = rootNumStyle;
+        }
       }
       return {
         ...l,
@@ -736,12 +764,18 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       const cur = prev[idx];
       const curIndent = Math.max(0, Math.min(MAX_INDENT, cur.indent ?? 0));
       const hasAfter = stripHtml(afterHtml) !== "";
+      const inheritedNumberStyle: NumberStyle | undefined =
+        cur.type === "numbered"
+          ? cur.numberStyle || inferSiblingNumberStyle(prev, curIndent, idx, rootNumStyle, cur.id)
+          : cur.type === "todo" && cur.numberStyle
+            ? cur.numberStyle
+            : undefined;
       const nextLine: NoteLine = {
         id: newId,
         type: cur.type === "image" ? "todo" : cur.type,
         done: false,
         doing: false,
-        numberStyle: cur.type === "numbered" ? cur.numberStyle || rootNumStyle : undefined,
+        numberStyle: inheritedNumberStyle,
         html: afterHtml,
         indent: curIndent,
         createdAt: hasAfter ? nowStamp : undefined,
@@ -1789,9 +1823,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           }}
         >
           {(() => {
-            const focusedLine = focusedRowId
-              ? project.lines.find((l) => l.id === focusedRowId)
-              : undefined;
+            const focusedIdx = focusedRowId
+              ? project.lines.findIndex((l) => l.id === focusedRowId)
+              : -1;
+            const focusedLine = focusedIdx >= 0 ? project.lines[focusedIdx] : undefined;
             const activeRowMode: "todo" | "numbered" | "numbered-todo" = focusedLine
               ? focusedLine.type === "numbered"
                 ? "numbered"
@@ -1799,7 +1834,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   ? "numbered-todo"
                   : "todo"
               : rootMode;
-            const activeNumStyle: NumberStyle = focusedLine?.numberStyle || rootNumStyle;
+            const activeNumStyle: NumberStyle =
+              focusedLine?.numberStyle ||
+              (focusedLine
+                ? inferSiblingNumberStyle(
+                    project.lines,
+                    Math.max(0, focusedLine.indent ?? 0),
+                    focusedIdx,
+                    rootNumStyle,
+                    focusedLine.id
+                  )
+                : rootNumStyle);
             return (
               <>
                 <span
@@ -2528,7 +2573,15 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                     : line.type === "todo" && line.numberStyle
                                       ? "numbered-todo"
                                       : "todo";
-                                const rowStyle: NumberStyle = line.numberStyle || rootNumStyle;
+                                const rowStyle: NumberStyle =
+                                  line.numberStyle ||
+                                  inferSiblingNumberStyle(
+                                    project.lines,
+                                    depth,
+                                    idx,
+                                    rootNumStyle,
+                                    line.id
+                                  );
                                 const isOpen = inlineStyleRowId === line.id;
                                 return (
                                   <span className="relative inline-flex items-center">
@@ -3051,7 +3104,18 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             const convertibleIds = targetLines.filter((l) => l.type !== "image").map((l) => l.id);
             if (convertibleIds.length > 0) {
               const single = targetLines.length === 1 ? targetLines[0] : null;
-              const preferredStyle = single?.numberStyle || rootNumStyle;
+              const singleIdx = single ? project.lines.findIndex((l) => l.id === single.id) : -1;
+              const preferredStyle =
+                single?.numberStyle ||
+                (single && singleIdx >= 0
+                  ? inferSiblingNumberStyle(
+                      project.lines,
+                      Math.max(0, single.indent ?? 0),
+                      singleIdx,
+                      rootNumStyle,
+                      single.id
+                    )
+                  : rootNumStyle);
               const isSinglePureTodo = single?.type === "todo" && !single.numberStyle;
               const isSingleNumberedTodo = Boolean(single?.type === "todo" && single.numberStyle);
               menuItems.push({ id: "div-type", divider: true });

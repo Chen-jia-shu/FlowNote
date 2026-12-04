@@ -13,6 +13,7 @@ import {
   AI_PROVIDER_PRESETS,
   type TrashItem,
   type UpdateCheckResult,
+  callAiChatCompletion,
   checkGithubUpdate,
   createBackupNow,
   downloadAndInstallUpdate,
@@ -72,7 +73,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.6.3");
+  const [appVersion, setAppVersion] = useState<string>("2.6.4");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -84,6 +85,8 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   const [updateProgressMsg, setUpdateProgressMsg] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateErr, setUpdateErr] = useState<string | null>(null);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiStatus, setAiStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [openFold, setOpenFold] = useState<Record<FoldSection, boolean>>({
     theme: false,
     font: false,
@@ -1234,7 +1237,10 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       <input
                         type="text"
                         value={aiCfg.model}
-                        onChange={(e) => patchAiCfg({ model: e.target.value })}
+                        onChange={(e) => {
+                          patchAiCfg({ model: e.target.value });
+                          setAiStatus(null);
+                        }}
                         placeholder="模型名（如 glm-4-flash）"
                         className="w-full px-2 py-1 rounded-md text-[10.5px] outline-none font-mono-code"
                         style={{
@@ -1244,6 +1250,78 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         }}
                       />
                     </div>
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        disabled={aiTesting}
+                        onClick={async () => {
+                          const normalized: AiApiConfig = {
+                            provider: aiCfg.provider,
+                            baseUrl: aiCfg.baseUrl.trim(),
+                            apiKey: aiCfg.apiKey.trim(),
+                            model: aiCfg.model.trim()
+                          };
+                          onUpdate({ aiApi: normalized });
+                          if (!isAiApiReady(normalized)) {
+                            setAiStatus({ ok: false, msg: "请先填写 API Key（本地 Ollama 可留空）与模型名" });
+                            return;
+                          }
+                          setAiTesting(true);
+                          setAiStatus(null);
+                          const t0 = Date.now();
+                          try {
+                            await callAiChatCompletion({
+                              baseUrl: normalized.baseUrl,
+                              apiKey: normalized.apiKey,
+                              model: normalized.model,
+                              systemPrompt: "请仅回复 OK",
+                              userPrompt: "ping"
+                            });
+                            const ms = Date.now() - t0;
+                            setAiStatus({ ok: true, msg: `✓ 连接正常 (${ms}ms) · 已同步` });
+                          } catch (err) {
+                            setAiStatus({ ok: false, msg: String(err) });
+                          } finally {
+                            setAiTesting(false);
+                          }
+                        }}
+                        className="ap-btn flex-1 py-1 rounded-md text-[10.5px] cursor-pointer disabled:opacity-50"
+                      >
+                        {aiTesting ? "测试中…" : "测试连接"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const normalized: AiApiConfig = {
+                            provider: aiCfg.provider,
+                            baseUrl: aiCfg.baseUrl.trim(),
+                            apiKey: aiCfg.apiKey.trim(),
+                            model: aiCfg.model.trim()
+                          };
+                          onUpdate({ aiApi: normalized });
+                          if (!isAiApiReady(normalized)) {
+                            setAiStatus({ ok: false, msg: "配置已保存（待填写 API Key 后即可启用）" });
+                          } else {
+                            setAiStatus({
+                              ok: true,
+                              msg: `✓ 已确认并刷新（${normalized.model || activeAiPreset.model}）`
+                            });
+                          }
+                        }}
+                        className="flex-1 py-1 rounded-md text-[10.5px] font-medium text-white cursor-pointer"
+                        style={{ backgroundColor: tokens.accent }}
+                      >
+                        确认并刷新
+                      </button>
+                    </div>
+                    {aiStatus && (
+                      <div
+                        className="text-[10px] leading-snug break-all"
+                        style={{ color: aiStatus.ok ? "#2f855a" : "#d97706" }}
+                      >
+                        {aiStatus.msg}
+                      </div>
+                    )}
                   </div>
 
                   {/* Part B: Local MCP */}

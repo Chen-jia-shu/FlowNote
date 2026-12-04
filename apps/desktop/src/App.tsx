@@ -1854,12 +1854,21 @@ export default function App() {
         const idx = prev.findIndex((l) => l.id === lineId);
         if (idx === -1) return prev;
         const cur = prev[idx];
-        const nextType: LineType = cur.type === "todo" || cur.type === "bullet" ? cur.type : "bullet";
+        const nextType: LineType =
+          cur.type === "todo" || cur.type === "bullet" || cur.type === "numbered"
+            ? cur.type
+            : "bullet";
         const curIndent = Math.max(0, Math.min(MAX_INDENT, cur.indent ?? 0));
         const newLine: NoteLine = {
           id: newLineId,
           type: nextType,
           done: false,
+          numberStyle:
+            nextType === "numbered"
+              ? cur.numberStyle || "arabic"
+              : nextType === "todo" && cur.numberStyle
+                ? cur.numberStyle
+                : undefined,
           html: afterHtml,
           indent: curIndent,
           syncVersion: 1
@@ -5493,6 +5502,13 @@ export default function App() {
               jumpToDate(ymd);
             }}
             onOpenProjectTab={(pid) => handleJumpToProjectFromDaily(pid)}
+            onOpenSettings={() => {
+              if (isTauriRuntime()) {
+                openAppearanceWindow();
+              } else {
+                setPopover("appearance");
+              }
+            }}
             onToggleNotesFirstLineIndent={() =>
               updateSettings({ notesFirstLineIndent: !settings.notesFirstLineIndent })
             }

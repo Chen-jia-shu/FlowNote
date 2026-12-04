@@ -12,8 +12,40 @@ import {
 import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
 import { ProjectNotesEditor } from "./ProjectNotesEditor";
 import { DoneStamp } from "./DoneStamp";
+import { callAiChatCompletion, isAiApiReady } from "../storage";
 
 const DIGEST_STYLE_NAMES = ["脉络复盘", "产出清单", "凝练手记"] as const;
+
+type DailyAiMode = "brief" | "detailed" | "review";
+
+const DAILY_AI_MODES: Array<{
+  id: DailyAiMode;
+  label: string;
+  desc: string;
+  prompt: string;
+}> = [
+  {
+    id: "brief",
+    label: "精简摘要",
+    desc: "3–5 行核心结论与完成成果，一眼看完重点",
+    prompt:
+      "请将该日的工作与记录提炼为【精简摘要】：开头 1 句话高度概括当日主线，随后用 3–5 条极简要点列出核心产出与关键进展，去掉琐碎编号和重复描述，字数控制在 120–240 字。"
+  },
+  {
+    id: "detailed",
+    label: "详细总结",
+    desc: "按课题与事项完整梳理进展、细节、手记结论与遗留项",
+    prompt:
+      "请将该日的工作与记录整理为【详细总结】：按课题/工作模块分节展开，清晰保留具体推进过程、关键数据/脚本/结论与进展手记，并在文末单独列出仍在推进或待跟进的事项，结构清晰严谨，便于长期归档检索。"
+  },
+  {
+    id: "review",
+    label: "复盘与明日计划",
+    desc: "提炼今日收获、卡点阻塞与明日优先行动建议",
+    prompt:
+      "请将该日的工作与记录整理为【复盘与明日计划】：分为「今日核心成果」「当前卡点与待确认」「明日优先行动（Top 3）」三个板块，语言自然务实、像个人助理做复盘一样切中要害。"
+  }
+];
 
 interface DailyNotesViewProps {
   selectedYmd: string;
@@ -29,6 +61,7 @@ interface DailyNotesViewProps {
   onUpdateDailyNote: (ymd: string, nextMarkdown: string) => void;
   onJumpToTimeFlowDate: (ymd: string) => void;
   onOpenProjectTab: (projectId: string) => void;
+  onOpenSettings?: () => void;
   onToggleNotesFirstLineIndent: () => void;
 }
 
@@ -52,6 +85,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   onUpdateDailyNote,
   onJumpToTimeFlowDate,
   onOpenProjectTab,
+  onOpenSettings,
   onToggleNotesFirstLineIndent
 }) => {
   const [focusMode, setFocusMode] = useState(false);
@@ -61,6 +95,10 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   const [variantByDate, setVariantByDate] = useState<Record<string, number>>({});
   const [restoreStackByDate, setRestoreStackByDate] = useState<Record<string, string[]>>({});
   const [dismissedDraftByDate, setDismissedDraftByDate] = useState<Record<string, boolean>>({});
+  const [aiMenuOpen, setAiMenuOpen] = useState(false);
+  const [aiWriteMode, setAiWriteMode] = useState<"overwrite" | "append">("overwrite");
+  const [aiBusyMode, setAiBusyMode] = useState<DailyAiMode | null>(null);
+  const [aiErr, setAiErr] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const isHistoricalDay = selectedYmd !== todayYMD;
@@ -70,8 +108,13 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   const showToast = (msg: string) => {
     setActionToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setActionToast(null), 2000);
+    toastTimerRef.current = window.setTimeout(() => setActionToast(null), 2400);
   };
+
+  useEffect(() => {
+    setAiMenuOpen(false);
+    setAiErr(null);
+  }, [selectedYmd]);
 
   useEffect(() => {
     return () => {
@@ -173,6 +216,55 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
     }
     onUpdateDailyNote(selectedYmd, previous);
     showToast("已一键还原至上一版本 ✓");
+  };
+
+  const handleAiSummarize = async (mode: DailyAiMode) => {
+    const aiApi = settings.aiApi;
+    if (!isAiApiReady(aiApi)) {
+      setAiErr("尚未配置 AI 模型接口，请先在「设置 → 接入 AI 助手」配置（支持免费的智谱 glm-4-flash 或本地 Ollama）。");
+      return;
+    }
+    const modeSpec = DAILY_AI_MODES.find((m) => m.id === mode) || DAILY_AI_MODES[0];
+    const sourceBlocks: string[] = [];
+    sourceBlocks.push(`日期：${selectedYmd}（${digest.weekday}）`);
+    if (digest.markdownDraft.trim()) {
+      sourceBlocks.push(`## 当日待办与课题推进明细\n${digest.markdownDraft.trim()}`);
+    }
+    if (savedNoteValue.trim()) {
+      sourceBlocks.push(`## 用户已手写的当日笔记/随想\n${savedNoteValue.trim()}`);
+    }
+    if (sourceBlocks.length <= 1) {
+      setAiErr("当天暂无待办进展或手写笔记可供提炼。");
+      return;
+    }
+
+    setAiMenuOpen(false);
+    setAiBusyMode(mode);
+    setAiErr(null);
+    try {
+      const result = await callAiChatCompletion({
+        baseUrl: aiApi!.baseUrl || "https://open.bigmodel.cn/api/paas/v4",
+        apiKey: aiApi!.apiKey || "",
+        model: aiApi!.model || "glm-4-flash",
+        systemPrompt: `你是一位高效的个人科研与工作助理。${modeSpec.prompt} 请直接输出清晰美观的 Markdown 正文，不要加多余开场白或结束寒暄。`,
+        userPrompt: sourceBlocks.join("\n\n")
+      });
+      pushRestoreSnapshot(selectedYmd, savedNoteValue);
+      setDismissedDraftByDate((prev) => ({ ...prev, [selectedYmd]: false }));
+      if (aiWriteMode === "append" && savedNoteValue.trim()) {
+        onUpdateDailyNote(
+          selectedYmd,
+          `${savedNoteValue.trimEnd()}\n\n---\n\n### ✦ AI ${modeSpec.label}\n\n${result.trim()}\n`
+        );
+      } else {
+        onUpdateDailyNote(selectedYmd, `${result.trim()}\n`);
+      }
+      showToast(`AI「${modeSpec.label}」已写入 ✓（可随时一键还原）`);
+    } catch (err) {
+      setAiErr(String(err));
+    } finally {
+      setAiBusyMode(null);
+    }
   };
 
   const handleCopyFullDayMd = () => {
@@ -310,13 +402,13 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
       {/* 2. Upper Card: Non-Robotic Daily Synthesis + Historical Day Todo Summary */}
       {!focusMode && (
         <div
-          className="rounded-xl border border-current/14 overflow-hidden font-ui shrink-0"
+          className="rounded-xl border border-current/14 overflow-visible font-ui shrink-0"
           style={{
             backgroundColor: bgIsLight ? "rgba(255,255,255,0.52)" : "rgba(0,0,0,0.22)"
           }}
         >
           <div
-            className="px-3 py-1.5 border-b border-current/10 flex flex-wrap items-center justify-between gap-1.5 select-none"
+            className="px-3 py-1.5 border-b border-current/10 rounded-t-xl flex flex-wrap items-center justify-between gap-1.5 select-none"
             style={{
               backgroundColor: bgIsLight ? "rgba(0,0,0,0.025)" : "rgba(255,255,255,0.03)"
             }}
@@ -386,19 +478,122 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                 </button>
               )}
 
+              {(digest.hasAnyActivity || hasSavedNote) && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    disabled={aiBusyMode !== null}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setAiMenuOpen((v) => !v);
+                    }}
+                    title="调用已配置的 AI 模型，按「精简摘要 / 详细总结 / 复盘计划」自动整理当日内容"
+                    className="px-2 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer transition-colors disabled:opacity-60"
+                    style={{
+                      backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.22 : 0.32),
+                      border: `1px solid ${hexToRgba(settings.headerColor, 0.5)}`
+                    }}
+                  >
+                    {aiBusyMode
+                      ? `✦ AI 正在生成${DAILY_AI_MODES.find((m) => m.id === aiBusyMode)?.label || ""}…`
+                      : "✦ AI 总结 ▾"}
+                  </button>
+
+                  {aiMenuOpen && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-30"
+                        onClick={() => setAiMenuOpen(false)}
+                      />
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute right-0 top-full mt-1 z-40 w-64 rounded-xl border border-current/15 shadow-2xl p-2 space-y-1.5 text-[11px]"
+                        style={{
+                          backgroundColor: settings.bgColor,
+                          color: settings.textColor || undefined
+                        }}
+                      >
+                        <div className="flex items-center justify-between px-1 text-[10px] opacity-65">
+                          <span>选择 AI 提炼方式</span>
+                          <span className="font-mono-code truncate max-w-[115px]">
+                            {isAiApiReady(settings.aiApi)
+                              ? settings.aiApi?.model || "已连接"
+                              : "未配置"}
+                          </span>
+                        </div>
+
+                        <div className="space-y-1">
+                          {DAILY_AI_MODES.map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => handleAiSummarize(m.id)}
+                              className="w-full text-left px-2 py-1.5 rounded-lg border border-current/12 hover:bg-current/8 cursor-pointer transition-colors"
+                            >
+                              <div className="font-semibold text-[11px] flex items-center justify-between">
+                                <span>✦ {m.label}</span>
+                                <span className="text-[9.5px] opacity-55">生成</span>
+                              </div>
+                              <div className="text-[10px] opacity-65 leading-snug mt-0.5">
+                                {m.desc}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="pt-1.5 border-t border-current/10 flex items-center justify-between gap-1 text-[10px]">
+                          <div className="inline-flex rounded-md border border-current/15 overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => setAiWriteMode("overwrite")}
+                              className={`px-1.5 py-0.5 cursor-pointer ${
+                                aiWriteMode === "overwrite"
+                                  ? "font-semibold bg-current/12"
+                                  : "opacity-65 hover:opacity-100"
+                              }`}
+                            >
+                              覆盖笔记
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAiWriteMode("append")}
+                              className={`px-1.5 py-0.5 border-l border-current/15 cursor-pointer ${
+                                aiWriteMode === "append"
+                                  ? "font-semibold bg-current/12"
+                                  : "opacity-65 hover:opacity-100"
+                              }`}
+                            >
+                              追加末尾
+                            </button>
+                          </div>
+                          {onOpenSettings && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAiMenuOpen(false);
+                                onOpenSettings();
+                              }}
+                              className="opacity-70 hover:opacity-100 underline cursor-pointer"
+                            >
+                              {isAiApiReady(settings.aiApi) ? "切换模型" : "去配置 AI"}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
               {digest.hasAnyActivity && (
                 <>
                   <button
                     type="button"
                     onClick={handleRerefineOverwrite}
-                    title={`切换不同非机械表达视角重新提炼并写入下方笔记（当前：${DIGEST_STYLE_NAMES[activeVariant]}；可随时点「一键还原」）`}
-                    className="px-2 py-0.5 rounded-md text-[10.5px] font-medium cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
-                      border: `1px solid ${hexToRgba(settings.headerColor, 0.45)}`
-                    }}
+                    title={`切换不同本地非机械表达视角重新提炼并写入下方笔记（当前：${DIGEST_STYLE_NAMES[activeVariant]}；可随时点「一键还原」）`}
+                    className="px-2 py-0.5 rounded-md text-[10.5px] border border-current/18 opacity-80 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-colors"
                   >
-                    ↻ 重新提炼
+                    ↻ 本地提炼
                   </button>
                   <button
                     type="button"
@@ -412,6 +607,33 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
               )}
             </div>
           </div>
+
+          {aiErr && (
+            <div className="px-3 py-1.5 text-[10.5px] flex items-center justify-between gap-2 border-b border-current/10 text-amber-600 dark:text-amber-400">
+              <span className="break-all">{aiErr}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                {onOpenSettings && !isAiApiReady(settings.aiApi) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiErr(null);
+                      onOpenSettings();
+                    }}
+                    className="underline cursor-pointer font-medium"
+                  >
+                    去配置
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAiErr(null)}
+                  className="opacity-70 hover:opacity-100 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          )}
 
           {!digestCollapsed && (
             <div className="px-3 py-2.5 space-y-2 text-xs">
