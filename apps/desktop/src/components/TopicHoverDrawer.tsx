@@ -403,7 +403,7 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
                           <span
                             className="w-1.5 h-1.5 rounded-full"
                             style={{ backgroundColor: runningAmber }}
-                            title={`${stats.doingCount} 项运行中`}
+                            title={`${stats.doingCount} 项推进中`}
                           />
                         )}
                         {stats.totalTodos > 0 && (

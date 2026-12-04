@@ -717,14 +717,14 @@ fn ensure_appearance_window(
 
     let win = WebviewWindowBuilder::new(app, "appearance", WebviewUrl::App(url.into()))
         .title("Timeflow 外观与调色")
-        .inner_size(328.0, 560.0)
+        .inner_size(344.0, 576.0)
         .min_inner_size(292.0, 380.0)
         .resizable(true)
         .maximizable(false)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
-        .shadow(true)
+        .shadow(false)
         .skip_taskbar(true)
         .visible(false)
         .build()
@@ -743,8 +743,8 @@ fn ensure_appearance_window(
             let wa_y = area.position.y;
             let wa_w = area.size.width as i32;
             let wa_h = area.size.height as i32;
-            let app_w = (328.0 * scale) as i32;
-            let app_h = (560.0 * scale) as i32;
+            let app_w = (344.0 * scale) as i32;
+            let app_h = (576.0 * scale) as i32;
             let gap = (12.0 * scale) as i32;
 
             let right_x = main_pos.x + main_size.width as i32 + gap;
@@ -838,14 +838,14 @@ async fn open_project_window(app: AppHandle, project_id: String) -> Result<(), S
     let url = format!("index.html?window=project&id={}", project_id);
     let win = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
         .title("Timeflow 长任务便签")
-        .inner_size(400.0, 560.0)
+        .inner_size(416.0, 576.0)
         .min_inner_size(300.0, 340.0)
         .resizable(true)
         .maximizable(true)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
-        .shadow(true)
+        .shadow(false)
         .visible(false)
         .build()
         .map_err(|e| e.to_string())?;
@@ -862,8 +862,8 @@ async fn open_project_window(app: AppHandle, project_id: String) -> Result<(), S
             let wa_y = area.position.y;
             let wa_w = area.size.width as i32;
             let wa_h = area.size.height as i32;
-            let pw = (400.0 * scale) as i32;
-            let ph = (560.0 * scale) as i32;
+            let pw = (416.0 * scale) as i32;
+            let ph = (576.0 * scale) as i32;
             let gap = (14.0 * scale) as i32;
 
             let left_x = main_pos.x - pw - gap;

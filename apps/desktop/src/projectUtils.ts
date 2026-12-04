@@ -721,7 +721,7 @@ export function buildAutoMatrix(lines: NoteLine[]): AutoMatrixData | null {
         .filter((s) => s.length > 0 && s.length <= 12);
 
       const inferredDoing =
-        Boolean(line.doing) || /\b(ing|running)\b|运行中|\d{1,2}%/i.test(val);
+        Boolean(line.doing) || /\b(ing|running)\b|运行中|推进中|\d{1,2}%/i.test(val);
       const status: TodoStatus = line.done ? "done" : inferredDoing ? "doing" : "todo";
 
       const pctMatch = val.match(/(\d{1,3}%)/);

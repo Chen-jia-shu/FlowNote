@@ -563,7 +563,7 @@ export function getProjectDayActivities(
       if (it.recordedState === "done") {
         doneEntries.push({ id: it.lineId, text: it.fullLabel });
       } else {
-        const prefix = it.recordedState === "doing" ? "[运行中] " : "[新增] ";
+        const prefix = it.recordedState === "doing" ? "[推进中] " : "[新增] ";
         updatedEntries.push({ id: it.lineId, text: `${prefix}${it.fullLabel}` });
       }
     }

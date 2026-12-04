@@ -64,7 +64,7 @@ export const TriStateCheckbox: React.FC<TriStateCheckboxProps> = ({
       <button
         type="button"
         onClick={onCycle}
-        title="运行中 / 进行中（再点一下标记为已完成）"
+        title="推进中（再点一下标记为已完成）"
         className={`${sizeClass} border flex items-center justify-center shrink-0 cursor-pointer transition-all`}
         style={{
           backgroundColor: amberBg,
@@ -84,7 +84,7 @@ export const TriStateCheckbox: React.FC<TriStateCheckboxProps> = ({
     <button
       type="button"
       onClick={onCycle}
-      title="未开始（点第1下：运行中 · 点第2下：已完成）"
+      title="未开始（点第1下：推进中 · 点第2下：已完成）"
       className={`${sizeClass} border flex items-center justify-center shrink-0 cursor-pointer transition-all hover:opacity-85`}
       style={{ borderColor: "currentColor", opacity: 0.48 }}
     />

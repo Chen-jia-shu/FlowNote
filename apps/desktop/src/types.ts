@@ -113,7 +113,7 @@ export interface FontProfile {
 
 export interface ThemePreset {
   id: string;
-  num: "1" | "2" | "3";
+  num: string;
   mode: "light" | "dark";
   name: string;
   tag: string;
@@ -136,7 +136,7 @@ export interface AppSettings {
   latinTimesNewRoman: boolean;
   fontSize: number;
   lineHeight: number;
-  uiTheme?: "1" | "2" | "3";
+  uiTheme?: string;
   uiMode?: "light" | "dark";
   headerColor: string;
   bgColor: string;

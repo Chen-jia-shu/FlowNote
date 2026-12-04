@@ -110,7 +110,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
 
   const statSegments: string[] = [`${groups.length} 项`];
   if (totalDone > 0) statSegments.push(`完成 ${totalDone}`);
-  if (totalDoing > 0) statSegments.push(`运行中 ${totalDoing}`);
+  if (totalDoing > 0) statSegments.push(`推进中 ${totalDoing}`);
   if (totalAdded > 0) statSegments.push(`新增 ${totalAdded}`);
   if (totalLogs > 0) statSegments.push(`手记 ${totalLogs}`);
   if (totalNotes > 0 && totalDone === 0 && totalDoing === 0) {
@@ -128,7 +128,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
 
             const groupMiniStats: string[] = [];
             if (g.doneCountToday > 0) groupMiniStats.push(`完 ${g.doneCountToday}`);
-            if (g.doingCountToday > 0) groupMiniStats.push(`跑 ${g.doingCountToday}`);
+            if (g.doingCountToday > 0) groupMiniStats.push(`ing ${g.doingCountToday}`);
             if (g.addedCountToday > 0) groupMiniStats.push(`新 ${g.addedCountToday}`);
             if (g.logsToday.length > 0) groupMiniStats.push(`记 ${g.logsToday.length}`);
             if (g.noteUpdate && groupMiniStats.length === 0) groupMiniStats.push("笔记已更新");
@@ -389,7 +389,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                   className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[10px] font-medium tabular-nums"
                                   style={{ color: amberText, backgroundColor: amberBg }}
                                 >
-                                  <span>◐ 运行中{fp.timeHHMM ? ` ${fp.timeHHMM}` : ""}</span>
+                                  <span>◐ 推进中{fp.timeHHMM ? ` ${fp.timeHHMM}` : ""}</span>
                                   {laterProgressedToDone && (
                                     <span className="opacity-75">· 现已完</span>
                                   )}
@@ -410,7 +410,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                   {laterProgressedToDone ? (
                                     <span className="opacity-80">· 现已完</span>
                                   ) : laterProgressedToDoing ? (
-                                    <span className="opacity-80">· 现运行中</span>
+                                    <span className="opacity-80">· 现推进中</span>
                                   ) : null}
                                 </span>
                               )}
@@ -604,7 +604,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
             }
             const tpMiniStats: string[] = [];
             if (tpDone > 0) tpMiniStats.push(`完 ${tpDone}`);
-            if (tpDoing > 0) tpMiniStats.push(`跑 ${tpDoing}`);
+            if (tpDoing > 0) tpMiniStats.push(`ing ${tpDoing}`);
             if (tpAdded > 0) tpMiniStats.push(`新 ${tpAdded}`);
 
             return (

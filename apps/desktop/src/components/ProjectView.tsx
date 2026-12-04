@@ -1424,7 +1424,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               </span>
               {effectiveStats.doingCount > 0 && (
                 <span style={{ color: runningAmber }} className="font-medium">
-                  · ● 运行中 {effectiveStats.doingCount}
+                  · ● 推进中 {effectiveStats.doingCount}
                 </span>
               )}
             </span>
@@ -1577,7 +1577,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           <span className="inline-flex items-center gap-1.5">
                             {cs.doingCount > 0 ? (
                               <span style={{ color: runningAmber }} className="font-medium opacity-100">
-                                ● {cs.doingCount}跑中
+                                ● {cs.doingCount} ing
                               </span>
                             ) : cs.totalTodos > 0 && cs.doneCount === cs.totalTodos ? (
                               <span style={{ color: progressGreen }} className="font-medium opacity-100">
@@ -1649,7 +1649,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleCycleLine(cell.lineId)}
-                                title={`${cell.fullText}\n（点击直接切换：未开始 → 运行中 → 已完成）`}
+                                title={`${cell.fullText}\n（点击直接切换：未开始 → 推进中 → 已完成）`}
                                 className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded cursor-pointer hover:bg-current/10 transition-colors whitespace-nowrap"
                                 style={{
                                   color: isDone ? progressGreen : isDoing ? runningAmber : undefined,
@@ -1658,7 +1658,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               >
                                 <span>{isDone ? "●" : isDoing ? "◐" : "○"}</span>
                                 <span className="text-[10px]">
-                                  {isDone ? "完" : isDoing ? cell.hint || "跑" : "待"}
+                                  {isDone ? "完" : isDoing ? cell.hint || "ing" : "待"}
                                 </span>
                               </button>
                             </td>
@@ -1682,12 +1682,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       {!isTopic && (
       <div className="space-y-1">
         <div
-          className="sticky top-0 z-20 -mx-1 px-2.5 py-1.5 rounded-xl border backdrop-blur-md flex flex-wrap items-center justify-between gap-2 font-ui text-[11px] select-none shadow-xs"
+          className="sticky top-0 z-20 -mx-1 px-2.5 py-1.5 border-b backdrop-blur-md flex flex-wrap items-center justify-between gap-2 font-ui text-[11px] select-none"
           style={{
-            backgroundColor: bgIsLight
-              ? "rgba(252, 250, 245, 0.92)"
-              : "rgba(24, 27, 33, 0.92)",
-            borderColor: bgIsLight ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.11)"
+            backgroundColor: `var(--tf-canvas, ${bgIsLight ? "rgba(252, 250, 245, 0.94)" : "rgba(24, 27, 33, 0.94)"})`,
+            borderColor: `var(--tf-border, ${bgIsLight ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.11)"})`
           }}
         >
           {(() => {
@@ -2206,7 +2204,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
                   <div className="flex-1 min-w-0">
                     <div
-                      className="flex items-start justify-between gap-2 cursor-text"
+                      className="flex flex-wrap items-start justify-between gap-x-2 gap-y-0.5 cursor-text"
                       onClick={(e) => {
                         if (e.target === e.currentTarget && !window.getSelection()?.toString()) {
                           focusLineEl(line.id, true);
@@ -2214,7 +2212,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       }}
                     >
                       <div
-                        className={`min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${
+                        className={`flex-1 min-w-[min(100%,150px)] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${
                           line.type === "numbered" && !isChild ? "font-semibold" : ""
                         }`}
                         onClick={(e) => {
@@ -2591,7 +2589,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       </div>
 
                       {hasRightBadges && (
-                        <div className="shrink-0 flex flex-wrap items-center justify-end gap-1 pt-[1.5px] font-ui select-none cursor-default">
+                        <div className="shrink-0 ml-auto flex flex-wrap items-center justify-end gap-1 pt-[1.5px] font-ui select-none cursor-default">
                           {itemTimeline && (
                             <ProjectItemTimeTag
                               shortText={itemTimeline.shortText}
@@ -2611,7 +2609,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               }}
                             >
                               <span>●</span>
-                              <span>运行中</span>
+                              <span>推进中</span>
                             </span>
                           )}
                           {line.type === "todo" && line.done && (

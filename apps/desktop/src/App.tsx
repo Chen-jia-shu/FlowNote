@@ -13,7 +13,7 @@ import {
   type TaskMigrationRecord
 } from "./types";
 import { computeOrderedLineNumbers, formatOrderedMarker } from "./numberStyles";
-import { BUILTIN_FONTS, TEXT_SWATCHES, buildEffectiveFontFamily, getCuratedThemeTokens } from "./themes";
+import { BUILTIN_FONTS, TEXT_SWATCHES, buildClockFontFamily, buildEffectiveFontFamily, getCuratedThemeTokens } from "./themes";
 import { AppSidebar } from "./components/AppSidebar";
 import {
   DEFAULT_SETTINGS,
@@ -3245,6 +3245,9 @@ export default function App() {
   const headerIsLight = bgIsLight;
   const effectiveTextColor = tokens.text;
   const showSidebar = headerTier === "wide" && sidebarOpen;
+  // Floating (not maximized / not edge-docked): render a genuine large-radius shell inside a
+  // transparent 10px inset so our soft CSS shadow replaces the stiff Windows 11 DWM frame.
+  const isFloatingShell = isTauriRuntime() && !isMaximized && !dockState.dockedSide;
 
   // Collapsed edge-dock handle (Windows native slim strip: horizontal for top, vertical for left/right)
   if (dockState.dockedSide && !dockState.peeking) {
@@ -3709,7 +3712,7 @@ export default function App() {
                       }}
                     >
                       <span>●</span>
-                      <span>运行中</span>
+                      <span>推进中</span>
                     </span>
                   )}
                   {line.type === "todo" && line.done && (
@@ -3801,22 +3804,30 @@ export default function App() {
     <div
       onMouseEnter={handleWindowMouseEnter}
       onMouseLeave={handleWindowMouseLeave}
-      className={`relative w-full h-full flex flex-col overflow-hidden select-text ${
-        isMaximized ? "rounded-none" : "rounded-[10px]"
+      className={`flex flex-col overflow-hidden select-text ${
+        isFloatingShell
+          ? "absolute inset-[10px] rounded-[22px]"
+          : isMaximized
+            ? "relative w-full h-full rounded-none"
+            : "relative w-full h-full rounded-[12px]"
       }`}
       style={{
         color: tokens.text,
-        backgroundColor:
-          tokens.num === "3"
-            ? "transparent"
-            : hexToRgba(tokens.shellBg, settings.bgOpacity / 100),
-        backgroundImage: tokens.num === "3" ? tokens.shellBg : undefined,
+        backgroundColor: tokens.isGradientShell
+          ? "transparent"
+          : hexToRgba(tokens.shellBg, settings.bgOpacity / 100),
+        backgroundImage: tokens.isGradientShell ? tokens.shellBg : undefined,
         border: isMaximized ? "none" : `1px solid ${tokens.border}`,
         boxShadow: isMaximized
           ? "none"
-          : bgIsLight
-            ? "inset 0 1px 0 rgba(255,255,255,0.75)"
-            : "inset 0 1px 0 rgba(255,255,255,0.08)",
+          : isFloatingShell
+            ? bgIsLight
+              ? "0 10px 26px rgba(20,20,30,0.16), 0 2px 6px rgba(20,20,30,0.08), inset 0 1px 0 rgba(255,255,255,0.75)"
+              : "0 12px 30px rgba(0,0,0,0.42), 0 2px 6px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.08)"
+            : bgIsLight
+              ? "inset 0 1px 0 rgba(255,255,255,0.75)"
+              : "inset 0 1px 0 rgba(255,255,255,0.08)",
+        ["--tf-canvas" as any]: tokens.canvasBg,
         ["--tf-card" as any]: tokens.cardBg,
         ["--tf-border" as any]: tokens.border,
         ["--tf-accent" as any]: tokens.accent,
@@ -3949,6 +3960,7 @@ export default function App() {
             headerTier === "wide" ? "full" : headerTier === "standard" ? "compact-hm" : "hidden"
           }
           openRequestTick={geoOpenTick}
+          fontFamily={buildClockFontFamily(activeFont)}
         />
 
         <div className="flex items-center gap-0.5 shrink-0">
@@ -4243,7 +4255,10 @@ export default function App() {
                       ? `${settings.locationCoords.label ? `${settings.locationCoords.label} · ` : ""}${formatCoordPair(settings.locationCoords)}`
                       : "经纬度与时钟"}
                   </span>
-                  <span className="font-mono-code text-[11px] font-semibold tabular-nums shrink-0">
+                  <span
+                    className="text-[12px] font-semibold tabular-nums shrink-0"
+                    style={{ fontFamily: buildClockFontFamily(activeFont) }}
+                  >
                     {formatCompactHM(new Date(clockTick))}
                   </span>
                 </button>
@@ -4508,7 +4523,13 @@ export default function App() {
         {/* Floating Rounded Main Content Canvas (strictly concentric with outer window curvature) */}
         <div
           className={`flex-1 min-w-0 flex flex-col overflow-hidden ${
-            showSidebar ? "rounded-[10px]" : "rounded-[8px]"
+            isFloatingShell
+              ? showSidebar
+                ? "rounded-[14px]"
+                : "rounded-[16px]"
+              : showSidebar
+                ? "rounded-[10px]"
+                : "rounded-[8px]"
           }`}
           style={{
             backgroundColor: tokens.canvasBg,
@@ -5494,7 +5515,7 @@ export default function App() {
                           }
                           const fpPillParts: string[] = [`${dayFpGroups.length} 课题`];
                           if (fpDoneCount > 0) fpPillParts.push(`完成 ${fpDoneCount}`);
-                          if (fpDoingCount > 0) fpPillParts.push(`运行中 ${fpDoingCount}`);
+                          if (fpDoingCount > 0) fpPillParts.push(`推进中 ${fpDoingCount}`);
                           if (fpDoneCount === 0 && fpDoingCount === 0 && fpAddedCount > 0) {
                             fpPillParts.push(`新增 ${fpAddedCount}`);
                           }

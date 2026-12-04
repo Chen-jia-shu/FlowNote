@@ -79,6 +79,7 @@ export const AppearanceWindowApp: React.FC = () => {
   };
 
   return (
+    <div className="w-full h-full p-2 bg-transparent">
     <AppearancePopover
       standalone
       settings={settings}
@@ -104,5 +105,6 @@ export const AppearanceWindowApp: React.FC = () => {
       }
       onClose={() => closeAppearanceWindow()}
     />
+    </div>
   );
 };

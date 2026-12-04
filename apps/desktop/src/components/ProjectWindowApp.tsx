@@ -186,8 +186,8 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
 
   return (
     <div
-      className={`relative w-full h-full flex flex-col overflow-hidden select-text ${
-        isMaximized ? "rounded-none" : "rounded-xl"
+      className={`flex flex-col overflow-hidden select-text ${
+        isMaximized ? "relative w-full h-full rounded-none" : "absolute inset-2 rounded-[18px]"
       }`}
       style={{
         color: effectiveTextColor,
@@ -199,7 +199,11 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           : bgIsLight
             ? "1px solid rgba(0,0,0,0.14)"
             : "1px solid rgba(255,255,255,0.15)",
-        boxShadow: isMaximized ? "none" : "inset 0 1px 0 rgba(255,255,255,0.12)"
+        boxShadow: isMaximized
+          ? "none"
+          : bgIsLight
+            ? "0 10px 24px rgba(20,20,30,0.16), 0 2px 6px rgba(20,20,30,0.08), inset 0 1px 0 rgba(255,255,255,0.12)"
+            : "0 12px 28px rgba(0,0,0,0.42), 0 2px 6px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.08)"
       }}
     >
       <DoneStampFilterDefs />

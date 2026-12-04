@@ -11,6 +11,8 @@ interface HeaderGeoClockProps {
   displayMode?: "full" | "compact-hm" | "hidden";
   /** Incrementing signal from the overflow `⋯` menu to open the geolocation editor even when pill is hidden */
   openRequestTick?: number;
+  /** Font stack for place name & clock (CJK follows the chosen font, Latin/digits Times New Roman) */
+  fontFamily?: string;
 }
 
 export function formatCoordPair(c: LocationCoords): string {
@@ -203,7 +205,8 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
   bgIsLight,
   headerIsLight,
   displayMode = "full",
-  openRequestTick = 0
+  openRequestTick = 0,
+  fontFamily
 }) => {
   const [now, setNow] = useState(() => new Date());
   const [open, setOpen] = useState(false);
@@ -353,8 +356,9 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
           }
           className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] leading-none tabular-nums cursor-pointer transition-colors max-w-full whitespace-nowrap shrink-0"
           style={{
-            backgroundColor: headerIsLight ? "rgba(0,0,0,0.08)" : "rgba(0,0,0,0.18)",
-            color: "inherit"
+            backgroundColor: headerIsLight ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)",
+            color: "inherit",
+            fontFamily: fontFamily || '"Times New Roman", Times, serif'
           }}
         >
           {displayMode === "full" ? (
@@ -374,14 +378,14 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
                   <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
                   <circle cx="12" cy="10" r="3" />
                 </svg>
-                {coords?.label && <span className="opacity-90">{coords.label}</span>}
-                <span className="font-mono-code text-[10.5px] tracking-tight">{coordStr}</span>
+                {coords?.label && <span className="opacity-90 text-[12px]">{coords.label}</span>}
+                <span className="text-[11.5px]">{coordStr}</span>
               </span>
               <span className="opacity-45">·</span>
-              <span className="font-mono-code font-medium text-[11.5px] tracking-tight">{timeStr}</span>
+              <span className="font-semibold text-[12.5px]">{timeStr}</span>
             </>
           ) : (
-            <span className="font-mono-code font-medium text-[11.5px] tracking-tight">
+            <span className="font-semibold text-[12.5px]">
               {compactHmStr}
             </span>
           )}

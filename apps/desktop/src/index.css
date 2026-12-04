@@ -414,3 +414,39 @@ input[type="range"].slim-range::-webkit-slider-thumb {
 .fn-prose-light .hljs-built_in,
 .fn-prose-light .hljs-type { color: #9a3412; }
 
+
+/* ---- Theme-adaptive 外观 panel (driven by --ap-* variables from curated theme tokens) ---- */
+.ap-panel {
+  color: var(--ap-text);
+}
+.ap-muted {
+  color: var(--ap-muted);
+}
+.ap-divide {
+  border-color: var(--ap-border) !important;
+}
+.ap-btn {
+  border: 1px solid var(--ap-border);
+  background: var(--ap-card);
+  color: var(--ap-text);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.ap-btn:hover {
+  background: var(--ap-soft);
+}
+.ap-btn.is-active {
+  border-color: var(--ap-accent);
+  background: var(--ap-soft);
+  color: var(--ap-accent);
+  font-weight: 600;
+}
+.ap-panel input[type="range"].slim-range {
+  background: var(--ap-border);
+}
+.ap-panel input[type="range"].slim-range::-webkit-slider-thumb {
+  background: var(--ap-accent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+.ap-panel input[type="checkbox"] {
+  accent-color: var(--ap-accent);
+}

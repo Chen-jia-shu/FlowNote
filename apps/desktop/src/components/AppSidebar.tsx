@@ -149,7 +149,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         <div className="pt-2.5 space-y-1.5" style={{ borderTop: `1px solid ${tokens.border}` }}>
           <div className="relative flex items-center justify-between px-2 gap-1">
             <span className="text-[11px] font-medium truncate" style={{ color: tokens.muted }}>
-              课题与长任务
+              课题
             </span>
             <div className="flex items-center gap-0.5 shrink-0">
               {collapsibleTopicIds.length > 0 && (
@@ -161,7 +161,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   style={{ color: tokens.muted }}
                 >
                   <span>{allTopicsCollapsed ? "▾" : "▸"}</span>
-                  <span>{allTopicsCollapsed ? "全展" : "全折"}</span>
+                  <span>{allTopicsCollapsed ? "展开" : "折叠"}</span>
                 </button>
               )}
               <button

@@ -331,7 +331,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
               {digest.todoTotal > 0 && (
                 <span className="text-[10px] font-normal px-1.5 py-0.5 rounded-full border border-current/15 opacity-75 tabular-nums">
                   完成 {digest.todoDone}/{digest.todoTotal}
-                  {digest.todoDoing > 0 ? ` · 运行中 ${digest.todoDoing}` : ""}
+                  {digest.todoDoing > 0 ? ` · 推进中 ${digest.todoDoing}` : ""}
                 </span>
               )}
               {digest.projectActivities.length > 0 && (
