@@ -24,7 +24,7 @@ import { AppearancePopover } from "./AppearancePopover";
 export const AppearanceWindowApp: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [customFonts, setCustomFonts] = useState<FontProfile[]>([]);
-  const [flowNoteDir, setFlowNoteDir] = useState<string>("~/FlowNote");
+  const [flowNoteDir, setFlowNoteDir] = useState<string>("~/Timeflow");
   const [selectionState, setSelectionState] = useState<TextSelectionState>({
     active: false,
     preview: "",
@@ -104,7 +104,7 @@ export const AppearanceWindowApp: React.FC = () => {
       onOpenFolder={() => openDataFolder()}
       onTestNotification={() =>
         sendDesktopNotification(
-          "FlowNote 会议提醒测试",
+          "Timeflow 会议提醒测试",
           "如果你看到了这条通知，说明 Windows 原生桌面提醒已正常工作！"
         )
       }

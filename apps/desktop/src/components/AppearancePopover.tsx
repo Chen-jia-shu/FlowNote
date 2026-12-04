@@ -14,9 +14,12 @@ import {
   type UpdateCheckResult,
   checkGithubUpdate,
   createBackupNow,
+  downloadAndInstallUpdate,
+  emitDemoWorkspaceAction,
   emptyTrash,
   getAppVersion,
   isTauriRuntime,
+  listenUpdateProgress,
   listBackups,
   listTrashItems,
   openBackupsDir,
@@ -48,6 +51,7 @@ interface AppearancePopoverProps {
   onClearSelection?: () => void;
   onOpenFolder: () => void;
   onTestNotification: () => void;
+  onDemoAction?: (action: "load" | "clear") => void;
   onClose: () => void;
 }
 
@@ -59,10 +63,14 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onUpdate,
   onOpenFolder,
   onTestNotification,
+  onDemoAction,
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.5.0");
+  const [appVersion, setAppVersion] = useState<string>("2.6.0");
+  const [aiBoxOpen, setAiBoxOpen] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgressMsg, setUpdateProgressMsg] = useState<string | null>(null);
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -88,6 +96,80 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     getAppVersion().then(setAppVersion).catch(() => {});
     refreshSafetyCounts();
   }, [flowNoteDir]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    listenUpdateProgress((payload) => {
+      setUpdateProgressMsg(payload.message);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  const handleInstallUpdateNow = async () => {
+    if (!updateInfo || installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateErr(null);
+    setUpdateProgressMsg("正在准备下载更新…");
+    try {
+      await downloadAndInstallUpdate(updateInfo);
+    } catch (e) {
+      setUpdateErr(String(e));
+      setUpdateProgressMsg(null);
+      setInstallingUpdate(false);
+    }
+  };
+
+  const triggerDemo = async (action: "load" | "clear") => {
+    if (onDemoAction) {
+      onDemoAction(action);
+    } else {
+      await emitDemoWorkspaceAction(action);
+    }
+    flashDataToast(action === "load" ? "已加载示范工作区 ✓" : "已清理示范数据 ✓");
+  };
+
+  const copyAiConfig = async (client: "codex" | "claude" | "cursor") => {
+    const escapedDir = flowNoteDir.split("\\").join("\\\\");
+    let snippet = "";
+    if (client === "codex") {
+      snippet = `[mcp_servers.timeflow]
+command = "node"
+args = ["<Timeflow 目录>/flownote-mcp.mjs"]
+
+[mcp_servers.timeflow.env]
+FLOWNOTE_DIR = "${escapedDir}"`;
+    } else {
+      snippet = JSON.stringify(
+        {
+          mcpServers: {
+            timeflow: {
+              command: "node",
+              args: ["<Timeflow 目录>/flownote-mcp.mjs"],
+              env: { FLOWNOTE_DIR: flowNoteDir }
+            }
+          }
+        },
+        null,
+        2
+      );
+    }
+    try {
+      await navigator.clipboard.writeText(snippet);
+      flashDataToast(
+        client === "codex"
+          ? "已复制 Codex 配置 ✓"
+          : client === "claude"
+            ? "已复制 Claude Desktop 配置 ✓"
+            : "已复制 Cursor 配置 ✓"
+      );
+    } catch {
+      flashDataToast("复制失败，请手动复制");
+    }
+  };
 
   const handlePickDir = async () => {
     if (!isTauriRuntime()) {
@@ -236,7 +318,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
         className="ap-divide flex items-center justify-between px-4 py-2.5 border-b shrink-0 cursor-move select-none"
       >
         <span data-tauri-drag-region={standalone ? true : undefined} className="font-semibold tracking-tight leading-tight">
-          外观
+          设置
         </span>
         <button type="button" onClick={onClose} className="icon-btn w-6 h-6 ap-muted shrink-0">
           <CloseIcon size={13} />
@@ -905,7 +987,82 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               </div>
             )}
 
-            {/* Version & Update Checker */}
+            {/* Demo Workspace Controls */}
+            <div className="pt-1 flex items-center justify-between gap-2">
+              <span className="text-[10.5px] ap-muted">示范工作区</span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => triggerDemo("load")}
+                  className="ap-btn px-2 py-0.5 rounded-md text-[10px] cursor-pointer"
+                >
+                  加载示例
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerDemo("clear")}
+                  className="ap-btn px-2 py-0.5 rounded-md text-[10px] cursor-pointer"
+                >
+                  清理示例
+                </button>
+              </div>
+            </div>
+
+            {/* Collapsible: Connect AI Assistant (MCP) */}
+            <div className="ap-divide pt-2 border-t space-y-1.5">
+              <button
+                type="button"
+                onClick={() => setAiBoxOpen((v) => !v)}
+                className="w-full flex items-center justify-between text-[11px] font-medium cursor-pointer py-0.5"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="text-[10px] ap-muted">{aiBoxOpen ? "▾" : "▸"}</span>
+                  <span>接入 AI 助手</span>
+                </span>
+                <span className="text-[10px] ap-muted">MCP 本地联动</span>
+              </button>
+              {aiBoxOpen && (
+                <div
+                  className="p-2.5 rounded-lg space-y-2 text-[10.5px]"
+                  style={{
+                    backgroundColor: tokens.cardBg,
+                    border: `1px solid ${tokens.border}`
+                  }}
+                >
+                  <div className="ap-muted leading-relaxed">
+                    通过内置本地 MCP 接口，让 Claude / Cursor / Codex 直接读取你的进度、总结周报或写入待办，所有数据仅留在本地。
+                  </div>
+                  <div className="text-[10px] ap-muted font-mono-code truncate" title={flowNoteDir}>
+                    目录：{flowNoteDir}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => copyAiConfig("codex")}
+                      className="ap-btn py-1 px-1 rounded-md text-[10px] cursor-pointer"
+                    >
+                      复制 Codex
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyAiConfig("claude")}
+                      className="ap-btn py-1 px-1 rounded-md text-[10px] cursor-pointer"
+                    >
+                      复制 Claude
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyAiConfig("cursor")}
+                      className="ap-btn py-1 px-1 rounded-md text-[10px] cursor-pointer"
+                    >
+                      复制 Cursor
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Version & In-Place Auto-Update */}
             <div className="ap-divide pt-2 border-t space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[10.5px] ap-muted tabular-nums">
@@ -913,13 +1070,21 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 </span>
                 <button
                   type="button"
-                  disabled={checkingUpdate}
+                  disabled={checkingUpdate || installingUpdate}
                   onClick={handleCheckUpdate}
                   className="ap-btn px-2 py-0.5 rounded-md text-[10.5px] cursor-pointer disabled:opacity-50"
                 >
                   {checkingUpdate ? "检查中…" : "检查更新"}
                 </button>
               </div>
+              {updateProgressMsg && (
+                <div
+                  className="px-2 py-1 rounded-md text-[10.5px] font-medium"
+                  style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
+                >
+                  {updateProgressMsg}
+                </div>
+              )}
               {updateErr && (
                 <div className="text-[10px] text-amber-600 leading-snug">{updateErr}</div>
               )}
@@ -940,22 +1105,21 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                     </div>
                   )}
                   <div className="flex flex-wrap gap-1 pt-0.5">
-                    {updateInfo.assets
-                      .filter((a) => a.name.endsWith(".exe") || a.name.endsWith(".zip"))
-                      .map((a) => (
-                        <button
-                          key={a.name}
-                          type="button"
-                          onClick={() => openExternalUrl(a.downloadUrl)}
-                          className="ap-btn is-active px-2 py-0.5 rounded text-[10px] cursor-pointer"
-                        >
-                          {a.name.endsWith(".exe") ? "下载安装包" : "下载便携版"}
-                        </button>
-                      ))}
+                    {isTauriRuntime() && (
+                      <button
+                        type="button"
+                        disabled={installingUpdate}
+                        onClick={handleInstallUpdateNow}
+                        className="px-2.5 py-1 rounded text-[10.5px] font-semibold cursor-pointer text-white disabled:opacity-50"
+                        style={{ backgroundColor: tokens.accent }}
+                      >
+                        {installingUpdate ? "更新中…" : "下载并覆盖更新"}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openExternalUrl(updateInfo.releaseUrl)}
-                      className="ap-btn px-2 py-0.5 rounded text-[10px] cursor-pointer"
+                      className="ap-btn px-2 py-1 rounded text-[10px] cursor-pointer"
                     >
                       发布页 ↗
                     </button>

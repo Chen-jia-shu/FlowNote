@@ -468,7 +468,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleSaveManual();
               }}
-              placeholder="地点备注（可选，如 湘潭）"
+              placeholder="地点备注（可选，如 北京 / 上海）"
               className="flex-1 px-1.5 py-1 rounded border border-current/20 bg-transparent text-[11px] outline-none"
             />
             <button

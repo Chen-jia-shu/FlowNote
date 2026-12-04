@@ -73,8 +73,8 @@ function createStarterNotes(): Record<string, NoteLine[]> {
   const today = getTodayYMD();
   return {
     [today]: [
-      { id: uid(), type: "todo", done: false, html: "欢迎使用 Timeflow！点击顶栏调色盘可切换黄庭坚、毛体、欧阳询等书法字体与 10 套主题" },
-      { id: uid(), type: "bullet", done: false, html: "英文与数字如 2026.11.25 / P191 默认以 Times New Roman（新罗马字体）渲染" },
+      { id: uid(), type: "todo", done: false, html: "欢迎使用 Timeflow！点击左下角「设置」可切换 13 套主题、书法字体与云盘同步目录" },
+      { id: uid(), type: "bullet", done: false, html: "英文与数字如 2026.12.04 / v2.6 默认以 Times New Roman（新罗马字体）渲染" },
       { id: uid(), type: "bullet", done: false, html: "拖动顶栏贴近屏幕左右边缘会自动折叠收起，鼠标移上去即可滑出" }
     ]
   };
@@ -182,7 +182,7 @@ export async function getFlowNoteDir(): Promise<string> {
     cachedFlowNoteDir = dir;
     return dir;
   }
-  return "~/FlowNote (Web 预览模式)";
+  return "~/Timeflow (Web 预览模式)";
 }
 
 /**
@@ -749,7 +749,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.5.0";
+  return "2.6.0";
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
@@ -757,8 +757,8 @@ export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
     return invoke<UpdateCheckResult>("check_github_update");
   }
   return {
-    currentVersion: "2.5.0",
-    latestVersion: "2.5.0",
+    currentVersion: "2.6.0",
+    latestVersion: "2.6.0",
     hasUpdate: false,
     releaseUrl: "https://github.com/Chen-jia-shu/Timeflow/releases",
     notes: "",
@@ -773,4 +773,46 @@ export async function openExternalUrl(url: string): Promise<void> {
   } else {
     window.open(url, "_blank", "noopener,noreferrer");
   }
+}
+
+export interface UpdateProgressPayload {
+  stage: "downloading" | "verifying" | "installing" | "error" | string;
+  message: string;
+}
+
+export async function downloadAndInstallUpdate(update: UpdateCheckResult): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(update.releaseUrl, "_blank", "noopener,noreferrer");
+    return;
+  }
+  const portable = update.assets.find((a) => a.name.toLowerCase().endsWith(".zip"));
+  const installer = update.assets.find((a) => a.name.toLowerCase().endsWith(".exe"));
+  const sums = update.assets.find((a) => a.name.toUpperCase() === "SHA256SUMS.TXT");
+  await invoke("download_and_install_update", {
+    portableUrl: portable?.downloadUrl ?? null,
+    portableName: portable?.name ?? null,
+    installerUrl: installer?.downloadUrl ?? null,
+    installerName: installer?.name ?? null,
+    sumsUrl: sums?.downloadUrl ?? null
+  });
+}
+
+export async function listenUpdateProgress(
+  handler: (payload: UpdateProgressPayload) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<UpdateProgressPayload>("flownote://update-progress", (ev) => handler(ev.payload));
+}
+
+export async function emitDemoWorkspaceAction(action: "load" | "clear"): Promise<void> {
+  if (isTauriRuntime()) {
+    await emit("flownote://demo-workspace", action);
+  }
+}
+
+export async function listenDemoWorkspaceAction(
+  handler: (action: "load" | "clear") => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<"load" | "clear">("flownote://demo-workspace", (ev) => handler(ev.payload));
 }

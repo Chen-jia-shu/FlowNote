@@ -25,8 +25,11 @@ import {
   type UpdateCheckResult,
   checkGithubUpdate,
   closeAppearanceWindow,
+  downloadAndInstallUpdate,
   hideWindowToTray,
   listenDataDirChanged,
+  listenDemoWorkspaceAction,
+  listenUpdateProgress,
   openExternalUrl,
   isTauriRuntime,
   listenAppearanceReady,
@@ -87,6 +90,7 @@ import {
   buildDayProjectFootprintGroups,
   recordProjectDiffFootprints
 } from "./projectFootprints";
+import { DEMO_PROJECT_IDS, buildDemoWorkspace, hasDemoWorkspace } from "./demoWorkspace";
 import {
   applySameListDrop,
   collectRowKeyRange,
@@ -187,7 +191,7 @@ export default function App() {
   const [isMaximized, setIsMaximized] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [userFonts, setUserFonts] = useState<FontProfile[]>([]);
-  const [flowNoteDir, setFlowNoteDir] = useState("~/FlowNote");
+  const [flowNoteDir, setFlowNoteDir] = useState("~/Timeflow");
   const [loaded, setLoaded] = useState(false);
   const [weekOffset, setWeekOffset] = useState(0);
   const [activeDay, setActiveDay] = useState(todayYMD);
@@ -202,11 +206,21 @@ export default function App() {
   const [showExport, setShowExport] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgressMsg, setUpdateProgressMsg] = useState<string | null>(null);
+  const [updateInstallErr, setUpdateInstallErr] = useState<string | null>(null);
+  const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("timeflow:welcome-dismissed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const weeklyUndoRef = useRef<Array<{ ymd: string; lines: NoteLine[] }>>([]);
   const weeklyRedoRef = useRef<Array<{ ymd: string; lines: NoteLine[] }>>([]);
   const lastWeeklyStructuralAtRef = useRef<number>(0);
   const lastWeeklyTypingAtRef = useRef<number>(0);
-  const [statusText, setStatusText] = useState("已保存 · Codex MCP 就绪");
+  const [statusText, setStatusText] = useState("已保存");
   const [flashedDay, setFlashedDay] = useState<string | null>(null);
   const [upcomingCollapsed, setUpcomingCollapsed] = useState(false);
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
@@ -380,7 +394,7 @@ export default function App() {
         setStatusText("Codex 已更新");
         window.setTimeout(() => {
           setFlashedDay(null);
-          setStatusText("已保存 · Codex MCP 就绪");
+          setStatusText("已保存");
         }, 1500);
       });
       if (uNotes) cleanups.push(uNotes);
@@ -430,9 +444,14 @@ export default function App() {
         weeklyRedoRef.current = [];
         emitSettingsSync(reSet);
         setStatusText("已切换数据目录 ✓");
-        window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 2400);
+        window.setTimeout(() => setStatusText("已保存"), 2400);
       });
       if (uDataDir) cleanups.push(uDataDir);
+
+      const uUpdateProg = await listenUpdateProgress((payload) => {
+        setUpdateProgressMsg(payload.message);
+      });
+      if (uUpdateProg) cleanups.push(uUpdateProg);
 
       // Quietly check for a newer GitHub release 4s after launch (never blocks startup)
       const updateTimer = window.setTimeout(() => {
@@ -612,7 +631,7 @@ export default function App() {
     saveTimersRef.current[ymd] = window.setTimeout(async () => {
       const noteMd = dailyNoteOverride !== undefined ? dailyNoteOverride : dailyNotesRef.current[ymd];
       await saveDayNote(ymd, lines, noteMd);
-      setStatusText("已保存 · Codex MCP 就绪");
+      setStatusText("已保存");
     }, 240);
   }, []);
 
@@ -686,7 +705,7 @@ export default function App() {
           return { ...prev, [entry.ymd]: restored };
         });
         setStatusText("已撤销时间流操作");
-        window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1500);
+        window.setTimeout(() => setStatusText("已保存"), 1500);
       } else if (isRedo && weeklyRedoRef.current.length > 0) {
         e.preventDefault();
         const entry = weeklyRedoRef.current.pop()!;
@@ -703,7 +722,7 @@ export default function App() {
           return { ...prev, [entry.ymd]: restored };
         });
         setStatusText("已重做时间流操作");
-        window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1500);
+        window.setTimeout(() => setStatusText("已保存"), 1500);
       }
     };
     window.addEventListener("input", onInput, true);
@@ -763,7 +782,7 @@ export default function App() {
       projSelfSavedAtRef.current[proj.id] = Date.now();
       projLastSelfContentRef.current[proj.id] = projectToMarkdown(proj).trim();
       await saveProject(proj);
-      setStatusText("已保存 · Codex MCP 就绪");
+      setStatusText("已保存");
     }, 240);
   }, []);
 
@@ -999,7 +1018,7 @@ export default function App() {
       }));
       const topicTitle = topicId ? projectsRef.current[topicId]?.title || "课题" : "";
       setStatusText(topicId ? `已归入课题「${topicTitle.slice(0, 12)}」✓` : "已移出课题（独立显示）✓");
-      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1600);
+      window.setTimeout(() => setStatusText("已保存"), 1600);
     },
     [mutateProject]
   );
@@ -1033,10 +1052,10 @@ export default function App() {
       await saveProject(imported);
       setActivePageTab(imported.id);
       setStatusText(`已导入长任务「${imported.title.slice(0, 14)}」✓`);
-      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 2200);
+      window.setTimeout(() => setStatusText("已保存"), 2200);
     } catch {
       setStatusText("导入 Markdown 失败");
-      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 2000);
+      window.setTimeout(() => setStatusText("已保存"), 2000);
     }
   }, []);
 
@@ -1301,7 +1320,7 @@ export default function App() {
           const moved = reorderProjectTabs(projId, dropTarget.targetId, dropTarget.position);
           if (moved) {
             setStatusText("已调整长任务顺序 ✓");
-            window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1500);
+            window.setTimeout(() => setStatusText("已保存"), 1500);
           }
         }
       };
@@ -2262,7 +2281,7 @@ export default function App() {
       }, 30);
       window.setTimeout(() => {
         setFlashedDay(null);
-        setStatusText("已保存 · Codex MCP 就绪");
+        setStatusText("已保存");
       }, 1500);
     },
     [notes, scheduleDaySave, emitMigrationAudit]
@@ -2321,7 +2340,7 @@ export default function App() {
         lines: group
       });
       setStatusText(`已独立为长任务「${rawTitle.slice(0, 12)}」✓`);
-      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+      window.setTimeout(() => setStatusText("已保存"), 1800);
     },
     [notes, createNewProject, scheduleDaySave, emitMigrationAudit]
   );
@@ -2425,7 +2444,7 @@ export default function App() {
 
     const flashStatus = (txt: string) => {
       setStatusText(txt);
-      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1600);
+      window.setTimeout(() => setStatusText("已保存"), 1600);
     };
 
     // A. Same-day reorder / re-level
@@ -3017,7 +3036,7 @@ export default function App() {
       }, 30);
       window.setTimeout(() => {
         setFlashedDay(null);
-        setStatusText("已保存 · Codex MCP 就绪");
+        setStatusText("已保存");
       }, 1700);
     },
     [effectiveWeeklySelection, todayYMD, scheduleDaySave, emitMigrationAudit, clearAllWeeklySelection]
@@ -3122,7 +3141,7 @@ export default function App() {
       }
 
       clearAllWeeklySelection();
-      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+      window.setTimeout(() => setStatusText("已保存"), 1800);
     },
     [effectiveWeeklySelection, todayYMD, projects, scheduleDaySave, createNewProject, mutateProject, emitMigrationAudit, clearAllWeeklySelection]
   );
@@ -3136,7 +3155,7 @@ export default function App() {
     if (md) {
       navigator.clipboard?.writeText(md).catch(() => {});
       setStatusText(`已复制 ${items.length} 条 Markdown ✓`);
-      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1500);
+      window.setTimeout(() => setStatusText("已保存"), 1500);
     }
   }, [effectiveWeeklySelection]);
 
@@ -3170,7 +3189,7 @@ export default function App() {
       });
       clearAllWeeklySelection();
       setStatusText(`已删除 ${totalCount} 条任务 ✓`);
-      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1600);
+      window.setTimeout(() => setStatusText("已保存"), 1600);
     },
     [scheduleDaySave, clearAllWeeklySelection]
   );
@@ -3250,7 +3269,7 @@ export default function App() {
       return next;
     });
     setStatusText("已恢复日期移动提示标签 ✓");
-    window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1400);
+    window.setTimeout(() => setStatusText("已保存"), 1400);
   }, [effectiveWeeklySelection, scheduleDaySave]);
 
   // Cross-page transfer handlers invoked when multi-selecting inside a Long-Term Task page
@@ -3295,7 +3314,7 @@ export default function App() {
           ? `已从「${sourceProjectTitle.slice(0, 8)}」复制 ${selectedLines.length} 条至 ${shortMD(targetYmd)} ✓`
           : `已将 ${selectedLines.length} 条移至 ${shortMD(targetYmd)} ✓`
       );
-      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+      window.setTimeout(() => setStatusText("已保存"), 1800);
     },
     [todayYMD, scheduleDaySave, emitMigrationAudit]
   );
@@ -3361,10 +3380,135 @@ export default function App() {
           lines: normalized
         });
       }
-      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+      window.setTimeout(() => setStatusText("已保存"), 1800);
     },
     [projects, createNewProject, mutateProject, emitMigrationAudit]
   );
+
+  const handleLoadDemoWorkspace = useCallback(async () => {
+    const demo = buildDemoWorkspace(todayYMD);
+    const extVer = Date.now();
+    const nextProjects: Record<string, ProjectTask> = { ...projectsRef.current };
+    for (const proj of Object.values(demo.projects)) {
+      const bumped: ProjectTask = {
+        ...proj,
+        lines: proj.lines.map((l) => ({ ...l, syncVersion: extVer }))
+      };
+      nextProjects[proj.id] = bumped;
+      projSelfSavedAtRef.current[proj.id] = Date.now();
+      projLastSelfContentRef.current[proj.id] = projectToMarkdown(bumped).trim();
+      await saveProject(bumped);
+    }
+    setProjects(nextProjects);
+
+    setNotes((prev) => {
+      const existing = (prev[todayYMD] || []).filter((l) => !l.id.startsWith("demo_day_"));
+      const merged = [
+        ...demo.todayLines.map((l) => ({ ...l, syncVersion: extVer })),
+        ...existing
+      ];
+      scheduleDaySave(todayYMD, merged);
+      return { ...prev, [todayYMD]: merged };
+    });
+
+    const nextFp: ProjectFootprintsMap = {
+      ...footprintsRef.current,
+      [todayYMD]: {
+        ...(footprintsRef.current[todayYMD] || {}),
+        ...demo.dayFootprints
+      }
+    };
+    footprintsRef.current = nextFp;
+    selfFootprintAtRef.current = Date.now();
+    setFootprints(nextFp);
+    await saveFootprints(nextFp);
+
+    setWelcomeDismissed(true);
+    try {
+      localStorage.setItem("timeflow:welcome-dismissed", "1");
+    } catch {
+      // ignore
+    }
+    setStatusText("已加载示范工作区 ✓");
+    window.setTimeout(() => setStatusText("已保存"), 2000);
+  }, [todayYMD, scheduleDaySave]);
+
+  const handleClearDemoWorkspace = useCallback(async () => {
+    for (const demoId of DEMO_PROJECT_IDS) {
+      if (projectsRef.current[demoId]) {
+        await deleteProject(demoId, projectsRef.current[demoId].title);
+      }
+    }
+    setProjects((prev) => {
+      const next = { ...prev };
+      for (const demoId of DEMO_PROJECT_IDS) delete next[demoId];
+      return next;
+    });
+    setActivePageTab((cur) => (DEMO_PROJECT_IDS.has(cur) ? "weekly" : cur));
+
+    setNotes((prev) => {
+      const next = { ...prev };
+      for (const [ymd, list] of Object.entries(prev)) {
+        const filtered = list.filter(
+          (l) => !l.id.startsWith("demo_day_") && !stripHtml(l.html).startsWith("[示例]")
+        );
+        if (filtered.length !== list.length) {
+          next[ymd] = filtered;
+          scheduleDaySave(ymd, filtered);
+        }
+      }
+      return next;
+    });
+
+    const nextFp: ProjectFootprintsMap = { ...footprintsRef.current };
+    for (const [ymd, dayMap] of Object.entries(nextFp)) {
+      const cleanedDay = { ...dayMap };
+      let changed = false;
+      for (const demoId of DEMO_PROJECT_IDS) {
+        if (demoId in cleanedDay) {
+          delete cleanedDay[demoId];
+          changed = true;
+        }
+      }
+      if (changed) {
+        if (Object.keys(cleanedDay).length === 0) delete nextFp[ymd];
+        else nextFp[ymd] = cleanedDay;
+      }
+    }
+    footprintsRef.current = nextFp;
+    selfFootprintAtRef.current = Date.now();
+    setFootprints(nextFp);
+    await saveFootprints(nextFp);
+    setStatusText("已清理示范数据 ✓");
+    window.setTimeout(() => setStatusText("已保存"), 2000);
+  }, [scheduleDaySave]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    listenDemoWorkspaceAction((action) => {
+      if (action === "load") handleLoadDemoWorkspace();
+      else handleClearDemoWorkspace();
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, [handleLoadDemoWorkspace, handleClearDemoWorkspace]);
+
+  const handleInstallUpdateFromModal = async () => {
+    if (!availableUpdate || installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateInstallErr(null);
+    setUpdateProgressMsg("正在准备下载更新…");
+    try {
+      await downloadAndInstallUpdate(availableUpdate);
+    } catch (e) {
+      setUpdateInstallErr(String(e));
+      setUpdateProgressMsg(null);
+      setInstallingUpdate(false);
+    }
+  };
 
   // Debounced hover-leave for edge-docked peeking window (prevents flicker!)
   const handleWindowMouseEnter = () => {
@@ -3453,7 +3597,7 @@ export default function App() {
         onMouseEnter={() => peekDockedWindow()}
         onClick={() => undockWindow()}
         title="鼠标移入滑出 · 单击取消贴边并居中"
-        className={`w-full h-full flex items-center justify-center gap-2 cursor-pointer select-none ${
+        className={`tf-dock-handle-in w-full h-full flex items-center justify-center gap-2 cursor-pointer select-none ${
           isTop ? "flex-row px-3" : "flex-col"
         }`}
         style={{
@@ -3994,7 +4138,8 @@ export default function App() {
     <div
       onMouseEnter={handleWindowMouseEnter}
       onMouseLeave={handleWindowMouseLeave}
-      className={`flex flex-col overflow-hidden select-text ${
+      key={isMaximized ? "max" : "float"}
+      className={`tf-shell-smooth tf-win-morph flex flex-col overflow-hidden select-text ${
         isFloatingShell
           ? "absolute inset-[10px] rounded-[22px]"
           : isMaximized
@@ -4209,7 +4354,7 @@ export default function App() {
                     setPopover((p) => (p === "appearance" ? null : "appearance"));
                   }
                 }}
-                title="外观"
+                title="设置"
                 className="icon-btn w-7 h-7"
               >
                 <PaletteIcon size={14} />
@@ -4243,7 +4388,7 @@ export default function App() {
                   setPopover(null);
                   setShowExport(true);
                 }}
-                title="导出 Markdown"
+                title="周期周报 / 导出"
                 className="icon-btn w-7 h-7"
               >
                 <DownloadIcon size={14} />
@@ -4433,7 +4578,11 @@ export default function App() {
               `提前 ${settings.reminderLeadMinutes || 15} 分钟自动提醒已就绪，贴边折叠时也会准时弹出！`
             );
             setStatusText("已发送测试通知 ✓");
-            window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+            window.setTimeout(() => setStatusText("已保存"), 1800);
+          }}
+          onDemoAction={(action) => {
+            if (action === "load") handleLoadDemoWorkspace();
+            else handleClearDemoWorkspace();
           }}
           onClose={() => setPopover(null)}
         />
@@ -4595,7 +4744,7 @@ export default function App() {
             >
               <span className="inline-flex items-center gap-2">
                 <PaletteIcon size={13} className="opacity-75" />
-                <span>外观</span>
+                <span>设置</span>
               </span>
             </button>
 
@@ -4641,7 +4790,7 @@ export default function App() {
             >
               <span className="inline-flex items-center gap-2">
                 <DownloadIcon size={13} className="opacity-75" />
-                <span>导出 Markdown</span>
+                <span>周期周报 / 导出</span>
               </span>
             </button>
           </div>
@@ -4723,7 +4872,7 @@ export default function App() {
               className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[2px]"
             />
             <div
-              className="fixed top-9 left-1.5 bottom-1.5 z-40 rounded-[10px] overflow-hidden shadow-2xl"
+              className="tf-drawer-in fixed top-9 left-1.5 bottom-1.5 z-40 rounded-[14px] overflow-hidden shadow-2xl"
               style={{
                 background: tokens.shellBg,
                 border: `1px solid ${tokens.border}`
@@ -5570,6 +5719,80 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Welcome Card (shown ONLY for brand-new empty workspaces) */}
+              {loaded &&
+                !welcomeDismissed &&
+                Object.keys(projects).length === 0 &&
+                !Object.values(notes).some((arr) => dayHasContent(arr)) && (
+                  <div
+                    className="rounded-2xl p-4 space-y-2.5 font-ui text-xs"
+                    style={{
+                      backgroundColor: tokens.cardBg,
+                      border: `1px solid ${tokens.border}`,
+                      boxShadow: tokens.canvasShadow
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-[13.5px]">欢迎使用 Timeflow</div>
+                        <div className="text-[11.5px] mt-0.5 leading-relaxed" style={{ color: tokens.muted }}>
+                          按时间记录每天事项，按课题推进长期项目；每一条进展都会自动沉淀为当日足迹，并支持一键生成周期周报。
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={handleLoadDemoWorkspace}
+                        className="px-3 py-1.5 rounded-lg text-[11.5px] font-semibold text-white cursor-pointer"
+                        style={{ backgroundColor: tokens.accent }}
+                      >
+                        加载 30 秒示范工作区
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWelcomeDismissed(true);
+                          try {
+                            localStorage.setItem("timeflow:welcome-dismissed", "1");
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-[11.5px] cursor-pointer"
+                        style={{
+                          border: `1px solid ${tokens.border}`,
+                          color: tokens.muted
+                        }}
+                      >
+                        直接空白开始
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+              {/* Subtle Demo Cleanup Banner */}
+              {hasDemoWorkspace(projects) && (
+                <div
+                  className="rounded-xl px-3 py-1.5 flex items-center justify-between gap-2 font-ui text-[11px]"
+                  style={{
+                    backgroundColor: tokens.accentSoft,
+                    border: `1px solid ${tokens.border}`,
+                    color: tokens.accent
+                  }}
+                >
+                  <span>当前工作区包含示范数据，可随时体验课题联动与周期周报</span>
+                  <button
+                    type="button"
+                    onClick={handleClearDemoWorkspace}
+                    className="px-2 py-0.5 rounded-md font-semibold cursor-pointer shrink-0 hover:opacity-85"
+                    style={{ border: `1px solid ${tokens.accent}` }}
+                  >
+                    一键清理示例
+                  </button>
+                </div>
+              )}
+
               {/* Top Infinite Extension: Load Earlier Week */}
               <div className="flex justify-center pt-0.5">
                 <button
@@ -6159,7 +6382,7 @@ export default function App() {
                       const ok = applyColorToSavedSelection(sw);
                       if (!ok) {
                         setStatusText("请先用鼠标选中要改色的文字");
-                        window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+                        window.setTimeout(() => setStatusText("已保存"), 1800);
                       } else {
                         setShowQuickColorBar(false);
                       }
@@ -6177,7 +6400,7 @@ export default function App() {
                     const ok = applyColorToSavedSelection(null);
                     if (!ok) {
                       setStatusText("请先用鼠标选中要还原颜色的文字");
-                      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+                      window.setTimeout(() => setStatusText("已保存"), 1800);
                     } else {
                       setShowQuickColorBar(false);
                     }
@@ -6262,7 +6485,7 @@ export default function App() {
         >
           <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: tokens.accent }} />
           <span className="hidden min-[420px]:inline max-w-[130px] truncate">
-            {statusText === "已保存 · Codex MCP 就绪" ? "已保存 · MCP" : statusText}
+            {statusText}
           </span>
         </div>
       </footer>
@@ -6343,7 +6566,7 @@ export default function App() {
                     plainItems.join("\n")
                   );
                   setStatusText("已复制纯文本内容 ✓");
-                  window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1400);
+                  window.setTimeout(() => setStatusText("已保存"), 1400);
                 }
               });
             }
@@ -6356,7 +6579,7 @@ export default function App() {
                 onClick: () => {
                   triggerCopyWeeklyPlain(targetLines[0]?.id ?? null, smartSnippet);
                   setStatusText("已复制路径/数值 ✓");
-                  window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1400);
+                  window.setTimeout(() => setStatusText("已保存"), 1400);
                 }
               });
             }
@@ -6373,7 +6596,7 @@ export default function App() {
                 if (md) {
                   void copyTextToClipboard(md);
                   setStatusText(`已复制 ${targetLines.length} 条 Markdown ✓`);
-                  window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1500);
+                  window.setTimeout(() => setStatusText("已保存"), 1500);
                 }
               }
             });
@@ -6499,7 +6722,7 @@ export default function App() {
                 ? `已删除课题「${shortTitle}」（旗下长任务已保留为独立显示）`
                 : `已删除长任务「${shortTitle}」`
             );
-            window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 2200);
+            window.setTimeout(() => setStatusText("已保存"), 2200);
           }}
           onClose={() => setProjectTabContextMenu(null)}
         />
@@ -6553,24 +6776,29 @@ export default function App() {
                 {availableUpdate.notes}
               </div>
             )}
+            {updateProgressMsg && (
+              <div
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium"
+                style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
+              >
+                {updateProgressMsg}
+              </div>
+            )}
+            {updateInstallErr && (
+              <div className="text-[11px] text-amber-600 leading-snug">{updateInstallErr}</div>
+            )}
             <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
-              {availableUpdate.assets
-                .filter((a) => a.name.endsWith(".exe") || a.name.endsWith(".zip"))
-                .map((a) => (
-                  <button
-                    key={a.name}
-                    type="button"
-                    onClick={() => openExternalUrl(a.downloadUrl)}
-                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer"
-                    style={{
-                      backgroundColor: a.name.endsWith(".exe") ? tokens.accent : tokens.cardBg,
-                      color: a.name.endsWith(".exe") ? "#ffffff" : tokens.text,
-                      border: `1px solid ${a.name.endsWith(".exe") ? tokens.accent : tokens.border}`
-                    }}
-                  >
-                    {a.name.endsWith(".exe") ? "下载安装包 (.exe)" : "下载便携版 (.zip)"}
-                  </button>
-                ))}
+              {isTauriRuntime() && (
+                <button
+                  type="button"
+                  disabled={installingUpdate}
+                  onClick={handleInstallUpdateFromModal}
+                  className="px-3 py-1.5 rounded-lg text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50"
+                  style={{ backgroundColor: tokens.accent }}
+                >
+                  {installingUpdate ? "正在下载覆盖…" : "下载并覆盖更新"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => openExternalUrl(availableUpdate.releaseUrl)}
@@ -6591,10 +6819,22 @@ export default function App() {
       {/* Selective / Full Export Modal */}
       {showExport && (
         <ExportModal
+          tokens={tokens}
           todayYMD={todayYMD}
           currentWeekDates={currentWeekDates}
           archivedWeeks={archivedWeeks}
           notes={notes}
+          projects={sortedProjects}
+          footprints={footprints}
+          onWriteToDailyNote={(ymd, md) => {
+            const existing = dailyNotesRef.current[ymd] || "";
+            const nextMd = existing.trim() ? `${existing.trim()}
+
+---
+
+${md}` : md;
+            mutateDailyNote(ymd, nextMd);
+          }}
           onClose={() => setShowExport(false)}
         />
       )}

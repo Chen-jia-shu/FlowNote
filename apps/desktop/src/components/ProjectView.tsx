@@ -1716,7 +1716,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 <table className="w-full text-[11px] border-collapse tabular-nums">
                   <thead>
                     <tr className="border-b border-current/12 bg-current/[0.05]">
-                      <th className="text-left px-2 py-1 font-semibold">分组 / 构型</th>
+                      <th className="text-left px-2 py-1 font-semibold">分组 / 阶段</th>
                       {matrix.columns.map((col) => (
                         <th key={col} className="text-center px-1.5 py-1 font-semibold whitespace-nowrap">
                           {col}
@@ -1771,7 +1771,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               </div>
             ) : (
               <div className="text-[11px] opacity-60 py-1.5 px-2 rounded bg-current/5">
-                按「一级标题（如 结构0）→ Tab 或拖拽缩进二级步骤（如 GW：99451 / BSE01：...）」书写后，此处会自动生成交互式状态矩阵表。
+                按「一级分组（如 阶段一 / 模块 A）→ Tab 或拖拽缩进二级子项（如 调研：... / 执行：... / 复盘：...）」书写后，此处会自动生成交互式状态矩阵表。
               </div>
             )}
           </div>
@@ -2328,8 +2328,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             line.type === "numbered"
                               ? "写一个章节/项目标题（Enter 下一个标题 · Tab 转为子待办）…"
                               : isChild
-                                ? "写一条子步骤（如目录、作业号）…"
-                                : "写一条主阶段/构型…"
+                                ? "写一条子步骤…"
+                                : "写一条主项或阶段…"
                           }
                           onFocusLine={(_y, lid) => {
                             setFocusedRowId(lid);

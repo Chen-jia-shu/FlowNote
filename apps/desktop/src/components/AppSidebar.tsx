@@ -383,7 +383,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         ) : (
           <span className="flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span>MCP 就绪</span>
+            <span>已保存</span>
           </span>
         )}
         <button
@@ -398,7 +398,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             color: tokens.text
           }}
         >
-          外观
+          设置
         </button>
       </div>
     </aside>

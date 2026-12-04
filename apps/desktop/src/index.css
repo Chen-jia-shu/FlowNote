@@ -450,3 +450,58 @@ input[type="range"].slim-range::-webkit-slider-thumb {
 .ap-panel input[type="checkbox"] {
   accent-color: var(--ap-accent);
 }
+
+/* ---- Silky GPU-composited window, dock, peek & maximize transitions ---- */
+.tf-shell-smooth {
+  transition:
+    border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    inset 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+@keyframes tfHandleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.tf-dock-handle-in {
+  animation: tfHandleIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
+}
+.tf-dock-handle-in:hover {
+  transform: scale(1.03);
+}
+
+@keyframes tfWinMorph {
+  from {
+    opacity: 0.88;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.tf-win-morph {
+  animation: tfWinMorph 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes tfDrawerSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.tf-drawer-in {
+  animation: tfDrawerSlideIn 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}

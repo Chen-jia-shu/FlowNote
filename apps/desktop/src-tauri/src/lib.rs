@@ -20,6 +20,15 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 #[link(name = "user32")]
 extern "system" {
     fn GetAsyncKeyState(v_key: i32) -> i16;
+    fn SetWindowPos(
+        h_wnd: isize,
+        h_wnd_insert_after: isize,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        u_flags: u32,
+    ) -> i32;
 }
 
 /// Returns true while the primary mouse button is physically held down (Windows).
@@ -79,6 +88,7 @@ struct DockRuntime {
     peeking_since: Option<Instant>,
     pending_move_pos: Option<PhysicalPosition<i32>>,
     pending_move_at: Option<Instant>,
+    anim_gen: Arc<AtomicU64>,
 }
 
 impl Default for DockRuntime {
@@ -95,6 +105,7 @@ impl Default for DockRuntime {
             peeking_since: None,
             pending_move_pos: None,
             pending_move_at: None,
+            anim_gen: Arc::new(AtomicU64::new(0)),
         }
     }
 }
@@ -143,6 +154,13 @@ struct UpdateCheckResult {
     notes: String,
     published_at: String,
     assets: Vec<ReleaseAssetInfo>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgressPayload {
+    stage: String,
+    message: String,
 }
 
 struct AppState {
@@ -1257,6 +1275,327 @@ fn open_external_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+
+fn is_allowed_release_url(url: &str) -> bool {
+    let u = url.trim();
+    u.starts_with("https://github.com/Chen-jia-shu/Timeflow/")
+        || u.starts_with("https://objects.githubusercontent.com/")
+        || u.starts_with("https://release-assets.githubusercontent.com/")
+}
+
+/// Downloads the latest GitHub Release asset, verifies SHA256 against SHA256SUMS.txt,
+/// overwrites the existing executable in-place (Portable ZIP direct swap OR NSIS silent overwrite),
+/// and relaunches the newly updated Timeflow automatically.
+#[tauri::command]
+async fn download_and_install_update(
+    app: AppHandle,
+    portable_url: Option<String>,
+    portable_name: Option<String>,
+    installer_url: Option<String>,
+    installer_name: Option<String>,
+    sums_url: Option<String>,
+) -> Result<(), String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, portable_url, portable_name, installer_url, installer_name, sums_url);
+        return Err("自动覆盖更新目前仅支持 Windows 桌面端".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        const DETACHED_PROCESS: u32 = 0x00000008;
+
+        let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let current_dir = current_exe
+            .parent()
+            .ok_or_else(|| "无法定位当前程序目录".to_string())?
+            .to_path_buf();
+        let current_exe_name = current_exe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Timeflow.exe")
+            .to_string();
+        let is_nsis_installed = current_dir.join("uninstall.exe").exists();
+
+        // Pick Portable in-place replacement unless installed via NSIS (or fallback to whichever asset exists)
+        let (use_portable, dl_url, dl_name) = if !is_nsis_installed {
+            if let (Some(u), Some(n)) = (portable_url.clone(), portable_name.clone()) {
+                (true, u, n)
+            } else if let (Some(u), Some(n)) = (installer_url.clone(), installer_name.clone()) {
+                (false, u, n)
+            } else {
+                return Err("该版本缺少可下载的更新包".to_string());
+            }
+        } else if let (Some(u), Some(n)) = (installer_url.clone(), installer_name.clone()) {
+            (false, u, n)
+        } else if let (Some(u), Some(n)) = (portable_url.clone(), portable_name.clone()) {
+            (true, u, n)
+        } else {
+            return Err("该版本缺少可下载的更新包".to_string());
+        };
+
+        if !is_allowed_release_url(&dl_url) {
+            return Err("更新包下载地址不受信任".to_string());
+        }
+        if let Some(ref su) = sums_url {
+            if !is_allowed_release_url(su) {
+                return Err("校验文件地址不受信任".to_string());
+            }
+        }
+
+        let app_for_dl = app.clone();
+        let dl_url_c = dl_url.clone();
+        let dl_name_c = dl_name.clone();
+        let sums_url_c = sums_url.clone();
+
+        let (stage_dir, downloaded_file) = tauri::async_runtime::spawn_blocking(
+            move || -> Result<(PathBuf, PathBuf), String> {
+                let emit_p = |stage: &str, msg: &str| {
+                    let _ = app_for_dl.emit(
+                        "flownote://update-progress",
+                        UpdateProgressPayload {
+                            stage: stage.to_string(),
+                            message: msg.to_string(),
+                        },
+                    );
+                };
+
+                let stage_dir = std::env::temp_dir().join("Timeflow-update");
+                let _ = fs::remove_dir_all(&stage_dir);
+                fs::create_dir_all(&stage_dir).map_err(|e| e.to_string())?;
+
+                let safe_name: String = dl_name_c
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                    .collect();
+                let downloaded_file = stage_dir.join(&safe_name);
+
+                emit_p("downloading", &format!("正在下载 {}…", safe_name));
+                let ps_dl = r#"
+param($url, $outFile)
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+Invoke-WebRequest -Uri $url -OutFile $outFile -UseBasicParsing -TimeoutSec 180
+"#;
+                let dl_script = stage_dir.join("dl.ps1");
+                fs::write(&dl_script, ps_dl).map_err(|e| e.to_string())?;
+                let dl_out = Command::new("powershell")
+                    .args([
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-File",
+                        &dl_script.to_string_lossy(),
+                        &dl_url_c,
+                        &downloaded_file.to_string_lossy(),
+                    ])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .map_err(|e| e.to_string())?;
+                if !dl_out.status.success() || !downloaded_file.exists() {
+                    let err_msg = String::from_utf8_lossy(&dl_out.stderr).trim().to_string();
+                    return Err(format!(
+                        "下载失败：{}",
+                        if err_msg.is_empty() { "请检查网络后重试" } else { &err_msg }
+                    ));
+                }
+
+                // Verify SHA256 if SHA256SUMS.txt is published with the release
+                if let Some(su) = sums_url_c {
+                    emit_p("verifying", "正在校验 SHA256 完整性…");
+                    let sums_file = stage_dir.join("SHA256SUMS.txt");
+                    let ps_verify = r#"
+param($sumsUrl, $sumsFile, $targetFile, $assetName)
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+Invoke-WebRequest -Uri $sumsUrl -OutFile $sumsFile -UseBasicParsing -TimeoutSec 30
+$lines = Get-Content -Path $sumsFile
+$expected = $null
+foreach ($line in $lines) {
+  if ($line -match '^\s*([a-fA-F0-9]{64})\s+\*?(.+?)\s*$') {
+    if ($Matches[2].Trim() -eq $assetName) {
+      $expected = $Matches[1].ToLower()
+      break
+    }
+  }
+}
+if ($expected) {
+  $actual = (Get-FileHash -Path $targetFile -Algorithm SHA256).Hash.ToLower()
+  if ($actual -ne $expected) {
+    Write-Error "SHA256 mismatch: expected $expected, got $actual"
+    exit 2
+  }
+}
+"#;
+                    let verify_script = stage_dir.join("verify.ps1");
+                    fs::write(&verify_script, ps_verify).map_err(|e| e.to_string())?;
+                    let v_out = Command::new("powershell")
+                        .args([
+                            "-NoProfile",
+                            "-ExecutionPolicy",
+                            "Bypass",
+                            "-WindowStyle",
+                            "Hidden",
+                            "-File",
+                            &verify_script.to_string_lossy(),
+                            &su,
+                            &sums_file.to_string_lossy(),
+                            &downloaded_file.to_string_lossy(),
+                            &safe_name,
+                        ])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .output()
+                        .map_err(|e| e.to_string())?;
+                    if !v_out.status.success() {
+                        return Err("文件 SHA256 校验未通过，已中止更新".to_string());
+                    }
+                }
+
+                if use_portable {
+                    emit_p("installing", "正在解压新版本准备替换…");
+                    let extract_dir = stage_dir.join("extracted");
+                    let ps_unzip = r#"
+param($zipPath, $destDir)
+$ErrorActionPreference = 'Stop'
+Expand-Archive -Path $zipPath -DestinationPath $destDir -Force
+"#;
+                    let unzip_script = stage_dir.join("unzip.ps1");
+                    fs::write(&unzip_script, ps_unzip).map_err(|e| e.to_string())?;
+                    let uz = Command::new("powershell")
+                        .args([
+                            "-NoProfile",
+                            "-ExecutionPolicy",
+                            "Bypass",
+                            "-WindowStyle",
+                            "Hidden",
+                            "-File",
+                            &unzip_script.to_string_lossy(),
+                            &downloaded_file.to_string_lossy(),
+                            &extract_dir.to_string_lossy(),
+                        ])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .output()
+                        .map_err(|e| e.to_string())?;
+                    if !uz.status.success() {
+                        return Err("解压更新包失败".to_string());
+                    }
+                }
+
+                Ok((stage_dir, downloaded_file))
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let _ = app.emit(
+            "flownote://update-progress",
+            UpdateProgressPayload {
+                stage: "installing".to_string(),
+                message: "即将替换本地文件并自动重启…".to_string(),
+            },
+        );
+
+        let pid = std::process::id();
+        let apply_script = stage_dir.join("apply_update.ps1");
+
+        if use_portable {
+            let ps_apply = r#"
+param([int]$OldPid, [string]$ExtractDir, [string]$TargetDir, [string]$ExeName)
+$ErrorActionPreference = 'SilentlyContinue'
+for ($i = 0; $i -lt 40; $i++) {
+  if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 300
+}
+Start-Sleep -Milliseconds 400
+$newExe = Join-Path $ExtractDir 'Timeflow.exe'
+$targetExe = Join-Path $TargetDir $ExeName
+if (Test-Path $newExe) {
+  for ($r = 0; $r -lt 10; $r++) {
+    try {
+      Copy-Item -Path $newExe -Destination $targetExe -Force -ErrorAction Stop
+      break
+    } catch {
+      Start-Sleep -Milliseconds 400
+    }
+  }
+}
+foreach ($extra in @('WebView2Loader.dll', 'flownote-mcp.mjs', 'setup-codex-mcp.ps1')) {
+  $srcExtra = Join-Path $ExtractDir $extra
+  if (Test-Path $srcExtra) {
+    Copy-Item -Path $srcExtra -Destination (Join-Path $TargetDir $extra) -Force -ErrorAction SilentlyContinue
+  }
+}
+Start-Process -FilePath $targetExe -WorkingDirectory $TargetDir
+"#;
+            fs::write(&apply_script, ps_apply).map_err(|e| e.to_string())?;
+            Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-File",
+                    &apply_script.to_string_lossy(),
+                    &pid.to_string(),
+                    &stage_dir.join("extracted").to_string_lossy(),
+                    &current_dir.to_string_lossy(),
+                    &current_exe_name,
+                ])
+                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        } else {
+            let ps_apply = r#"
+param([int]$OldPid, [string]$InstallerPath, [string]$TargetExe)
+$ErrorActionPreference = 'SilentlyContinue'
+for ($i = 0; $i -lt 40; $i++) {
+  if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 300
+}
+Start-Sleep -Milliseconds 400
+$proc = Start-Process -FilePath $InstallerPath -ArgumentList '/S' -Wait -PassThru
+Start-Sleep -Milliseconds 500
+if (Test-Path $TargetExe) {
+  Start-Process -FilePath $TargetExe
+} else {
+  $fallback = Join-Path $env:LOCALAPPDATA 'Timeflow\Timeflow.exe'
+  if (Test-Path $fallback) { Start-Process -FilePath $fallback }
+}
+"#;
+            fs::write(&apply_script, ps_apply).map_err(|e| e.to_string())?;
+            Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-File",
+                    &apply_script.to_string_lossy(),
+                    &pid.to_string(),
+                    &downloaded_file.to_string_lossy(),
+                    &current_exe.to_string_lossy(),
+                ])
+                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+
+        // Close all windows cleanly and exit so the detached script replaces the exe & relaunches
+        let app_exit = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(260));
+            app_exit.exit(0);
+        });
+        Ok(())
+    }
+}
+
 #[tauri::command]
 fn set_always_on_top(app: AppHandle, pinned: bool) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
@@ -1274,6 +1613,91 @@ fn set_edge_auto_fold(state: State<'_, AppState>, enabled: bool) {
 
 fn emit_dock_state(app: &AppHandle, docked_side: Option<String>, peeking: bool) {
     let _ = app.emit("flownote://dock-state", DockStatePayload { docked_side, peeking });
+}
+
+fn set_window_bounds_atomic(win: &tauri::WebviewWindow, x: i32, y: i32, w: u32, h: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(hwnd) = win.hwnd() {
+            const SWP_NOZORDER: u32 = 0x0004;
+            const SWP_NOACTIVATE: u32 = 0x0010;
+            unsafe {
+                SetWindowPos(
+                    hwnd.0 as isize,
+                    0,
+                    x,
+                    y,
+                    w.max(16) as i32,
+                    h.max(16) as i32,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            return;
+        }
+    }
+    let _ = win.set_size(PhysicalSize::new(w, h));
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+}
+
+fn set_window_pos_fast(win: &tauri::WebviewWindow, x: i32, y: i32) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(hwnd) = win.hwnd() {
+            const SWP_NOSIZE: u32 = 0x0001;
+            const SWP_NOZORDER: u32 = 0x0004;
+            const SWP_NOACTIVATE: u32 = 0x0010;
+            unsafe {
+                SetWindowPos(
+                    hwnd.0 as isize,
+                    0,
+                    x,
+                    y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            return;
+        }
+    }
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+}
+
+/// Pure-position 60fps+ ease-out quartic glide (SWP_NOSIZE avoids WebView2 DOM reflow jitter!)
+fn glide_window_pos(
+    win: tauri::WebviewWindow,
+    anim_gen: Arc<AtomicU64>,
+    my_gen: u64,
+    from: (i32, i32),
+    to: (i32, i32),
+    duration_ms: u64,
+    on_done: Option<Box<dyn FnOnce(&tauri::WebviewWindow) + Send>>,
+) {
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let total = Duration::from_millis(duration_ms.max(16));
+        loop {
+            if anim_gen.load(Ordering::SeqCst) != my_gen {
+                return;
+            }
+            let elapsed = start.elapsed();
+            let t = (elapsed.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0);
+            // Smooth quartic ease-out (snappy launch, velvety deceleration)
+            let ease = 1.0 - (1.0 - t).powi(4);
+            let cur_x = (from.0 as f64 + (to.0 - from.0) as f64 * ease).round() as i32;
+            let cur_y = (from.1 as f64 + (to.1 - from.1) as f64 * ease).round() as i32;
+            set_window_pos_fast(&win, cur_x, cur_y);
+            if t >= 1.0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(12));
+        }
+        if anim_gen.load(Ordering::SeqCst) == my_gen {
+            if let Some(cb) = on_done {
+                cb(&win);
+            }
+        }
+    });
 }
 
 fn apply_dock_collapse(app: &AppHandle, dock_arc: &Arc<Mutex<DockRuntime>>, side: &str) -> Result<(), String> {
@@ -1309,7 +1733,9 @@ fn apply_dock_collapse(app: &AppHandle, dock_arc: &Arc<Mutex<DockRuntime>>, side
     dock.peeking_since = None;
     dock.pending_move_pos = None;
     dock.pending_move_at = None;
-    dock.internal_move_until = Some(Instant::now() + Duration::from_millis(600));
+    dock.internal_move_until = Some(Instant::now() + Duration::from_millis(750));
+    let anim_gen = dock.anim_gen.clone();
+    let my_gen = anim_gen.fetch_add(1, Ordering::SeqCst) + 1;
 
     let (strip_w, strip_h, target_x, target_y) = if side == "top" {
         let sw = (164.0 * scale).round() as u32;
@@ -1331,11 +1757,35 @@ fn apply_dock_collapse(app: &AppHandle, dock_arc: &Arc<Mutex<DockRuntime>>, side
         (sw, sh, tx, dock.saved_y.clamp(wa_y + pad_y, max_y))
     };
 
+    // Glide the full-size window smoothly off-edge first (zero DOM reflow!), then snap cleanly to slim handle
+    let slide_off = if side == "top" {
+        (cur_pos.x, wa_y - (cur_size.height as i32) + (strip_h as i32))
+    } else if side == "left" {
+        (wa_x - (cur_size.width as i32) + (strip_w as i32), cur_pos.y)
+    } else {
+        (wa_x + wa_w - (strip_w as i32), cur_pos.y)
+    };
+    let side_owned = side.to_string();
+    let app_clone = app.clone();
     drop(dock);
-    emit_dock_state(app, Some(side.to_string()), false);
 
-    win.set_size(PhysicalSize::new(strip_w, strip_h)).map_err(|e| e.to_string())?;
-    win.set_position(PhysicalPosition::new(target_x, target_y)).map_err(|e| e.to_string())?;
+    if cur_size.width >= min_normal_w && cur_size.height >= min_normal_h {
+        glide_window_pos(
+            win,
+            anim_gen,
+            my_gen,
+            (cur_pos.x, cur_pos.y),
+            slide_off,
+            165,
+            Some(Box::new(move |w| {
+                emit_dock_state(&app_clone, Some(side_owned), false);
+                set_window_bounds_atomic(w, target_x, target_y, strip_w, strip_h);
+            })),
+        );
+    } else {
+        emit_dock_state(app, Some(side_owned), false);
+        set_window_bounds_atomic(&win, target_x, target_y, strip_w, strip_h);
+    }
     Ok(())
 }
 
@@ -1370,7 +1820,9 @@ fn peek_docked_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
     dock.peeking_since = Some(Instant::now());
     dock.pending_move_pos = None;
     dock.pending_move_at = None;
-    dock.internal_move_until = Some(Instant::now() + Duration::from_millis(650));
+    dock.internal_move_until = Some(Instant::now() + Duration::from_millis(750));
+    let anim_gen = dock.anim_gen.clone();
+    let my_gen = anim_gen.fetch_add(1, Ordering::SeqCst) + 1;
 
     let pad = (4.0 * scale) as i32;
     let (target_x, target_y) = if side == "top" {
@@ -1386,12 +1838,21 @@ fn peek_docked_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
         (tx, dock.saved_y.clamp(wa_y + pad, max_y))
     };
 
+    // Start off-edge with final (w, h) set ONCE, then pure-position glide smoothly into view
+    let peek_inset = (34.0 * scale) as i32;
+    let start_pos = if side == "top" {
+        (target_x, wa_y - (h as i32) + peek_inset)
+    } else if side == "left" {
+        (wa_x - (w as i32) + peek_inset, target_y)
+    } else {
+        (wa_x + wa_w - peek_inset, target_y)
+    };
+
     drop(dock);
     emit_dock_state(&app, Some(side), true);
-
-    win.set_size(PhysicalSize::new(w, h)).map_err(|e| e.to_string())?;
-    win.set_position(PhysicalPosition::new(target_x, target_y)).map_err(|e| e.to_string())?;
+    set_window_bounds_atomic(&win, start_pos.0, start_pos.1, w, h);
     let _ = win.set_focus();
+    glide_window_pos(win, anim_gen, my_gen, start_pos, (target_x, target_y), 195, None);
     Ok(())
 }
 
@@ -1433,8 +1894,10 @@ fn undock_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), Strin
     let wa_y = area.position.y;
     let wa_w = area.size.width as i32;
     let wa_h = area.size.height as i32;
+    let cur_pos = win.outer_position().unwrap_or(PhysicalPosition::new(wa_x, wa_y));
 
     let mut dock = state.dock.lock().map_err(|_| "lock poisoned")?;
+    let prev_side = dock.docked_side.clone();
     let w = dock.saved_width.max((380.0 * scale) as u32).min((wa_w as u32).saturating_sub(40));
     let h = dock.saved_height.max((460.0 * scale) as u32).min((wa_h as u32).saturating_sub(40));
     dock.docked_side = None;
@@ -1442,16 +1905,24 @@ fn undock_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), Strin
     dock.peeking_since = None;
     dock.pending_move_pos = None;
     dock.pending_move_at = None;
-    dock.internal_move_until = Some(Instant::now() + Duration::from_millis(650));
+    dock.internal_move_until = Some(Instant::now() + Duration::from_millis(750));
+    let anim_gen = dock.anim_gen.clone();
+    let my_gen = anim_gen.fetch_add(1, Ordering::SeqCst) + 1;
 
     let target_x = wa_x + (wa_w - (w as i32)) / 2;
     let target_y = wa_y + (wa_h - (h as i32)) / 2;
+    let start_pos = match prev_side.as_deref() {
+        Some("right") => (wa_x + wa_w - (w as i32) - (8.0 * scale) as i32, cur_pos.y.clamp(wa_y + 8, (wa_y + wa_h - h as i32 - 8).max(wa_y + 8))),
+        Some("left") => (wa_x + (8.0 * scale) as i32, cur_pos.y.clamp(wa_y + 8, (wa_y + wa_h - h as i32 - 8).max(wa_y + 8))),
+        Some("top") => (target_x, wa_y + (8.0 * scale) as i32),
+        _ => (cur_pos.x, cur_pos.y),
+    };
     drop(dock);
 
     emit_dock_state(&app, None, false);
-    win.set_size(PhysicalSize::new(w, h)).map_err(|e| e.to_string())?;
-    win.set_position(PhysicalPosition::new(target_x, target_y)).map_err(|e| e.to_string())?;
+    set_window_bounds_atomic(&win, start_pos.0, start_pos.1, w, h);
     let _ = win.set_focus();
+    glide_window_pos(win, anim_gen, my_gen, start_pos, (target_x, target_y), 210, None);
     Ok(())
 }
 
@@ -1471,7 +1942,7 @@ fn ensure_appearance_window(
     };
 
     let win = WebviewWindowBuilder::new(app, "appearance", WebviewUrl::App(url.into()))
-        .title("Timeflow 外观与调色")
+        .title("Timeflow 设置")
         .inner_size(344.0, 576.0)
         .min_inner_size(292.0, 380.0)
         .resizable(true)
@@ -1920,12 +2391,12 @@ try {
 /// Supports LEFT, RIGHT, and TOP screen-edge docking.
 fn spawn_edge_dock_settler(app: AppHandle, dock_arc: Arc<Mutex<DockRuntime>>) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(90));
+        std::thread::sleep(Duration::from_millis(45));
 
         let candidate = {
             let Ok(mut dock) = dock_arc.lock() else { continue };
             let Some(moved_at) = dock.pending_move_at else { continue };
-            if moved_at.elapsed() < Duration::from_millis(160) || is_left_mouse_down() {
+            if moved_at.elapsed() < Duration::from_millis(110) || is_left_mouse_down() {
                 continue;
             }
             if dock
@@ -2273,6 +2744,7 @@ pub fn run() {
             get_app_version,
             check_github_update,
             open_external_url,
+            download_and_install_update,
             set_always_on_top,
             set_edge_auto_fold,
             dock_window_edge,
