@@ -492,14 +492,8 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
   };
 
   return (
-    <div
-      className="rounded-xl border px-2.5 py-2 space-y-1.5 transition-colors"
-      style={{
-        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.055 : 0.095),
-        borderColor: hexToRgba(settings.headerColor, bgIsLight ? 0.21 : 0.28)
-      }}
-    >
-      {/* Top Module Header */}
+    <div className="space-y-2 py-0.5">
+      {/* Top Module Header (clean flat section header without heavy colored outer box) */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-ui select-none">
         <button
           type="button"
@@ -511,7 +505,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
           <span className="font-semibold shrink-0" style={{ color: accentText }}>
             ◈ {isToday ? "长任务今日推进" : "长任务当日推进"}
           </span>
-          <span className="opacity-65 tabular-nums truncate">
+          <span className="opacity-60 tabular-nums truncate">
             {statSegments.join(" · ")}
           </span>
         </button>
@@ -532,7 +526,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                 });
               }}
               title={allTopicsCollapsed ? "一键展开当天所有课题分组" : "一键折叠当天所有课题分组"}
-              className="text-[10px] px-1.5 py-0.5 rounded-md border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-opacity"
+              className="text-[10px] px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-opacity"
             >
               {allTopicsCollapsed ? "▾ 展开课题" : "▸ 折叠课题"}
             </button>
@@ -556,7 +550,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                   ? "一键展开当天所有课题内的长任务明细"
                   : "一键折叠当天所有课题内的长任务明细"
               }
-              className="text-[10px] px-1.5 py-0.5 rounded-md border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-opacity"
+              className="text-[10px] px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-opacity"
             >
               {allProjectsCollapsed ? "▾ 展开全部长任务" : "▸ 折叠全部长任务"}
             </button>
@@ -571,9 +565,9 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
         </div>
       </div>
 
-      {/* Topic-Grouped & Standalone Project Cards */}
+      {/* Topic-Grouped & Standalone Project Cards (single clean card layer) */}
       {!cardCollapsed && (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           {topicBuckets.map((bucket) => {
             if (!bucket.topic) {
               return renderProjectGroupCard(bucket.items[0]);
@@ -583,13 +577,13 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
             const isOnlySelf = bucket.items.length === 1 && bucket.items[0].projectId === tp.id;
             if (isOnlySelf) {
               return (
-                <div key={bucket.key} className="relative overflow-hidden rounded-lg">
+                <div key={bucket.key} className="relative pl-2.5">
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3px] z-10"
+                    className="pointer-events-none absolute left-0 top-1 bottom-1 w-[2.5px] rounded-full"
                     style={{ backgroundColor: stripeColor }}
                   />
-                  <div className="pl-1">{renderProjectGroupCard(bucket.items[0])}</div>
+                  {renderProjectGroupCard(bucket.items[0])}
                 </div>
               );
             }
@@ -616,15 +610,11 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
             return (
               <div
                 key={bucket.key}
-                className="relative overflow-hidden rounded-lg border px-2 py-1.5 space-y-1.5"
-                style={{
-                  backgroundColor: hexToRgba(stripeColor, bgIsLight ? 0.05 : 0.085),
-                  borderColor: hexToRgba(stripeColor, bgIsLight ? 0.22 : 0.3)
-                }}
+                className="relative pl-3 py-0.5 space-y-1.5"
               >
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3px]"
+                  className="pointer-events-none absolute left-0 top-1 bottom-1 w-[2.5px] rounded-full"
                   style={{ backgroundColor: stripeColor }}
                 />
                 <div className="pl-1 flex items-center justify-between gap-2 font-ui text-[11px] select-none">

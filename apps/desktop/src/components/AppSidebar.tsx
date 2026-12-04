@@ -32,8 +32,29 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onCloseDrawer
 }) => {
   const [newMenuOpen, setNewMenuOpen] = useState(false);
-  const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>({});
+  const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem("flownote:sidebar-collapsed-topics");
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
   const [archivedOpen, setArchivedOpen] = useState(false);
+
+  const updateCollapsedTopics = (
+    updater: (prev: Record<string, boolean>) => Record<string, boolean>
+  ) => {
+    setCollapsedTopics((prev) => {
+      const next = updater(prev);
+      try {
+        localStorage.setItem("flownote:sidebar-collapsed-topics", JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
 
   const activeProjects = sortedProjects.filter((p) => !p.archived);
   const archivedProjects = sortedProjects.filter((p) => p.archived);
@@ -42,6 +63,29 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const topLevelItems = activeProjects.filter(
     (p) => isTopicProject(p) || !p.topicId || !activeTopicIds.has(p.topicId)
   );
+
+  const collapsibleTopicIds = topLevelItems
+    .filter(
+      (p) =>
+        isTopicProject(p) &&
+        activeProjects.some((c) => !isTopicProject(c) && c.topicId === p.id)
+    )
+    .map((p) => p.id);
+  const allTopicsCollapsed =
+    collapsibleTopicIds.length > 0 &&
+    collapsibleTopicIds.every((id) => Boolean(collapsedTopics[id]));
+
+  const toggleAllTopics = () => {
+    if (allTopicsCollapsed) {
+      updateCollapsedTopics(() => ({}));
+    } else {
+      updateCollapsedTopics(() => {
+        const next: Record<string, boolean> = {};
+        for (const id of collapsibleTopicIds) next[id] = true;
+        return next;
+      });
+    }
+  };
 
   const selectAndClose = (tab: string) => {
     onSelectTab(tab);
@@ -56,7 +100,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
   return (
     <aside
-      className="w-[216px] shrink-0 flex flex-col justify-between px-2 py-2 select-none font-ui h-full overflow-hidden"
+      className="w-[214px] shrink-0 flex flex-col justify-between px-2 py-2 select-none font-ui h-full overflow-hidden"
       style={{ color: tokens.text }}
     >
       <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-y-auto fine-scroll pr-0.5">
@@ -103,22 +147,36 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
         {/* Topics & Long-Term Tasks */}
         <div className="pt-2.5 space-y-1.5" style={{ borderTop: `1px solid ${tokens.border}` }}>
-          <div className="relative flex items-center justify-between px-2">
-            <span className="text-[11px] font-medium" style={{ color: tokens.muted }}>
+          <div className="relative flex items-center justify-between px-2 gap-1">
+            <span className="text-[11px] font-medium truncate" style={{ color: tokens.muted }}>
               课题与长任务
             </span>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setNewMenuOpen((v) => !v);
-              }}
-              title="新建或导入"
-              className="w-5 h-5 rounded-md inline-flex items-center justify-center text-sm leading-none cursor-pointer hover:bg-current/10 transition-colors"
-              style={{ color: tokens.muted }}
-            >
-              +
-            </button>
+            <div className="flex items-center gap-0.5 shrink-0">
+              {collapsibleTopicIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleAllTopics}
+                  title={allTopicsCollapsed ? "一键展开全部课题" : "一键折叠全部课题"}
+                  className="px-1.5 h-5 rounded-md inline-flex items-center gap-0.5 text-[10px] leading-none cursor-pointer hover:bg-current/10 transition-colors"
+                  style={{ color: tokens.muted }}
+                >
+                  <span>{allTopicsCollapsed ? "▾" : "▸"}</span>
+                  <span>{allTopicsCollapsed ? "全展" : "全折"}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setNewMenuOpen((v) => !v);
+                }}
+                title="新建或导入"
+                className="w-5 h-5 rounded-md inline-flex items-center justify-center text-sm leading-none cursor-pointer hover:bg-current/10 transition-colors"
+                style={{ color: tokens.muted }}
+              >
+                +
+              </button>
+            </div>
             {newMenuOpen && (
               <div
                 onClick={(e) => e.stopPropagation()}
@@ -192,9 +250,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setCollapsedTopics((prev) => ({ ...prev, [proj.id]: !prev[proj.id] }));
+                          updateCollapsedTopics((prev) => ({ ...prev, [proj.id]: !prev[proj.id] }));
                         }}
-                        className="w-3.5 h-3.5 inline-flex items-center justify-center text-[9px] opacity-55 hover:opacity-100 shrink-0 cursor-pointer"
+                        className="w-4 h-4 -ml-0.5 rounded inline-flex items-center justify-center text-[10px] opacity-70 hover:opacity-100 hover:bg-current/10 shrink-0 cursor-pointer"
                       >
                         {isCollapsed ? "▸" : "▾"}
                       </button>

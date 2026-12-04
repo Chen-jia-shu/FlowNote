@@ -3802,7 +3802,7 @@ export default function App() {
       onMouseEnter={handleWindowMouseEnter}
       onMouseLeave={handleWindowMouseLeave}
       className={`relative w-full h-full flex flex-col overflow-hidden select-text ${
-        isMaximized ? "rounded-none" : "rounded-xl"
+        isMaximized ? "rounded-none" : "rounded-[10px]"
       }`}
       style={{
         color: tokens.text,
@@ -4428,7 +4428,11 @@ export default function App() {
       )}
 
       {/* Workspace Shell: Left Sidebar (in wide mode) + Floating Rounded Main Content Canvas */}
-      <div className="relative z-10 flex-1 flex min-h-0 gap-2.5 px-2.5 pb-2.5 pt-1">
+      <div
+        className={`relative z-10 flex-1 flex min-h-0 ${
+          showSidebar ? "gap-2 px-2 pb-2 pt-0.5" : "px-1.5 pb-1.5 pt-0.5"
+        }`}
+      >
         {showSidebar && (
           <AppSidebar
             tokens={tokens}
@@ -4465,9 +4469,9 @@ export default function App() {
               className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[2px]"
             />
             <div
-              className="fixed top-9 left-2 bottom-2 z-40 rounded-[14px] overflow-hidden shadow-2xl"
+              className="fixed top-9 left-1.5 bottom-1.5 z-40 rounded-[10px] overflow-hidden shadow-2xl"
               style={{
-                background: tokens.num === "3" ? tokens.shellBg : tokens.shellBg,
+                background: tokens.shellBg,
                 border: `1px solid ${tokens.border}`
               }}
             >
@@ -4501,9 +4505,11 @@ export default function App() {
           </>
         )}
 
-        {/* Floating Rounded Main Content Canvas */}
+        {/* Floating Rounded Main Content Canvas (strictly concentric with outer window curvature) */}
         <div
-          className="flex-1 min-w-0 flex flex-col rounded-[14px] overflow-hidden"
+          className={`flex-1 min-w-0 flex flex-col overflow-hidden ${
+            showSidebar ? "rounded-[10px]" : "rounded-[8px]"
+          }`}
           style={{
             backgroundColor: tokens.canvasBg,
             border: `1px solid ${tokens.border}`,
@@ -4629,9 +4635,9 @@ export default function App() {
           });
         }}
         title="右键长任务栏任意位置可快捷调整标签尺寸、标题宽度、多行折行与样式"
-        className={`relative px-3 border-b border-current/10 flex items-center fine-scroll font-ui select-none ${stripTextCls} ${stripLayoutCls}`}
+        className={`relative px-3 border-b border-current/10 flex items-center no-scrollbar font-ui select-none ${stripTextCls} ${stripLayoutCls}`}
         style={{
-          backgroundColor: bgIsLight ? "rgba(0,0,0,0.035)" : "rgba(255,255,255,0.04)"
+          backgroundColor: bgIsLight ? "rgba(0,0,0,0.02)" : "rgba(255,255,255,0.03)"
         }}
       >
         <button
@@ -5147,14 +5153,12 @@ export default function App() {
 
           return (
             <div className="space-y-3">
-              {/* Sticky Quick-Navigation Bar (Always Handy During Multi-Week Scrolling) */}
+              {/* Sticky Quick-Navigation Bar (flush theme-matched header — zero peeking text above) */}
               <div
-                className="sticky top-0 z-20 -mx-0.5 px-2.5 py-1.5 rounded-xl border backdrop-blur-md flex flex-wrap items-center justify-between gap-2 font-ui select-none shadow-xs"
+                className="sticky -top-3.5 z-20 -mx-4 -mt-3.5 px-4 py-2 border-b backdrop-blur-md flex flex-wrap items-center justify-between gap-2 font-ui select-none"
                 style={{
-                  backgroundColor: bgIsLight
-                    ? "rgba(252, 250, 245, 0.92)"
-                    : "rgba(24, 27, 33, 0.92)",
-                  borderColor: bgIsLight ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.12)"
+                  backgroundColor: tokens.canvasBg,
+                  borderColor: tokens.border
                 }}
               >
                 <div className="relative flex items-center gap-1.5">
@@ -5201,10 +5205,8 @@ export default function App() {
                         onClick={(e) => e.stopPropagation()}
                         className="absolute left-0 top-full mt-1.5 z-30 w-60 rounded-xl border p-2.5 space-y-2 shadow-xl"
                         style={{
-                          backgroundColor: bgIsLight
-                            ? "rgba(252, 250, 245, 0.99)"
-                            : "rgba(26, 29, 36, 0.99)",
-                          borderColor: bgIsLight ? "rgba(0,0,0,0.14)" : "rgba(255,255,255,0.16)"
+                          backgroundColor: tokens.cardBg,
+                          borderColor: tokens.border
                         }}
                       >
                         <div className="flex items-center justify-between text-[11px] font-semibold">
@@ -5381,24 +5383,21 @@ export default function App() {
                   <div
                     key={blk.offset}
                     id={`week-block-${blk.offset}`}
-                    className="relative overflow-hidden rounded-xl border transition-colors"
-                    style={{
-                      backgroundColor: weekTheme.bg,
-                      borderColor: weekTheme.border
-                    }}
+                    className="relative pl-2.5 transition-colors"
                   >
-                    {/* Fine Left Color Stripe (3.5px) */}
+                    {/* Fine Left Color Stripe (2.5px rounded) */}
                     <span
                       aria-hidden="true"
-                      className="absolute left-0 top-0 bottom-0 w-[3.5px]"
+                      className="absolute left-0 top-1 bottom-1 w-[2.5px] rounded-full"
                       style={{ backgroundColor: weekTheme.stripe }}
                     />
 
                     {/* Week Header Bar */}
                     <div
-                      className={`pl-3.5 pr-3 py-1.5 flex items-center justify-between gap-2 select-none font-ui ${
-                        isWeekCollapsed ? "" : "border-b border-current/8"
+                      className={`pr-1 py-1.5 flex items-center justify-between gap-2 select-none font-ui ${
+                        isWeekCollapsed ? "" : "border-b"
                       }`}
+                      style={{ borderColor: isWeekCollapsed ? undefined : tokens.border }}
                     >
                       <button
                         type="button"
@@ -5806,6 +5805,203 @@ export default function App() {
           </>
         )}
       </main>
+
+      {/* 3. Integrated Minimal Formatting & Sync Footer inside Floating Canvas */}
+      <footer
+        className="relative z-10 flex items-center justify-between px-3 h-9 shrink-0 select-none border-t font-ui"
+        style={{
+          borderColor: tokens.border,
+          backgroundColor: bgIsLight ? "rgba(0,0,0,0.015)" : "rgba(255,255,255,0.02)"
+        }}
+      >
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              execInlineFormat("bold");
+            }}
+            title="加粗 (Ctrl+B)"
+            className="icon-btn w-7 h-7 font-bold text-xs"
+          >
+            B
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              execInlineFormat("italic");
+            }}
+            title="斜体 (Ctrl+I)"
+            className="icon-btn w-7 h-7 italic font-serif text-xs"
+          >
+            I
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              execInlineFormat("underline");
+            }}
+            title="下划线 (Ctrl+U)"
+            className="icon-btn w-7 h-7 underline text-xs"
+          >
+            U
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              execInlineFormat("strikeThrough");
+            }}
+            title="删除线"
+            className="icon-btn w-7 h-7 line-through text-xs"
+          >
+            S
+          </button>
+          <div className="relative" data-inline-color-control="true">
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setShowQuickColorBar((v) => !v);
+              }}
+              title={
+                savedSelection
+                  ? `为选中文字「${savedSelection.preview}」调色`
+                  : "文字颜色"
+              }
+              className="icon-btn w-7 h-7 flex flex-col items-center justify-center leading-none"
+            >
+              <span className="text-[11px] font-semibold">A</span>
+              <span
+                className="w-3.5 h-[2.5px] rounded-full mt-[1px]"
+                style={{ backgroundColor: savedSelection?.currentColor || lastInlineColor }}
+              />
+            </button>
+
+            {showQuickColorBar && (
+              <div
+                data-inline-color-control="true"
+                onMouseDown={(e) => e.preventDefault()}
+                className="glass-popover absolute bottom-9 left-0 z-40 rounded-lg px-2.5 py-2 flex items-center gap-1.5 shadow-xl whitespace-nowrap"
+              >
+                {TEXT_SWATCHES.map((sw) => (
+                  <button
+                    key={sw}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      const ok = applyColorToSavedSelection(sw);
+                      if (!ok) {
+                        setStatusText("请先用鼠标选中要改色的文字");
+                        window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+                      } else {
+                        setShowQuickColorBar(false);
+                      }
+                    }}
+                    title={`设为 ${sw}`}
+                    className="w-4 h-4 rounded-full border border-white/30 cursor-pointer transition-transform hover:scale-115"
+                    style={{ backgroundColor: sw }}
+                  />
+                ))}
+                <span className="w-px h-3.5 bg-white/15 mx-0.5" />
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    const ok = applyColorToSavedSelection(null);
+                    if (!ok) {
+                      setStatusText("请先用鼠标选中要还原颜色的文字");
+                      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
+                    } else {
+                      setShowQuickColorBar(false);
+                    }
+                  }}
+                  title="还原为默认字色"
+                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] text-white/85 cursor-pointer"
+                >
+                  还原
+                </button>
+              </div>
+            )}
+          </div>
+          <span className="w-px h-3.5 bg-current opacity-15 mx-1" />
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              toggleActiveLineType("bullet");
+            }}
+            title="切换圆点列表"
+            className="icon-btn w-7 h-7"
+          >
+            <ListIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              toggleActiveLineType("todo");
+            }}
+            title="切换待办勾选框"
+            className="icon-btn w-7 h-7"
+          >
+            <CheckSquareIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              indentActiveLine(1);
+            }}
+            title="向右缩进一级 (Tab)"
+            className="icon-btn w-7 h-7"
+          >
+            <IndentIncreaseIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              indentActiveLine(-1);
+            }}
+            title="向左升级一级 (Shift+Tab)"
+            className="icon-btn w-7 h-7"
+          >
+            <IndentDecreaseIcon size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => imageInputRef.current?.click()}
+            title="插入图片 (Ctrl+V)"
+            className="icon-btn w-7 h-7"
+          >
+            <ImageIcon size={14} />
+          </button>
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) insertImageFile(activeDay || todayYMD, f);
+              e.target.value = "";
+            }}
+          />
+        </div>
+
+        <div
+          className="flex items-center gap-1.5 text-[11px] opacity-65 pr-1 shrink-0 whitespace-nowrap"
+          title={statusText}
+        >
+          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: tokens.accent }} />
+          <span className="hidden min-[420px]:inline max-w-[130px] truncate">
+            {statusText === "已保存 · Codex MCP 就绪" ? "已保存 · MCP" : statusText}
+          </span>
+        </div>
+      </footer>
         </div>
       </div>
 
@@ -6044,216 +6240,6 @@ export default function App() {
           onClose={() => setProjectTabContextMenu(null)}
         />
       )}
-
-      {/* 3. Minimal Formatting & Sync Status Footer */}
-      <footer
-        className="relative z-10 flex items-center justify-between px-2.5 h-9 shrink-0 select-none border-t border-current/10 font-ui"
-        style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.035)" : "rgba(0,0,0,0.22)" }}
-      >
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              execInlineFormat("bold");
-            }}
-            title="加粗 (Ctrl+B)"
-            className="icon-btn w-7 h-7 font-bold text-xs"
-          >
-            B
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              execInlineFormat("italic");
-            }}
-            title="斜体 (Ctrl+I)"
-            className="icon-btn w-7 h-7 italic font-serif text-xs"
-          >
-            I
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              execInlineFormat("underline");
-            }}
-            title="下划线 (Ctrl+U)"
-            className="icon-btn w-7 h-7 underline text-xs"
-          >
-            U
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              execInlineFormat("strikeThrough");
-            }}
-            title="删除线"
-            className="icon-btn w-7 h-7 line-through text-xs"
-          >
-            S
-          </button>
-          <div className="relative" data-inline-color-control="true">
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                setShowQuickColorBar((v) => !v);
-              }}
-              title={
-                savedSelection
-                  ? `为选中文字「${savedSelection.preview}」调色`
-                  : "局部字体颜色（先用鼠标选中文字）"
-              }
-              className="icon-btn w-7 h-7 flex flex-col items-center justify-center leading-none"
-            >
-              <span className="text-[11px] font-semibold">A</span>
-              <span
-                className="w-3.5 h-[2.5px] rounded-full mt-[1px]"
-                style={{ backgroundColor: savedSelection?.currentColor || lastInlineColor }}
-              />
-            </button>
-
-            {showQuickColorBar && (
-              <div
-                data-inline-color-control="true"
-                onMouseDown={(e) => e.preventDefault()}
-                className="glass-popover absolute bottom-9 left-0 z-40 rounded-lg px-2.5 py-2 flex items-center gap-1.5 shadow-xl whitespace-nowrap"
-              >
-                {TEXT_SWATCHES.map((sw) => (
-                  <button
-                    key={sw}
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      const ok = applyColorToSavedSelection(sw);
-                      if (!ok) {
-                        setStatusText("请先用鼠标选中要改色的文字");
-                        window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
-                      } else {
-                        setShowQuickColorBar(false);
-                      }
-                    }}
-                    title={`设为 ${sw}`}
-                    className="w-4 h-4 rounded-full border border-white/30 cursor-pointer transition-transform hover:scale-115"
-                    style={{ backgroundColor: sw }}
-                  />
-                ))}
-                <span className="w-px h-3.5 bg-white/15 mx-0.5" />
-                <button
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    const ok = applyColorToSavedSelection(null);
-                    if (!ok) {
-                      setStatusText("请先用鼠标选中要还原颜色的文字");
-                      window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1800);
-                    } else {
-                      setShowQuickColorBar(false);
-                    }
-                  }}
-                  title="还原为默认字色"
-                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] text-white/85 cursor-pointer"
-                >
-                  还原
-                </button>
-                <button
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setShowQuickColorBar(false);
-                    if (isTauriRuntime()) {
-                      openAppearanceWindow("text");
-                    } else {
-                      setPopover("appearance");
-                    }
-                  }}
-                  title="打开可自由移动的 2D 调色盘窗口"
-                  className="px-1.5 py-0.5 rounded bg-[#63c76a]/25 hover:bg-[#63c76a]/40 text-[10px] text-[#b4f0b9] cursor-pointer"
-                >
-                  调色盘…
-                </button>
-              </div>
-            )}
-          </div>
-          <span className="w-px h-3.5 bg-current opacity-15 mx-1" />
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              toggleActiveLineType("bullet");
-            }}
-            title="切换圆点列表"
-            className="icon-btn w-7 h-7"
-          >
-            <ListIcon size={14} />
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              toggleActiveLineType("todo");
-            }}
-            title="切换待办勾选框"
-            className="icon-btn w-7 h-7"
-          >
-            <CheckSquareIcon size={14} />
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              indentActiveLine(1);
-            }}
-            title="向右缩进一级（最高 10 级，Tab）"
-            className="icon-btn w-7 h-7"
-          >
-            <IndentIncreaseIcon size={14} />
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              indentActiveLine(-1);
-            }}
-            title="向左升级一级 (Shift+Tab)"
-            className="icon-btn w-7 h-7"
-          >
-            <IndentDecreaseIcon size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => imageInputRef.current?.click()}
-            title="插入图片（也支持 Ctrl+V 贴截图）"
-            className="icon-btn w-7 h-7"
-          >
-            <ImageIcon size={14} />
-          </button>
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) insertImageFile(activeDay || todayYMD, f);
-              e.target.value = "";
-            }}
-          />
-        </div>
-
-        <div
-          className="flex items-center gap-1.5 text-[11px] opacity-72 pr-1 shrink-0 whitespace-nowrap"
-          title={statusText}
-        >
-          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: settings.headerColor }} />
-          <span className="hidden min-[420px]:inline max-w-[130px] truncate">
-            {statusText === "已保存 · Codex MCP 就绪" ? "已保存 · MCP" : statusText}
-          </span>
-        </div>
-      </footer>
 
       {/* Selective / Full Export Modal */}
       {showExport && (
