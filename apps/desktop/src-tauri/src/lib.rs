@@ -1884,8 +1884,11 @@ fn unpeek_docked_window(app: AppHandle, state: State<'_, AppState>) -> Result<()
     Ok(())
 }
 
-#[tauri::command]
-fn undock_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+fn undock_window_core(
+    app: &AppHandle,
+    dock_arc: &Arc<Mutex<DockRuntime>>,
+    comfortable_medium: bool,
+) -> Result<(), String> {
     let win = app.get_webview_window("main").ok_or("main window missing")?;
     let monitor = win.current_monitor().map_err(|e| e.to_string())?.ok_or("no monitor")?;
     let scale = monitor.scale_factor().max(1.0);
@@ -1896,10 +1899,31 @@ fn undock_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), Strin
     let wa_h = area.size.height as i32;
     let cur_pos = win.outer_position().unwrap_or(PhysicalPosition::new(wa_x, wa_y));
 
-    let mut dock = state.dock.lock().map_err(|_| "lock poisoned")?;
+    let mut dock = dock_arc.lock().map_err(|_| "lock poisoned")?;
     let prev_side = dock.docked_side.clone();
-    let w = dock.saved_width.max((380.0 * scale) as u32).min((wa_w as u32).saturating_sub(40));
-    let h = dock.saved_height.max((460.0 * scale) as u32).min((wa_h as u32).saturating_sub(40));
+    let max_w = (wa_w as u32).saturating_sub(48);
+    let max_h = (wa_h as u32).saturating_sub(48);
+    let (w, h) = if comfortable_medium {
+        // Taskbar / tray wake from edge-dock: expand to a comfortable medium window (~620x680 logical px)
+        let med_w = (620.0 * scale).round() as u32;
+        let med_h = (680.0 * scale).round() as u32;
+        let pref_w = if dock.saved_width >= (480.0 * scale) as u32 && dock.saved_width <= (880.0 * scale) as u32 {
+            dock.saved_width
+        } else {
+            med_w
+        };
+        let pref_h = if dock.saved_height >= (540.0 * scale) as u32 && dock.saved_height <= (860.0 * scale) as u32 {
+            dock.saved_height
+        } else {
+            med_h
+        };
+        (pref_w.min(max_w), pref_h.min(max_h))
+    } else {
+        (
+            dock.saved_width.max((420.0 * scale) as u32).min(max_w),
+            dock.saved_height.max((500.0 * scale) as u32).min(max_h),
+        )
+    };
     dock.docked_side = None;
     dock.peeking = false;
     dock.peeking_since = None;
@@ -1919,12 +1943,20 @@ fn undock_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), Strin
     };
     drop(dock);
 
-    emit_dock_state(&app, None, false);
+    let _ = win.show();
+    let _ = win.unminimize();
+    emit_dock_state(app, None, false);
     set_window_bounds_atomic(&win, start_pos.0, start_pos.1, w, h);
     let _ = win.set_focus();
     glide_window_pos(win, anim_gen, my_gen, start_pos, (target_x, target_y), 210, None);
     Ok(())
 }
+
+#[tauri::command]
+fn undock_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    undock_window_core(&app, &state.dock, false)
+}
+
 
 fn ensure_appearance_window(
     app: &AppHandle,
@@ -2609,8 +2641,17 @@ pub fn run() {
                 .tooltip("Timeflow - 置顶时间工作流 (Alt+Shift+N)")
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "show" => {
-                        if let Some(w) = app.get_webview_window("main") {
+                        let state = app.state::<AppState>();
+                        let is_docked = state
+                            .dock
+                            .lock()
+                            .map(|d| d.docked_side.is_some())
+                            .unwrap_or(false);
+                        if is_docked {
+                            let _ = undock_window_core(app, &state.dock, true);
+                        } else if let Some(w) = app.get_webview_window("main") {
                             let _ = w.show();
+                            let _ = w.unminimize();
                             let _ = w.set_focus();
                         }
                     }
@@ -2632,7 +2673,15 @@ pub fn run() {
                     } = event
                     {
                         let app = tray.app_handle();
-                        if let Some(w) = app.get_webview_window("main") {
+                        let state = app.state::<AppState>();
+                        let is_docked_collapsed = state
+                            .dock
+                            .lock()
+                            .map(|d| d.docked_side.is_some() && !d.peeking)
+                            .unwrap_or(false);
+                        if is_docked_collapsed {
+                            let _ = undock_window_core(app, &state.dock, true);
+                        } else if let Some(w) = app.get_webview_window("main") {
                             if w.is_visible().unwrap_or(false) {
                                 if let Some(aw) = app.get_webview_window("appearance") {
                                     let _ = aw.hide();
@@ -2641,6 +2690,7 @@ pub fn run() {
                                 let _ = w.hide();
                             } else {
                                 let _ = w.show();
+                                let _ = w.unminimize();
                                 let _ = w.set_focus();
                             }
                         }
@@ -2652,7 +2702,15 @@ pub fn run() {
             let shortcut = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyN);
             let _ = app.global_shortcut().on_shortcut(shortcut, move |app, _sc, event| {
                 if event.state() == ShortcutState::Pressed {
-                    if let Some(w) = app.get_webview_window("main") {
+                    let state = app.state::<AppState>();
+                    let is_docked_collapsed = state
+                        .dock
+                        .lock()
+                        .map(|d| d.docked_side.is_some() && !d.peeking)
+                        .unwrap_or(false);
+                    if is_docked_collapsed {
+                        let _ = undock_window_core(app, &state.dock, true);
+                    } else if let Some(w) = app.get_webview_window("main") {
                         if w.is_visible().unwrap_or(false) {
                             if let Some(aw) = app.get_webview_window("appearance") {
                                 let _ = aw.hide();
@@ -2661,6 +2719,7 @@ pub fn run() {
                             let _ = w.hide();
                         } else {
                             let _ = w.show();
+                            let _ = w.unminimize();
                             let _ = w.set_focus();
                         }
                     }
@@ -2703,6 +2762,21 @@ pub fn run() {
                                     d.saved_height = size.height;
                                 }
                             }
+                        }
+                    }
+                    WindowEvent::Focused(true) => {
+                        let should_expand = dock_arc
+                            .lock()
+                            .map(|d| {
+                                let in_internal = d
+                                    .internal_move_until
+                                    .map(|t| Instant::now() < t)
+                                    .unwrap_or(false);
+                                !in_internal && d.docked_side.is_some() && !d.peeking
+                            })
+                            .unwrap_or(false);
+                        if should_expand {
+                            let _ = undock_window_core(&win_handle, &dock_arc, true);
                         }
                     }
                     WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {

@@ -1413,23 +1413,48 @@ export default function App() {
     [archivedWeeks, visibleDateSet]
   );
 
-  // Auto-position viewport cleanly onto Today whenever entering/returning to Time Flow
+  // Pixel-exact flush-top scroll right underneath the sticky bar (zero previous-day lines peeking above)
+  const scrollDayFlushTop = useCallback((ymd: string, smooth = true) => {
+    const run = () => {
+      const mainEl = mainScrollRef.current;
+      const target =
+        document.getElementById(`day-block-${ymd}`) ||
+        document.getElementById("week-block-0");
+      if (!mainEl || !target) return;
+      const stickyBar = mainEl.querySelector<HTMLElement>("[data-tf-sticky-bar]");
+      const stickyHeight = stickyBar ? stickyBar.getBoundingClientRect().height : 42;
+      const mainRect = mainEl.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const desiredTop = Math.max(
+        0,
+        mainEl.scrollTop + (targetRect.top - mainRect.top) - stickyHeight - 6
+      );
+      mainEl.scrollTo({ top: desiredTop, behavior: smooth ? "smooth" : "auto" });
+    };
+    window.requestAnimationFrame(() => {
+      run();
+      window.setTimeout(run, 55);
+    });
+  }, []);
+
+  // Always default-focus Today flush-top whenever launching or returning to Time Flow from any other page
+  // (skipped only when user explicitly jumped to a specific other date via jumpToDate)
   useEffect(() => {
     if (!loaded || activePageTab !== "weekly") return;
     if (didAutoScrollTodayRef.current) {
-      // One-shot skip when jumpToDate explicitly targeted another date
       didAutoScrollTodayRef.current = false;
       return;
     }
     setWeekOffset(0);
+    setActiveDay(todayYMD);
     setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
-    window.requestAnimationFrame(() => {
-      const target =
-        document.getElementById(`day-block-${todayYMD}`) ||
-        document.getElementById(`week-block-0`);
-      target?.scrollIntoView({ behavior: "auto", block: "start" });
-    });
-  }, [loaded, activePageTab, todayYMD]);
+    if (settingsRef.current.collapsedDays?.[todayYMD]) {
+      const nextMap = { ...settingsRef.current.collapsedDays };
+      delete nextMap[todayYMD];
+      updateSettings({ collapsedDays: nextMap });
+    }
+    scrollDayFlushTop(todayYMD, false);
+  }, [loaded, activePageTab, todayYMD, scrollDayFlushTop, updateSettings]);
 
   const focusLineEl = useCallback((lineId: string, position: "end" | "start" = "end") => {
     const placeCaret = (el: HTMLElement) => {
@@ -1515,7 +1540,7 @@ export default function App() {
     setPopover(null);
     setFlashedDay(ymd);
     window.setTimeout(() => {
-      document.getElementById(`day-block-${ymd}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrollDayFlushTop(ymd, true);
     }, 45);
     window.setTimeout(() => setFlashedDay(null), 1400);
   };
@@ -2136,9 +2161,7 @@ export default function App() {
       setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
       mutateDay(todayYMD, (prev) => [...prev, ...toMove]);
       setFlashedDay(todayYMD);
-      window.setTimeout(() => {
-        document.getElementById(`day-block-${todayYMD}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
-      }, 40);
+      scrollDayFlushTop(todayYMD, true);
       window.setTimeout(() => setFlashedDay(null), 1400);
     }
   };
@@ -4308,11 +4331,7 @@ export default function App() {
                   setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
                   setActiveDay(todayYMD);
                   setSelectedDailyNoteYmd(todayYMD);
-                  window.setTimeout(() => {
-                    document
-                      .getElementById(`day-block-${todayYMD}`)
-                      ?.scrollIntoView({ behavior: "smooth", block: "center" });
-                  }, 40);
+                  scrollDayFlushTop(todayYMD, true);
                 }}
                 title="回到今天（平滑定位到本周今日）"
                 className="icon-btn px-2 h-7 text-[11px] font-semibold"
@@ -4544,12 +4563,7 @@ export default function App() {
             setSelectedDailyNoteYmd(todayYMD);
             setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
             setPopover(null);
-            window.requestAnimationFrame(() => {
-              const target =
-                document.getElementById(`day-block-${todayYMD}`) ||
-                document.getElementById(`week-block-0`);
-              target?.scrollIntoView({ behavior: "smooth", block: "center" });
-            });
+            scrollDayFlushTop(todayYMD, true);
           }}
         />
       )}
@@ -4650,12 +4664,7 @@ export default function App() {
                       setSelectedDailyNoteYmd(todayYMD);
                       setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
                       setPopover(null);
-                      window.requestAnimationFrame(() => {
-                        const target =
-                          document.getElementById(`day-block-${todayYMD}`) ||
-                          document.getElementById(`week-block-0`);
-                        target?.scrollIntoView({ behavior: "smooth", block: "center" });
-                      });
+                      scrollDayFlushTop(todayYMD, true);
                     }}
                     className="px-2.5 py-1 rounded-md border border-current/18 font-semibold hover:bg-current/8 cursor-pointer text-[10.5px]"
                   >
@@ -5553,12 +5562,7 @@ export default function App() {
             setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
             if (settings.collapsedDays?.[todayYMD]) toggleDayCollapse(todayYMD);
             setFlashedDay(todayYMD);
-            window.requestAnimationFrame(() => {
-              const target =
-                document.getElementById(`day-block-${todayYMD}`) ||
-                document.getElementById(`week-block-0`);
-              target?.scrollIntoView({ behavior: "smooth", block: "center" });
-            });
+            scrollDayFlushTop(todayYMD, true);
             window.setTimeout(() => setFlashedDay(null), 1300);
           };
           const prevWeekFirstDay = getWeekRange(todayYMD, settings.weekMode, -1)[0];
@@ -5568,6 +5572,7 @@ export default function App() {
             <div className="space-y-3">
               {/* Sticky Quick-Navigation Bar (flush theme-matched header — zero peeking text above) */}
               <div
+                data-tf-sticky-bar
                 className="sticky -top-3.5 z-20 -mx-4 -mt-3.5 px-4 py-2 border-b backdrop-blur-md flex flex-wrap items-center justify-between gap-2 font-ui select-none"
                 style={{
                   backgroundColor: tokens.canvasBg,

@@ -67,7 +67,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.6.0");
+  const [appVersion, setAppVersion] = useState<string>("2.6.1");
   const [aiBoxOpen, setAiBoxOpen] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateProgressMsg, setUpdateProgressMsg] = useState<string | null>(null);
