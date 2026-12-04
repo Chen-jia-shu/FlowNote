@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { AppSettings, FontProfile } from "../types";
 import type { TextSelectionState } from "../inlineFormat";
 import {
@@ -9,7 +9,24 @@ import {
   resolveCuratedTheme
 } from "../themes";
 import { isLightColor } from "../utils";
-import { isTauriRuntime, startNativeResize } from "../storage";
+import {
+  type TrashItem,
+  type UpdateCheckResult,
+  checkGithubUpdate,
+  createBackupNow,
+  emptyTrash,
+  getAppVersion,
+  isTauriRuntime,
+  listBackups,
+  listTrashItems,
+  openBackupsDir,
+  openExternalUrl,
+  pickDataDir,
+  purgeTrashItem,
+  restoreTrashItem,
+  startNativeResize,
+  switchDataDir
+} from "../storage";
 import {
   DONE_STAMP_COLORS,
   DONE_STAMP_STYLES,
@@ -45,6 +62,94 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [appVersion, setAppVersion] = useState<string>("2.5.0");
+  const [pendingDir, setPendingDir] = useState<string | null>(null);
+  const [dirBusy, setDirBusy] = useState(false);
+  const [dataToast, setDataToast] = useState<string | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
+  const [backupCount, setBackupCount] = useState<number>(0);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateErr, setUpdateErr] = useState<string | null>(null);
+
+  const flashDataToast = (msg: string) => {
+    setDataToast(msg);
+    window.setTimeout(() => setDataToast((cur) => (cur === msg ? null : cur)), 3200);
+  };
+
+  const refreshSafetyCounts = () => {
+    if (!isTauriRuntime()) return;
+    listTrashItems().then(setTrashItems).catch(() => {});
+    listBackups().then((b) => setBackupCount(b.length)).catch(() => {});
+  };
+
+  useEffect(() => {
+    getAppVersion().then(setAppVersion).catch(() => {});
+    refreshSafetyCounts();
+  }, [flowNoteDir]);
+
+  const handlePickDir = async () => {
+    if (!isTauriRuntime()) {
+      flashDataToast("仅桌面端支持更改本地数据目录");
+      return;
+    }
+    try {
+      const picked = await pickDataDir();
+      if (picked && picked.trim() && picked.trim() !== flowNoteDir) {
+        setPendingDir(picked.trim());
+      }
+    } catch (e) {
+      flashDataToast(`打开目录选择失败：${String(e)}`);
+    }
+  };
+
+  const handleSwitchDir = async (mode: "migrate" | "mount") => {
+    if (!pendingDir || dirBusy) return;
+    setDirBusy(true);
+    try {
+      await switchDataDir(pendingDir, mode);
+      setPendingDir(null);
+      flashDataToast(
+        mode === "migrate" ? "已迁移数据并切换目录 ✓（原目录已保留）" : "已切换至目标目录 ✓"
+      );
+      refreshSafetyCounts();
+    } catch (e) {
+      flashDataToast(`切换失败：${String(e)}`);
+    } finally {
+      setDirBusy(false);
+    }
+  };
+
+  const handleBackupNow = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const res = await createBackupNow();
+      if (res) {
+        flashDataToast(`已创建快照 ${res.name}（${res.fileCount} 项）✓`);
+        refreshSafetyCounts();
+      }
+    } catch (e) {
+      flashDataToast(`备份失败：${String(e)}`);
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    setUpdateErr(null);
+    try {
+      const res = await checkGithubUpdate();
+      setUpdateInfo(res);
+      if (!res.hasUpdate) {
+        flashDataToast(`当前 v${res.currentVersion} 已是最新版 ✓`);
+      }
+    } catch (e) {
+      setUpdateErr(String(e));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const bgIsLight = isLightColor(settings.bgColor);
   const currentMode: "light" | "dark" = settings.uiMode ?? (bgIsLight ? "light" : "dark");
@@ -604,17 +709,260 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
             </label>
           </div>
 
-          <div className="ap-divide pt-1.5 border-t space-y-1.5">
+          {/* 7. Data Directory & Cloud Sync */}
+          <div className="ap-divide pt-2 border-t space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] ap-muted font-medium">数据目录与云同步</span>
+              <span className="text-[10px] ap-muted">支持 OneDrive / 坚果云</span>
+            </div>
             <div className="text-[10px] ap-muted font-mono-code truncate" title={flowNoteDir}>
               {flowNoteDir}
             </div>
-            <button
-              type="button"
-              onClick={onOpenFolder}
-              className="ap-btn w-full py-1.5 rounded-lg cursor-pointer"
-            >
-              打开数据目录
-            </button>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={onOpenFolder}
+                className="ap-btn py-1.5 rounded-lg cursor-pointer text-[11px]"
+              >
+                打开目录
+              </button>
+              <button
+                type="button"
+                onClick={handlePickDir}
+                className="ap-btn py-1.5 rounded-lg cursor-pointer text-[11px]"
+              >
+                更改目录…
+              </button>
+            </div>
+
+            {pendingDir && (
+              <div
+                className="p-2.5 rounded-lg space-y-2 text-[11px]"
+                style={{
+                  backgroundColor: tokens.accentSoft,
+                  border: `1px solid ${tokens.accent}`
+                }}
+              >
+                <div className="font-medium leading-snug">
+                  切换到新目录：
+                  <div className="font-mono-code text-[10px] opacity-80 break-all mt-0.5">
+                    {pendingDir}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={dirBusy}
+                    onClick={() => handleSwitchDir("migrate")}
+                    className="ap-btn is-active py-1 px-1.5 rounded-md cursor-pointer text-[10.5px] disabled:opacity-50"
+                    title="将当前数据复制到新目录（原目录保留作为备份）"
+                  >
+                    {dirBusy ? "处理中…" : "迁移数据过去"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={dirBusy}
+                    onClick={() => handleSwitchDir("mount")}
+                    className="ap-btn py-1 px-1.5 rounded-md cursor-pointer text-[10.5px] disabled:opacity-50"
+                    title="直接读取目标目录已有数据（适合第二台电脑挂载云盘）"
+                  >
+                    直接挂载已有
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={dirBusy}
+                  onClick={() => setPendingDir(null)}
+                  className="w-full text-center text-[10px] ap-muted hover:opacity-100 cursor-pointer"
+                >
+                  取消
+                </button>
+              </div>
+            )}
+
+            {/* Safety: Snapshots & Soft-Delete Trash */}
+            <div className="pt-1 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] ap-muted font-medium">数据安全（每日自动快照）</span>
+                <span className="text-[10px] ap-muted tabular-nums">
+                  近 {backupCount} 份快照
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  type="button"
+                  onClick={handleBackupNow}
+                  className="ap-btn py-1 px-1 rounded-md text-[10.5px] cursor-pointer"
+                >
+                  立即备份
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openBackupsDir()}
+                  className="ap-btn py-1 px-1 rounded-md text-[10.5px] cursor-pointer"
+                >
+                  备份目录
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !trashOpen;
+                    setTrashOpen(next);
+                    if (next) refreshSafetyCounts();
+                  }}
+                  className={`${btn(trashOpen)} py-1 px-1 rounded-md text-[10.5px] cursor-pointer tabular-nums`}
+                >
+                  回收站{trashItems.length > 0 ? ` (${trashItems.length})` : ""}
+                </button>
+              </div>
+
+              {trashOpen && (
+                <div
+                  className="p-2 rounded-lg space-y-1.5 text-[11px]"
+                  style={{
+                    backgroundColor: tokens.cardBg,
+                    border: `1px solid ${tokens.border}`
+                  }}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10.5px] ap-muted">已删除课题/长任务（保留 30 天）</span>
+                    {trashItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await emptyTrash();
+                          setTrashItems([]);
+                          flashDataToast("回收站已清空 ✓");
+                        }}
+                        className="text-[10px] text-red-500/80 hover:text-red-500 cursor-pointer"
+                      >
+                        清空
+                      </button>
+                    )}
+                  </div>
+                  {trashItems.length === 0 ? (
+                    <div className="text-[10.5px] ap-muted py-1.5 text-center">回收站为空</div>
+                  ) : (
+                    <div className="max-h-36 overflow-y-auto fine-scroll space-y-1">
+                      {trashItems.map((item) => (
+                        <div
+                          key={item.trashKey}
+                          className="p-1.5 rounded-md flex items-center justify-between gap-2"
+                          style={{ border: `1px solid ${tokens.border}` }}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-medium truncate text-[11px]">{item.title}</div>
+                            <div className="text-[9.5px] ap-muted truncate">
+                              {item.deletedAt}
+                              {item.preview ? ` · ${item.preview}` : ""}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const restored = await restoreTrashItem(item.trashKey);
+                                setTrashItems((prev) =>
+                                  prev.filter((t) => t.trashKey !== item.trashKey)
+                                );
+                                flashDataToast(`已恢复「${restored.title}」✓`);
+                              }}
+                              className="ap-btn is-active px-1.5 py-0.5 rounded text-[10px] cursor-pointer"
+                            >
+                              恢复
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await purgeTrashItem(item.trashKey);
+                                setTrashItems((prev) =>
+                                  prev.filter((t) => t.trashKey !== item.trashKey)
+                                );
+                              }}
+                              className="ap-btn px-1.5 py-0.5 rounded text-[10px] ap-muted cursor-pointer"
+                              title="彻底删除"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {dataToast && (
+              <div
+                className="px-2 py-1 rounded-md text-[10.5px] font-medium"
+                style={{
+                  backgroundColor: tokens.accentSoft,
+                  color: tokens.accent
+                }}
+              >
+                {dataToast}
+              </div>
+            )}
+
+            {/* Version & Update Checker */}
+            <div className="ap-divide pt-2 border-t space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10.5px] ap-muted tabular-nums">
+                  Timeflow v{appVersion}
+                </span>
+                <button
+                  type="button"
+                  disabled={checkingUpdate}
+                  onClick={handleCheckUpdate}
+                  className="ap-btn px-2 py-0.5 rounded-md text-[10.5px] cursor-pointer disabled:opacity-50"
+                >
+                  {checkingUpdate ? "检查中…" : "检查更新"}
+                </button>
+              </div>
+              {updateErr && (
+                <div className="text-[10px] text-amber-600 leading-snug">{updateErr}</div>
+              )}
+              {updateInfo?.hasUpdate && (
+                <div
+                  className="p-2 rounded-lg space-y-1.5 text-[10.5px]"
+                  style={{
+                    backgroundColor: tokens.accentSoft,
+                    border: `1px solid ${tokens.accent}`
+                  }}
+                >
+                  <div className="font-semibold" style={{ color: tokens.accent }}>
+                    发现新版本 v{updateInfo.latestVersion}
+                  </div>
+                  {updateInfo.notes && (
+                    <div className="text-[10px] ap-muted line-clamp-3 whitespace-pre-wrap">
+                      {updateInfo.notes.slice(0, 180)}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {updateInfo.assets
+                      .filter((a) => a.name.endsWith(".exe") || a.name.endsWith(".zip"))
+                      .map((a) => (
+                        <button
+                          key={a.name}
+                          type="button"
+                          onClick={() => openExternalUrl(a.downloadUrl)}
+                          className="ap-btn is-active px-2 py-0.5 rounded text-[10px] cursor-pointer"
+                        >
+                          {a.name.endsWith(".exe") ? "下载安装包" : "下载便携版"}
+                        </button>
+                      ))}
+                    <button
+                      type="button"
+                      onClick={() => openExternalUrl(updateInfo.releaseUrl)}
+                      className="ap-btn px-2 py-0.5 rounded text-[10px] cursor-pointer"
+                    >
+                      发布页 ↗
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>

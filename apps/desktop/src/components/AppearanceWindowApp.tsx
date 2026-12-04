@@ -11,6 +11,7 @@ import {
   emitSettingsPatch,
   getFlowNoteDir,
   listenAppearanceFocusTab,
+  listenDataDirChanged,
   listenSelectionState,
   listenSettingsSync,
   loadSettings,
@@ -65,6 +66,10 @@ export const AppearanceWindowApp: React.FC = () => {
     listenSelectionState((next) => setSelectionState(next)).then((u) => u && cleanups.push(u));
     listenAppearanceFocusTab((tab) => {
       setFocusTabSignal((prev) => ({ tab, seq: (prev?.seq ?? 0) + 1 }));
+    }).then((u) => u && cleanups.push(u));
+    listenDataDirChanged((nextDir) => {
+      setFlowNoteDir(nextDir);
+      loadUserCustomFonts().then(setCustomFonts).catch(() => {});
     }).then((u) => u && cleanups.push(u));
     return () => {
       cleanups.forEach((fn) => fn());

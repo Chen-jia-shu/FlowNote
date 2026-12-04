@@ -272,16 +272,116 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     });
   };
 
+  const undoStackRef = useRef<NoteLine[][]>([]);
+  const redoStackRef = useRef<NoteLine[][]>([]);
+  const lastStructuralAtRef = useRef<number>(0);
+  const lastTypingAtRef = useRef<number>(0);
+  const projectLinesRef = useRef<NoteLine[]>(project.lines);
+  projectLinesRef.current = project.lines;
+  const [undoToast, setUndoToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+  }, [project.id]);
+
+  const flashUndoToast = (msg: string) => {
+    setUndoToast(msg);
+    window.setTimeout(() => setUndoToast((c) => (c === msg ? null : c)), 1400);
+  };
+
+  const isStructuralDiff = (prevList: NoteLine[], nextList: NoteLine[]): boolean => {
+    if (prevList.length !== nextList.length) return true;
+    for (let i = 0; i < prevList.length; i++) {
+      const a = prevList[i];
+      const b = nextList[i];
+      if (
+        a.id !== b.id ||
+        (a.indent ?? 0) !== (b.indent ?? 0) ||
+        a.type !== b.type ||
+        a.done !== b.done ||
+        Boolean(a.doing) !== Boolean(b.doing) ||
+        a.numberStyle !== b.numberStyle
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    const onInput = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest(".line-editor")) {
+        lastTypingAtRef.current = Date.now();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      const isUndo = key === "z" && !e.shiftKey;
+      const isRedo = (key === "z" && e.shiftKey) || key === "y";
+      if (!isUndo && !isRedo) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (target?.closest(".line-editor") && lastTypingAtRef.current > lastStructuralAtRef.current) {
+        return;
+      }
+      if (isUndo && undoStackRef.current.length > 0) {
+        e.preventDefault();
+        const prevSnap = undoStackRef.current.pop()!;
+        redoStackRef.current.push(projectLinesRef.current.map((l) => ({ ...l })));
+        if (redoStackRef.current.length > 40) redoStackRef.current.shift();
+        const ver = Date.now();
+        lastStructuralAtRef.current = ver;
+        onUpdateProject((prev) => ({
+          ...prev,
+          updatedAt: nowProjectStamp(),
+          lines: prevSnap.map((l) => ({ ...l, syncVersion: ver }))
+        }));
+        flashUndoToast("已撤销大纲操作");
+      } else if (isRedo && redoStackRef.current.length > 0) {
+        e.preventDefault();
+        const nextSnap = redoStackRef.current.pop()!;
+        undoStackRef.current.push(projectLinesRef.current.map((l) => ({ ...l })));
+        if (undoStackRef.current.length > 40) undoStackRef.current.shift();
+        const ver = Date.now();
+        lastStructuralAtRef.current = ver;
+        onUpdateProject((prev) => ({
+          ...prev,
+          updatedAt: nowProjectStamp(),
+          lines: nextSnap.map((l) => ({ ...l, syncVersion: ver }))
+        }));
+        flashUndoToast("已重做大纲操作");
+      }
+    };
+    window.addEventListener("input", onInput, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("input", onInput, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [onUpdateProject]);
+
   const mutateLines = (
     updater: (prev: NoteLine[]) => NoteLine[],
     touchProjectUpdated = true
   ) => {
     const stamp = nowProjectStamp();
-    onUpdateProject((prev) => ({
-      ...prev,
-      updatedAt: touchProjectUpdated ? stamp : prev.updatedAt,
-      lines: normalizeLineIndents(updater(prev.lines))
-    }));
+    onUpdateProject((prev) => {
+      const nextLines = normalizeLineIndents(updater(prev.lines));
+      if (isStructuralDiff(prev.lines, nextLines)) {
+        undoStackRef.current.push(prev.lines.map((l) => ({ ...l })));
+        if (undoStackRef.current.length > 40) undoStackRef.current.shift();
+        redoStackRef.current = [];
+        lastStructuralAtRef.current = Date.now();
+      }
+      return {
+        ...prev,
+        updatedAt: touchProjectUpdated ? stamp : prev.updatedAt,
+        lines: nextLines
+      };
+    });
   };
 
   const applyRootMode = (

@@ -655,3 +655,122 @@ export async function detectLocalCoordinatesNative(): Promise<LocationCoords | n
 
 
 
+export interface TrashItem {
+  trashKey: string;
+  id: string;
+  title: string;
+  deletedAt: string;
+  epochMs: number;
+  preview: string;
+}
+
+export interface BackupInfo {
+  name: string;
+  fileCount: number;
+  path: string;
+}
+
+export interface ReleaseAssetInfo {
+  name: string;
+  downloadUrl: string;
+  size: number;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  notes: string;
+  publishedAt: string;
+  assets: ReleaseAssetInfo[];
+}
+
+export async function pickDataDir(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("pick_data_dir");
+}
+
+export async function switchDataDir(
+  targetDir: string,
+  mode: "migrate" | "mount"
+): Promise<string> {
+  if (!isTauriRuntime()) return targetDir;
+  return invoke<string>("switch_data_dir", { targetDir, mode });
+}
+
+export async function listenDataDirChanged(
+  handler: (nextDir: string) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("flownote://data-dir-changed", (ev) => handler(ev.payload));
+}
+
+export async function listTrashItems(): Promise<TrashItem[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<TrashItem[]>("list_trash_items");
+}
+
+export async function restoreTrashItem(
+  trashKey: string
+): Promise<{ id: string; title: string }> {
+  if (!isTauriRuntime()) return { id: "", title: "" };
+  return invoke<{ id: string; title: string }>("restore_trash_item", { trashKey });
+}
+
+export async function purgeTrashItem(trashKey: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("purge_trash_item", { trashKey });
+  }
+}
+
+export async function emptyTrash(): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("empty_trash");
+}
+
+export async function createBackupNow(): Promise<BackupInfo | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<BackupInfo>("create_backup_now");
+}
+
+export async function listBackups(): Promise<BackupInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<BackupInfo[]>("list_backups");
+}
+
+export async function openBackupsDir(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("open_backups_dir");
+  }
+}
+
+export async function getAppVersion(): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("get_app_version");
+  }
+  return "2.5.0";
+}
+
+export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
+  if (isTauriRuntime()) {
+    return invoke<UpdateCheckResult>("check_github_update");
+  }
+  return {
+    currentVersion: "2.5.0",
+    latestVersion: "2.5.0",
+    hasUpdate: false,
+    releaseUrl: "https://github.com/Chen-jia-shu/Timeflow/releases",
+    notes: "",
+    publishedAt: "",
+    assets: []
+  };
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("open_external_url", { url });
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}

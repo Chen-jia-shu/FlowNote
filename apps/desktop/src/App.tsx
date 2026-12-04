@@ -22,8 +22,12 @@ import {
   emitSelectionState,
   emitSettingsSync,
   getFlowNoteDir,
+  type UpdateCheckResult,
+  checkGithubUpdate,
   closeAppearanceWindow,
   hideWindowToTray,
+  listenDataDirChanged,
+  openExternalUrl,
   isTauriRuntime,
   listenAppearanceReady,
   listenApplySelectionColor,
@@ -196,6 +200,12 @@ export default function App() {
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showExport, setShowExport] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const weeklyUndoRef = useRef<Array<{ ymd: string; lines: NoteLine[] }>>([]);
+  const weeklyRedoRef = useRef<Array<{ ymd: string; lines: NoteLine[] }>>([]);
+  const lastWeeklyStructuralAtRef = useRef<number>(0);
+  const lastWeeklyTypingAtRef = useRef<number>(0);
   const [statusText, setStatusText] = useState("已保存 · Codex MCP 就绪");
   const [flashedDay, setFlashedDay] = useState<string | null>(null);
   const [upcomingCollapsed, setUpcomingCollapsed] = useState(false);
@@ -385,6 +395,56 @@ export default function App() {
       });
       if (uMax) cleanups.push(uMax);
 
+      const uDataDir = await listenDataDirChanged(async (nextDir) => {
+        const [reDay, reProjs, reFp, reSet, reFonts] = await Promise.all([
+          loadAllDayData(),
+          loadAllProjects(),
+          loadFootprints(),
+          loadSettings(),
+          loadUserCustomFonts()
+        ]);
+        const extVer = Date.now();
+        const bumpedNotes: Record<string, NoteLine[]> = {};
+        for (const [k, list] of Object.entries(reDay.notes)) {
+          bumpedNotes[k] = list.map((l) => ({ ...l, syncVersion: extVer }));
+        }
+        const bumpedProjs: Record<string, ProjectTask> = {};
+        for (const [k, proj] of Object.entries(reProjs)) {
+          bumpedProjs[k] = {
+            ...proj,
+            lines: proj.lines.map((l) => ({ ...l, syncVersion: extVer }))
+          };
+          projLastSelfContentRef.current[k] = projectToMarkdown(proj).trim();
+        }
+        setFlowNoteDir(nextDir);
+        setNotes(bumpedNotes);
+        setDailyNotes(reDay.dailyNotes);
+        setProjects(bumpedProjs);
+        setFootprints(reFp);
+        footprintsRef.current = reFp;
+        setSettings(reSet);
+        settingsRef.current = reSet;
+        setUserFonts(reFonts);
+        setActivePageTab("weekly");
+        weeklyUndoRef.current = [];
+        weeklyRedoRef.current = [];
+        emitSettingsSync(reSet);
+        setStatusText("已切换数据目录 ✓");
+        window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 2400);
+      });
+      if (uDataDir) cleanups.push(uDataDir);
+
+      // Quietly check for a newer GitHub release 4s after launch (never blocks startup)
+      const updateTimer = window.setTimeout(() => {
+        if (!isTauriRuntime()) return;
+        checkGithubUpdate()
+          .then((res) => {
+            if (res.hasUpdate) setAvailableUpdate(res);
+          })
+          .catch(() => {});
+      }, 4000);
+      cleanups.push(() => window.clearTimeout(updateTimer));
+
       const uFp = await listenFootprintsChanges((incoming) => {
         if (Date.now() - selfFootprintAtRef.current < 800) return;
         footprintsRef.current = incoming;
@@ -556,16 +616,103 @@ export default function App() {
     }, 240);
   }, []);
 
+  const isWeeklyStructuralDiff = (a: NoteLine[], b: NoteLine[]): boolean => {
+    if (a.length !== b.length) return true;
+    for (let i = 0; i < a.length; i++) {
+      if (
+        a[i].id !== b[i].id ||
+        (a[i].indent ?? 0) !== (b[i].indent ?? 0) ||
+        a[i].type !== b[i].type ||
+        a[i].done !== b[i].done ||
+        Boolean(a[i].doing) !== Boolean(b[i].doing) ||
+        a[i].numberStyle !== b[i].numberStyle
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const mutateDay = useCallback(
     (ymd: string, updater: (prevLines: NoteLine[]) => NoteLine[]) => {
       setNotes((prev) => {
-        const nextLines = normalizeLineIndents(updater(prev[ymd] || []));
+        const prevLines = prev[ymd] || [];
+        const nextLines = normalizeLineIndents(updater(prevLines));
+        if (isWeeklyStructuralDiff(prevLines, nextLines)) {
+          weeklyUndoRef.current.push({ ymd, lines: prevLines.map((l) => ({ ...l })) });
+          if (weeklyUndoRef.current.length > 40) weeklyUndoRef.current.shift();
+          weeklyRedoRef.current = [];
+          lastWeeklyStructuralAtRef.current = Date.now();
+        }
         scheduleDaySave(ymd, nextLines);
         return { ...prev, [ymd]: nextLines };
       });
     },
     [scheduleDaySave]
   );
+
+  useEffect(() => {
+    const onInput = (e: Event) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest(".line-editor")) {
+        lastWeeklyTypingAtRef.current = Date.now();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activePageTab !== "weekly") return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      const isUndo = key === "z" && !e.shiftKey;
+      const isRedo = (key === "z" && e.shiftKey) || key === "y";
+      if (!isUndo && !isRedo) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+      if (t?.closest(".line-editor") && lastWeeklyTypingAtRef.current > lastWeeklyStructuralAtRef.current) {
+        return;
+      }
+      if (isUndo && weeklyUndoRef.current.length > 0) {
+        e.preventDefault();
+        const entry = weeklyUndoRef.current.pop()!;
+        const ver = Date.now();
+        lastWeeklyStructuralAtRef.current = ver;
+        setNotes((prev) => {
+          weeklyRedoRef.current.push({
+            ymd: entry.ymd,
+            lines: (prev[entry.ymd] || []).map((l) => ({ ...l }))
+          });
+          if (weeklyRedoRef.current.length > 40) weeklyRedoRef.current.shift();
+          const restored = entry.lines.map((l) => ({ ...l, syncVersion: ver }));
+          scheduleDaySave(entry.ymd, restored);
+          return { ...prev, [entry.ymd]: restored };
+        });
+        setStatusText("已撤销时间流操作");
+        window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1500);
+      } else if (isRedo && weeklyRedoRef.current.length > 0) {
+        e.preventDefault();
+        const entry = weeklyRedoRef.current.pop()!;
+        const ver = Date.now();
+        lastWeeklyStructuralAtRef.current = ver;
+        setNotes((prev) => {
+          weeklyUndoRef.current.push({
+            ymd: entry.ymd,
+            lines: (prev[entry.ymd] || []).map((l) => ({ ...l }))
+          });
+          if (weeklyUndoRef.current.length > 40) weeklyUndoRef.current.shift();
+          const restored = entry.lines.map((l) => ({ ...l, syncVersion: ver }));
+          scheduleDaySave(entry.ymd, restored);
+          return { ...prev, [entry.ymd]: restored };
+        });
+        setStatusText("已重做时间流操作");
+        window.setTimeout(() => setStatusText("已保存 · Codex MCP 就绪"), 1500);
+      }
+    };
+    window.addEventListener("input", onInput, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("input", onInput, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [activePageTab, scheduleDaySave]);
 
   const mutateDailyNote = useCallback(
     (ymd: string, nextMarkdown: string) => {
@@ -4544,6 +4691,8 @@ export default function App() {
             sortedProjects={sortedProjects}
             navSize={settings.projectBarSize}
             sidebarWidth={settings.sidebarWidth}
+            availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
+            onOpenUpdateModal={() => setShowUpdateModal(true)}
             onSelectTab={(tab) => setActivePageTab(tab)}
             onCreateTopic={() => createNewTopic("新建课题")}
             onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
@@ -4587,6 +4736,8 @@ export default function App() {
                 sortedProjects={sortedProjects}
                 navSize={settings.projectBarSize}
                 sidebarWidth={settings.sidebarWidth}
+                availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
+                onOpenUpdateModal={() => setShowUpdateModal(true)}
                 onSelectTab={(tab) => setActivePageTab(tab)}
                 onCreateTopic={() => createNewTopic("新建课题")}
                 onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
@@ -6352,6 +6503,89 @@ export default function App() {
           }}
           onClose={() => setProjectTabContextMenu(null)}
         />
+      )}
+
+      {/* Subtle Theme-Matched Update Modal */}
+      {showUpdateModal && availableUpdate && (
+        <div
+          onClick={() => setShowUpdateModal(false)}
+          className="fixed inset-0 z-[115] bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4 font-ui"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[360px] rounded-2xl p-4 space-y-3 text-xs shadow-2xl"
+            style={{
+              background: tokens.popoverBg,
+              color: tokens.text,
+              border: `1px solid ${tokens.border}`
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span
+                  className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                  style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
+                >
+                  v{availableUpdate.latestVersion}
+                </span>
+                <span className="font-semibold text-[13px]">发现新版本</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUpdateModal(false)}
+                className="icon-btn w-6 h-6 opacity-65"
+              >
+                <CloseIcon size={12} />
+              </button>
+            </div>
+            <div className="text-[11px]" style={{ color: tokens.muted }}>
+              当前版本 v{availableUpdate.currentVersion} → 最新版本 v{availableUpdate.latestVersion}
+            </div>
+            {availableUpdate.notes && (
+              <div
+                className="max-h-40 overflow-y-auto fine-scroll p-2.5 rounded-xl text-[11px] whitespace-pre-wrap leading-relaxed"
+                style={{
+                  backgroundColor: tokens.cardBg,
+                  border: `1px solid ${tokens.border}`,
+                  color: tokens.text
+                }}
+              >
+                {availableUpdate.notes}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+              {availableUpdate.assets
+                .filter((a) => a.name.endsWith(".exe") || a.name.endsWith(".zip"))
+                .map((a) => (
+                  <button
+                    key={a.name}
+                    type="button"
+                    onClick={() => openExternalUrl(a.downloadUrl)}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: a.name.endsWith(".exe") ? tokens.accent : tokens.cardBg,
+                      color: a.name.endsWith(".exe") ? "#ffffff" : tokens.text,
+                      border: `1px solid ${a.name.endsWith(".exe") ? tokens.accent : tokens.border}`
+                    }}
+                  >
+                    {a.name.endsWith(".exe") ? "下载安装包 (.exe)" : "下载便携版 (.zip)"}
+                  </button>
+                ))}
+              <button
+                type="button"
+                onClick={() => openExternalUrl(availableUpdate.releaseUrl)}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer"
+                style={{
+                  backgroundColor: tokens.cardBg,
+                  color: tokens.text,
+                  border: `1px solid ${tokens.border}`
+                }}
+              >
+                发布页 ↗
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Selective / Full Export Modal */}

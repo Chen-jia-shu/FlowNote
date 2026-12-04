@@ -370,7 +370,23 @@ export function getDefaultFlowNoteDir(): string {
   if (process.env.FLOWNOTE_DIR && process.env.FLOWNOTE_DIR.trim()) {
     return path.resolve(process.env.FLOWNOTE_DIR.trim());
   }
-  return path.join(os.homedir(), "FlowNote");
+  const home = os.homedir();
+  const cfgPath = path.join(home, ".timeflow-config.json");
+  try {
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as { dataDir?: string };
+      if (typeof parsed.dataDir === "string" && parsed.dataDir.trim()) {
+        return path.resolve(parsed.dataDir.trim());
+      }
+    }
+  } catch {
+    // Ignore malformed bootstrap config and fall back to default directory
+  }
+  const legacyDir = path.join(home, "FlowNote");
+  if (fs.existsSync(legacyDir)) {
+    return legacyDir;
+  }
+  return path.join(home, "Timeflow");
 }
 
 export function formatYMD(dt: Date): string {

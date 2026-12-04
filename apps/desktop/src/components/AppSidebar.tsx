@@ -11,6 +11,8 @@ interface AppSidebarProps {
   sortedProjects: ProjectTask[];
   navSize?: ProjectBarSize;
   sidebarWidth?: SidebarWidthMode;
+  availableUpdateVersion?: string | null;
+  onOpenUpdateModal?: () => void;
   onSelectTab: (tab: string) => void;
   onCreateTopic: () => void;
   onCreateTask: (topicId?: string) => void;
@@ -27,6 +29,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   sortedProjects,
   navSize = "sm",
   sidebarWidth = "normal",
+  availableUpdateVersion,
+  onOpenUpdateModal,
   onSelectTab,
   onCreateTopic,
   onCreateTask,
@@ -362,10 +366,26 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         className="pt-2.5 mt-2 flex items-center justify-between px-1.5 text-[11px] shrink-0"
         style={{ borderTop: `1px solid ${tokens.border}`, color: tokens.muted }}
       >
-        <span className="flex items-center gap-1.5">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-          <span>MCP 就绪</span>
-        </span>
+        {availableUpdateVersion && onOpenUpdateModal ? (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenUpdateModal();
+              onCloseDrawer?.();
+            }}
+            className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md cursor-pointer text-[10.5px] font-medium"
+            style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
+            title={`发现新版本 v${availableUpdateVersion}，点击查看更新`}
+          >
+            <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: tokens.accent }} />
+            <span>v{availableUpdateVersion}</span>
+          </button>
+        ) : (
+          <span className="flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span>MCP 就绪</span>
+          </span>
+        )}
         <button
           type="button"
           onClick={() => {

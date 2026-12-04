@@ -70,6 +70,12 @@ jobs:
           Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue | Copy-Item -Destination "$stage/assets/"
           Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | Copy-Item -Destination "$stage/assets/"
 
+          $sums = Get-ChildItem "$stage/assets" -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          }
+          [System.IO.File]::WriteAllLines("$stage/assets/SHA256SUMS.txt", $sums)
+
           Get-ChildItem "$stage/assets"
 
       - name: Upload Windows artifacts
