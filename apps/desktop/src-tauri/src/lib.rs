@@ -1153,19 +1153,57 @@ async fn check_github_update() -> Result<UpdateCheckResult, String> {
             {
                 use std::os::windows::process::CommandExt;
                 const CREATE_NO_WINDOW: u32 = 0x08000000;
-                let ps = format!(
-                    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;                      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12;                      $h = @{{ 'User-Agent' = 'Timeflow/{}'; 'Accept' = 'application/vnd.github+json' }};                      $r = Invoke-RestMethod -Uri '{}' -Headers $h -TimeoutSec 8;                      $r | ConvertTo-Json -Depth 5 -Compress",
-                    current, api_url
-                );
+                let tmp_dir = std::env::temp_dir().join("Timeflow-update-check");
+                let _ = fs::create_dir_all(&tmp_dir);
+                let req_id = now_epoch_ms();
+                let resp_path = tmp_dir.join(format!("release_{}.json", req_id));
+                let script_path = tmp_dir.join(format!("check_{}.ps1", req_id));
+                let ps_script = r#"
+param($url, $ua, $respFile)
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$headers = @{
+  'User-Agent' = $ua
+  'Accept'     = 'application/vnd.github+json'
+}
+$resp = Invoke-WebRequest -Uri $url -Headers $headers -UseBasicParsing -TimeoutSec 12
+if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
+  $resp.RawContentStream.Position = 0
+  $ms = New-Object System.IO.MemoryStream
+  $resp.RawContentStream.CopyTo($ms)
+  [System.IO.File]::WriteAllBytes($respFile, $ms.ToArray())
+} else {
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  [System.IO.File]::WriteAllText($respFile, $resp.Content, $utf8NoBom)
+}
+"#;
+                fs::write(&script_path, ps_script).map_err(|e| e.to_string())?;
+                let ua = format!("Timeflow/{}", current);
                 let out = Command::new("powershell")
-                    .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps])
+                    .args([
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-File",
+                        &script_path.to_string_lossy(),
+                        api_url,
+                        &ua,
+                        &resp_path.to_string_lossy(),
+                    ])
                     .creation_flags(CREATE_NO_WINDOW)
                     .output()
                     .map_err(|e| e.to_string())?;
+                let _ = fs::remove_file(&script_path);
                 if !out.status.success() {
+                    let _ = fs::remove_file(&resp_path);
                     return Err("无法连接到 GitHub Release，请稍后重试".to_string());
                 }
-                String::from_utf8_lossy(&out.stdout).trim().to_string()
+                let content = fs::read_to_string(&resp_path)
+                    .map_err(|_| "无法读取更新信息".to_string())?;
+                let _ = fs::remove_file(&resp_path);
+                content
             }
             #[cfg(not(target_os = "windows"))]
             {
@@ -1173,7 +1211,7 @@ async fn check_github_update() -> Result<UpdateCheckResult, String> {
                     .args([
                         "-fsSL",
                         "--max-time",
-                        "8",
+                        "12",
                         "-H",
                         "Accept: application/vnd.github+json",
                         "-H",
@@ -1189,8 +1227,9 @@ async fn check_github_update() -> Result<UpdateCheckResult, String> {
             }
         };
 
+        let clean_json = raw_json.trim_start_matches('\u{feff}').trim();
         let parsed: serde_json::Value =
-            serde_json::from_str(&raw_json).map_err(|_| "解析更新信息失败".to_string())?;
+            serde_json::from_str(clean_json).map_err(|_| "解析更新信息失败".to_string())?;
         let tag = parsed
             .get("tag_name")
             .and_then(|v| v.as_str())
@@ -1262,11 +1301,17 @@ async fn call_ai_chat_completion(
     if !(base.starts_with("https://") || base.starts_with("http://")) {
         return Err("API 地址必须以 https:// 或 http:// 开头".to_string());
     }
-    if key.is_empty() {
+    let lower_base = base.to_ascii_lowercase();
+    let is_local = lower_base.starts_with("http://localhost")
+        || lower_base.starts_with("http://127.0.0.1")
+        || lower_base.starts_with("http://[::1]")
+        || lower_base.starts_with("https://localhost")
+        || lower_base.starts_with("https://127.0.0.1");
+    if key.is_empty() && !is_local {
         return Err("请先在「设置 → 接入 AI 助手」填写 API Key".to_string());
     }
     if mdl.is_empty() {
-        return Err("请先填写模型名称（如 deepseek-chat / qwen-plus / gpt-4o-mini）".to_string());
+        return Err("请先填写模型名称（如 glm-4-flash / deepseek-chat / qwen2.5:7b）".to_string());
     }
     let endpoint = if base.ends_with("/chat/completions") {
         base
@@ -1302,8 +1347,10 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $headers = @{
-  'Authorization' = "Bearer $apiKey"
-  'Content-Type'  = 'application/json; charset=utf-8'
+  'Content-Type' = 'application/json; charset=utf-8'
+}
+if ($apiKey -and $apiKey.Trim().Length -gt 0) {
+  $headers['Authorization'] = "Bearer $apiKey"
 }
 $bodyBytes = [System.IO.File]::ReadAllBytes($bodyFile)
 $resp = Invoke-WebRequest -Uri $url -Method Post -Headers $headers -Body $bodyBytes -UseBasicParsing -TimeoutSec 90
@@ -1349,21 +1396,24 @@ if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
             }
             #[cfg(not(target_os = "windows"))]
             {
+                let mut args: Vec<String> = vec![
+                    "-fsSL".into(),
+                    "--max-time".into(),
+                    "90".into(),
+                    "-X".into(),
+                    "POST".into(),
+                    "-H".into(),
+                    "Content-Type: application/json".into(),
+                ];
+                if !key.is_empty() {
+                    args.push("-H".into());
+                    args.push(format!("Authorization: Bearer {}", key));
+                }
+                args.push("--data-binary".into());
+                args.push(format!("@{}", body_path.to_string_lossy()));
+                args.push(endpoint.clone());
                 let out = Command::new("curl")
-                    .args([
-                        "-fsSL",
-                        "--max-time",
-                        "90",
-                        "-X",
-                        "POST",
-                        "-H",
-                        &format!("Authorization: Bearer {}", key),
-                        "-H",
-                        "Content-Type: application/json",
-                        "--data-binary",
-                        &format!("@{}", body_path.to_string_lossy()),
-                        &endpoint,
-                    ])
+                    .args(&args)
                     .output()
                     .map_err(|e| e.to_string())?;
                 if !out.status.success() {
@@ -1760,6 +1810,9 @@ fn set_always_on_top(app: AppHandle, pinned: bool) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         win.set_always_on_top(pinned).map_err(|e| e.to_string())?;
     }
+    if let Some(app_win) = app.get_webview_window("appearance") {
+        let _ = app_win.set_always_on_top(pinned);
+    }
     Ok(())
 }
 
@@ -2132,7 +2185,13 @@ fn ensure_appearance_window(
         _ => "index.html?window=appearance".to_string(),
     };
 
-    let win = WebviewWindowBuilder::new(app, "appearance", WebviewUrl::App(url.into()))
+    let main_win_opt = app.get_webview_window("main");
+    let main_pinned = main_win_opt
+        .as_ref()
+        .and_then(|w| w.is_always_on_top().ok())
+        .unwrap_or(false);
+
+    let builder = WebviewWindowBuilder::new(app, "appearance", WebviewUrl::App(url.into()))
         .title("Timeflow 设置")
         .inner_size(344.0, 576.0)
         .min_inner_size(292.0, 380.0)
@@ -2140,15 +2199,21 @@ fn ensure_appearance_window(
         .maximizable(false)
         .decorations(false)
         .transparent(true)
-        .always_on_top(true)
+        .always_on_top(main_pinned)
         .shadow(false)
         .skip_taskbar(true)
-        .visible(false)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .visible(false);
+
+    let builder = if let Some(ref main_win) = main_win_opt {
+        builder.parent(main_win).map_err(|e| e.to_string())?
+    } else {
+        builder
+    };
+
+    let win = builder.build().map_err(|e| e.to_string())?;
 
     // Position neatly beside the main sticky window so it never covers the text
-    if let Some(main_win) = app.get_webview_window("main") {
+    if let Some(main_win) = main_win_opt {
         if let (Ok(main_pos), Ok(main_size), Ok(Some(monitor))) = (
             main_win.outer_position(),
             main_win.outer_size(),
@@ -2205,6 +2270,11 @@ fn ensure_appearance_window(
 #[tauri::command]
 async fn open_appearance_window(app: AppHandle, focus_tab: Option<String>) -> Result<(), String> {
     let (win, _created) = ensure_appearance_window(&app, focus_tab.as_deref())?;
+    let main_pinned = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_always_on_top().ok())
+        .unwrap_or(false);
+    let _ = win.set_always_on_top(main_pinned);
     let _ = win.show();
     let _ = win.unminimize();
     let _ = win.set_focus();

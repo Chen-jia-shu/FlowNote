@@ -749,7 +749,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.6.2";
+  return "2.6.3";
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
@@ -757,8 +757,8 @@ export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
     return invoke<UpdateCheckResult>("check_github_update");
   }
   return {
-    currentVersion: "2.6.2",
-    latestVersion: "2.6.2",
+    currentVersion: "2.6.3",
+    latestVersion: "2.6.3",
     hasUpdate: false,
     releaseUrl: "https://github.com/Chen-jia-shu/Timeflow/releases",
     notes: "",
@@ -818,18 +818,90 @@ export async function listenDemoWorkspaceAction(
 }
 
 export const AI_PROVIDER_PRESETS: Array<{
-  id: "deepseek" | "qwen" | "kimi" | "zhipu" | "openai" | "custom";
+  id: "zhipu" | "siliconflow" | "ollama" | "deepseek" | "qwen" | "kimi" | "openai" | "custom";
   label: string;
   baseUrl: string;
   model: string;
+  free?: boolean;
+  hint: string;
 }> = [
-  { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-  { id: "qwen", label: "通义千问", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
-  { id: "kimi", label: "Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k" },
-  { id: "zhipu", label: "智谱 GLM", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
-  { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-  { id: "custom", label: "自定义", baseUrl: "", model: "" }
+  {
+    id: "zhipu",
+    label: "智谱 GLM",
+    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    model: "glm-4-flash",
+    free: true,
+    hint: "glm-4-flash 官方免费不限量，前往 open.bigmodel.cn 注册领 Key 即可"
+  },
+  {
+    id: "siliconflow",
+    label: "硅基流动",
+    baseUrl: "https://api.siliconflow.cn/v1",
+    model: "Qwen/Qwen2.5-7B-Instruct",
+    free: true,
+    hint: "提供多款免费开源模型（如 Qwen2.5-7B / GLM-4-9B），国内直连快"
+  },
+  {
+    id: "ollama",
+    label: "本地 Ollama",
+    baseUrl: "http://localhost:11434/v1",
+    model: "qwen2.5:7b",
+    free: true,
+    hint: "完全离线免费，无需填写 API Key（需本机已启动 Ollama）"
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+    hint: "按量付费（极低单价），中文提炼质量高"
+  },
+  {
+    id: "qwen",
+    label: "通义千问",
+    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    model: "qwen-plus",
+    hint: "阿里云百炼平台（新用户含免费试用额度）"
+  },
+  {
+    id: "kimi",
+    label: "Kimi",
+    baseUrl: "https://api.moonshot.cn/v1",
+    model: "moonshot-v1-8k",
+    hint: "月之暗面开放平台"
+  },
+  {
+    id: "openai",
+    label: "OpenAI",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+    hint: "官方 OpenAI 接口"
+  },
+  {
+    id: "custom",
+    label: "自定义",
+    baseUrl: "",
+    model: "",
+    hint: "任意 OpenAI 兼容接口（如 Groq / OpenRouter / Gemini / 自建中转）"
+  }
 ];
+
+export function isLocalAiEndpoint(baseUrl?: string): boolean {
+  const b = (baseUrl || "").trim().toLowerCase();
+  return (
+    b.startsWith("http://localhost") ||
+    b.startsWith("http://127.0.0.1") ||
+    b.startsWith("http://[::1]") ||
+    b.startsWith("https://localhost") ||
+    b.startsWith("https://127.0.0.1")
+  );
+}
+
+export function isAiApiReady(cfg?: { baseUrl?: string; apiKey?: string; model?: string }): boolean {
+  if (!cfg) return false;
+  if (cfg.apiKey && cfg.apiKey.trim().length > 0) return true;
+  return isLocalAiEndpoint(cfg.baseUrl) && Boolean(cfg.model?.trim());
+}
 
 export async function callAiChatCompletion(params: {
   baseUrl: string;
@@ -849,12 +921,15 @@ export async function callAiChatCompletion(params: {
   }
   const base = params.baseUrl.trim().replace(/\/+$/, "");
   const endpoint = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json"
+  };
+  if (params.apiKey.trim()) {
+    headers.Authorization = `Bearer ${params.apiKey.trim()}`;
+  }
   const res = await fetch(endpoint, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${params.apiKey.trim()}`,
-      "Content-Type": "application/json"
-    },
+    headers,
     body: JSON.stringify({
       model: params.model.trim(),
       temperature: 0.45,

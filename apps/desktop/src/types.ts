@@ -193,7 +193,7 @@ export interface AppSettings {
 }
 
 export interface AiApiConfig {
-  provider: "deepseek" | "qwen" | "kimi" | "zhipu" | "openai" | "custom";
+  provider: "zhipu" | "siliconflow" | "ollama" | "deepseek" | "qwen" | "kimi" | "openai" | "custom";
   baseUrl: string;
   apiKey: string;
   model: string;

@@ -19,6 +19,8 @@ import {
   emitDemoWorkspaceAction,
   emptyTrash,
   getAppVersion,
+  isAiApiReady,
+  isLocalAiEndpoint,
   isTauriRuntime,
   listBackups,
   listTrashItems,
@@ -70,7 +72,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.6.2");
+  const [appVersion, setAppVersion] = useState<string>("2.6.3");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -138,11 +140,13 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     DONE_STAMP_COLORS.find((c) => c.id === settings.doneStampColor)?.label.slice(0, 2) || "翠玉";
 
   const aiCfg: AiApiConfig = settings.aiApi ?? {
-    provider: "deepseek",
+    provider: AI_PROVIDER_PRESETS[0].id,
     baseUrl: AI_PROVIDER_PRESETS[0].baseUrl,
     apiKey: "",
     model: AI_PROVIDER_PRESETS[0].model
   };
+  const activeAiPreset =
+    AI_PROVIDER_PRESETS.find((p) => p.id === aiCfg.provider) || AI_PROVIDER_PRESETS[0];
 
   const patchAiCfg = (patch: Partial<AiApiConfig>) => {
     onUpdate({ aiApi: { ...aiCfg, ...patch } });
@@ -1153,7 +1157,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               >
                 <span>接入 AI 助手</span>
                 <span className="inline-flex items-center gap-1 text-[10.5px] ap-muted">
-                  <span>{aiCfg.apiKey.trim() ? "API 已配置" : "周报润色 / MCP"}</span>
+                  <span>{isAiApiReady(aiCfg) ? "API 已就绪" : "周报润色 / MCP"}</span>
                   <span>{openFold.ai ? "▾" : "▸"}</span>
                 </span>
               </button>
@@ -1164,8 +1168,11 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 >
                   {/* Part A: AI Weekly Report API */}
                   <div className="space-y-1.5">
-                    <div className="font-medium text-[11px]">AI 周报整理接口（OpenAI 兼容）</div>
-                    <div className="grid grid-cols-3 gap-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[11px]">AI 周报整理接口（OpenAI 兼容）</span>
+                      <span className="text-[9.5px] ap-muted">免费模型即够用</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
                       {AI_PROVIDER_PRESETS.map((pr) => (
                         <button
                           key={pr.id}
@@ -1177,17 +1184,29 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                               model: pr.model || aiCfg.model
                             })
                           }
-                          className={`${btn(aiCfg.provider === pr.id)} py-1 px-1 rounded text-[10px] cursor-pointer`}
+                          className={`${btn(aiCfg.provider === pr.id)} py-1 px-1.5 rounded text-[10px] cursor-pointer flex items-center justify-between gap-1`}
                         >
-                          {pr.label}
+                          <span className="truncate">{pr.label}</span>
+                          {pr.free && (
+                            <span
+                              className="px-1 py-[0.5px] rounded text-[8.5px] shrink-0 font-medium"
+                              style={{
+                                backgroundColor: tokens.accentSoft,
+                                color: tokens.accent
+                              }}
+                            >
+                              免费
+                            </span>
+                          )}
                         </button>
                       ))}
                     </div>
+                    <div className="text-[9.5px] ap-muted leading-snug">{activeAiPreset.hint}</div>
                     <input
                       type="text"
                       value={aiCfg.baseUrl}
                       onChange={(e) => patchAiCfg({ baseUrl: e.target.value })}
-                      placeholder="Base URL（如 https://api.deepseek.com/v1）"
+                      placeholder="Base URL（如 https://open.bigmodel.cn/api/paas/v4）"
                       className="w-full px-2 py-1 rounded-md text-[10.5px] outline-none font-mono-code"
                       style={{
                         backgroundColor: tokens.cardBg,
@@ -1200,7 +1219,11 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         type="password"
                         value={aiCfg.apiKey}
                         onChange={(e) => patchAiCfg({ apiKey: e.target.value })}
-                        placeholder="API Key（仅存本机）"
+                        placeholder={
+                          isLocalAiEndpoint(aiCfg.baseUrl)
+                            ? "本地模型可留空"
+                            : "API Key（仅存本机）"
+                        }
                         className="w-full px-2 py-1 rounded-md text-[10.5px] outline-none font-mono-code"
                         style={{
                           backgroundColor: tokens.cardBg,
@@ -1212,7 +1235,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         type="text"
                         value={aiCfg.model}
                         onChange={(e) => patchAiCfg({ model: e.target.value })}
-                        placeholder="模型名（如 deepseek-chat）"
+                        placeholder="模型名（如 glm-4-flash）"
                         className="w-full px-2 py-1 rounded-md text-[10.5px] outline-none font-mono-code"
                         style={{
                           backgroundColor: tokens.cardBg,

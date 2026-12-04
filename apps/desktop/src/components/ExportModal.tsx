@@ -17,7 +17,7 @@ import {
 } from "../utils";
 import { buildDayProjectFootprintGroups } from "../projectFootprints";
 import { isTopicProject } from "../projectUtils";
-import { callAiChatCompletion } from "../storage";
+import { callAiChatCompletion, isAiApiReady } from "../storage";
 import { CloseIcon } from "./Icons";
 
 function addDays(ymd: string, delta: number): string {
@@ -478,8 +478,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   }, [reportRange, todayYMD, currentWeekDates, filteredProjects, projects, footprints, notes, foldCodeLeaves]);
 
   const handleGenerateAiReport = async () => {
-    if (!aiApi?.apiKey?.trim()) {
-      setAiErr("尚未配置 AI API Key，请点击下方「配置 AI 接口」填写。");
+    if (!isAiApiReady(aiApi)) {
+      setAiErr("尚未配置 AI 接口，可在「设置 → 接入 AI 助手」填写免费模型（如智谱 glm-4-flash）或本地 Ollama。");
       return;
     }
     setAiBusy(true);
@@ -493,9 +493,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
     try {
       const result = await callAiChatCompletion({
-        baseUrl: aiApi.baseUrl || "https://api.deepseek.com/v1",
-        apiKey: aiApi.apiKey,
-        model: aiApi.model || "deepseek-chat",
+        baseUrl: aiApi!.baseUrl || "https://open.bigmodel.cn/api/paas/v4",
+        apiKey: aiApi!.apiKey || "",
+        model: aiApi!.model || "glm-4-flash",
         systemPrompt: `你是一位擅长提炼周期进展与项目复盘的高级助理。${styleInstruction} 请直接输出最终周报正文（使用简洁清晰的 Markdown），不要输出多余寒暄。`,
         userPrompt: reportMarkdown
       });
@@ -865,18 +865,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   }}
                 >
                   <div className="min-w-0">
-                    {aiApi?.apiKey?.trim() ? (
+                    {isAiApiReady(aiApi) ? (
                       <span>
-                        已连接模型：<b className="font-mono-code">{aiApi.model || "deepseek-chat"}</b>
+                        已连接模型：<b className="font-mono-code">{aiApi?.model || "glm-4-flash"}</b>
                       </span>
                     ) : (
                       <span style={{ color: tokens.muted }}>
-                        尚未配置 API Key，可在「设置 → 接入 AI 助手」填写 DeepSeek / 通义 / Kimi / OpenAI
+                        尚未配置 AI 接口，可在「设置 → 接入 AI 助手」选用免费的智谱 glm-4-flash / 硅基流动 / 本地 Ollama
                       </span>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {aiApi?.apiKey?.trim() ? (
+                    {isAiApiReady(aiApi) ? (
                       <button
                         type="button"
                         disabled={aiBusy}
