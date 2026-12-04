@@ -504,12 +504,67 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     );
   };
 
+  const outdentSubtreeSafely = (
+    prev: NoteLine[],
+    idx: number,
+    nowStamp: string
+  ): NoteLine[] => {
+    const cur = prev[idx].indent ?? 0;
+    if (cur <= 0) return prev;
+    const ownSubEnd = getSubtreeEndIndex(prev, idx);
+    // Find the end of the current parent's subtree (all remaining siblings at >= cur)
+    let parentSubEnd = ownSubEnd;
+    while (
+      parentSubEnd < prev.length &&
+      prev[parentSubEnd].type !== "image" &&
+      (prev[parentSubEnd].indent ?? 0) >= cur
+    ) {
+      parentSubEnd++;
+    }
+    const moved = prev.slice(idx, ownSubEnd).map((l, relIdx) => {
+      const targetIndent = Math.max(0, (l.indent ?? 0) - 1);
+      let nextType = l.type;
+      let nextNumStyle = l.numberStyle;
+      if (
+        relIdx === 0 &&
+        cur === 1 &&
+        targetIndent === 0 &&
+        rootMode === "numbered" &&
+        l.type === "todo" &&
+        stripHtml(l.html) === ""
+      ) {
+        nextType = "numbered";
+        nextNumStyle = rootNumStyle;
+      }
+      return {
+        ...l,
+        type: nextType,
+        numberStyle: nextNumStyle,
+        indent: targetIndent,
+        updatedAt: relIdx === 0 && stripHtml(l.html) !== "" ? nowStamp : l.updatedAt
+      };
+    });
+    if (parentSubEnd > ownSubEnd) {
+      // Relocate outdented item + its own subtree to the end of its parent's subtree so siblings stay intact!
+      const next = [...prev];
+      const siblingsAfter = prev.slice(ownSubEnd, parentSubEnd);
+      next.splice(idx, parentSubEnd - idx, ...siblingsAfter, ...moved);
+      return next;
+    }
+    const next = [...prev];
+    next.splice(idx, ownSubEnd - idx, ...moved);
+    return next;
+  };
+
   const handleIndentChange = (_ymd: string, lineId: string, delta: 1 | -1) => {
     const nowStamp = nowProjectStamp();
     mutateLines((prev) => {
       const idx = prev.findIndex((l) => l.id === lineId);
       if (idx === -1) return prev;
       const cur = prev[idx].indent ?? 0;
+      if (delta === -1) {
+        return outdentSubtreeSafely(prev, idx, nowStamp);
+      }
       let prevIndent = -1;
       for (let p = idx - 1; p >= 0; p--) {
         if (prev[p].type !== "image") {
@@ -518,41 +573,25 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         }
       }
       const maxAllowed = prevIndent < 0 ? 0 : Math.min(MAX_INDENT, prevIndent + 1);
-      const nextIndent = Math.max(0, Math.min(maxAllowed, cur + delta));
+      const nextIndent = Math.max(0, Math.min(maxAllowed, cur + 1));
       if (nextIndent === cur) return prev;
-      if (delta === 1) {
-        // Ensure new parent is expanded so the indented item remains visible
-        for (let p = idx - 1; p >= 0; p--) {
-          if (prev[p].type !== "image" && (prev[p].indent ?? 0) === cur) {
-            const pid = prev[p].id;
-            setCollapsedParents((cp) => (cp[pid] ? { ...cp, [pid]: false } : cp));
-            break;
-          }
+      // Ensure new parent is expanded so the indented item remains visible
+      for (let p = idx - 1; p >= 0; p--) {
+        if (prev[p].type !== "image" && (prev[p].indent ?? 0) === cur) {
+          const pid = prev[p].id;
+          setCollapsedParents((cp) => (cp[pid] ? { ...cp, [pid]: false } : cp));
+          break;
         }
       }
-      const diff = nextIndent - cur;
       const end = getSubtreeEndIndex(prev, idx);
       return prev.map((l, i) => {
         if (i < idx || i >= end) return l;
-        const targetIndent = Math.max(0, Math.min(MAX_INDENT, (l.indent ?? 0) + diff));
-        // Smart Enter + Tab flow: indenting a root ordered heading into a subtask automatically makes it a ☐ todo;
-        // outdenting an empty depth-1 todo back to root in a numbered-root project restores the ordered heading!
+        const targetIndent = Math.max(0, Math.min(MAX_INDENT, (l.indent ?? 0) + 1));
         let nextType = l.type;
         let nextNumStyle = l.numberStyle;
-        if (i === idx && delta === 1 && cur === 0 && targetIndent === 1 && l.type === "numbered") {
+        if (i === idx && cur === 0 && targetIndent === 1 && l.type === "numbered") {
           nextType = "todo";
           nextNumStyle = undefined;
-        } else if (
-          i === idx &&
-          delta === -1 &&
-          cur === 1 &&
-          targetIndent === 0 &&
-          rootMode === "numbered" &&
-          l.type === "todo" &&
-          stripHtml(l.html) === ""
-        ) {
-          nextType = "numbered";
-          nextNumStyle = rootNumStyle;
         }
         return {
           ...l,
@@ -563,6 +602,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         };
       });
     });
+    if (delta === -1) {
+      focusLineEl(lineId, false);
+    }
   };
 
   const handleMoveBlock = (_ymd: string, lineId: string, dir: "up" | "down") => {
@@ -572,9 +614,22 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
   const handleSplitEnter = (_ymd: string, lineId: string, beforeHtml: string, afterHtml: string) => {
     const curLines = projectRef.current.lines;
-    if (!curLines.some((l) => l.id === lineId)) return;
-    const newId = uid();
+    const snapCur = curLines.find((l) => l.id === lineId);
+    if (!snapCur) return;
     const nowStamp = nowProjectStamp();
+
+    // Pressing Enter on an empty indented line safely outdents 1 level (Word / Notion flow)
+    if (stripHtml(beforeHtml) === "" && stripHtml(afterHtml) === "" && (snapCur.indent ?? 0) > 0) {
+      mutateLines((prev) => {
+        const idx = prev.findIndex((l) => l.id === lineId);
+        if (idx === -1) return prev;
+        return outdentSubtreeSafely(prev, idx, nowStamp);
+      });
+      focusLineEl(lineId, false);
+      return;
+    }
+
+    const newId = uid();
     mutateLines((prev) => {
       const idx = prev.findIndex((l) => l.id === lineId);
       if (idx === -1) return prev;
@@ -619,24 +674,31 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     const snapIdx = snap.findIndex((l) => l.id === lineId);
     if (snapIdx === -1) return;
     const snapCur = snap[snapIdx];
+    const snapIndent = snapCur.indent ?? 0;
+    const snapHasChildren = getSubtreeEndIndex(snap, snapIdx) > snapIdx + 1;
+
     let focusTarget: string | null = null;
     let focusToEnd = true;
-    if ((snapCur.indent ?? 0) > 0) {
-      focusTarget = lineId;
-      focusToEnd = false;
-    } else if (snapCur.type !== "plain" && isEmpty) {
-      focusTarget = lineId;
-      focusToEnd = false;
-    } else if (!(snap.length <= 1 && isEmpty)) {
-      if (isEmpty) {
-        const neighbor = snapIdx > 0 ? snap[snapIdx - 1] : snap[snapIdx + 1];
-        if (neighbor && neighbor.type !== "image") {
-          focusTarget = neighbor.id;
-          focusToEnd = true;
-        }
-      } else if (snapIdx > 0 && snap[snapIdx - 1].type !== "image") {
+
+    if (isEmpty) {
+      if (snap.length <= 1) return;
+      const neighbor = snapIdx > 0 ? snap[snapIdx - 1] : snap[snapIdx + 1];
+      if (neighbor && neighbor.type !== "image") {
+        focusTarget = neighbor.id;
+        focusToEnd = snapIdx > 0;
+      }
+    } else {
+      // Non-empty caret at start: NEVER outdent (prevents hijacking siblings); only merge into same-level previous line when leaf
+      if (
+        snapIdx > 0 &&
+        !snapHasChildren &&
+        snap[snapIdx - 1].type !== "image" &&
+        (snap[snapIdx - 1].indent ?? 0) === snapIndent
+      ) {
         focusTarget = snap[snapIdx - 1].id;
         focusToEnd = true;
+      } else {
+        return;
       }
     }
 
@@ -644,19 +706,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       const idx = prev.findIndex((l) => l.id === lineId);
       if (idx === -1) return prev;
       const cur = prev[idx];
-      if ((cur.indent ?? 0) > 0) {
-        const subEnd = getSubtreeEndIndex(prev, idx);
-        return prev.map((l, i) =>
-          i >= idx && i < subEnd ? { ...l, indent: Math.max(0, (l.indent ?? 0) - 1) } : l
-        );
-      }
-      if (cur.type !== "plain" && isEmpty) {
-        return prev.map((l, i) => (i === idx ? { ...l, type: "plain", done: false, doing: false } : l));
-      }
-      if (prev.length <= 1 && isEmpty) {
-        return prev;
-      }
       if (isEmpty) {
+        if (prev.length <= 1) return prev;
+        // Delete empty line directly in 1 keypress; promote ONLY its own original children (if any) by 1 level
         const subEnd = getSubtreeEndIndex(prev, idx);
         const promoted = prev.map((l, k) =>
           k > idx && k < subEnd ? { ...l, indent: Math.max(0, (l.indent ?? 0) - 1) } : l
@@ -664,7 +716,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         promoted.splice(idx, 1);
         return promoted;
       }
-      if (idx === 0 || prev[idx - 1].type === "image") return prev;
+      if (
+        idx === 0 ||
+        prev[idx - 1].type === "image" ||
+        (prev[idx - 1].indent ?? 0) !== (cur.indent ?? 0) ||
+        getSubtreeEndIndex(prev, idx) > idx + 1
+      ) {
+        return prev;
+      }
       const prevLine = prev[idx - 1];
       const mergedHtml = (prevLine.html || "") + (remainingHtml || "");
       const next = [...prev];

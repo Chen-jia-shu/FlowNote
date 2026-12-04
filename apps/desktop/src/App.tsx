@@ -1517,6 +1517,32 @@ export default function App() {
     return end;
   };
 
+  const outdentDaySubtreeSafely = useCallback((prev: NoteLine[], i: number): NoteLine[] => {
+    const curIndent = Math.max(0, Math.min(MAX_INDENT, prev[i].indent ?? 0));
+    if (curIndent <= 0) return prev;
+    const ownSubEnd = getSubtreeEnd(prev, i);
+    let parentSubEnd = ownSubEnd;
+    while (
+      parentSubEnd < prev.length &&
+      prev[parentSubEnd].type !== "image" &&
+      (prev[parentSubEnd].indent ?? 0) >= curIndent
+    ) {
+      parentSubEnd++;
+    }
+    const moved = prev.slice(i, ownSubEnd).map((l) => ({
+      ...l,
+      indent: Math.max(0, (l.indent ?? 0) - 1)
+    }));
+    const next = [...prev];
+    if (parentSubEnd > ownSubEnd) {
+      const siblingsAfter = prev.slice(ownSubEnd, parentSubEnd);
+      next.splice(i, parentSubEnd - i, ...siblingsAfter, ...moved);
+    } else {
+      next.splice(i, ownSubEnd - i, ...moved);
+    }
+    return next;
+  }, []);
+
   const handleIndentChange = useCallback(
     (ymd: string, lineId: string, delta: 1 | -1) => {
       const list = notes[ymd] || [];
@@ -1561,14 +1587,12 @@ export default function App() {
         mutateDay(ymd, (prev) => {
           const i = prev.findIndex((l) => l.id === lineId);
           if (i === -1) return prev;
-          const subEnd = getSubtreeEnd(prev, i);
-          return prev.map((l, k) =>
-            k >= i && k < subEnd ? { ...l, indent: Math.max(0, (l.indent ?? 0) - 1) } : l
-          );
+          return outdentDaySubtreeSafely(prev, i);
         });
+        focusLineEl(lineId, "start");
       }
     },
-    [notes, mutateDay]
+    [notes, mutateDay, outdentDaySubtreeSafely, focusLineEl]
   );
 
   const addSubtaskUnder = useCallback(
@@ -1609,6 +1633,24 @@ export default function App() {
 
   const handleSplitEnter = useCallback(
     (ymd: string, lineId: string, beforeHtml: string, afterHtml: string) => {
+      const list = notes[ymd] || [];
+      const snapCur = list.find((l) => l.id === lineId);
+      // Pressing Enter on an empty indented line safely outdents 1 level (Word / Notion flow)
+      if (
+        snapCur &&
+        stripHtml(beforeHtml) === "" &&
+        stripHtml(afterHtml) === "" &&
+        (snapCur.indent ?? 0) > 0
+      ) {
+        mutateDay(ymd, (prev) => {
+          const i = prev.findIndex((l) => l.id === lineId);
+          if (i === -1) return prev;
+          return outdentDaySubtreeSafely(prev, i);
+        });
+        focusLineEl(lineId, "start");
+        return;
+      }
+
       const newLineId = uid();
       mutateDay(ymd, (prev) => {
         const idx = prev.findIndex((l) => l.id === lineId);
@@ -1639,7 +1681,7 @@ export default function App() {
       setActiveLineId(newLineId);
       focusLineEl(newLineId, "start");
     },
-    [mutateDay, focusLineEl]
+    [notes, mutateDay, outdentDaySubtreeSafely, focusLineEl]
   );
 
   const handleBackspaceEmptyOrStart = useCallback(
@@ -1650,28 +1692,13 @@ export default function App() {
       const cur = list[idx];
       const curIndent = Math.max(0, Math.min(MAX_INDENT, cur.indent ?? 0));
 
-      // 0. If this is an indented subtask (level 2..10), Backspace first steps back 1 level cleanly
-      if (curIndent > 0) {
-        mutateDay(ymd, (prev) => {
-          const i = prev.findIndex((l) => l.id === lineId);
-          if (i === -1) return prev;
-          const subEnd = getSubtreeEnd(prev, i);
-          return prev.map((l, k) =>
-            k >= i && k < subEnd ? { ...l, indent: Math.max(0, (l.indent ?? 0) - 1) } : l
-          );
-        });
-        focusLineEl(lineId, "start");
-        return;
-      }
-
-      // 1. If top-level line is empty:
+      // 1. Empty line: delete directly in 1 keypress regardless of indent; promote ONLY its own original children
       if (isEmpty) {
         if (list.length > 1) {
           const prevLine = idx > 0 ? list[idx - 1] : list[idx + 1];
           mutateDay(ymd, (prev) => {
             const pIdx = prev.findIndex((l) => l.id === lineId);
             if (pIdx === -1) return prev;
-            // Promote entire subtree by 1 level so children don't silently attach to an unrelated parent above
             const subEnd = getSubtreeEnd(prev, pIdx);
             const promoted = prev.map((l, k) =>
               k > pIdx && k < subEnd ? { ...l, indent: Math.max(0, (l.indent ?? 0) - 1) } : l
@@ -1681,21 +1708,21 @@ export default function App() {
           });
           if (prevLine && prevLine.type !== "image") {
             setActiveLineId(prevLine.id);
-            focusLineEl(prevLine.id, "end");
+            focusLineEl(prevLine.id, idx > 0 ? "end" : "start");
           }
-        } else if (cur.type !== "plain") {
-          mutateDay(ymd, (prev) => prev.map((l) => (l.id === lineId ? { ...l, type: "plain" } : l)));
-          focusLineEl(lineId, "start");
         }
         return;
       }
 
-      // 2. If caret is at offset 0 of a non-empty top-level line:
-      // First downgrade bullet/todo -> plain; or if plain and there's a previous text line, merge upward cleanly!
-      if (cur.type !== "plain") {
-        mutateDay(ymd, (prev) => prev.map((l) => (l.id === lineId ? { ...l, type: "plain" } : l)));
-        focusLineEl(lineId, "start");
-      } else if (idx > 0 && list[idx - 1].type !== "image") {
+      // 2. Non-empty line with caret at start (offset 0):
+      // Never outdent (prevents hijacking siblings); only merge upward into same-level previous leaf line
+      const hasChildren = getSubtreeEnd(list, idx) > idx + 1;
+      if (
+        idx > 0 &&
+        !hasChildren &&
+        list[idx - 1].type !== "image" &&
+        (list[idx - 1].indent ?? 0) === curIndent
+      ) {
         const prevLine = list[idx - 1];
         const mergedHtml = (prevLine.html || "") + (remainingHtml || "");
         mutateDay(ymd, (prev) =>

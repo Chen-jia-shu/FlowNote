@@ -223,22 +223,40 @@ export const EditableLine: React.FC<EditableLineProps> = ({
           }
         }
 
-        if (e.key === "ArrowUp" && isCaretAtStart(el)) {
-          e.preventDefault();
-          onNavigateArrow(ymd, line.id, "up");
-          return;
-        }
-        if (e.key === "ArrowDown") {
-          const sel = window.getSelection();
-          if (sel && sel.isCollapsed && sel.rangeCount > 0) {
+        if (!e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          const isEdgeVisualLine = (edge: "first" | "last"): boolean => {
+            const sel = window.getSelection();
+            if (!sel || !sel.isCollapsed || sel.rangeCount === 0) return false;
+            if ((el.textContent || "").trim().length === 0) return true;
+            const elRect = el.getBoundingClientRect();
+            const cs = window.getComputedStyle(el);
+            const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 14) * 1.5;
+            // Single-line item: jump immediately on first ArrowUp / ArrowDown!
+            if (elRect.height <= lh * 1.45) return true;
             const range = sel.getRangeAt(0);
+            const rects = range.getClientRects();
+            if (rects.length > 0) {
+              const r = rects[0];
+              return edge === "first"
+                ? r.top - elRect.top < lh * 0.65
+                : elRect.bottom - r.bottom < lh * 0.65;
+            }
+            if (edge === "first") return isCaretAtStart(el);
             const postRange = document.createRange();
             postRange.selectNodeContents(el);
             postRange.setStart(range.endContainer, range.endOffset);
-            if (postRange.toString().length === 0) {
-              e.preventDefault();
-              onNavigateArrow(ymd, line.id, "down");
-            }
+            return postRange.toString().length === 0;
+          };
+
+          if (e.key === "ArrowUp" && isEdgeVisualLine("first")) {
+            e.preventDefault();
+            onNavigateArrow(ymd, line.id, "up");
+            return;
+          }
+          if (e.key === "ArrowDown" && isEdgeVisualLine("last")) {
+            e.preventDefault();
+            onNavigateArrow(ymd, line.id, "down");
+            return;
           }
         }
       }}
