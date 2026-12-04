@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { ProjectTask } from "../types";
+import type { ProjectBarSize, ProjectTask, SidebarWidthMode } from "../types";
 import type { CuratedThemeTokens } from "../themes";
 import { computeProjectStats, computeTopicAggregateStats, isTopicProject } from "../projectUtils";
 import { shortMD } from "../utils";
@@ -9,6 +9,8 @@ interface AppSidebarProps {
   activePageTab: string;
   todayYMD: string;
   sortedProjects: ProjectTask[];
+  navSize?: ProjectBarSize;
+  sidebarWidth?: SidebarWidthMode;
   onSelectTab: (tab: string) => void;
   onCreateTopic: () => void;
   onCreateTask: (topicId?: string) => void;
@@ -23,6 +25,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   activePageTab,
   todayYMD,
   sortedProjects,
+  navSize = "sm",
+  sidebarWidth = "normal",
   onSelectTab,
   onCreateTopic,
   onCreateTask,
@@ -98,18 +102,31 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     fontWeight: active ? 600 : 400
   });
 
+  const widthClass =
+    sidebarWidth === "compact"
+      ? "w-[184px]"
+      : sidebarWidth === "wide"
+        ? "w-[248px]"
+        : "w-[214px]";
+  const coreTextClass =
+    navSize === "lg" ? "text-[14px]" : navSize === "md" ? "text-[13px]" : "text-[12.5px]";
+  const itemPadClass =
+    navSize === "lg" ? "px-2.5 py-2" : navSize === "md" ? "px-2.5 py-1.5" : "px-2.5 py-1.5";
+  const topicTextClass =
+    navSize === "lg" ? "text-[13.5px]" : navSize === "md" ? "text-[12.5px]" : "text-[12px]";
+
   return (
     <aside
-      className="w-[214px] shrink-0 flex flex-col justify-between px-2 py-2 select-none font-ui h-full overflow-hidden"
+      className={`${widthClass} shrink-0 flex flex-col justify-between px-2 py-2 select-none font-ui h-full overflow-hidden`}
       style={{ color: tokens.text }}
     >
       <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-y-auto fine-scroll pr-0.5">
         {/* Core Views */}
-        <div className="space-y-0.5 text-[12.5px]">
+        <div className={`space-y-0.5 ${coreTextClass}`}>
           <button
             type="button"
             onClick={() => selectAndClose("weekly")}
-            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors hover:bg-current/5"
+            className={`w-full flex items-center justify-between ${itemPadClass} rounded-lg cursor-pointer transition-colors hover:bg-current/5`}
             style={navItemStyle(activePageTab === "weekly")}
           >
             <span className="flex items-center gap-2">
@@ -122,7 +139,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           <button
             type="button"
             onClick={() => selectAndClose("daily-notes")}
-            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors hover:bg-current/5"
+            className={`w-full flex items-center justify-between ${itemPadClass} rounded-lg cursor-pointer transition-colors hover:bg-current/5`}
             style={navItemStyle(activePageTab === "daily-notes")}
           >
             <span className="flex items-center gap-2">
@@ -135,7 +152,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           <button
             type="button"
             onClick={() => selectAndClose("timeline")}
-            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors hover:bg-current/5"
+            className={`w-full flex items-center justify-between ${itemPadClass} rounded-lg cursor-pointer transition-colors hover:bg-current/5`}
             style={navItemStyle(activePageTab === "timeline")}
           >
             <span className="flex items-center gap-2">
@@ -224,7 +241,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             )}
           </div>
 
-          <div className="space-y-0.5 text-[12px]">
+          <div className={`space-y-0.5 ${topicTextClass}`}>
             {topLevelItems.map((proj) => {
               const isTopic = isTopicProject(proj);
               const children = isTopic

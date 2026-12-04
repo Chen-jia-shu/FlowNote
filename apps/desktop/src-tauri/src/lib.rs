@@ -991,9 +991,10 @@ fn toggle_maximize_window(
 }
 
 #[tauri::command]
-fn hide_to_tray(app: AppHandle) -> Result<(), String> {
+async fn hide_to_tray(app: AppHandle) -> Result<(), String> {
     if let Some(app_win) = app.get_webview_window("appearance") {
         let _ = app_win.hide();
+        let _ = app.emit("flownote://appearance-visibility", false);
     }
     if let Some(win) = app.get_webview_window("main") {
         win.hide().map_err(|e| e.to_string())?;
@@ -1383,6 +1384,7 @@ pub fn run() {
                             if w.is_visible().unwrap_or(false) {
                                 if let Some(aw) = app.get_webview_window("appearance") {
                                     let _ = aw.hide();
+                                    let _ = app.emit("flownote://appearance-visibility", false);
                                 }
                                 let _ = w.hide();
                             } else {
@@ -1402,6 +1404,7 @@ pub fn run() {
                         if w.is_visible().unwrap_or(false) {
                             if let Some(aw) = app.get_webview_window("appearance") {
                                 let _ = aw.hide();
+                                let _ = app.emit("flownote://appearance-visibility", false);
                             }
                             let _ = w.hide();
                         } else {
@@ -1448,6 +1451,12 @@ pub fn run() {
                                     d.saved_height = size.height;
                                 }
                             }
+                        }
+                    }
+                    WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+                        if let Some(aw) = win_handle.get_webview_window("appearance") {
+                            let _ = aw.hide();
+                            let _ = win_handle.emit("flownote://appearance-visibility", false);
                         }
                     }
                     _ => {}

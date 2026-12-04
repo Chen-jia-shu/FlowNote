@@ -313,76 +313,143 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
           </div>
         </div>
 
-        {/* 4. Top Tab Bar Size & Style */}
+        {/* 4. Unified Navigation Bar (Mode + Shared Size + Sidebar & Topbar Styles) */}
         <div className="ap-divide space-y-2 pt-2 border-t">
-          <span className="text-[11px] ap-muted font-medium block">顶部标签栏</span>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] ap-muted font-medium">导航栏</span>
+            <span className="text-[10px] ap-muted">
+              {(settings.navLayoutMode || "auto") === "auto"
+                ? "大窗侧栏 · 小中窗顶栏"
+                : settings.navLayoutMode === "sidebar"
+                  ? "已固定左侧边栏"
+                  : "已固定顶部标签"}
+            </span>
+          </div>
 
           <div className="space-y-1.5">
-            {(
-              [
-                {
-                  label: "尺寸",
-                  cols: 3,
-                  current: settings.projectBarSize || "sm",
-                  key: "projectBarSize",
-                  opts: [
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] ap-muted shrink-0">模式</span>
+              <div className="grid grid-cols-3 gap-1 flex-1 max-w-[186px]">
+                {(
+                  [
+                    { id: "auto", label: "自动" },
+                    { id: "sidebar", label: "侧边栏" },
+                    { id: "topbar", label: "顶部标签" }
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdate({ navLayoutMode: opt.id })}
+                    className={`${btn((settings.navLayoutMode || "auto") === opt.id)} py-1 px-1 rounded-md text-[10.5px] cursor-pointer`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] ap-muted shrink-0">尺寸</span>
+              <div className="grid grid-cols-3 gap-1 flex-1 max-w-[186px]">
+                {(
+                  [
                     { id: "sm", label: "S" },
                     { id: "md", label: "M" },
                     { id: "lg", label: "L" }
-                  ]
-                },
-                {
-                  label: "宽度",
-                  cols: 3,
-                  current: settings.projectBarTitleWidth || "med",
-                  key: "projectBarTitleWidth",
-                  opts: [
-                    { id: "short", label: "短" },
-                    { id: "med", label: "适中" },
-                    { id: "full", label: "完整" }
-                  ]
-                },
-                {
-                  label: "排布",
-                  cols: 2,
-                  current: settings.projectBarLayout || "scroll",
-                  key: "projectBarLayout",
-                  opts: [
-                    { id: "scroll", label: "单行横滚" },
-                    { id: "wrap", label: "多行折行" }
-                  ]
-                },
-                {
-                  label: "样式",
-                  cols: 3,
-                  current: settings.projectBarStyle || "pill",
-                  key: "projectBarStyle",
-                  opts: [
-                    { id: "pill", label: "胶囊" },
-                    { id: "bar", label: "进度条" },
-                    { id: "line", label: "下划线" }
-                  ]
-                }
-              ] as const
-            ).map((row) => (
-              <div key={row.key} className="flex items-center justify-between gap-2">
-                <span className="text-[10.5px] ap-muted shrink-0">{row.label}</span>
-                <div
-                  className={`grid ${row.cols === 2 ? "grid-cols-2" : "grid-cols-3"} gap-1 flex-1 max-w-[186px]`}
-                >
-                  {row.opts.map((opt) => (
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdate({ projectBarSize: opt.id })}
+                    className={`${btn((settings.projectBarSize || "sm") === opt.id)} py-1 px-1 rounded-md text-[10.5px] cursor-pointer`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {(settings.navLayoutMode || "auto") !== "topbar" && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] ap-muted shrink-0">侧栏宽度</span>
+                <div className="grid grid-cols-3 gap-1 flex-1 max-w-[186px]">
+                  {(
+                    [
+                      { id: "compact", label: "窄" },
+                      { id: "normal", label: "标准" },
+                      { id: "wide", label: "宽" }
+                    ] as const
+                  ).map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => onUpdate({ [row.key]: opt.id } as Partial<AppSettings>)}
-                      className={`${btn(row.current === opt.id)} py-1 px-1 rounded-md text-[10.5px] cursor-pointer`}
+                      onClick={() => onUpdate({ sidebarWidth: opt.id })}
+                      className={`${btn((settings.sidebarWidth || "normal") === opt.id)} py-1 px-1 rounded-md text-[10.5px] cursor-pointer`}
                     >
                       {opt.label}
                     </button>
                   ))}
                 </div>
               </div>
-            ))}
+            )}
+
+            {(settings.navLayoutMode || "auto") !== "sidebar" &&
+              (
+                [
+                  {
+                    label: "顶栏宽度",
+                    cols: 3,
+                    current: settings.projectBarTitleWidth || "med",
+                    key: "projectBarTitleWidth",
+                    opts: [
+                      { id: "short", label: "短" },
+                      { id: "med", label: "适中" },
+                      { id: "full", label: "完整" }
+                    ]
+                  },
+                  {
+                    label: "顶栏排布",
+                    cols: 2,
+                    current: settings.projectBarLayout || "scroll",
+                    key: "projectBarLayout",
+                    opts: [
+                      { id: "scroll", label: "单行横滚" },
+                      { id: "wrap", label: "多行折行" }
+                    ]
+                  },
+                  {
+                    label: "顶栏样式",
+                    cols: 3,
+                    current: settings.projectBarStyle || "pill",
+                    key: "projectBarStyle",
+                    opts: [
+                      { id: "pill", label: "胶囊" },
+                      { id: "bar", label: "进度条" },
+                      { id: "line", label: "下划线" }
+                    ]
+                  }
+                ] as const
+              ).map((row) => (
+                <div key={row.key} className="flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] ap-muted shrink-0">{row.label}</span>
+                  <div
+                    className={`grid ${row.cols === 2 ? "grid-cols-2" : "grid-cols-3"} gap-1 flex-1 max-w-[186px]`}
+                  >
+                    {row.opts.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdate({ [row.key]: opt.id } as Partial<AppSettings>)}
+                        className={`${btn(row.current === opt.id)} py-1 px-1 rounded-md text-[10.5px] cursor-pointer`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
           </div>
         </div>
 

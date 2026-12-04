@@ -5,6 +5,8 @@ export type ProjectBarSize = "sm" | "md" | "lg";
 export type ProjectBarTitleWidth = "short" | "med" | "full";
 export type ProjectBarLayout = "scroll" | "wrap";
 export type ProjectBarStyle = "pill" | "bar" | "line";
+export type NavLayoutMode = "auto" | "sidebar" | "topbar";
+export type SidebarWidthMode = "compact" | "normal" | "wide";
 export type TodoStatus = "todo" | "doing" | "done";
 export type WeekMode = "rolling" | "natural";
 export type DockedSide = "left" | "right" | "top" | null;
@@ -182,6 +184,10 @@ export interface AppSettings {
   projectBarLayout?: ProjectBarLayout;
   /** Top Long-Term Task tab visual style ("pill" | "bar" | "line") */
   projectBarStyle?: ProjectBarStyle;
+  /** Navigation layout mode: "auto" (wide=sidebar, medium/small=topbar) | "sidebar" | "topbar" */
+  navLayoutMode?: NavLayoutMode;
+  /** Left sidebar width preset ("compact" | "normal" | "wide") */
+  sidebarWidth?: SidebarWidthMode;
 }
 
 export type TreeGuideStyle = "rounded" | "minimal" | "classic" | "off";

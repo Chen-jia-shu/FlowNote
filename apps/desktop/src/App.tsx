@@ -22,6 +22,7 @@ import {
   emitSelectionState,
   emitSettingsSync,
   getFlowNoteDir,
+  closeAppearanceWindow,
   hideWindowToTray,
   isTauriRuntime,
   listenAppearanceReady,
@@ -499,7 +500,7 @@ export default function App() {
   }, []);
 
   const headerTier: "wide" | "standard" | "narrow" =
-    windowWidth >= 680 ? "wide" : windowWidth >= 440 ? "standard" : "narrow";
+    windowWidth >= 720 ? "wide" : windowWidth >= 440 ? "standard" : "narrow";
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [floatDrawerOpen, setFloatDrawerOpen] = useState(false);
 
@@ -3244,7 +3245,49 @@ export default function App() {
   const tokens = getCuratedThemeTokens(settings.uiTheme, bgIsLight);
   const headerIsLight = bgIsLight;
   const effectiveTextColor = tokens.text;
-  const showSidebar = headerTier === "wide" && sidebarOpen;
+  const navLayoutMode = settings.navLayoutMode || "auto";
+  const effectiveNavLayout: "sidebar" | "topbar" =
+    navLayoutMode === "topbar"
+      ? "topbar"
+      : navLayoutMode === "sidebar"
+        ? "sidebar"
+        : headerTier === "wide"
+          ? "sidebar"
+          : "topbar";
+  const canDockSidebar = effectiveNavLayout === "sidebar" && windowWidth >= 560;
+  const showSidebar = canDockSidebar && sidebarOpen;
+  const showTopTabBar = effectiveNavLayout === "topbar";
+  const cycleNavLayoutMode = () => {
+    const next =
+      navLayoutMode === "auto"
+        ? "sidebar"
+        : navLayoutMode === "sidebar"
+          ? "topbar"
+          : "auto";
+    updateSettings({ navLayoutMode: next });
+    if (next === "sidebar") setSidebarOpen(true);
+    setFloatDrawerOpen(false);
+  };
+  const navModeBadgeLabel =
+    navLayoutMode === "auto"
+      ? "自动"
+      : navLayoutMode === "sidebar"
+        ? "侧栏"
+        : "顶栏";
+  const navModeBadgeIcon =
+    navLayoutMode === "auto"
+      ? effectiveNavLayout === "sidebar"
+        ? "◧"
+        : "⬒"
+      : navLayoutMode === "sidebar"
+        ? "◧"
+        : "⬒";
+  const navModeBadgeTitle =
+    navLayoutMode === "auto"
+      ? "导航模式：自动（大窗侧栏 · 小/中窗顶栏）· 点击切换为固定侧边栏"
+      : navLayoutMode === "sidebar"
+        ? "导航模式：固定侧边栏 · 点击切换为固定顶部标签"
+        : "导航模式：固定顶部标签 · 点击恢复自动";
   // Floating (not maximized / not edge-docked): render a genuine large-radius shell inside a
   // transparent 10px inset so our soft CSS shadow replaces the stiff Windows 11 DWM frame.
   const isFloatingShell = isTauriRuntime() && !isMaximized && !dockState.dockedSide;
@@ -3882,13 +3925,13 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              if (headerTier === "wide") {
+              if (canDockSidebar) {
                 setSidebarOpen((v) => !v);
               } else {
                 setFloatDrawerOpen((v) => !v);
               }
             }}
-            title={headerTier === "wide" ? (sidebarOpen ? "收起侧边栏" : "展开侧边栏") : "导航"}
+            title={canDockSidebar ? (sidebarOpen ? "收起侧边栏（专注模式）" : "展开侧边栏") : "导航"}
             className="icon-btn w-7 h-7 text-xs opacity-75 hover:opacity-100"
           >
             ☰
@@ -3997,6 +4040,19 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={cycleNavLayoutMode}
+                title={navModeBadgeTitle}
+                className="icon-btn px-1.5 h-7 gap-1 text-[11px] font-medium"
+                style={{
+                  backgroundColor: navLayoutMode === "auto" ? "transparent" : tokens.accentSoft,
+                  color: navLayoutMode === "auto" ? "inherit" : tokens.accent
+                }}
+              >
+                <span>{navModeBadgeIcon}</span>
+                <span>{navModeBadgeLabel}</span>
+              </button>
+              <button
+                type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   if (isTauriRuntime()) {
@@ -4048,6 +4104,21 @@ export default function App() {
             </>
           ) : (
             <>
+              {headerTier === "standard" && (
+                <button
+                  type="button"
+                  onClick={cycleNavLayoutMode}
+                  title={navModeBadgeTitle}
+                  className="icon-btn px-1.5 h-7 gap-0.5 text-[10.5px] font-medium"
+                  style={{
+                    backgroundColor: navLayoutMode === "auto" ? "transparent" : tokens.accentSoft,
+                    color: navLayoutMode === "auto" ? "inherit" : tokens.accent
+                  }}
+                >
+                  <span>{navModeBadgeIcon}</span>
+                  <span>{navModeBadgeLabel}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
@@ -4086,7 +4157,11 @@ export default function App() {
           {isTauriRuntime() && (
             <button
               type="button"
-              onClick={() => hideWindowToTray()}
+              onClick={() => {
+                setPopover(null);
+                closeAppearanceWindow().catch(() => {});
+                hideWindowToTray();
+              }}
               title="隐藏到右下角托盘 (Alt+Shift+N 随时唤起)"
               className="icon-btn w-7 h-7"
             >
@@ -4347,6 +4422,19 @@ export default function App() {
 
             <button
               type="button"
+              onClick={cycleNavLayoutMode}
+              title={navModeBadgeTitle}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="inline-flex items-center gap-2">
+                <span className="w-3.5 text-center text-[11px] opacity-80">{navModeBadgeIcon}</span>
+                <span>导航模式</span>
+              </span>
+              <span className="text-[10px] opacity-65">{navModeBadgeLabel}</span>
+            </button>
+
+            <button
+              type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 if (isTauriRuntime()) {
@@ -4454,6 +4542,8 @@ export default function App() {
             activePageTab={activePageTab}
             todayYMD={todayYMD}
             sortedProjects={sortedProjects}
+            navSize={settings.projectBarSize}
+            sidebarWidth={settings.sidebarWidth}
             onSelectTab={(tab) => setActivePageTab(tab)}
             onCreateTopic={() => createNewTopic("新建课题")}
             onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
@@ -4495,6 +4585,8 @@ export default function App() {
                 activePageTab={activePageTab}
                 todayYMD={todayYMD}
                 sortedProjects={sortedProjects}
+                navSize={settings.projectBarSize}
+                sidebarWidth={settings.sidebarWidth}
                 onSelectTab={(tab) => setActivePageTab(tab)}
                 onCreateTopic={() => createNewTopic("新建课题")}
                 onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
@@ -4539,8 +4631,8 @@ export default function App() {
             WebkitBackdropFilter: "blur(18px)"
           }}
         >
-      {/* Page Mode Tab Strip (shown when sidebar is collapsed or in narrow floating window) */}
-      {!showSidebar && (() => {
+      {/* Page Mode Tab Strip (shown in topbar mode; wide sidebar collapse stays in focus mode) */}
+      {showTopTabBar && (() => {
         const barSize = settings.projectBarSize || "sm";
         const barWidth = settings.projectBarTitleWidth || "med";
         const barLayout = settings.projectBarLayout || "scroll";

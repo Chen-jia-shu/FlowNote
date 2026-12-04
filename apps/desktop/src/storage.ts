@@ -62,7 +62,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   projectBarSize: "sm",
   projectBarTitleWidth: "med",
   projectBarLayout: "scroll",
-  projectBarStyle: "pill"
+  projectBarStyle: "pill",
+  navLayoutMode: "auto",
+  sidebarWidth: "normal"
 };
 
 let cachedFlowNoteDir = "";
