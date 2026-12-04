@@ -1249,6 +1249,165 @@ async fn check_github_update() -> Result<UpdateCheckResult, String> {
 }
 
 #[tauri::command]
+async fn call_ai_chat_completion(
+    base_url: String,
+    api_key: String,
+    model: String,
+    system_prompt: String,
+    user_prompt: String,
+) -> Result<String, String> {
+    let base = base_url.trim().trim_end_matches('/').to_string();
+    let key = api_key.trim().to_string();
+    let mdl = model.trim().to_string();
+    if !(base.starts_with("https://") || base.starts_with("http://")) {
+        return Err("API 地址必须以 https:// 或 http:// 开头".to_string());
+    }
+    if key.is_empty() {
+        return Err("请先在「设置 → 接入 AI 助手」填写 API Key".to_string());
+    }
+    if mdl.is_empty() {
+        return Err("请先填写模型名称（如 deepseek-chat / qwen-plus / gpt-4o-mini）".to_string());
+    }
+    let endpoint = if base.ends_with("/chat/completions") {
+        base
+    } else {
+        format!("{}/chat/completions", base)
+    };
+    let body_json = serde_json::json!({
+        "model": mdl,
+        "temperature": 0.45,
+        "messages": [
+            { "role": "system", "content": system_prompt },
+            { "role": "user", "content": user_prompt }
+        ]
+    })
+    .to_string();
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let tmp_dir = std::env::temp_dir().join("Timeflow-ai");
+        let _ = fs::create_dir_all(&tmp_dir);
+        let req_id = now_epoch_ms();
+        let body_path = tmp_dir.join(format!("req_{}.json", req_id));
+        let resp_path = tmp_dir.join(format!("resp_{}.json", req_id));
+        fs::write(&body_path, body_json.as_bytes()).map_err(|e| e.to_string())?;
+
+        let raw_resp: Result<String, String> = {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x08000000;
+                let ps_script = r#"
+param($url, $apiKey, $bodyFile, $respFile)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$headers = @{
+  'Authorization' = "Bearer $apiKey"
+  'Content-Type'  = 'application/json; charset=utf-8'
+}
+$bodyBytes = [System.IO.File]::ReadAllBytes($bodyFile)
+$resp = Invoke-WebRequest -Uri $url -Method Post -Headers $headers -Body $bodyBytes -UseBasicParsing -TimeoutSec 90
+if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
+  $resp.RawContentStream.Position = 0
+  $ms = New-Object System.IO.MemoryStream
+  $resp.RawContentStream.CopyTo($ms)
+  [System.IO.File]::WriteAllBytes($respFile, $ms.ToArray())
+} else {
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  [System.IO.File]::WriteAllText($respFile, $resp.Content, $utf8NoBom)
+}
+"#;
+                let script_path = tmp_dir.join(format!("call_{}.ps1", req_id));
+                fs::write(&script_path, ps_script).map_err(|e| e.to_string())?;
+                let out = Command::new("powershell")
+                    .args([
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-File",
+                        &script_path.to_string_lossy(),
+                        &endpoint,
+                        &key,
+                        &body_path.to_string_lossy(),
+                        &resp_path.to_string_lossy(),
+                    ])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .map_err(|e| e.to_string())?;
+                let _ = fs::remove_file(&script_path);
+                if !out.status.success() {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    Err(format!(
+                        "AI 接口调用失败：{}",
+                        if stderr.is_empty() { "请检查 Base URL、API Key 与模型名" } else { &stderr }
+                    ))
+                } else {
+                    fs::read_to_string(&resp_path).map_err(|e| e.to_string())
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let out = Command::new("curl")
+                    .args([
+                        "-fsSL",
+                        "--max-time",
+                        "90",
+                        "-X",
+                        "POST",
+                        "-H",
+                        &format!("Authorization: Bearer {}", key),
+                        "-H",
+                        "Content-Type: application/json",
+                        "--data-binary",
+                        &format!("@{}", body_path.to_string_lossy()),
+                        &endpoint,
+                    ])
+                    .output()
+                    .map_err(|e| e.to_string())?;
+                if !out.status.success() {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    Err(format!(
+                        "AI 接口调用失败：{}",
+                        if stderr.is_empty() { "请检查 Base URL、API Key 与模型名" } else { &stderr }
+                    ))
+                } else {
+                    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+                }
+            }
+        };
+
+        let _ = fs::remove_file(&body_path);
+        let _ = fs::remove_file(&resp_path);
+
+        let text = raw_resp?;
+        let clean_text = text.trim_start_matches('\u{feff}').trim();
+        let parsed: serde_json::Value =
+            serde_json::from_str(clean_text).map_err(|_| "AI 返回内容格式异常".to_string())?;
+        if let Some(err_msg) = parsed
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(|m| m.as_str())
+        {
+            return Err(format!("AI 接口报错：{}", err_msg));
+        }
+        let content = parsed
+            .get("choices")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("message"))
+            .and_then(|m| m.get("content"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "AI 未返回有效周报内容".to_string())?;
+        Ok(content)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let u = url.trim();
     if !(u.starts_with("https://") || u.starts_with("http://")) {
@@ -2819,6 +2978,7 @@ pub fn run() {
             check_github_update,
             open_external_url,
             download_and_install_update,
+            call_ai_chat_completion,
             set_always_on_top,
             set_edge_auto_fold,
             dock_window_edge,

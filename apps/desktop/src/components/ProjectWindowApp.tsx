@@ -168,7 +168,10 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
 
   const allFonts = useMemo(() => [...customFonts, ...BUILTIN_FONTS], [customFonts]);
   const activeFont = useMemo(
-    () => allFonts.find((f) => f.id === settings.fontId) || BUILTIN_FONTS[6],
+    () =>
+      allFonts.find((f) => f.id === settings.fontId) ||
+      BUILTIN_FONTS.find((f) => f.id === "std-system") ||
+      BUILTIN_FONTS[0],
     [allFonts, settings.fontId]
   );
   const effectiveFontFamily = useMemo(

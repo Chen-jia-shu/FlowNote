@@ -749,7 +749,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.6.1";
+  return "2.6.2";
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
@@ -757,8 +757,8 @@ export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
     return invoke<UpdateCheckResult>("check_github_update");
   }
   return {
-    currentVersion: "2.6.1",
-    latestVersion: "2.6.1",
+    currentVersion: "2.6.2",
+    latestVersion: "2.6.2",
     hasUpdate: false,
     releaseUrl: "https://github.com/Chen-jia-shu/Timeflow/releases",
     notes: "",
@@ -815,4 +815,64 @@ export async function listenDemoWorkspaceAction(
 ): Promise<UnlistenFn | null> {
   if (!isTauriRuntime()) return null;
   return listen<"load" | "clear">("flownote://demo-workspace", (ev) => handler(ev.payload));
+}
+
+export const AI_PROVIDER_PRESETS: Array<{
+  id: "deepseek" | "qwen" | "kimi" | "zhipu" | "openai" | "custom";
+  label: string;
+  baseUrl: string;
+  model: string;
+}> = [
+  { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+  { id: "qwen", label: "通义千问", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+  { id: "kimi", label: "Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k" },
+  { id: "zhipu", label: "智谱 GLM", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
+  { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  { id: "custom", label: "自定义", baseUrl: "", model: "" }
+];
+
+export async function callAiChatCompletion(params: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  systemPrompt: string;
+  userPrompt: string;
+}): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("call_ai_chat_completion", {
+      baseUrl: params.baseUrl,
+      apiKey: params.apiKey,
+      model: params.model,
+      systemPrompt: params.systemPrompt,
+      userPrompt: params.userPrompt
+    });
+  }
+  const base = params.baseUrl.trim().replace(/\/+$/, "");
+  const endpoint = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${params.apiKey.trim()}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model: params.model.trim(),
+      temperature: 0.45,
+      messages: [
+        { role: "system", content: params.systemPrompt },
+        { role: "user", content: params.userPrompt }
+      ]
+    })
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const json = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+    error?: { message?: string };
+  };
+  if (json.error?.message) throw new Error(json.error.message);
+  const content = json.choices?.[0]?.message?.content?.trim();
+  if (!content) throw new Error("AI 未返回有效内容");
+  return content;
 }

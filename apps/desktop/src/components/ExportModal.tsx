@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import type {
+  AiApiConfig,
   ArchivedWeekGroup,
   NoteLine,
   ProjectFootprintsMap,
@@ -16,6 +17,7 @@ import {
 } from "../utils";
 import { buildDayProjectFootprintGroups } from "../projectFootprints";
 import { isTopicProject } from "../projectUtils";
+import { callAiChatCompletion } from "../storage";
 import { CloseIcon } from "./Icons";
 
 function addDays(ymd: string, delta: number): string {
@@ -27,6 +29,16 @@ function addDays(ymd: string, delta: number): string {
   return `${y}-${m}-${d}`;
 }
 
+/** Detects pure numeric/code leaves like "103661-ep", "104652", "BSE01: 101610" */
+function isPureCodeLeaf(text: string): boolean {
+  const t = text.trim();
+  if (!t) return true;
+  // Pure digits / alphanumeric-hyphen codes, optionally followed by a very short tag
+  if (/^[A-Za-z0-9._#\-+/: ]{1,22}$/.test(t) && /\d/.test(t)) return true;
+  if (/^\d{4,10}(?:[-_][A-Za-z0-9]{1,8})?(?:\s*[（(][^）)]{1,14}[）)])?$/.test(t)) return true;
+  return false;
+}
+
 interface ExportModalProps {
   tokens: CuratedThemeTokens;
   todayYMD: string;
@@ -35,6 +47,8 @@ interface ExportModalProps {
   notes: Record<string, NoteLine[]>;
   projects: ProjectTask[];
   footprints: ProjectFootprintsMap;
+  aiApi?: AiApiConfig;
+  onOpenSettings?: () => void;
   onWriteToDailyNote?: (ymd: string, md: string) => void;
   onClose: () => void;
 }
@@ -46,17 +60,20 @@ interface ExportGroup {
 }
 
 type ReportRange = "this_week" | "last_week" | "two_weeks" | "this_month";
+type ReportEngine = "local" | "ai";
+type AiReportStyle = "concise" | "meeting" | "detailed";
 
 function getRangeDates(
   range: ReportRange,
   todayYMD: string,
   currentWeekDates: string[]
-): { label: string; dates: string[] } {
+): { label: string; shortLabel: string; dates: string[] } {
   if (range === "this_week") {
     const start = currentWeekDates[0] || addDays(todayYMD, -6);
     const end = currentWeekDates[currentWeekDates.length - 1] || todayYMD;
     return {
       label: `本周 (${shortMD(start)} – ${shortMD(end)})`,
+      shortLabel: `本周（${shortMD(start)}–${shortMD(end)}）`,
       dates: currentWeekDates.length > 0 ? currentWeekDates : [todayYMD]
     };
   }
@@ -65,6 +82,7 @@ function getRangeDates(
     const dates = Array.from({ length: 7 }, (_, i) => addDays(baseStart, i - 7));
     return {
       label: `上周 (${shortMD(dates[0])} – ${shortMD(dates[6])})`,
+      shortLabel: `上周（${shortMD(dates[0])}–${shortMD(dates[6])}）`,
       dates
     };
   }
@@ -72,19 +90,22 @@ function getRangeDates(
     const dates = Array.from({ length: 14 }, (_, i) => addDays(todayYMD, i - 13));
     return {
       label: `近两周 (${shortMD(dates[0])} – ${shortMD(dates[13])})`,
+      shortLabel: `近两周（${shortMD(dates[0])}–${shortMD(dates[13])}）`,
       dates
     };
   }
-  // this_month
   const [y, m] = todayYMD.split("-").map(Number);
   const dt = parseYMD(todayYMD);
   const dayCount = dt.getDate();
   const dates: string[] = [];
   for (let d = 1; d <= dayCount; d++) {
-    dates.push(`${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+    dates.push(
+      `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`
+    );
   }
   return {
     label: `本月 (${m}月1日 – ${shortMD(todayYMD)})`,
+    shortLabel: `本月（${m}月1日–${shortMD(todayYMD)}）`,
     dates
   };
 }
@@ -97,27 +118,32 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   notes,
   projects,
   footprints,
+  aiApi,
+  onOpenSettings,
   onWriteToDailyNote,
   onClose
 }) => {
   const [modeTab, setModeTab] = useState<"report" | "raw">("report");
+  const [reportEngine, setReportEngine] = useState<ReportEngine>("local");
   const [reportRange, setReportRange] = useState<ReportRange>("this_week");
   const [reportFormat, setReportFormat] = useState<"markdown" | "plain">("markdown");
+  const [foldCodeLeaves, setFoldCodeLeaves] = useState<boolean>(true);
   const [selectedTopicFilter, setSelectedTopicFilter] = useState<string>("all");
+  const [aiStyle, setAiStyle] = useState<AiReportStyle>("concise");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiDraft, setAiDraft] = useState<string>("");
+  const [aiErr, setAiErr] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
   const flashMsg = (msg: string) => {
     setActionMsg(msg);
-    window.setTimeout(() => setActionMsg((c) => (c === msg ? null : c)), 2000);
+    window.setTimeout(() => setActionMsg((c) => (c === msg ? null : c)), 2200);
   };
 
-  // Top-level filter options (topics + standalone tasks)
   const filterItems = useMemo(() => {
     const active = projects.filter((p) => !p.archived);
     const topicIds = new Set(active.filter((p) => isTopicProject(p)).map((p) => p.id));
-    return active.filter(
-      (p) => isTopicProject(p) || !p.topicId || !topicIds.has(p.topicId)
-    );
+    return active.filter((p) => isTopicProject(p) || !p.topicId || !topicIds.has(p.topicId));
   }, [projects]);
 
   const filteredProjects = useMemo(() => {
@@ -127,17 +153,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     );
   }, [projects, selectedTopicFilter]);
 
-  // Build structured periodic report from footprints + projects + daily notes
-  const { reportMarkdown, reportPlain, reportStats } = useMemo(() => {
-    const { label: rangeLabel, dates } = getRangeDates(reportRange, todayYMD, currentWeekDates);
+  // Smart Human-Friendly Local Synthesis + Raw Material for AI
+  const { reportMarkdown, reportPlain, aiPromptPayload, reportStats } = useMemo(() => {
+    const { label: rangeLabel, shortLabel, dates } = getRangeDates(
+      reportRange,
+      todayYMD,
+      currentWeekDates
+    );
     const projById = new Map(filteredProjects.map((p) => [p.id, p]));
+
+    type StageItem = {
+      lineId: string;
+      parts: string[]; // ancestor segments + leaf
+      day: string;
+    };
 
     type ProjBucket = {
       projectId: string;
       title: string;
       topicTitle?: string;
-      done: Map<string, { text: string; day: string }>;
-      doing: Map<string, { text: string; day: string }>;
+      done: Map<string, StageItem>;
+      doing: Map<string, StageItem>;
       logs: Array<{ ts: string; text: string }>;
       noteHeadings: Set<string>;
     };
@@ -167,17 +203,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       for (const g of dayGroups) {
         const b = ensureBucket(g.projectId, g.projectTitle);
         for (const it of g.items) {
+          const parts = it.fullLabel
+            .split(" › ")
+            .map((seg) => seg.trim())
+            .filter(Boolean);
+          const item: StageItem = { lineId: it.lineId, parts, day: shortMD(d) };
           if (it.recordedState === "done") {
-            b.done.set(it.lineId, { text: it.fullLabel, day: shortMD(d) });
+            b.done.set(it.lineId, item);
             b.doing.delete(it.lineId);
           } else if (it.recordedState === "doing") {
             if (!b.done.has(it.lineId)) {
-              b.doing.set(it.lineId, { text: it.fullLabel, day: shortMD(d) });
+              b.doing.set(it.lineId, item);
             }
           }
         }
         for (const lg of g.logsToday) {
-          b.logs.push({ ts: `${shortMD(d)}${lg.timeHHMM ? ` ${lg.timeHHMM}` : ""}`, text: lg.text });
+          b.logs.push({
+            ts: `${shortMD(d)}${lg.timeHHMM ? ` ${lg.timeHHMM}` : ""}`,
+            text: lg.text
+          });
         }
         if (g.noteUpdate) {
           b.noteHeadings.add(g.noteUpdate.heading || "任务笔记已更新");
@@ -185,7 +229,128 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       }
     }
 
-    // Collect daily Time Flow items in range
+    // Group items hierarchically by top-level phase and fold repetitive prefixes / pure-code leaves
+    const summarizeStageItems = (items: StageItem[]): string[] => {
+      if (items.length === 0) return [];
+      // Build full path set to skip redundant parent items whose meaningful children are also present
+      const normalized = items.map((it) => {
+        const parts = [...it.parts];
+        return { ...it, parts, pathKey: parts.join(" › ") };
+      });
+
+      // Group by first-level phase (root)
+      const byRoot = new Map<
+        string,
+        {
+          directOnly: boolean;
+          subSteps: Map<string, { detailCount: number; meaningfulChildren: Set<string> }>;
+          standaloneLeaves: Set<string>;
+        }
+      >();
+
+      for (const it of normalized) {
+        const root = it.parts[0] || "";
+        if (!root) continue;
+        let grp = byRoot.get(root);
+        if (!grp) {
+          grp = { directOnly: false, subSteps: new Map(), standaloneLeaves: new Set() };
+          byRoot.set(root, grp);
+        }
+        if (it.parts.length === 1) {
+          grp.directOnly = true;
+          continue;
+        }
+        const leaf = it.parts[it.parts.length - 1];
+        const midParts = it.parts.slice(1, -1);
+
+        if (foldCodeLeaves && isPureCodeLeaf(leaf)) {
+          // Roll pure job/number codes up to their immediate meaningful parent
+          const meaningfulParent =
+            [...midParts].reverse().find((seg) => !isPureCodeLeaf(seg)) || root;
+          if (meaningfulParent === root) {
+            const sub = grp.subSteps.get("__root__") || {
+              detailCount: 0,
+              meaningfulChildren: new Set<string>()
+            };
+            sub.detailCount += 1;
+            grp.subSteps.set("__root__", sub);
+          } else {
+            const sub = grp.subSteps.get(meaningfulParent) || {
+              detailCount: 0,
+              meaningfulChildren: new Set<string>()
+            };
+            sub.detailCount += 1;
+            grp.subSteps.set(meaningfulParent, sub);
+          }
+        } else if (midParts.length > 0) {
+          // Check if this item is just a parent of another meaningful item already in the set
+          const hasMeaningfulDescendant = normalized.some(
+            (other) =>
+              other.pathKey !== it.pathKey &&
+              other.pathKey.startsWith(`${it.pathKey} › `) &&
+              !(foldCodeLeaves && isPureCodeLeaf(other.parts[other.parts.length - 1]))
+          );
+          if (hasMeaningfulDescendant) continue;
+          const parentStep = midParts[midParts.length - 1];
+          const sub = grp.subSteps.get(parentStep) || {
+            detailCount: 0,
+            meaningfulChildren: new Set<string>()
+          };
+          sub.meaningfulChildren.add(leaf);
+          grp.subSteps.set(parentStep, sub);
+        } else {
+          // 2-level item: root -> leaf
+          const hasChild = normalized.some(
+            (other) =>
+              other.pathKey !== it.pathKey && other.pathKey.startsWith(`${it.pathKey} › `)
+          );
+          if (!hasChild) {
+            grp.standaloneLeaves.add(leaf);
+          } else {
+            // Ensure parent step exists so code leaves rolled into it show cleanly
+            if (!grp.subSteps.has(leaf)) {
+              grp.subSteps.set(leaf, { detailCount: 0, meaningfulChildren: new Set() });
+            }
+          }
+        }
+      }
+
+      const outLines: string[] = [];
+      for (const [root, grp] of byRoot.entries()) {
+        const clauses: string[] = [];
+        const rootCodes = grp.subSteps.get("__root__");
+        for (const [step, info] of grp.subSteps.entries()) {
+          if (step === "__root__") continue;
+          const kids = Array.from(info.meaningfulChildren);
+          if (kids.length > 0) {
+            clauses.push(`${step}（${kids.join("；")}）`);
+          } else if (info.detailCount > 0) {
+            clauses.push(`${step}（含 ${info.detailCount} 项明细）`);
+          } else {
+            clauses.push(step);
+          }
+        }
+        for (const leaf of grp.standaloneLeaves) {
+          clauses.push(leaf);
+        }
+        if (clauses.length === 0) {
+          if (rootCodes && rootCodes.detailCount > 0) {
+            outLines.push(`- **${root}**（完成 ${rootCodes.detailCount} 项明细）`);
+          } else if (grp.directOnly) {
+            outLines.push(`- ${root}`);
+          }
+        } else if (clauses.length === 1) {
+          outLines.push(`- **${root}**：${clauses[0]}`);
+        } else {
+          outLines.push(`- **${root}**`);
+          for (const c of clauses) {
+            outLines.push(`  - ${c}`);
+          }
+        }
+      }
+      return outLines;
+    };
+
     const dailyDone: Array<{ day: string; text: string }> = [];
     const dailyDoing: Array<{ day: string; text: string }> = [];
     for (const d of dates) {
@@ -201,7 +366,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       }
     }
 
-    // Next-phase plan draft from currently doing or open top items in filtered active projects
     const nextPlanItems: Array<{ projTitle: string; text: string; isDoing: boolean }> = [];
     for (const p of filteredProjects) {
       if (p.archived || isTopicProject(p)) continue;
@@ -209,93 +373,140 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       for (const ln of p.lines) {
         if (ln.type !== "todo" || ln.done) continue;
         const txt = stripHtml(ln.html).trim();
-        if (!txt) continue;
+        if (!txt || (foldCodeLeaves && isPureCodeLeaf(txt))) continue;
         if (ln.doing || addedForProj < 2) {
           nextPlanItems.push({ projTitle: p.title, text: txt, isDoing: Boolean(ln.doing) });
           addedForProj += 1;
-          if (addedForProj >= 4) break;
+          if (addedForProj >= 3) break;
         }
       }
     }
 
     const totalProjDone = Array.from(buckets.values()).reduce((s, b) => s + b.done.size, 0);
     const totalProjDoing = Array.from(buckets.values()).reduce((s, b) => s + b.doing.size, 0);
+    const topNames = Array.from(
+      new Set(Array.from(buckets.values()).map((b) => b.topicTitle || b.title))
+    ).slice(0, 3);
 
-    // Format Markdown
-    const md: string[] = [`# 周期总结 · ${rangeLabel}`, ""];
-    md.push("## 一、课题核心进展", "");
+    const leadSummary =
+      buckets.size > 0
+        ? `${shortLabel}重点推进了「${topNames.join("」「")}」${
+            buckets.size > topNames.length ? `等 ${buckets.size} 项课题/任务` : ""
+          }，累计完成 ${totalProjDone + dailyDone.length} 项进展${
+            totalProjDoing + dailyDoing.length > 0
+              ? `，目前有 ${totalProjDoing + dailyDoing.length} 项持续推进中`
+              : ""
+          }。`
+        : `${shortLabel}主要处理了 ${dailyDone.length} 项日常事项${
+            dailyDoing.length > 0 ? `，另有 ${dailyDoing.length} 项跟进中` : ""
+          }。`;
+
+    const md: string[] = [`# 周期总结 · ${rangeLabel}`, "", `> ${leadSummary}`, ""];
+    md.push("## 一、重点进展", "");
     if (buckets.size === 0) {
-      md.push("- 本周期暂无课题足迹记录。", "");
+      md.push("- 本周期暂无课题推进记录。", "");
     } else {
       for (const b of buckets.values()) {
-        const heading = b.topicTitle ? `${b.topicTitle} / ${b.title}` : b.title;
+        const heading = b.topicTitle ? `${b.topicTitle} · ${b.title}` : b.title;
         md.push(`### ${heading}`);
-        if (b.done.size > 0) {
-          for (const item of b.done.values()) {
-            md.push(`- [x] ${item.text}（${item.day}）`);
-          }
+        const doneLines = summarizeStageItems(Array.from(b.done.values()));
+        const doingLines = summarizeStageItems(Array.from(b.doing.values()));
+        if (doneLines.length > 0) {
+          md.push(...doneLines);
         }
-        if (b.doing.size > 0) {
-          for (const item of b.doing.values()) {
-            md.push(`- [推进中] ${item.text}`);
+        if (doingLines.length > 0) {
+          md.push("- **持续推进中**：");
+          for (const dl of doingLines) {
+            md.push(`  ${dl}`);
           }
         }
         for (const lg of b.logs) {
-          md.push(`- 手记（${lg.ts}）：${lg.text}`);
+          md.push(`- 阶段手记（${lg.ts}）：${lg.text}`);
         }
         if (b.noteHeadings.size > 0) {
-          md.push(`- 笔记更新：${Array.from(b.noteHeadings).join("；")}`);
+          md.push(`- 补充笔记：${Array.from(b.noteHeadings).join("；")}`);
         }
         md.push("");
       }
     }
 
-    md.push("## 二、日常事项与记录", "");
-    if (dailyDone.length === 0 && dailyDoing.length === 0) {
-      md.push("- 本周期暂无标记完成或推进中的日常事项。", "");
-    } else {
+    if (dailyDone.length > 0 || dailyDoing.length > 0) {
+      md.push("## 二、日常事务与协作", "");
       for (const it of dailyDone) {
-        md.push(`- [x] ${it.text}（${it.day}）`);
+        md.push(`- 已完成：${it.text}（${it.day}）`);
       }
       for (const it of dailyDoing) {
-        md.push(`- [推进中] ${it.text}（${it.day}）`);
+        md.push(`- 跟进中：${it.text}（${it.day}）`);
       }
       md.push("");
     }
 
-    md.push("## 三、下阶段计划", "");
+    md.push(`## ${dailyDone.length > 0 || dailyDoing.length > 0 ? "三" : "二"}、下阶段计划`, "");
     if (nextPlanItems.length === 0) {
-      md.push("- 待补充下阶段重点事项。", "");
+      md.push("- 待补充下阶段重点安排。", "");
     } else {
-      for (const np of nextPlanItems.slice(0, 12)) {
-        md.push(`- ${np.isDoing ? "[继续推进] " : ""}[${np.projTitle}] ${np.text}`);
+      for (const np of nextPlanItems.slice(0, 10)) {
+        md.push(`- ${np.isDoing ? "继续推进" : "计划推进"}【${np.projTitle}】：${np.text}`);
       }
       md.push("");
     }
 
     const mdText = md.join("\n").trim();
-
-    // Format Plain Text (ready to paste into WeChat / email / slides)
     const plain = mdText
       .replace(/^# /gm, "")
+      .replace(/^> /gm, "")
       .replace(/^## /gm, "\n")
       .replace(/^### /gm, "【")
       .replace(/^(【[^\n]+)$/gm, "$1】")
-      .replace(/^- \[x\] /gm, "✓ ")
-      .replace(/^- \[推进中\] /gm, "● 推进中：")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/^  - /gm, "  · ")
       .replace(/^- /gm, "• ")
       .trim();
+
+    const aiPrompt = `请根据以下我用 Timeflow 记录的「${rangeLabel}」工作原始摘要，帮我整理成一份自然、凝练、有人情味且重点突出的周期周报。\n要求：\n1. 合并同一阶段的零碎任务和重复描述，省略无意义的纯编号细节，重点提炼「完成了什么核心工作、得出了什么结论/产出、目前卡点或推进中事项、下阶段计划」；\n2. 语言自然流畅，像真人写给导师/团队/自己的复盘，不要生硬罗列打卡记录；\n3. 保持清晰的分点结构（总览 + 分主题核心进展 + 下阶段计划）。\n\n【原始记录】\n${mdText}`;
 
     return {
       reportMarkdown: mdText,
       reportPlain: plain,
+      aiPromptPayload: aiPrompt,
       reportStats: {
         projectCount: buckets.size,
         doneCount: totalProjDone + dailyDone.length,
         doingCount: totalProjDoing + dailyDoing.length
       }
     };
-  }, [reportRange, todayYMD, currentWeekDates, filteredProjects, projects, footprints, notes]);
+  }, [reportRange, todayYMD, currentWeekDates, filteredProjects, projects, footprints, notes, foldCodeLeaves]);
+
+  const handleGenerateAiReport = async () => {
+    if (!aiApi?.apiKey?.trim()) {
+      setAiErr("尚未配置 AI API Key，请点击下方「配置 AI 接口」填写。");
+      return;
+    }
+    setAiBusy(true);
+    setAiErr(null);
+    const styleInstruction =
+      aiStyle === "meeting"
+        ? "采用适合口头周会/组会汇报的自然口语风格，开头 2 句话总览，正文分 2-4 个重点讲清核心成果与结论，结尾附下周重点。"
+        : aiStyle === "detailed"
+          ? "采用详尽复盘风格，保留关键阶段细节、阶段手记与结论脉络，结构严谨清晰，便于长期归档。"
+          : "采用精炼书面汇报风格，高度提炼核心结论、阶段产出与下阶段计划，去除冗余编号和重复描述，字数克制在 300-600 字。";
+
+    try {
+      const result = await callAiChatCompletion({
+        baseUrl: aiApi.baseUrl || "https://api.deepseek.com/v1",
+        apiKey: aiApi.apiKey,
+        model: aiApi.model || "deepseek-chat",
+        systemPrompt: `你是一位擅长提炼周期进展与项目复盘的高级助理。${styleInstruction} 请直接输出最终周报正文（使用简洁清晰的 Markdown），不要输出多余寒暄。`,
+        userPrompt: reportMarkdown
+      });
+      setAiDraft(result);
+      flashMsg("AI 周报已生成 ✓");
+    } catch (e) {
+      setAiErr(String(e));
+    } finally {
+      setAiBusy(false);
+    }
+  };
 
   // ---- Original Selective Raw Notes Export ----
   const groups = useMemo<ExportGroup[]>(() => {
@@ -406,7 +617,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return out.join("\n\n---\n\n");
   }, [groups, notes, selectedIds]);
 
-  const activeReportText = reportFormat === "markdown" ? reportMarkdown : reportPlain;
+  const activeLocalText = reportFormat === "markdown" ? reportMarkdown : reportPlain;
+  const activeOutputText = reportEngine === "ai" && aiDraft.trim() ? aiDraft : activeLocalText;
 
   const copyText = async (text: string, label: string) => {
     if (!text) return;
@@ -451,7 +663,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[600px] max-h-[86vh] rounded-2xl flex flex-col overflow-hidden text-xs shadow-2xl"
+        className="w-full max-w-[640px] max-h-[88vh] rounded-2xl flex flex-col overflow-hidden text-xs shadow-2xl"
         style={{
           background: tokens.popoverBg,
           color: tokens.text,
@@ -464,7 +676,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           className="px-4 py-2.5 flex items-center justify-between gap-3 shrink-0"
           style={{ borderBottom: `1px solid ${tokens.border}` }}
         >
-          <div className="inline-flex items-center gap-1 p-0.5 rounded-lg" style={{ backgroundColor: tokens.cardBg, border: `1px solid ${tokens.border}` }}>
+          <div
+            className="inline-flex items-center gap-1 p-0.5 rounded-lg"
+            style={{ backgroundColor: tokens.cardBg, border: `1px solid ${tokens.border}` }}
+          >
             {(
               [
                 { id: "report", label: "周期周报" },
@@ -507,6 +722,34 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             {/* Report Controls */}
             <div className="px-4 py-2.5 space-y-2 shrink-0" style={{ borderBottom: `1px solid ${tokens.border}` }}>
               <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Local vs AI Engine Switch */}
+                <div
+                  className="inline-flex items-center gap-1 p-0.5 rounded-lg"
+                  style={{ backgroundColor: tokens.cardBg, border: `1px solid ${tokens.border}` }}
+                >
+                  {(
+                    [
+                      { id: "local", label: "本地智能整理" },
+                      { id: "ai", label: "✦ AI 智能整理" }
+                    ] as const
+                  ).map((eng) => (
+                    <button
+                      key={eng.id}
+                      type="button"
+                      onClick={() => setReportEngine(eng.id)}
+                      className="px-2.5 py-1 rounded-md text-[11px] cursor-pointer transition-colors"
+                      style={
+                        reportEngine === eng.id
+                          ? { backgroundColor: tokens.accentSoft, color: tokens.accent, fontWeight: 600 }
+                          : { color: tokens.muted }
+                      }
+                    >
+                      {eng.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Range Pills */}
                 <div className="flex flex-wrap items-center gap-1">
                   {(
                     [
@@ -520,71 +763,189 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       key={r.id}
                       type="button"
                       onClick={() => setReportRange(r.id)}
-                      className="px-2.5 py-1 rounded-md border text-[11px] cursor-pointer transition-colors"
+                      className="px-2 py-1 rounded-md border text-[11px] cursor-pointer transition-colors"
                       style={pillStyle(reportRange === r.id)}
                     >
                       {r.label}
                     </button>
                   ))}
                 </div>
-
-                <div className="inline-flex items-center gap-1">
-                  {(
-                    [
-                      { id: "markdown", label: "Markdown" },
-                      { id: "plain", label: "纯文本" }
-                    ] as const
-                  ).map((fmt) => (
-                    <button
-                      key={fmt.id}
-                      type="button"
-                      onClick={() => setReportFormat(fmt.id)}
-                      className="px-2 py-1 rounded-md border text-[11px] cursor-pointer"
-                      style={pillStyle(reportFormat === fmt.id)}
-                    >
-                      {fmt.label}
-                    </button>
-                  ))}
-                </div>
               </div>
 
-              {filterItems.length > 0 && (
-                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTopicFilter("all")}
-                    className="px-2 py-0.5 rounded-full border text-[10.5px] shrink-0 cursor-pointer"
-                    style={pillStyle(selectedTopicFilter === "all")}
-                  >
-                    全部课题
-                  </button>
-                  {filterItems.map((item) => (
+              {/* Second row: Topic Filter + Engine-Specific Options */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {filterItems.length > 0 ? (
+                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-[360px]">
                     <button
-                      key={item.id}
                       type="button"
-                      onClick={() => setSelectedTopicFilter(item.id)}
-                      className="px-2 py-0.5 rounded-full border text-[10.5px] shrink-0 max-w-[140px] truncate cursor-pointer"
-                      style={pillStyle(selectedTopicFilter === item.id)}
+                      onClick={() => setSelectedTopicFilter("all")}
+                      className="px-2 py-0.5 rounded-full border text-[10.5px] shrink-0 cursor-pointer"
+                      style={pillStyle(selectedTopicFilter === "all")}
                     >
-                      {item.title}
+                      全部课题
                     </button>
-                  ))}
-                </div>
-              )}
+                    {filterItems.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setSelectedTopicFilter(item.id)}
+                        className="px-2 py-0.5 rounded-full border text-[10.5px] shrink-0 max-w-[125px] truncate cursor-pointer"
+                        style={pillStyle(selectedTopicFilter === item.id)}
+                      >
+                        {item.title}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span />
+                )}
+
+                {reportEngine === "local" ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setFoldCodeLeaves((v) => !v)}
+                      className="px-2 py-0.5 rounded-md border text-[10.5px] cursor-pointer"
+                      style={pillStyle(foldCodeLeaves)}
+                      title="自动把纯数字/作业号明细向上汇总，避免流水账刷屏"
+                    >
+                      {foldCodeLeaves ? "✓ 归并纯编号" : "显示全部编号"}
+                    </button>
+                    <div className="inline-flex items-center gap-1">
+                      {(
+                        [
+                          { id: "markdown", label: "MD" },
+                          { id: "plain", label: "纯文本" }
+                        ] as const
+                      ).map((fmt) => (
+                        <button
+                          key={fmt.id}
+                          type="button"
+                          onClick={() => setReportFormat(fmt.id)}
+                          className="px-2 py-0.5 rounded-md border text-[10.5px] cursor-pointer"
+                          style={pillStyle(reportFormat === fmt.id)}
+                        >
+                          {fmt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: "concise", label: "精炼汇报" },
+                        { id: "meeting", label: "口语周会" },
+                        { id: "detailed", label: "详尽复盘" }
+                      ] as const
+                    ).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setAiStyle(st.id)}
+                        className="px-2 py-0.5 rounded-md border text-[10.5px] cursor-pointer"
+                        style={pillStyle(aiStyle === st.id)}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
-            {/* Report Preview */}
-            <div className="flex-1 min-h-0 overflow-y-auto fine-scroll p-4">
-              <pre
-                className="w-full whitespace-pre-wrap break-words rounded-xl p-3.5 text-[12px] leading-relaxed font-ui select-text m-0"
-                style={{
-                  backgroundColor: tokens.cardBg,
-                  border: `1px solid ${tokens.border}`,
-                  color: tokens.text
-                }}
-              >
-                {activeReportText}
-              </pre>
+            {/* Report Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto fine-scroll p-4 space-y-2.5">
+              {reportEngine === "ai" && (
+                <div
+                  className="p-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  style={{
+                    backgroundColor: tokens.cardBg,
+                    border: `1px solid ${tokens.border}`
+                  }}
+                >
+                  <div className="min-w-0">
+                    {aiApi?.apiKey?.trim() ? (
+                      <span>
+                        已连接模型：<b className="font-mono-code">{aiApi.model || "deepseek-chat"}</b>
+                      </span>
+                    ) : (
+                      <span style={{ color: tokens.muted }}>
+                        尚未配置 API Key，可在「设置 → 接入 AI 助手」填写 DeepSeek / 通义 / Kimi / OpenAI
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {aiApi?.apiKey?.trim() ? (
+                      <button
+                        type="button"
+                        disabled={aiBusy}
+                        onClick={handleGenerateAiReport}
+                        className="px-3 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50"
+                        style={{ backgroundColor: tokens.accent }}
+                      >
+                        {aiBusy ? "AI 正在整理中…" : aiDraft ? "重新生成" : "✦ 生成 AI 周报"}
+                      </button>
+                    ) : (
+                      <>
+                        {onOpenSettings && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenSettings();
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer"
+                            style={{ backgroundColor: tokens.accent }}
+                          >
+                            去配置 API
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyText(aiPromptPayload, "已复制整理指令与素材，可直接贴进任意 AI ✓")
+                          }
+                          className="px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer"
+                          style={pillStyle(false)}
+                        >
+                          复制给网页版 AI
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {aiErr && (
+                <div className="px-3 py-2 rounded-xl text-[11px] text-amber-600 border border-amber-500/30 bg-amber-500/10">
+                  {aiErr}
+                </div>
+              )}
+
+              {reportEngine === "ai" && aiDraft ? (
+                <textarea
+                  value={aiDraft}
+                  onChange={(e) => setAiDraft(e.target.value)}
+                  className="w-full min-h-[300px] rounded-xl p-3.5 text-[12px] leading-relaxed font-ui outline-none resize-y"
+                  style={{
+                    backgroundColor: tokens.cardBg,
+                    border: `1px solid ${tokens.border}`,
+                    color: tokens.text
+                  }}
+                />
+              ) : (
+                <pre
+                  className="w-full whitespace-pre-wrap break-words rounded-xl p-3.5 text-[12px] leading-relaxed font-ui select-text m-0"
+                  style={{
+                    backgroundColor: tokens.cardBg,
+                    border: `1px solid ${tokens.border}`,
+                    color: tokens.text
+                  }}
+                >
+                  {activeLocalText}
+                </pre>
+              )}
             </div>
 
             {/* Report Footer */}
@@ -596,11 +957,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 涉及 {reportStats.projectCount} 项课题 · 完成 {reportStats.doneCount} · 推进中 {reportStats.doingCount}
               </span>
               <div className="flex items-center gap-1.5">
+                {reportEngine === "local" && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyText(aiPromptPayload, "已复制提示词与素材，可直接发给任意 AI 润色 ✓")
+                    }
+                    className="px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer"
+                    style={pillStyle(false)}
+                    title="打包复制周报整理提示词与本周期素材，粘贴到网页版 DeepSeek / ChatGPT / Claude"
+                  >
+                    复制给 AI
+                  </button>
+                )}
                 {onWriteToDailyNote && (
                   <button
                     type="button"
                     onClick={() => {
-                      onWriteToDailyNote(todayYMD, reportMarkdown);
+                      onWriteToDailyNote(todayYMD, activeOutputText);
                       flashMsg("已追加写入今日每日笔记 ✓");
                     }}
                     className="px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer"
@@ -611,7 +985,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={() => copyText(activeReportText, "已复制周报 ✓")}
+                  onClick={() => copyText(activeOutputText, "已复制周报 ✓")}
                   className="px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer"
                   style={pillStyle(false)}
                 >
@@ -621,8 +995,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   type="button"
                   onClick={() =>
                     downloadFile(
-                      activeReportText,
-                      `Timeflow_周报_${todayYMD}.${reportFormat === "markdown" ? "md" : "txt"}`
+                      activeOutputText,
+                      `Timeflow_周报_${todayYMD}.${
+                        reportEngine === "local" && reportFormat === "plain" ? "txt" : "md"
+                      }`
                     )
                   }
                   className="px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer text-white"
@@ -679,7 +1055,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       if (l.type === "image" || stripHtml(l.html) !== "") groupIds.push(l.id);
                     })
                   );
-                  const allChecked = groupIds.length > 0 && groupIds.every((id) => selectedIds.has(id));
+                  const allChecked =
+                    groupIds.length > 0 && groupIds.every((id) => selectedIds.has(id));
                   return (
                     <div
                       key={g.key}
@@ -715,7 +1092,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                           const wd = WEEKDAYS_SHORT[parseYMD(d).getDay()];
                           return (
                             <div key={d} className="space-y-1">
-                              <label className="flex items-center gap-2 text-[11px] cursor-pointer" style={{ color: tokens.muted }}>
+                              <label
+                                className="flex items-center gap-2 text-[11px] cursor-pointer"
+                                style={{ color: tokens.muted }}
+                              >
                                 <input
                                   type="checkbox"
                                   checked={dayAll}

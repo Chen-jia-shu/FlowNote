@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import type { AppSettings, FontProfile } from "../types";
+import type { AiApiConfig, AppSettings, FontProfile } from "../types";
 import type { TextSelectionState } from "../inlineFormat";
 import {
   CURATED_THEMES,
@@ -10,6 +10,7 @@ import {
 } from "../themes";
 import { isLightColor } from "../utils";
 import {
+  AI_PROVIDER_PRESETS,
   type TrashItem,
   type UpdateCheckResult,
   checkGithubUpdate,
@@ -19,9 +20,9 @@ import {
   emptyTrash,
   getAppVersion,
   isTauriRuntime,
-  listenUpdateProgress,
   listBackups,
   listTrashItems,
+  listenUpdateProgress,
   openBackupsDir,
   openExternalUrl,
   pickDataDir,
@@ -55,6 +56,8 @@ interface AppearancePopoverProps {
   onClose: () => void;
 }
 
+type FoldSection = "theme" | "font" | "typo" | "stamp" | "navDetail" | "reminder" | "ai";
+
 export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   settings,
   allFonts,
@@ -67,10 +70,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.6.1");
-  const [aiBoxOpen, setAiBoxOpen] = useState(false);
-  const [installingUpdate, setInstallingUpdate] = useState(false);
-  const [updateProgressMsg, setUpdateProgressMsg] = useState<string | null>(null);
+  const [appVersion, setAppVersion] = useState<string>("2.6.2");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -78,8 +78,23 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
   const [backupCount, setBackupCount] = useState<number>(0);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgressMsg, setUpdateProgressMsg] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateErr, setUpdateErr] = useState<string | null>(null);
+  const [openFold, setOpenFold] = useState<Record<FoldSection, boolean>>({
+    theme: false,
+    font: false,
+    typo: false,
+    stamp: false,
+    navDetail: false,
+    reminder: false,
+    ai: false
+  });
+
+  const toggleFold = (key: FoldSection) => {
+    setOpenFold((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const flashDataToast = (msg: string) => {
     setDataToast(msg);
@@ -109,66 +124,42 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     };
   }, []);
 
-  const handleInstallUpdateNow = async () => {
-    if (!updateInfo || installingUpdate) return;
-    setInstallingUpdate(true);
-    setUpdateErr(null);
-    setUpdateProgressMsg("正在准备下载更新…");
-    try {
-      await downloadAndInstallUpdate(updateInfo);
-    } catch (e) {
-      setUpdateErr(String(e));
-      setUpdateProgressMsg(null);
-      setInstallingUpdate(false);
-    }
+  const bgIsLight = isLightColor(settings.bgColor);
+  const currentMode: "light" | "dark" = settings.uiMode ?? (bgIsLight ? "light" : "dark");
+  const currentTheme = resolveCuratedTheme(settings.uiTheme);
+  const tokens = getCuratedThemeTokens(currentTheme.id, bgIsLight);
+  const currentFont =
+    allFonts.find((f) => f.id === settings.fontId) ||
+    allFonts.find((f) => f.id === "std-system") ||
+    allFonts[0];
+  const currentStampStyle =
+    DONE_STAMP_STYLES.find((s) => s.id === settings.doneStampStyle)?.label || "方印";
+  const currentStampColor =
+    DONE_STAMP_COLORS.find((c) => c.id === settings.doneStampColor)?.label.slice(0, 2) || "翠玉";
+
+  const aiCfg: AiApiConfig = settings.aiApi ?? {
+    provider: "deepseek",
+    baseUrl: AI_PROVIDER_PRESETS[0].baseUrl,
+    apiKey: "",
+    model: AI_PROVIDER_PRESETS[0].model
   };
 
-  const triggerDemo = async (action: "load" | "clear") => {
-    if (onDemoAction) {
-      onDemoAction(action);
-    } else {
-      await emitDemoWorkspaceAction(action);
-    }
-    flashDataToast(action === "load" ? "已加载示范工作区 ✓" : "已清理示范数据 ✓");
+  const patchAiCfg = (patch: Partial<AiApiConfig>) => {
+    onUpdate({ aiApi: { ...aiCfg, ...patch } });
   };
 
-  const copyAiConfig = async (client: "codex" | "claude" | "cursor") => {
-    const escapedDir = flowNoteDir.split("\\").join("\\\\");
-    let snippet = "";
-    if (client === "codex") {
-      snippet = `[mcp_servers.timeflow]
-command = "node"
-args = ["<Timeflow 目录>/flownote-mcp.mjs"]
-
-[mcp_servers.timeflow.env]
-FLOWNOTE_DIR = "${escapedDir}"`;
-    } else {
-      snippet = JSON.stringify(
-        {
-          mcpServers: {
-            timeflow: {
-              command: "node",
-              args: ["<Timeflow 目录>/flownote-mcp.mjs"],
-              env: { FLOWNOTE_DIR: flowNoteDir }
-            }
-          }
-        },
-        null,
-        2
-      );
-    }
-    try {
-      await navigator.clipboard.writeText(snippet);
-      flashDataToast(
-        client === "codex"
-          ? "已复制 Codex 配置 ✓"
-          : client === "claude"
-            ? "已复制 Claude Desktop 配置 ✓"
-            : "已复制 Cursor 配置 ✓"
-      );
-    } catch {
-      flashDataToast("复制失败，请手动复制");
-    }
+  const applyCuratedTheme = (themeId: string, mode: "light" | "dark") => {
+    const preset = THEME_PRESETS.find((p) => p.num === themeId && p.mode === mode);
+    if (!preset) return;
+    onUpdate({
+      uiTheme: preset.num,
+      uiMode: preset.mode,
+      headerColor: preset.headerColor,
+      bgColor: preset.bgColor,
+      textColor: null,
+      bgOpacity: preset.bgOpacity,
+      bgImage: null
+    });
   };
 
   const handlePickDir = async () => {
@@ -233,23 +224,59 @@ FLOWNOTE_DIR = "${escapedDir}"`;
     }
   };
 
-  const bgIsLight = isLightColor(settings.bgColor);
-  const currentMode: "light" | "dark" = settings.uiMode ?? (bgIsLight ? "light" : "dark");
-  const currentTheme = resolveCuratedTheme(settings.uiTheme);
-  const tokens = getCuratedThemeTokens(currentTheme.id, bgIsLight);
+  const handleInstallUpdateNow = async () => {
+    if (!updateInfo || installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateErr(null);
+    setUpdateProgressMsg("正在准备下载更新…");
+    try {
+      await downloadAndInstallUpdate(updateInfo);
+    } catch (e) {
+      setUpdateErr(String(e));
+      setUpdateProgressMsg(null);
+      setInstallingUpdate(false);
+    }
+  };
 
-  const applyCuratedTheme = (themeId: string, mode: "light" | "dark") => {
-    const preset = THEME_PRESETS.find((p) => p.num === themeId && p.mode === mode);
-    if (!preset) return;
-    onUpdate({
-      uiTheme: preset.num,
-      uiMode: preset.mode,
-      headerColor: preset.headerColor,
-      bgColor: preset.bgColor,
-      textColor: null,
-      bgOpacity: preset.bgOpacity,
-      bgImage: null
-    });
+  const triggerDemo = async (action: "load" | "clear") => {
+    if (onDemoAction) {
+      onDemoAction(action);
+    } else {
+      await emitDemoWorkspaceAction(action);
+    }
+    flashDataToast(action === "load" ? "已加载示范工作区 ✓" : "已清理示范数据 ✓");
+  };
+
+  const copyAiConfig = async (client: "codex" | "claude" | "cursor") => {
+    const escapedDir = flowNoteDir.split("\\").join("\\\\");
+    const snippet =
+      client === "codex"
+        ? `[mcp_servers.timeflow]\ncommand = "node"\nargs = ["<Timeflow 目录>/flownote-mcp.mjs"]\n\n[mcp_servers.timeflow.env]\nFLOWNOTE_DIR = "${escapedDir}"`
+        : JSON.stringify(
+            {
+              mcpServers: {
+                timeflow: {
+                  command: "node",
+                  args: ["<Timeflow 目录>/flownote-mcp.mjs"],
+                  env: { FLOWNOTE_DIR: flowNoteDir }
+                }
+              }
+            },
+            null,
+            2
+          );
+    try {
+      await navigator.clipboard.writeText(snippet);
+      flashDataToast(
+        client === "codex"
+          ? "已复制 Codex MCP 配置 ✓"
+          : client === "claude"
+            ? "已复制 Claude MCP 配置 ✓"
+            : "已复制 Cursor MCP 配置 ✓"
+      );
+    } catch {
+      flashDataToast("复制失败，请手动复制");
+    }
   };
 
   const startWebDrag = (ev: React.MouseEvent) => {
@@ -269,9 +296,40 @@ FLOWNOTE_DIR = "${escapedDir}"`;
     window.addEventListener("mouseup", onUp);
   };
 
+  const renderSwatch = (shell: string, solid: string, border: string, accent: string) => (
+    <span
+      className="w-[18px] h-[18px] rounded-[6px] inline-flex items-center justify-center shrink-0 overflow-hidden"
+      style={{
+        background: shell.startsWith("linear-gradient") ? shell : solid,
+        border: `1px solid ${border}`
+      }}
+    >
+      <span
+        className="w-[7px] h-[7px] rounded-full"
+        style={{ backgroundColor: accent }}
+      />
+    </span>
+  );
+
+  const renderSwitch = (checked: boolean, onToggle: () => void) => (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={onToggle}
+      className="ap-switch"
+      style={{ backgroundColor: checked ? tokens.accent : tokens.border }}
+    >
+      <span
+        className="ap-switch-dot"
+        style={{ left: checked ? "15px" : "2px" }}
+      />
+    </button>
+  );
+
   const containerClass = standalone
     ? "ap-panel relative w-full h-full flex flex-col rounded-[18px] overflow-hidden text-xs font-ui select-none"
-    : "ap-panel absolute top-11 right-2.5 w-[320px] max-h-[calc(100%-56px)] flex flex-col z-30 rounded-2xl overflow-hidden text-xs font-ui";
+    : "ap-panel absolute top-11 right-2.5 w-[336px] max-h-[calc(100%-56px)] flex flex-col z-30 rounded-2xl overflow-hidden text-xs font-ui";
 
   const panelStyle: React.CSSProperties = {
     background: tokens.popoverBg,
@@ -295,6 +353,7 @@ FLOWNOTE_DIR = "${escapedDir}"`;
   };
 
   const btn = (active: boolean) => `ap-btn ${active ? "is-active" : ""}`;
+  const activePal = currentMode === "light" ? currentTheme.light : currentTheme.dark;
 
   return (
     <div onClick={(e) => e.stopPropagation()} className={containerClass} style={panelStyle}>
@@ -317,7 +376,7 @@ FLOWNOTE_DIR = "${escapedDir}"`;
         title={standalone ? "拖动移动窗口" : "拖动移动 · 双击复位"}
         className="ap-divide flex items-center justify-between px-4 py-2.5 border-b shrink-0 cursor-move select-none"
       >
-        <span data-tauri-drag-region={standalone ? true : undefined} className="font-semibold tracking-tight leading-tight">
+        <span data-tauri-drag-region={standalone ? true : undefined} className="font-semibold text-[13px] tracking-tight leading-tight">
           设置
         </span>
         <button type="button" onClick={onClose} className="icon-btn w-6 h-6 ap-muted shrink-0">
@@ -325,203 +384,305 @@ FLOWNOTE_DIR = "${escapedDir}"`;
         </button>
       </div>
 
-      {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto fine-scroll p-4 space-y-4">
-        {/* 1. Curated Named Themes + Light / Dark */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] ap-muted font-medium">主题</span>
-            <div className="ap-btn inline-flex rounded-md p-0.5 text-[10.5px]">
-              {(
-                [
-                  { id: "light", label: "浅色" },
-                  { id: "dark", label: "深色" }
-                ] as const
-              ).map((m) => {
-                const active = currentMode === m.id;
-                return (
+      {/* Grouped Card Settings Body */}
+      <div className="flex-1 overflow-y-auto fine-scroll p-3.5 space-y-3.5">
+        <DoneStampFilterDefs />
+
+        {/* Group 1: 外观与排版 */}
+        <div className="space-y-1.5">
+          <div className="px-1 text-[10.5px] font-medium ap-muted">外观与排版</div>
+          <div className="ap-group">
+            {/* Light / Dark Mode */}
+            <div className="ap-row">
+              <span>配色模式</span>
+              <div
+                className="inline-flex rounded-lg p-0.5 text-[10.5px]"
+                style={{ backgroundColor: tokens.popoverBg, border: `1px solid ${tokens.border}` }}
+              >
+                {(
+                  [
+                    { id: "light", label: "浅色" },
+                    { id: "dark", label: "深色" }
+                  ] as const
+                ).map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => applyCuratedTheme(currentTheme.id, m.id)}
-                    className="px-2 py-0.5 rounded cursor-pointer transition-colors"
+                    className="px-2.5 py-0.5 rounded-md cursor-pointer transition-colors"
                     style={
-                      active
+                      currentMode === m.id
                         ? { backgroundColor: tokens.accentSoft, color: tokens.accent, fontWeight: 600 }
                         : { color: tokens.muted }
                     }
                   >
                     {m.label}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {CURATED_THEMES.map((t) => {
-              const pal = currentMode === "light" ? t.light : t.dark;
-              const active = currentTheme.id === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => applyCuratedTheme(t.id, currentMode)}
-                  className={`${btn(active)} flex items-center gap-2 py-1.5 px-2 rounded-lg cursor-pointer`}
+
+            {/* Collapsible Theme Selector (Centered Dot Swatches) */}
+            <div className="ap-row-border">
+              <button
+                type="button"
+                onClick={() => toggleFold("theme")}
+                className="ap-row ap-row-btn"
+              >
+                <span>主题</span>
+                <span className="inline-flex items-center gap-1.5">
+                  {renderSwatch(activePal.shell, activePal.solid, activePal.border, activePal.accent)}
+                  <span className="text-[11.5px] font-medium">{currentTheme.name}</span>
+                  <span className="text-[10px] ap-muted">{openFold.theme ? "▾" : "▸"}</span>
+                </span>
+              </button>
+              {openFold.theme && (
+                <div
+                  className="px-2.5 pb-2.5 pt-2 border-t ap-divide"
+                  style={{ backgroundColor: tokens.popoverBg }}
                 >
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {CURATED_THEMES.map((t) => {
+                      const pal = currentMode === "light" ? t.light : t.dark;
+                      const active = currentTheme.id === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => applyCuratedTheme(t.id, currentMode)}
+                          className={`${btn(active)} flex items-center gap-2 py-1.5 px-2 rounded-lg cursor-pointer`}
+                        >
+                          {renderSwatch(pal.shell, pal.solid, pal.border, pal.accent)}
+                          <span className="text-[11.5px] leading-none truncate">{t.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Collapsible Font Selector (6 Curated Fonts + Custom Fonts) */}
+            <div className="ap-row-border">
+              <button
+                type="button"
+                onClick={() => toggleFold("font")}
+                className="ap-row ap-row-btn"
+              >
+                <span>字体</span>
+                <span className="inline-flex items-center gap-1.5">
                   <span
-                    className="relative w-5 h-5 rounded-md shrink-0 overflow-hidden"
+                    className="text-[11.5px] font-medium truncate max-w-[120px]"
                     style={{
-                      background: pal.shell.startsWith("linear-gradient") ? pal.shell : pal.solid,
-                      border: `1px solid ${pal.border}`
+                      fontFamily: currentFont
+                        ? buildEffectiveFontFamily(currentFont, settings.latinTimesNewRoman)
+                        : undefined
                     }}
                   >
-                    <span
-                      className="absolute right-[3px] bottom-[3px] w-2 h-2 rounded-full"
-                      style={{ backgroundColor: pal.accent }}
-                    />
+                    {currentFont?.label || "系统默认"}
                   </span>
-                  <span className="text-[12px] leading-none truncate">{t.name}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 2. Unified Font Library (pure font names only) */}
-        <div className="ap-divide space-y-2 pt-2 border-t">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] ap-muted font-medium">字体</span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {allFonts.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => onUpdate({ fontId: f.id })}
-                className={`${btn(settings.fontId === f.id)} text-left px-2.5 py-2 rounded-lg cursor-pointer`}
-              >
-                <div
-                  className="text-[13px] leading-snug truncate"
-                  style={{ fontFamily: buildEffectiveFontFamily(f, settings.latinTimesNewRoman) }}
-                >
-                  {f.label}
-                </div>
+                  <span className="text-[10px] ap-muted">{openFold.font ? "▾" : "▸"}</span>
+                </span>
               </button>
-            ))}
-          </div>
-
-          <label className="flex items-center justify-between pt-1 cursor-pointer">
-            <span className="flex flex-col">
-              <span>英文与数字使用新罗马字体</span>
-              <span className="text-[10px] ap-muted" style={{ fontFamily: '"Times New Roman", serif' }}>
-                Times New Roman · 2026.12.03
-              </span>
-            </span>
-            <input
-              type="checkbox"
-              checked={settings.latinTimesNewRoman}
-              onChange={(e) => onUpdate({ latinTimesNewRoman: e.target.checked })}
-              className="cursor-pointer"
-            />
-          </label>
-        </div>
-
-        {/* 3. Completion Seal & Timestamp Position */}
-        <div className="ap-divide space-y-2 pt-2 border-t">
-          <DoneStampFilterDefs />
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] ap-muted font-medium">完成印章</span>
-            <div className="flex items-center gap-1.5">
-              {DONE_STAMP_COLORS.map((c) => {
-                const active = settings.doneStampColor === c.id;
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => onUpdate({ doneStampColor: c.id })}
-                    title={c.label}
-                    className={`${btn(active)} flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] cursor-pointer`}
-                  >
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: tokens.mode === "light" ? c.light : c.dark }}
-                    />
-                    <span>{c.label.slice(0, 2)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {DONE_STAMP_STYLES.map((st) => {
-              const active = settings.doneStampStyle === st.id;
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => onUpdate({ doneStampStyle: st.id })}
-                  className={`${btn(active)} flex flex-col items-center justify-center gap-1.5 py-2 px-1.5 rounded-lg cursor-pointer`}
+              {openFold.font && (
+                <div
+                  className="px-2.5 pb-2.5 pt-2 border-t ap-divide space-y-2"
+                  style={{ backgroundColor: tokens.popoverBg }}
                 >
-                  <div className="h-5 flex items-center justify-center">
-                    <DoneStamp
-                      styleType={st.id}
-                      colorKey={settings.doneStampColor}
-                      bgIsLight={tokens.mode === "light"}
-                      doneAt="2026-11-24 18:37"
-                      dayYmd="2026-11-24"
-                      layout={settings.doneTimeLayout}
-                      animate={false}
-                    />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {allFonts.map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => onUpdate({ fontId: f.id })}
+                        className={`${btn(settings.fontId === f.id)} text-left px-2.5 py-2 rounded-lg cursor-pointer`}
+                      >
+                        <div
+                          className="text-[13px] leading-snug truncate"
+                          style={{ fontFamily: buildEffectiveFontFamily(f, settings.latinTimesNewRoman) }}
+                        >
+                          {f.label}
+                        </div>
+                      </button>
+                    ))}
                   </div>
-                  <div className="text-[10.5px] leading-none">{st.label}</div>
-                </button>
-              );
-            })}
-          </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="flex flex-col">
+                      <span className="text-[11px]">英文与数字使用新罗马字体</span>
+                      <span className="text-[9.5px] ap-muted" style={{ fontFamily: '"Times New Roman", serif' }}>
+                        Times New Roman · 2026.12.04
+                      </span>
+                    </span>
+                    {renderSwitch(settings.latinTimesNewRoman, () =>
+                      onUpdate({ latinTimesNewRoman: !settings.latinTimesNewRoman })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
 
-          <div className="pt-1 space-y-1.5">
-            <span className="text-[11px] ap-muted font-medium block">完成时间位置</span>
-            <div className="grid grid-cols-2 gap-1.5">
-              {DONE_TIME_LAYOUTS.map((opt) => {
-                const active = settings.doneTimeLayout === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onUpdate({ doneTimeLayout: opt.id })}
-                    className={`${btn(active)} flex flex-col items-start px-2.5 py-1.5 rounded-lg cursor-pointer`}
-                  >
-                    <span className="text-[11px] font-medium leading-tight">{opt.label}</span>
-                    <span className="text-[10px] ap-muted leading-tight mt-0.5 font-normal">{opt.desc}</span>
-                  </button>
-                );
-              })}
+            {/* Collapsible Sliders: FontSize, LineHeight, Opacity */}
+            <div className="ap-row-border">
+              <button
+                type="button"
+                onClick={() => toggleFold("typo")}
+                className="ap-row ap-row-btn"
+              >
+                <span>字号 · 行距 · 透明度</span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] ap-muted tabular-nums">
+                  <span>
+                    {settings.fontSize}px · {settings.lineHeight.toFixed(2)} · {settings.bgOpacity}%
+                  </span>
+                  <span className="text-[10px]">{openFold.typo ? "▾" : "▸"}</span>
+                </span>
+              </button>
+              {openFold.typo && (
+                <div
+                  className="px-3 pb-3 pt-2 border-t ap-divide space-y-2.5"
+                  style={{ backgroundColor: tokens.popoverBg }}
+                >
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px] ap-muted">
+                      <span>字号</span>
+                      <span className="tabular-nums">{settings.fontSize}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={12}
+                      max={20}
+                      step={1}
+                      value={settings.fontSize}
+                      onChange={(e) => onUpdate({ fontSize: Number(e.target.value) })}
+                      className="slim-range w-full"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px] ap-muted">
+                      <span>行距</span>
+                      <span className="tabular-nums">{settings.lineHeight.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1.35}
+                      max={2.1}
+                      step={0.05}
+                      value={settings.lineHeight}
+                      onChange={(e) => onUpdate({ lineHeight: Number(e.target.value) })}
+                      className="slim-range w-full"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px] ap-muted">
+                      <span>背景不透明度</span>
+                      <span className="tabular-nums">{settings.bgOpacity}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={55}
+                      max={100}
+                      step={1}
+                      value={settings.bgOpacity}
+                      onChange={(e) => onUpdate({ bgOpacity: Number(e.target.value) })}
+                      className="slim-range w-full"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {/* Collapsible Completion Stamp */}
+            <div className="ap-row-border">
+              <button
+                type="button"
+                onClick={() => toggleFold("stamp")}
+                className="ap-row ap-row-btn"
+              >
+                <span>完成印章</span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] ap-muted">
+                  <span>
+                    {currentStampStyle} · {currentStampColor}
+                  </span>
+                  <span className="text-[10px]">{openFold.stamp ? "▾" : "▸"}</span>
+                </span>
+              </button>
+              {openFold.stamp && (
+                <div
+                  className="px-2.5 pb-2.5 pt-2 border-t ap-divide space-y-2"
+                  style={{ backgroundColor: tokens.popoverBg }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] ap-muted">印泥色</span>
+                    <div className="flex items-center gap-1">
+                      {DONE_STAMP_COLORS.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => onUpdate({ doneStampColor: c.id })}
+                          className={`${btn(settings.doneStampColor === c.id)} flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] cursor-pointer`}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: tokens.mode === "light" ? c.light : c.dark }}
+                          />
+                          <span>{c.label.slice(0, 2)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {DONE_STAMP_STYLES.map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => onUpdate({ doneStampStyle: st.id })}
+                        className={`${btn(settings.doneStampStyle === st.id)} flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-lg cursor-pointer`}
+                      >
+                        <div className="h-5 flex items-center justify-center">
+                          <DoneStamp
+                            styleType={st.id}
+                            colorKey={settings.doneStampColor}
+                            bgIsLight={tokens.mode === "light"}
+                            doneAt="2026-11-24 18:37"
+                            dayYmd="2026-11-24"
+                            layout={settings.doneTimeLayout}
+                            animate={false}
+                          />
+                        </div>
+                        <div className="text-[10px] leading-none">{st.label}</div>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {DONE_TIME_LAYOUTS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdate({ doneTimeLayout: opt.id })}
+                        className={`${btn(settings.doneTimeLayout === opt.id)} flex flex-col items-start px-2 py-1.5 rounded-lg cursor-pointer`}
+                      >
+                        <span className="text-[10.5px] font-medium leading-tight">{opt.label}</span>
+                        <span className="text-[9.5px] ap-muted leading-tight mt-0.5 font-normal">{opt.desc}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
 
-        {/* 4. Unified Navigation Bar (Mode + Shared Size + Sidebar & Topbar Styles) */}
-        <div className="ap-divide space-y-2 pt-2 border-t">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] ap-muted font-medium">导航栏</span>
-            <span className="text-[10px] ap-muted">
-              {(settings.navLayoutMode || "auto") === "auto"
-                ? "大窗侧栏 · 小中窗顶栏"
-                : settings.navLayoutMode === "sidebar"
-                  ? "已固定左侧边栏"
-                  : "已固定顶部标签"}
-            </span>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] ap-muted shrink-0">模式</span>
-              <div className="grid grid-cols-3 gap-1 flex-1 max-w-[186px]">
+        {/* Group 2: 导航与窗口 */}
+        <div className="space-y-1.5">
+          <div className="px-1 text-[10.5px] font-medium ap-muted">导航与窗口</div>
+          <div className="ap-group">
+            <div className="ap-row">
+              <span>导航模式</span>
+              <div className="grid grid-cols-3 gap-1 w-[172px]">
                 {(
                   [
                     { id: "auto", label: "自动" },
                     { id: "sidebar", label: "侧边栏" },
-                    { id: "topbar", label: "顶部标签" }
+                    { id: "topbar", label: "顶部" }
                   ] as const
                 ).map((opt) => (
                   <button
@@ -536,268 +697,267 @@ FLOWNOTE_DIR = "${escapedDir}"`;
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] ap-muted shrink-0">尺寸</span>
-              <div className="grid grid-cols-3 gap-1 flex-1 max-w-[186px]">
-                {(
-                  [
-                    { id: "sm", label: "S" },
-                    { id: "md", label: "M" },
-                    { id: "lg", label: "L" }
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onUpdate({ projectBarSize: opt.id })}
-                    className={`${btn((settings.projectBarSize || "sm") === opt.id)} py-1 px-1 rounded-md text-[10.5px] cursor-pointer`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+            {/* Collapsible Nav Size & Style Details */}
+            <div className="ap-row-border">
+              <button
+                type="button"
+                onClick={() => toggleFold("navDetail")}
+                className="ap-row ap-row-btn"
+              >
+                <span>导航尺寸与样式</span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] ap-muted">
+                  <span>
+                    {(settings.projectBarSize || "sm").toUpperCase()} ·{" "}
+                    {settings.sidebarWidth === "compact"
+                      ? "窄"
+                      : settings.sidebarWidth === "wide"
+                        ? "宽"
+                        : "标准"}
+                  </span>
+                  <span className="text-[10px]">{openFold.navDetail ? "▾" : "▸"}</span>
+                </span>
+              </button>
+              {openFold.navDetail && (
+                <div
+                  className="px-3 pb-2.5 pt-2 border-t ap-divide space-y-1.5"
+                  style={{ backgroundColor: tokens.popoverBg }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] ap-muted shrink-0">共用尺寸</span>
+                    <div className="grid grid-cols-3 gap-1 w-[172px]">
+                      {(["sm", "md", "lg"] as const).map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => onUpdate({ projectBarSize: sz })}
+                          className={`${btn((settings.projectBarSize || "sm") === sz)} py-0.5 rounded text-[10.5px] cursor-pointer`}
+                        >
+                          {sz.toUpperCase()}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {(settings.navLayoutMode || "auto") !== "topbar" && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] ap-muted shrink-0">侧栏宽度</span>
+                      <div className="grid grid-cols-3 gap-1 w-[172px]">
+                        {(
+                          [
+                            { id: "compact", label: "窄" },
+                            { id: "normal", label: "标准" },
+                            { id: "wide", label: "宽" }
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onUpdate({ sidebarWidth: opt.id })}
+                            className={`${btn((settings.sidebarWidth || "normal") === opt.id)} py-0.5 rounded text-[10.5px] cursor-pointer`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {(settings.navLayoutMode || "auto") !== "sidebar" && (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] ap-muted shrink-0">顶栏宽度</span>
+                        <div className="grid grid-cols-3 gap-1 w-[172px]">
+                          {(
+                            [
+                              { id: "short", label: "短" },
+                              { id: "med", label: "适中" },
+                              { id: "full", label: "完整" }
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => onUpdate({ projectBarTitleWidth: opt.id })}
+                              className={`${btn((settings.projectBarTitleWidth || "med") === opt.id)} py-0.5 rounded text-[10.5px] cursor-pointer`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] ap-muted shrink-0">顶栏排布</span>
+                        <div className="grid grid-cols-2 gap-1 w-[172px]">
+                          {(
+                            [
+                              { id: "scroll", label: "单行横滚" },
+                              { id: "wrap", label: "多行折行" }
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => onUpdate({ projectBarLayout: opt.id })}
+                              className={`${btn((settings.projectBarLayout || "scroll") === opt.id)} py-0.5 rounded text-[10.5px] cursor-pointer`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] ap-muted shrink-0">顶栏样式</span>
+                        <div className="grid grid-cols-3 gap-1 w-[172px]">
+                          {(
+                            [
+                              { id: "pill", label: "胶囊" },
+                              { id: "bar", label: "进度条" },
+                              { id: "line", label: "下划线" }
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => onUpdate({ projectBarStyle: opt.id })}
+                              className={`${btn((settings.projectBarStyle || "pill") === opt.id)} py-0.5 rounded text-[10.5px] cursor-pointer`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] ap-muted shrink-0">层级导轨</span>
+                    <div className="grid grid-cols-4 gap-1 w-[172px]">
+                      {(
+                        [
+                          { id: "rounded", label: "圆角" },
+                          { id: "minimal", label: "竖线" },
+                          { id: "classic", label: "直角" },
+                          { id: "off", label: "关闭" }
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onUpdate({ treeGuideStyle: opt.id })}
+                          className={`${btn((settings.treeGuideStyle ?? "rounded") === opt.id)} py-0.5 rounded text-[10px] cursor-pointer`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="ap-row ap-row-border">
+              <span>周视图</span>
+              <div className="grid grid-cols-2 gap-1 w-[172px]">
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ weekMode: "rolling" })}
+                  className={`${btn(settings.weekMode === "rolling")} py-1 rounded-md text-[10.5px] cursor-pointer`}
+                >
+                  今天起 7 天
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ weekMode: "natural" })}
+                  className={`${btn(settings.weekMode === "natural")} py-1 rounded-md text-[10.5px] cursor-pointer`}
+                >
+                  自然周 一~日
+                </button>
               </div>
             </div>
 
-            {(settings.navLayoutMode || "auto") !== "topbar" && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10.5px] ap-muted shrink-0">侧栏宽度</span>
-                <div className="grid grid-cols-3 gap-1 flex-1 max-w-[186px]">
-                  {(
-                    [
-                      { id: "compact", label: "窄" },
-                      { id: "normal", label: "标准" },
-                      { id: "wide", label: "宽" }
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onUpdate({ sidebarWidth: opt.id })}
-                      className={`${btn((settings.sidebarWidth || "normal") === opt.id)} py-1 px-1 rounded-md text-[10.5px] cursor-pointer`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+            <div className="ap-row ap-row-border">
+              <span>空日期单行紧凑</span>
+              {renderSwitch(settings.compactEmpty, () =>
+                onUpdate({ compactEmpty: !settings.compactEmpty })
+              )}
+            </div>
 
-            {(settings.navLayoutMode || "auto") !== "sidebar" &&
-              (
-                [
-                  {
-                    label: "顶栏宽度",
-                    cols: 3,
-                    current: settings.projectBarTitleWidth || "med",
-                    key: "projectBarTitleWidth",
-                    opts: [
-                      { id: "short", label: "短" },
-                      { id: "med", label: "适中" },
-                      { id: "full", label: "完整" }
-                    ]
-                  },
-                  {
-                    label: "顶栏排布",
-                    cols: 2,
-                    current: settings.projectBarLayout || "scroll",
-                    key: "projectBarLayout",
-                    opts: [
-                      { id: "scroll", label: "单行横滚" },
-                      { id: "wrap", label: "多行折行" }
-                    ]
-                  },
-                  {
-                    label: "顶栏样式",
-                    cols: 3,
-                    current: settings.projectBarStyle || "pill",
-                    key: "projectBarStyle",
-                    opts: [
-                      { id: "pill", label: "胶囊" },
-                      { id: "bar", label: "进度条" },
-                      { id: "line", label: "下划线" }
-                    ]
-                  }
-                ] as const
-              ).map((row) => (
-                <div key={row.key} className="flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] ap-muted shrink-0">{row.label}</span>
-                  <div
-                    className={`grid ${row.cols === 2 ? "grid-cols-2" : "grid-cols-3"} gap-1 flex-1 max-w-[186px]`}
-                  >
-                    {row.opts.map((opt) => (
+            <div className="ap-row ap-row-border">
+              <span>贴边自动折叠</span>
+              {renderSwitch(settings.edgeAutoFold, () =>
+                onUpdate({ edgeAutoFold: !settings.edgeAutoFold })
+              )}
+            </div>
+
+            {/* Collapsible Reminders */}
+            <div className="ap-row-border">
+              <button
+                type="button"
+                onClick={() => toggleFold("reminder")}
+                className="ap-row ap-row-btn"
+              >
+                <span>日程提醒</span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] ap-muted">
+                  <span>
+                    {settings.reminderLeadMinutes === 0
+                      ? "已关闭"
+                      : `提前 ${settings.reminderLeadMinutes} 分钟`}
+                  </span>
+                  <span className="text-[10px]">{openFold.reminder ? "▾" : "▸"}</span>
+                </span>
+              </button>
+              {openFold.reminder && (
+                <div
+                  className="px-3 pb-2.5 pt-2 border-t ap-divide space-y-2"
+                  style={{ backgroundColor: tokens.popoverBg }}
+                >
+                  <div className="grid grid-cols-4 gap-1">
+                    {[
+                      { val: 0, label: "关闭" },
+                      { val: 10, label: "10分前" },
+                      { val: 15, label: "15分前" },
+                      { val: 30, label: "30分前" }
+                    ].map((opt) => (
                       <button
-                        key={opt.id}
+                        key={opt.val}
                         type="button"
-                        onClick={() => onUpdate({ [row.key]: opt.id } as Partial<AppSettings>)}
-                        className={`${btn(row.current === opt.id)} py-1 px-1 rounded-md text-[10.5px] cursor-pointer`}
+                        onClick={() => onUpdate({ reminderLeadMinutes: opt.val })}
+                        className={`${btn(settings.reminderLeadMinutes === opt.val)} py-1 rounded-md text-[10.5px] cursor-pointer`}
                       >
                         {opt.label}
                       </button>
                     ))}
                   </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px]">顶部显示近期日程条</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={onTestNotification}
+                        className="ap-btn text-[10px] px-2 py-0.5 rounded cursor-pointer"
+                      >
+                        测试
+                      </button>
+                      {renderSwitch(settings.showUpcomingBar, () =>
+                        onUpdate({ showUpcomingBar: !settings.showUpcomingBar })
+                      )}
+                    </div>
+                  </div>
                 </div>
-              ))}
+              )}
+            </div>
           </div>
         </div>
 
-        {/* 5. Typography & Opacity Sliders */}
-        <div className="ap-divide space-y-2.5 pt-2 border-t">
-          <label className="block space-y-1">
-            <div className="flex justify-between text-[11px] ap-muted">
-              <span>字号</span>
-              <span className="tabular-nums">{settings.fontSize}px</span>
-            </div>
-            <input
-              type="range"
-              min={12}
-              max={20}
-              step={1}
-              value={settings.fontSize}
-              onChange={(e) => onUpdate({ fontSize: Number(e.target.value) })}
-              className="slim-range w-full"
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <div className="flex justify-between text-[11px] ap-muted">
-              <span>行距</span>
-              <span className="tabular-nums">{settings.lineHeight.toFixed(2)}</span>
-            </div>
-            <input
-              type="range"
-              min={1.35}
-              max={2.1}
-              step={0.05}
-              value={settings.lineHeight}
-              onChange={(e) => onUpdate({ lineHeight: Number(e.target.value) })}
-              className="slim-range w-full"
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <div className="flex justify-between text-[11px] ap-muted">
-              <span>背景不透明度</span>
-              <span className="tabular-nums">{settings.bgOpacity}%</span>
-            </div>
-            <input
-              type="range"
-              min={55}
-              max={100}
-              step={1}
-              value={settings.bgOpacity}
-              onChange={(e) => onUpdate({ bgOpacity: Number(e.target.value) })}
-              className="slim-range w-full"
-            />
-          </label>
-        </div>
-
-        {/* 6. Behavior & Data Directory */}
-        <div className="ap-divide space-y-2 pt-2 border-t">
-          <span className="text-[11px] ap-muted font-medium block">层级导轨</span>
-          <div className="grid grid-cols-4 gap-1">
-            {(
-              [
-                { id: "rounded", label: "圆角" },
-                { id: "minimal", label: "竖线" },
-                { id: "classic", label: "直角" },
-                { id: "off", label: "关闭" }
-              ] as const
-            ).map((opt) => {
-              const active = (settings.treeGuideStyle ?? "rounded") === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onUpdate({ treeGuideStyle: opt.id })}
-                  className={`${btn(active)} py-1 px-1 rounded-md text-[11px] cursor-pointer`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+        {/* Group 3: 数据与安全 */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-[10.5px] font-medium ap-muted">数据与安全</span>
+            <span className="text-[10px] ap-muted tabular-nums">近 {backupCount} 份自动快照</span>
           </div>
-
-          <div className="text-[11px] ap-muted font-medium pt-1">周视图与窗口</div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => onUpdate({ weekMode: "rolling" })}
-              className={`${btn(settings.weekMode === "rolling")} py-1.5 px-2 rounded-lg cursor-pointer`}
+          <div className="ap-group p-3 space-y-2">
+            <div
+              className="px-2 py-1 rounded-lg text-[10px] ap-muted font-mono-code truncate"
+              style={{ backgroundColor: tokens.popoverBg, border: `1px solid ${tokens.border}` }}
+              title={flowNoteDir}
             >
-              今天起 7 天
-            </button>
-            <button
-              type="button"
-              onClick={() => onUpdate({ weekMode: "natural" })}
-              className={`${btn(settings.weekMode === "natural")} py-1.5 px-2 rounded-lg cursor-pointer`}
-            >
-              自然周 一~日
-            </button>
-          </div>
-
-          <label className="flex items-center justify-between pt-1 cursor-pointer">
-            <span>空日期单行紧凑</span>
-            <input
-              type="checkbox"
-              checked={settings.compactEmpty}
-              onChange={(e) => onUpdate({ compactEmpty: e.target.checked })}
-            />
-          </label>
-
-          <label className="flex items-center justify-between cursor-pointer">
-            <span>贴边自动折叠</span>
-            <input
-              type="checkbox"
-              checked={settings.edgeAutoFold}
-              onChange={(e) => onUpdate({ edgeAutoFold: e.target.checked })}
-            />
-          </label>
-
-          <div className="ap-divide pt-2 border-t space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] ap-muted font-medium">日程提醒</span>
-              <button
-                type="button"
-                onClick={onTestNotification}
-                className="ap-btn text-[10px] px-2 py-0.5 rounded cursor-pointer"
-              >
-                测试
-              </button>
-            </div>
-            <div className="grid grid-cols-4 gap-1">
-              {[
-                { val: 0, label: "关闭" },
-                { val: 10, label: "10分前" },
-                { val: 15, label: "15分前" },
-                { val: 30, label: "30分前" }
-              ].map((opt) => (
-                <button
-                  key={opt.val}
-                  type="button"
-                  onClick={() => onUpdate({ reminderLeadMinutes: opt.val })}
-                  className={`${btn(settings.reminderLeadMinutes === opt.val)} py-1 rounded-md text-[11px] cursor-pointer`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <label className="flex items-center justify-between cursor-pointer">
-              <span>顶部显示近期日程条</span>
-              <input
-                type="checkbox"
-                checked={settings.showUpcomingBar}
-                onChange={(e) => onUpdate({ showUpcomingBar: e.target.checked })}
-              />
-            </label>
-          </div>
-
-          {/* 7. Data Directory & Cloud Sync */}
-          <div className="ap-divide pt-2 border-t space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] ap-muted font-medium">数据目录与云同步</span>
-              <span className="text-[10px] ap-muted">支持 OneDrive / 坚果云</span>
-            </div>
-            <div className="text-[10px] ap-muted font-mono-code truncate" title={flowNoteDir}>
               {flowNoteDir}
             </div>
             <div className="grid grid-cols-2 gap-1.5">
@@ -837,7 +997,6 @@ FLOWNOTE_DIR = "${escapedDir}"`;
                     disabled={dirBusy}
                     onClick={() => handleSwitchDir("migrate")}
                     className="ap-btn is-active py-1 px-1.5 rounded-md cursor-pointer text-[10.5px] disabled:opacity-50"
-                    title="将当前数据复制到新目录（原目录保留作为备份）"
                   >
                     {dirBusy ? "处理中…" : "迁移数据过去"}
                   </button>
@@ -846,7 +1005,6 @@ FLOWNOTE_DIR = "${escapedDir}"`;
                     disabled={dirBusy}
                     onClick={() => handleSwitchDir("mount")}
                     className="ap-btn py-1 px-1.5 rounded-md cursor-pointer text-[10.5px] disabled:opacity-50"
-                    title="直接读取目标目录已有数据（适合第二台电脑挂载云盘）"
                   >
                     直接挂载已有
                   </button>
@@ -862,133 +1020,105 @@ FLOWNOTE_DIR = "${escapedDir}"`;
               </div>
             )}
 
-            {/* Safety: Snapshots & Soft-Delete Trash */}
-            <div className="pt-1 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] ap-muted font-medium">数据安全（每日自动快照）</span>
-                <span className="text-[10px] ap-muted tabular-nums">
-                  近 {backupCount} 份快照
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-1">
-                <button
-                  type="button"
-                  onClick={handleBackupNow}
-                  className="ap-btn py-1 px-1 rounded-md text-[10.5px] cursor-pointer"
-                >
-                  立即备份
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openBackupsDir()}
-                  className="ap-btn py-1 px-1 rounded-md text-[10.5px] cursor-pointer"
-                >
-                  备份目录
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !trashOpen;
-                    setTrashOpen(next);
-                    if (next) refreshSafetyCounts();
-                  }}
-                  className={`${btn(trashOpen)} py-1 px-1 rounded-md text-[10.5px] cursor-pointer tabular-nums`}
-                >
-                  回收站{trashItems.length > 0 ? ` (${trashItems.length})` : ""}
-                </button>
-              </div>
-
-              {trashOpen && (
-                <div
-                  className="p-2 rounded-lg space-y-1.5 text-[11px]"
-                  style={{
-                    backgroundColor: tokens.cardBg,
-                    border: `1px solid ${tokens.border}`
-                  }}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10.5px] ap-muted">已删除课题/长任务（保留 30 天）</span>
-                    {trashItems.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await emptyTrash();
-                          setTrashItems([]);
-                          flashDataToast("回收站已清空 ✓");
-                        }}
-                        className="text-[10px] text-red-500/80 hover:text-red-500 cursor-pointer"
-                      >
-                        清空
-                      </button>
-                    )}
-                  </div>
-                  {trashItems.length === 0 ? (
-                    <div className="text-[10.5px] ap-muted py-1.5 text-center">回收站为空</div>
-                  ) : (
-                    <div className="max-h-36 overflow-y-auto fine-scroll space-y-1">
-                      {trashItems.map((item) => (
-                        <div
-                          key={item.trashKey}
-                          className="p-1.5 rounded-md flex items-center justify-between gap-2"
-                          style={{ border: `1px solid ${tokens.border}` }}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="font-medium truncate text-[11px]">{item.title}</div>
-                            <div className="text-[9.5px] ap-muted truncate">
-                              {item.deletedAt}
-                              {item.preview ? ` · ${item.preview}` : ""}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const restored = await restoreTrashItem(item.trashKey);
-                                setTrashItems((prev) =>
-                                  prev.filter((t) => t.trashKey !== item.trashKey)
-                                );
-                                flashDataToast(`已恢复「${restored.title}」✓`);
-                              }}
-                              className="ap-btn is-active px-1.5 py-0.5 rounded text-[10px] cursor-pointer"
-                            >
-                              恢复
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await purgeTrashItem(item.trashKey);
-                                setTrashItems((prev) =>
-                                  prev.filter((t) => t.trashKey !== item.trashKey)
-                                );
-                              }}
-                              className="ap-btn px-1.5 py-0.5 rounded text-[10px] ap-muted cursor-pointer"
-                              title="彻底删除"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+            <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={handleBackupNow}
+                className="ap-btn py-1 rounded-lg text-[10.5px] cursor-pointer"
+              >
+                立即备份
+              </button>
+              <button
+                type="button"
+                onClick={() => openBackupsDir()}
+                className="ap-btn py-1 rounded-lg text-[10.5px] cursor-pointer"
+              >
+                备份目录
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !trashOpen;
+                  setTrashOpen(next);
+                  if (next) refreshSafetyCounts();
+                }}
+                className={`${btn(trashOpen)} py-1 rounded-lg text-[10.5px] cursor-pointer tabular-nums`}
+              >
+                回收站{trashItems.length > 0 ? ` (${trashItems.length})` : ""}
+              </button>
             </div>
 
-            {dataToast && (
+            {trashOpen && (
               <div
-                className="px-2 py-1 rounded-md text-[10.5px] font-medium"
-                style={{
-                  backgroundColor: tokens.accentSoft,
-                  color: tokens.accent
-                }}
+                className="p-2 rounded-lg space-y-1.5 text-[11px]"
+                style={{ backgroundColor: tokens.popoverBg, border: `1px solid ${tokens.border}` }}
               >
-                {dataToast}
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] ap-muted">已删除课题/长任务（保留 30 天）</span>
+                  {trashItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await emptyTrash();
+                        setTrashItems([]);
+                        flashDataToast("回收站已清空 ✓");
+                      }}
+                      className="text-[10px] text-red-500/80 hover:text-red-500 cursor-pointer"
+                    >
+                      清空
+                    </button>
+                  )}
+                </div>
+                {trashItems.length === 0 ? (
+                  <div className="text-[10.5px] ap-muted py-1.5 text-center">回收站为空</div>
+                ) : (
+                  <div className="max-h-36 overflow-y-auto fine-scroll space-y-1">
+                    {trashItems.map((item) => (
+                      <div
+                        key={item.trashKey}
+                        className="p-1.5 rounded-md flex items-center justify-between gap-2"
+                        style={{ border: `1px solid ${tokens.border}` }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium truncate text-[11px]">{item.title}</div>
+                          <div className="text-[9.5px] ap-muted truncate">{item.deletedAt}</div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const restored = await restoreTrashItem(item.trashKey);
+                              setTrashItems((prev) =>
+                                prev.filter((t) => t.trashKey !== item.trashKey)
+                              );
+                              flashDataToast(`已恢复「${restored.title}」✓`);
+                            }}
+                            className="ap-btn is-active px-1.5 py-0.5 rounded text-[10px] cursor-pointer"
+                          >
+                            恢复
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await purgeTrashItem(item.trashKey);
+                              setTrashItems((prev) =>
+                                prev.filter((t) => t.trashKey !== item.trashKey)
+                              );
+                            }}
+                            className="ap-btn px-1.5 py-0.5 rounded text-[10px] ap-muted cursor-pointer"
+                            title="彻底删除"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Demo Workspace Controls */}
-            <div className="pt-1 flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between pt-1.5 border-t ap-divide">
               <span className="text-[10.5px] ap-muted">示范工作区</span>
               <div className="flex items-center gap-1">
                 <button
@@ -1007,128 +1137,207 @@ FLOWNOTE_DIR = "${escapedDir}"`;
                 </button>
               </div>
             </div>
-
-            {/* Collapsible: Connect AI Assistant (MCP) */}
-            <div className="ap-divide pt-2 border-t space-y-1.5">
-              <button
-                type="button"
-                onClick={() => setAiBoxOpen((v) => !v)}
-                className="w-full flex items-center justify-between text-[11px] font-medium cursor-pointer py-0.5"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="text-[10px] ap-muted">{aiBoxOpen ? "▾" : "▸"}</span>
-                  <span>接入 AI 助手</span>
-                </span>
-                <span className="text-[10px] ap-muted">MCP 本地联动</span>
-              </button>
-              {aiBoxOpen && (
-                <div
-                  className="p-2.5 rounded-lg space-y-2 text-[10.5px]"
-                  style={{
-                    backgroundColor: tokens.cardBg,
-                    border: `1px solid ${tokens.border}`
-                  }}
-                >
-                  <div className="ap-muted leading-relaxed">
-                    通过内置本地 MCP 接口，让 Claude / Cursor / Codex 直接读取你的进度、总结周报或写入待办，所有数据仅留在本地。
-                  </div>
-                  <div className="text-[10px] ap-muted font-mono-code truncate" title={flowNoteDir}>
-                    目录：{flowNoteDir}
-                  </div>
-                  <div className="grid grid-cols-3 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => copyAiConfig("codex")}
-                      className="ap-btn py-1 px-1 rounded-md text-[10px] cursor-pointer"
-                    >
-                      复制 Codex
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => copyAiConfig("claude")}
-                      className="ap-btn py-1 px-1 rounded-md text-[10px] cursor-pointer"
-                    >
-                      复制 Claude
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => copyAiConfig("cursor")}
-                      className="ap-btn py-1 px-1 rounded-md text-[10px] cursor-pointer"
-                    >
-                      复制 Cursor
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Version & In-Place Auto-Update */}
-            <div className="ap-divide pt-2 border-t space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[10.5px] ap-muted tabular-nums">
-                  Timeflow v{appVersion}
-                </span>
-                <button
-                  type="button"
-                  disabled={checkingUpdate || installingUpdate}
-                  onClick={handleCheckUpdate}
-                  className="ap-btn px-2 py-0.5 rounded-md text-[10.5px] cursor-pointer disabled:opacity-50"
-                >
-                  {checkingUpdate ? "检查中…" : "检查更新"}
-                </button>
-              </div>
-              {updateProgressMsg && (
-                <div
-                  className="px-2 py-1 rounded-md text-[10.5px] font-medium"
-                  style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
-                >
-                  {updateProgressMsg}
-                </div>
-              )}
-              {updateErr && (
-                <div className="text-[10px] text-amber-600 leading-snug">{updateErr}</div>
-              )}
-              {updateInfo?.hasUpdate && (
-                <div
-                  className="p-2 rounded-lg space-y-1.5 text-[10.5px]"
-                  style={{
-                    backgroundColor: tokens.accentSoft,
-                    border: `1px solid ${tokens.accent}`
-                  }}
-                >
-                  <div className="font-semibold" style={{ color: tokens.accent }}>
-                    发现新版本 v{updateInfo.latestVersion}
-                  </div>
-                  {updateInfo.notes && (
-                    <div className="text-[10px] ap-muted line-clamp-3 whitespace-pre-wrap">
-                      {updateInfo.notes.slice(0, 180)}
-                    </div>
-                  )}
-                  <div className="flex flex-wrap gap-1 pt-0.5">
-                    {isTauriRuntime() && (
-                      <button
-                        type="button"
-                        disabled={installingUpdate}
-                        onClick={handleInstallUpdateNow}
-                        className="px-2.5 py-1 rounded text-[10.5px] font-semibold cursor-pointer text-white disabled:opacity-50"
-                        style={{ backgroundColor: tokens.accent }}
-                      >
-                        {installingUpdate ? "更新中…" : "下载并覆盖更新"}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => openExternalUrl(updateInfo.releaseUrl)}
-                      className="ap-btn px-2 py-1 rounded text-[10px] cursor-pointer"
-                    >
-                      发布页 ↗
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
         </div>
+
+        {/* Group 4: 扩展与关于 */}
+        <div className="space-y-1.5">
+          <div className="px-1 text-[10.5px] font-medium ap-muted">扩展与关于</div>
+          <div className="ap-group">
+            {/* Collapsible: 接入 AI 助手 (API + MCP) */}
+            <div>
+              <button
+                type="button"
+                onClick={() => toggleFold("ai")}
+                className="ap-row ap-row-btn"
+              >
+                <span>接入 AI 助手</span>
+                <span className="inline-flex items-center gap-1 text-[10.5px] ap-muted">
+                  <span>{aiCfg.apiKey.trim() ? "API 已配置" : "周报润色 / MCP"}</span>
+                  <span>{openFold.ai ? "▾" : "▸"}</span>
+                </span>
+              </button>
+              {openFold.ai && (
+                <div
+                  className="px-3 pb-3 pt-2 border-t ap-divide space-y-2.5 text-[10.5px]"
+                  style={{ backgroundColor: tokens.popoverBg }}
+                >
+                  {/* Part A: AI Weekly Report API */}
+                  <div className="space-y-1.5">
+                    <div className="font-medium text-[11px]">AI 周报整理接口（OpenAI 兼容）</div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {AI_PROVIDER_PRESETS.map((pr) => (
+                        <button
+                          key={pr.id}
+                          type="button"
+                          onClick={() =>
+                            patchAiCfg({
+                              provider: pr.id,
+                              baseUrl: pr.baseUrl || aiCfg.baseUrl,
+                              model: pr.model || aiCfg.model
+                            })
+                          }
+                          className={`${btn(aiCfg.provider === pr.id)} py-1 px-1 rounded text-[10px] cursor-pointer`}
+                        >
+                          {pr.label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={aiCfg.baseUrl}
+                      onChange={(e) => patchAiCfg({ baseUrl: e.target.value })}
+                      placeholder="Base URL（如 https://api.deepseek.com/v1）"
+                      className="w-full px-2 py-1 rounded-md text-[10.5px] outline-none font-mono-code"
+                      style={{
+                        backgroundColor: tokens.cardBg,
+                        border: `1px solid ${tokens.border}`,
+                        color: tokens.text
+                      }}
+                    />
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="password"
+                        value={aiCfg.apiKey}
+                        onChange={(e) => patchAiCfg({ apiKey: e.target.value })}
+                        placeholder="API Key（仅存本机）"
+                        className="w-full px-2 py-1 rounded-md text-[10.5px] outline-none font-mono-code"
+                        style={{
+                          backgroundColor: tokens.cardBg,
+                          border: `1px solid ${tokens.border}`,
+                          color: tokens.text
+                        }}
+                      />
+                      <input
+                        type="text"
+                        value={aiCfg.model}
+                        onChange={(e) => patchAiCfg({ model: e.target.value })}
+                        placeholder="模型名（如 deepseek-chat）"
+                        className="w-full px-2 py-1 rounded-md text-[10.5px] outline-none font-mono-code"
+                        style={{
+                          backgroundColor: tokens.cardBg,
+                          border: `1px solid ${tokens.border}`,
+                          color: tokens.text
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Part B: Local MCP */}
+                  <div className="pt-2 border-t ap-divide space-y-1.5">
+                    <div className="ap-muted leading-snug">
+                      本地 MCP 协议配置（让桌面端 AI 工具直接读写本地笔记）：
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => copyAiConfig("codex")}
+                        className="ap-btn py-1 rounded text-[10px] cursor-pointer"
+                      >
+                        复制 Codex
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyAiConfig("claude")}
+                        className="ap-btn py-1 rounded text-[10px] cursor-pointer"
+                      >
+                        复制 Claude
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyAiConfig("cursor")}
+                        className="ap-btn py-1 rounded text-[10px] cursor-pointer"
+                      >
+                        复制 Cursor
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Version & Auto-Update */}
+            <div className="ap-row ap-row-border">
+              <span className="tabular-nums">
+                Timeflow <span className="ap-muted">v{appVersion}</span>
+              </span>
+              <button
+                type="button"
+                disabled={checkingUpdate || installingUpdate}
+                onClick={handleCheckUpdate}
+                className="ap-btn px-2.5 py-1 rounded-lg text-[10.5px] cursor-pointer disabled:opacity-50"
+              >
+                {checkingUpdate ? "检查中…" : "检查更新"}
+              </button>
+            </div>
+
+            {(updateProgressMsg || updateErr || updateInfo?.hasUpdate) && (
+              <div
+                className="px-3 pb-3 pt-2 border-t ap-divide space-y-1.5"
+                style={{ backgroundColor: tokens.popoverBg }}
+              >
+                {updateProgressMsg && (
+                  <div
+                    className="px-2 py-1 rounded-md text-[10.5px] font-medium"
+                    style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
+                  >
+                    {updateProgressMsg}
+                  </div>
+                )}
+                {updateErr && (
+                  <div className="text-[10px] text-amber-600 leading-snug">{updateErr}</div>
+                )}
+                {updateInfo?.hasUpdate && (
+                  <div
+                    className="p-2 rounded-lg space-y-1.5 text-[10.5px]"
+                    style={{
+                      backgroundColor: tokens.accentSoft,
+                      border: `1px solid ${tokens.accent}`
+                    }}
+                  >
+                    <div className="font-semibold" style={{ color: tokens.accent }}>
+                      发现新版本 v{updateInfo.latestVersion}
+                    </div>
+                    {updateInfo.notes && (
+                      <div className="text-[10px] ap-muted line-clamp-3 whitespace-pre-wrap">
+                        {updateInfo.notes.slice(0, 180)}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {isTauriRuntime() && (
+                        <button
+                          type="button"
+                          disabled={installingUpdate}
+                          onClick={handleInstallUpdateNow}
+                          className="px-2.5 py-1 rounded text-[10.5px] font-semibold cursor-pointer text-white disabled:opacity-50"
+                          style={{ backgroundColor: tokens.accent }}
+                        >
+                          {installingUpdate ? "更新中…" : "下载并覆盖更新"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openExternalUrl(updateInfo.releaseUrl)}
+                        className="ap-btn px-2 py-1 rounded text-[10px] cursor-pointer"
+                      >
+                        发布页 ↗
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {dataToast && (
+          <div
+            className="px-3 py-1.5 rounded-xl text-[11px] font-medium text-center"
+            style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
+          >
+            {dataToast}
+          </div>
+        )}
       </div>
     </div>
   );

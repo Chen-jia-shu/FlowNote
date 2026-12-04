@@ -17,6 +17,7 @@ interface AppSidebarProps {
   onCreateTopic: () => void;
   onCreateTask: (topicId?: string) => void;
   onOpenImportMd: () => void;
+  onOpenWeeklyReport?: () => void;
   onOpenAppearance: () => void;
   onContextMenuProject: (e: React.MouseEvent, proj: ProjectTask) => void;
   onCloseDrawer?: () => void;
@@ -35,6 +36,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onCreateTopic,
   onCreateTask,
   onOpenImportMd,
+  onOpenWeeklyReport,
   onOpenAppearance,
   onContextMenuProject,
   onCloseDrawer
@@ -164,6 +166,25 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <span>时间线总览</span>
             </span>
           </button>
+
+          {onOpenWeeklyReport && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenWeeklyReport();
+                onCloseDrawer?.();
+              }}
+              className={`w-full flex items-center justify-between ${itemPadClass} rounded-lg cursor-pointer transition-colors hover:bg-current/5`}
+              style={navItemStyle(false)}
+              title="一键生成周期周报（支持本地智能整理与 AI 智能整理）"
+            >
+              <span className="flex items-center gap-2">
+                <span className="opacity-80">✦</span>
+                <span>周期周报</span>
+              </span>
+              <span className="text-[10px] opacity-60">整理</span>
+            </button>
+          )}
         </div>
 
         {/* Topics & Long-Term Tasks */}

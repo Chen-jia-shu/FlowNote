@@ -13,6 +13,8 @@ interface HeaderGeoClockProps {
   openRequestTick?: number;
   /** Font stack for place name & clock (CJK follows the chosen font, Latin/digits Times New Roman) */
   fontFamily?: string;
+  /** True when active Chinese font is a calligraphy font with smaller optical em-box */
+  isCalligraphyFont?: boolean;
 }
 
 export function formatCoordPair(c: LocationCoords): string {
@@ -206,7 +208,8 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
   headerIsLight,
   displayMode = "full",
   openRequestTick = 0,
-  fontFamily
+  fontFamily,
+  isCalligraphyFont = false
 }) => {
   const [now, setNow] = useState(() => new Date());
   const [open, setOpen] = useState(false);
@@ -378,14 +381,18 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
                   <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
                   <circle cx="12" cy="10" r="3" />
                 </svg>
-                {coords?.label && <span className="opacity-90 text-[12px]">{coords.label}</span>}
-                <span className="text-[11.5px]">{coordStr}</span>
+                {coords?.label && (
+                  <span className={`font-semibold leading-none ${isCalligraphyFont ? "text-[15.5px]" : "text-[13.5px]"}`}>
+                    {coords.label}
+                  </span>
+                )}
+                <span className="font-semibold text-[12.5px]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>{coordStr}</span>
               </span>
               <span className="opacity-45">·</span>
-              <span className="font-semibold text-[12.5px]">{timeStr}</span>
+              <span className="font-semibold text-[12.5px]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>{timeStr}</span>
             </>
           ) : (
-            <span className="font-semibold text-[12.5px]">
+            <span className="font-semibold text-[12.5px]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>
               {compactHmStr}
             </span>
           )}

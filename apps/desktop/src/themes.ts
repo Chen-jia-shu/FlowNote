@@ -1,39 +1,10 @@
 import type { FontProfile, ThemePreset } from "./types";
 
 /**
- * 12 款内置排版字体（含 6 款东方书法风格 + 6 款经典实用字体）。
- * 所有内置开源书法 .ttf 均配置了 CJK unicode-range，
- * 开启 latinTimesNewRoman 后，英文与数字默认全部以 Times New Roman（新罗马字体）优雅渲染。
+ * 6 款精选内置排版字体（瘦金体 / 兰亭行楷 / 系统默认 / 宋体 / 楷体 / 仿宋）。
+ * 开启 latinTimesNewRoman 后，英文与数字默认全部以 Times New Roman（新罗马字体）渲染。
  */
 export const BUILTIN_FONTS: FontProfile[] = [
-  {
-    id: "cal-huang",
-    label: "黄庭坚行书",
-    sample: "",
-    category: "calligraphy",
-    cjkStack: '"FZHuangTingJian", "FlowZhiMangXing", "STXingkai", "KaiTi", serif'
-  },
-  {
-    id: "cal-mao",
-    label: "毛体狂草",
-    sample: "",
-    category: "calligraphy",
-    cjkStack: '"MaoTi", "FZMaoTi", "FlowLiuJianMaoCao", "STXingkai", cursive'
-  },
-  {
-    id: "cal-ou",
-    label: "欧阳询楷书",
-    sample: "",
-    category: "calligraphy",
-    cjkStack: '"FZOuYangXun", "OuTi", "FlowMaShanZheng", "STZhongsong", "KaiTi", serif'
-  },
-  {
-    id: "cal-longcang",
-    label: "龙藏行草",
-    sample: "",
-    category: "calligraphy",
-    cjkStack: '"FlowLongCang", "STXingkai", cursive'
-  },
   {
     id: "cal-shoujin",
     label: "瘦金体",
@@ -75,20 +46,6 @@ export const BUILTIN_FONTS: FontProfile[] = [
     sample: "",
     category: "classic",
     cjkStack: '"FangSong", "STFangsong", serif'
-  },
-  {
-    id: "std-round",
-    label: "圆体",
-    sample: "",
-    category: "classic",
-    cjkStack: '"YouYuan", "Hiragino Maru Gothic ProN", "Microsoft YaHei UI", sans-serif'
-  },
-  {
-    id: "std-mono",
-    label: "等宽代码",
-    sample: "",
-    category: "classic",
-    cjkStack: '"Cascadia Code", "JetBrains Mono", Consolas, "Microsoft YaHei UI", monospace'
   }
 ];
 
@@ -310,7 +267,7 @@ export const TEXT_SWATCHES = [
 ];
 
 export function buildEffectiveFontFamily(font: FontProfile, latinTimesNewRoman: boolean): string {
-  if (!latinTimesNewRoman || font.id === "std-mono") {
+  if (!latinTimesNewRoman) {
     return font.cjkStack;
   }
   return `"Times New Roman", Times, ${font.cjkStack}`;

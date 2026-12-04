@@ -322,7 +322,10 @@ export default function App() {
   const allFonts = useMemo(() => [...userFonts, ...BUILTIN_FONTS], [userFonts]);
 
   const activeFont = useMemo(
-    () => allFonts.find((f) => f.id === settings.fontId) || BUILTIN_FONTS[6],
+    () =>
+      allFonts.find((f) => f.id === settings.fontId) ||
+      BUILTIN_FONTS.find((f) => f.id === "std-system") ||
+      BUILTIN_FONTS[0],
     [allFonts, settings.fontId]
   );
 
@@ -4319,6 +4322,7 @@ export default function App() {
           }
           openRequestTick={geoOpenTick}
           fontFamily={buildClockFontFamily(activeFont)}
+          isCalligraphyFont={activeFont.category === "calligraphy"}
         />
 
         <div className="flex items-center gap-0.5 shrink-0">
@@ -4855,6 +4859,7 @@ export default function App() {
             onCreateTopic={() => createNewTopic("新建课题")}
             onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
             onOpenImportMd={() => mdImportInputRef.current?.click()}
+            onOpenWeeklyReport={() => setShowExport(true)}
             onOpenAppearance={() => {
               if (isTauriRuntime()) {
                 setPopover(null);
@@ -4900,6 +4905,7 @@ export default function App() {
                 onCreateTopic={() => createNewTopic("新建课题")}
                 onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
                 onOpenImportMd={() => mdImportInputRef.current?.click()}
+                onOpenWeeklyReport={() => setShowExport(true)}
                 onOpenAppearance={() => {
                   if (isTauriRuntime()) {
                     setPopover(null);
@@ -6831,6 +6837,15 @@ export default function App() {
           notes={notes}
           projects={sortedProjects}
           footprints={footprints}
+          aiApi={settings.aiApi}
+          onOpenSettings={() => {
+            if (isTauriRuntime()) {
+              openAppearanceWindow();
+            } else {
+              setShowExport(false);
+              setPopover("appearance");
+            }
+          }}
           onWriteToDailyNote={(ymd, md) => {
             const existing = dailyNotesRef.current[ymd] || "";
             const nextMd = existing.trim() ? `${existing.trim()}

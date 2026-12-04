@@ -188,6 +188,15 @@ export interface AppSettings {
   navLayoutMode?: NavLayoutMode;
   /** Left sidebar width preset ("compact" | "normal" | "wide") */
   sidebarWidth?: SidebarWidthMode;
+  /** Optional OpenAI-compatible AI API settings for weekly report polishing (stored locally only) */
+  aiApi?: AiApiConfig;
+}
+
+export interface AiApiConfig {
+  provider: "deepseek" | "qwen" | "kimi" | "zhipu" | "openai" | "custom";
+  baseUrl: string;
+  apiKey: string;
+  model: string;
 }
 
 export type TreeGuideStyle = "rounded" | "minimal" | "classic" | "off";
