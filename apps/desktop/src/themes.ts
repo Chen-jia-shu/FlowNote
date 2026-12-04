@@ -160,6 +160,117 @@ export const THEME_PRESETS: ThemePreset[] = [
   }
 ];
 
+export interface CuratedThemeTokens {
+  num: "1" | "2" | "3";
+  mode: "light" | "dark";
+  shellBg: string;
+  canvasBg: string;
+  cardBg: string;
+  border: string;
+  text: string;
+  muted: string;
+  accent: string;
+  accentSoft: string;
+  canvasShadow: string;
+}
+
+export function getCuratedThemeTokens(
+  uiTheme: "1" | "2" | "3" | undefined,
+  bgIsLight: boolean
+): CuratedThemeTokens {
+  const num: "1" | "2" | "3" = uiTheme === "2" ? "2" : uiTheme === "3" ? "3" : "1";
+  const mode: "light" | "dark" = bgIsLight ? "light" : "dark";
+
+  if (num === "1") {
+    return mode === "light"
+      ? {
+          num,
+          mode,
+          shellBg: "#F2EFE9",
+          canvasBg: "#FAF8F3",
+          cardBg: "#FFFFFF",
+          border: "rgba(58, 50, 38, 0.10)",
+          text: "#26231E",
+          muted: "#7C7468",
+          accent: "#9E3B33",
+          accentSoft: "rgba(158, 59, 51, 0.09)",
+          canvasShadow: "0 12px 34px rgba(45, 38, 28, 0.07), 0 1px 2px rgba(45, 38, 28, 0.04)"
+        }
+      : {
+          num,
+          mode,
+          shellBg: "#151412",
+          canvasBg: "#1B1A17",
+          cardBg: "#22201C",
+          border: "rgba(235, 226, 210, 0.09)",
+          text: "#EAE4D9",
+          muted: "#938B7E",
+          accent: "#C95B4E",
+          accentSoft: "rgba(201, 91, 78, 0.14)",
+          canvasShadow: "0 16px 44px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 248, 235, 0.05)"
+        };
+  }
+
+  if (num === "2") {
+    return mode === "light"
+      ? {
+          num,
+          mode,
+          shellBg: "#F3F4F6",
+          canvasBg: "#FFFFFF",
+          cardBg: "#FFFFFF",
+          border: "rgba(15, 23, 42, 0.08)",
+          text: "#111827",
+          muted: "#6B7280",
+          accent: "#3B5BDB",
+          accentSoft: "rgba(59, 91, 219, 0.08)",
+          canvasShadow: "0 12px 34px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.04)"
+        }
+      : {
+          num,
+          mode,
+          shellBg: "#0B0D12",
+          canvasBg: "#12151C",
+          cardBg: "#171B24",
+          border: "rgba(255, 255, 255, 0.08)",
+          text: "#F3F4F6",
+          muted: "#8B93A7",
+          accent: "#6C8BFF",
+          accentSoft: "rgba(108, 139, 255, 0.13)",
+          canvasShadow: "0 18px 48px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.07)"
+        };
+  }
+
+  // Theme 3: Spatial Glass
+  return mode === "light"
+    ? {
+        num,
+        mode,
+        shellBg: "linear-gradient(135deg, #DCE7F5 0%, #E7E3F3 52%, #E2EFEA 100%)",
+        canvasBg: "rgba(255, 255, 255, 0.88)",
+        cardBg: "rgba(255, 255, 255, 0.94)",
+        border: "rgba(30, 41, 59, 0.09)",
+        text: "#18202C",
+        muted: "#5F6C80",
+        accent: "#2563EB",
+        accentSoft: "rgba(37, 99, 235, 0.10)",
+        canvasShadow: "0 16px 44px rgba(30, 41, 59, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.85)"
+      }
+    : {
+        num,
+        mode,
+        shellBg: "linear-gradient(135deg, #162033 0%, #1F1B32 52%, #142628 100%)",
+        canvasBg: "rgba(18, 21, 29, 0.84)",
+        cardBg: "rgba(28, 33, 45, 0.84)",
+        border: "rgba(255, 255, 255, 0.10)",
+        text: "#EEF2F8",
+        muted: "#93A0B8",
+        accent: "#60A5FA",
+        accentSoft: "rgba(96, 165, 250, 0.14)",
+        canvasShadow: "0 20px 52px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.10)"
+      };
+}
+
 export const HEADER_SWATCHES = [
   "#63c76a",
   "#363b38",

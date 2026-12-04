@@ -13,7 +13,8 @@ import {
   type TaskMigrationRecord
 } from "./types";
 import { computeOrderedLineNumbers, formatOrderedMarker } from "./numberStyles";
-import { BUILTIN_FONTS, TEXT_SWATCHES, buildEffectiveFontFamily } from "./themes";
+import { BUILTIN_FONTS, TEXT_SWATCHES, buildEffectiveFontFamily, getCuratedThemeTokens } from "./themes";
+import { AppSidebar } from "./components/AppSidebar";
 import {
   DEFAULT_SETTINGS,
   deleteProject,
@@ -499,6 +500,8 @@ export default function App() {
 
   const headerTier: "wide" | "standard" | "narrow" =
     windowWidth >= 680 ? "wide" : windowWidth >= 440 ? "standard" : "narrow";
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [floatDrawerOpen, setFloatDrawerOpen] = useState(false);
 
   // Close the `⋯` overflow popover automatically when expanding back to wide mode
   useEffect(() => {
@@ -3238,8 +3241,10 @@ export default function App() {
   };
 
   const bgIsLight = isLightColor(settings.bgColor);
-  const headerIsLight = isLightColor(settings.headerColor);
-  const effectiveTextColor = settings.textColor || (bgIsLight ? "#1e2022" : "#eceef0");
+  const tokens = getCuratedThemeTokens(settings.uiTheme, bgIsLight);
+  const headerIsLight = bgIsLight;
+  const effectiveTextColor = tokens.text;
+  const showSidebar = headerTier === "wide" && sidebarOpen;
 
   // Collapsed edge-dock handle (Windows native slim strip: horizontal for top, vertical for left/right)
   if (dockState.dockedSide && !dockState.peeking) {
@@ -3800,27 +3805,23 @@ export default function App() {
         isMaximized ? "rounded-none" : "rounded-xl"
       }`}
       style={{
-        color: effectiveTextColor,
+        color: tokens.text,
         backgroundColor:
-          settings.uiTheme === "3"
+          tokens.num === "3"
             ? "transparent"
-            : hexToRgba(settings.bgColor, settings.bgOpacity / 100),
-        backgroundImage:
-          settings.uiTheme === "3"
-            ? bgIsLight
-              ? "linear-gradient(135deg, rgba(220,231,245,0.92) 0%, rgba(231,227,243,0.92) 52%, rgba(226,239,234,0.92) 100%)"
-              : "linear-gradient(135deg, rgba(22,32,51,0.94) 0%, rgba(31,27,50,0.94) 52%, rgba(20,38,40,0.94) 100%)"
-            : undefined,
-        border: isMaximized
-          ? "none"
-          : bgIsLight
-            ? "1px solid rgba(30,41,59,0.10)"
-            : "1px solid rgba(255,255,255,0.11)",
+            : hexToRgba(tokens.shellBg, settings.bgOpacity / 100),
+        backgroundImage: tokens.num === "3" ? tokens.shellBg : undefined,
+        border: isMaximized ? "none" : `1px solid ${tokens.border}`,
         boxShadow: isMaximized
           ? "none"
           : bgIsLight
-            ? "inset 0 1px 0 rgba(255,255,255,0.7)"
-            : "inset 0 1px 0 rgba(255,255,255,0.09)"
+            ? "inset 0 1px 0 rgba(255,255,255,0.75)"
+            : "inset 0 1px 0 rgba(255,255,255,0.08)",
+        ["--tf-card" as any]: tokens.cardBg,
+        ["--tf-border" as any]: tokens.border,
+        ["--tf-accent" as any]: tokens.accent,
+        ["--tf-accent-soft" as any]: tokens.accentSoft,
+        ["--tf-muted" as any]: tokens.muted
       }}
     >
       <DoneStampFilterDefs />
@@ -3856,17 +3857,44 @@ export default function App() {
         </>
       )}
 
-      {/* 1. Frameless Draggable Header Bar */}
+      {/* 1. Frameless Draggable Header Bar (blends seamlessly into outer shell — no heavy solid color bar) */}
       <header
         data-tauri-drag-region
         onDoubleClick={handleToggleMaximize}
-        className="relative z-20 flex items-center justify-between px-2.5 h-10 select-none shrink-0 border-b border-black/10 font-ui"
+        className="relative z-20 flex items-center justify-between px-3 h-9 select-none shrink-0 font-ui"
         style={{
-          background: `linear-gradient(180deg, ${settings.headerColor}, ${hexToRgba(settings.headerColor, 0.92)})`,
-          color: headerIsLight ? "#151916" : "#f4f6f8"
+          background: "transparent",
+          color: tokens.text
         }}
       >
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (headerTier === "wide") {
+                setSidebarOpen((v) => !v);
+              } else {
+                setFloatDrawerOpen((v) => !v);
+              }
+            }}
+            title={headerTier === "wide" ? (sidebarOpen ? "收起侧边栏" : "展开侧边栏") : "导航"}
+            className="icon-btn w-7 h-7 text-xs opacity-75 hover:opacity-100"
+          >
+            ☰
+          </button>
+
+          {headerTier === "wide" && (
+            <div data-tauri-drag-region className="flex items-center gap-1.5 mr-2 select-none">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: tokens.accent }}
+              />
+              <span data-tauri-drag-region className="text-[13px] font-semibold tracking-tight">
+                Timeflow
+              </span>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -4399,8 +4427,93 @@ export default function App() {
         </div>
       )}
 
-      {/* Page Mode Tab Strip: 3 Fixed Core Views (Time Flow | 每日笔记 | 时间线总览) + Long-Term Tasks + New / Import MD */}
-      {(() => {
+      {/* Workspace Shell: Left Sidebar (in wide mode) + Floating Rounded Main Content Canvas */}
+      <div className="relative z-10 flex-1 flex min-h-0 gap-2.5 px-2.5 pb-2.5 pt-1">
+        {showSidebar && (
+          <AppSidebar
+            tokens={tokens}
+            activePageTab={activePageTab}
+            todayYMD={todayYMD}
+            sortedProjects={sortedProjects}
+            onSelectTab={(tab) => setActivePageTab(tab)}
+            onCreateTopic={() => createNewTopic("新建课题")}
+            onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
+            onOpenImportMd={() => mdImportInputRef.current?.click()}
+            onOpenAppearance={() => {
+              if (isTauriRuntime()) {
+                setPopover(null);
+                toggleAppearanceWindow();
+              } else {
+                setPopover((p) => (p === "appearance" ? null : "appearance"));
+              }
+            }}
+            onContextMenuProject={(e, proj) => {
+              e.preventDefault();
+              e.stopPropagation();
+              closeTopicDrawerImmediately();
+              setWeeklyRowContextMenu(null);
+              setProjectTabContextMenu({ x: e.clientX, y: e.clientY, projectId: proj.id });
+            }}
+          />
+        )}
+
+        {/* Narrow/Floating mode slide-over navigation drawer */}
+        {!showSidebar && floatDrawerOpen && (
+          <>
+            <div
+              onClick={() => setFloatDrawerOpen(false)}
+              className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[2px]"
+            />
+            <div
+              className="fixed top-9 left-2 bottom-2 z-40 rounded-[14px] overflow-hidden shadow-2xl"
+              style={{
+                background: tokens.num === "3" ? tokens.shellBg : tokens.shellBg,
+                border: `1px solid ${tokens.border}`
+              }}
+            >
+              <AppSidebar
+                tokens={tokens}
+                activePageTab={activePageTab}
+                todayYMD={todayYMD}
+                sortedProjects={sortedProjects}
+                onSelectTab={(tab) => setActivePageTab(tab)}
+                onCreateTopic={() => createNewTopic("新建课题")}
+                onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
+                onOpenImportMd={() => mdImportInputRef.current?.click()}
+                onOpenAppearance={() => {
+                  if (isTauriRuntime()) {
+                    setPopover(null);
+                    toggleAppearanceWindow();
+                  } else {
+                    setPopover((p) => (p === "appearance" ? null : "appearance"));
+                  }
+                }}
+                onContextMenuProject={(e, proj) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  closeTopicDrawerImmediately();
+                  setWeeklyRowContextMenu(null);
+                  setProjectTabContextMenu({ x: e.clientX, y: e.clientY, projectId: proj.id });
+                }}
+                onCloseDrawer={() => setFloatDrawerOpen(false)}
+              />
+            </div>
+          </>
+        )}
+
+        {/* Floating Rounded Main Content Canvas */}
+        <div
+          className="flex-1 min-w-0 flex flex-col rounded-[14px] overflow-hidden"
+          style={{
+            backgroundColor: tokens.canvasBg,
+            border: `1px solid ${tokens.border}`,
+            boxShadow: tokens.canvasShadow,
+            backdropFilter: "blur(18px)",
+            WebkitBackdropFilter: "blur(18px)"
+          }}
+        >
+      {/* Page Mode Tab Strip (shown when sidebar is collapsed or in narrow floating window) */}
+      {!showSidebar && (() => {
         const barSize = settings.projectBarSize || "sm";
         const barWidth = settings.projectBarTitleWidth || "med";
         const barLayout = settings.projectBarLayout || "scroll";
@@ -5693,6 +5806,8 @@ export default function App() {
           </>
         )}
       </main>
+        </div>
+      </div>
 
       {activePageTab === "weekly" && effectiveWeeklySelection.items.length > 0 && (
         <SelectionActionBar
