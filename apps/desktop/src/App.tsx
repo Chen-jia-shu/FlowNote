@@ -3801,29 +3801,29 @@ export default function App() {
       }`}
       style={{
         color: effectiveTextColor,
-        backgroundColor: settings.bgImage ? "transparent" : hexToRgba(settings.bgColor, settings.bgOpacity / 100),
+        backgroundColor:
+          settings.uiTheme === "3"
+            ? "transparent"
+            : hexToRgba(settings.bgColor, settings.bgOpacity / 100),
+        backgroundImage:
+          settings.uiTheme === "3"
+            ? bgIsLight
+              ? "linear-gradient(135deg, rgba(220,231,245,0.92) 0%, rgba(231,227,243,0.92) 52%, rgba(226,239,234,0.92) 100%)"
+              : "linear-gradient(135deg, rgba(22,32,51,0.94) 0%, rgba(31,27,50,0.94) 52%, rgba(20,38,40,0.94) 100%)"
+            : undefined,
         border: isMaximized
           ? "none"
           : bgIsLight
-            ? "1px solid rgba(0,0,0,0.12)"
-            : "1px solid rgba(255,255,255,0.13)",
-        boxShadow: isMaximized ? "none" : "inset 0 1px 0 rgba(255,255,255,0.12)"
+            ? "1px solid rgba(30,41,59,0.10)"
+            : "1px solid rgba(255,255,255,0.11)",
+        boxShadow: isMaximized
+          ? "none"
+          : bgIsLight
+            ? "inset 0 1px 0 rgba(255,255,255,0.7)"
+            : "inset 0 1px 0 rgba(255,255,255,0.09)"
       }}
     >
       <DoneStampFilterDefs />
-      {/* Background Image + Readability Overlay */}
-      {settings.bgImage && (
-        <>
-          <div
-            className="absolute inset-0 bg-cover bg-center pointer-events-none"
-            style={{ backgroundImage: `url("${settings.bgImage}")`, zIndex: 0 }}
-          />
-          <div
-            className="absolute inset-0 pointer-events-none"
-            style={{ backgroundColor: hexToRgba(settings.bgColor, settings.bgOpacity / 100), zIndex: 1 }}
-          />
-        </>
-      )}
 
       {/* Explicit Frameless Native Resize Handles (Windows smooth edge & corner resize) */}
       {isTauriRuntime() && !isMaximized && (
@@ -3966,7 +3966,7 @@ export default function App() {
                     setPopover((p) => (p === "appearance" ? null : "appearance"));
                   }
                 }}
-                title="外观 · 书法字体 · 主题与独立调色窗口"
+                title="外观"
                 className="icon-btn w-7 h-7"
               >
                 <PaletteIcon size={14} />
@@ -3974,7 +3974,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => updateSettings({ pinned: !settings.pinned })}
-                title={settings.pinned ? "当前：始终置顶" : "当前：未置顶"}
+                title={settings.pinned ? "取消置顶" : "始终置顶"}
                 className="icon-btn w-7 h-7"
                 style={{
                   opacity: settings.pinned ? 1 : 0.45,
@@ -3987,7 +3987,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => (dockState.dockedSide ? undockWindow() : dockWindowToEdge("right"))}
-                  title={dockState.dockedSide ? "取消贴边并居中" : "手动贴右边缘折叠"}
+                  title={dockState.dockedSide ? "取消贴边" : "贴边折叠"}
                   className="icon-btn w-7 h-7"
                   style={dockState.dockedSide ? { backgroundColor: "rgba(0,0,0,0.18)" } : undefined}
                 >
@@ -4000,7 +4000,7 @@ export default function App() {
                   setPopover(null);
                   setShowExport(true);
                 }}
-                title="选择部分或全部导出 Markdown"
+                title="导出 Markdown"
                 className="icon-btn w-7 h-7"
               >
                 <DownloadIcon size={14} />
@@ -4014,7 +4014,7 @@ export default function App() {
                   e.stopPropagation();
                   setPopover((p) => (p === "more" ? null : "more"));
                 }}
-                title="更多工具（回到今天 · 搜索 · 外观 · 置顶 · 导出）"
+                title="更多"
                 className="icon-btn w-7 h-7"
                 style={popover === "more" ? { backgroundColor: "rgba(0,0,0,0.18)" } : undefined}
               >
@@ -4317,7 +4317,7 @@ export default function App() {
             >
               <span className="inline-flex items-center gap-2">
                 <PaletteIcon size={13} className="opacity-75" />
-                <span>外观 · 书法字体 · 主题</span>
+                <span>外观</span>
               </span>
             </button>
 

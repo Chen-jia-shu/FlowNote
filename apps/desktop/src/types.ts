@@ -113,11 +113,14 @@ export interface FontProfile {
 
 export interface ThemePreset {
   id: string;
+  num: "1" | "2" | "3";
+  mode: "light" | "dark";
   name: string;
   tag: string;
   headerColor: string;
   bgColor: string;
   bgOpacity: number;
+  shellGradient?: string;
   recommendedFont?: string;
 }
 
@@ -133,6 +136,8 @@ export interface AppSettings {
   latinTimesNewRoman: boolean;
   fontSize: number;
   lineHeight: number;
+  uiTheme?: "1" | "2" | "3";
+  uiMode?: "light" | "dark";
   headerColor: string;
   bgColor: string;
   /** Custom text color hex, or null to auto-adapt to background luminance */

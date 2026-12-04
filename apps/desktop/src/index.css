@@ -34,8 +34,8 @@
 }
 
 @font-face {
-  font-family: "FlowZCOOLXiaoWei";
-  src: url("/fonts/ZCOOLXiaoWei-Regular.woff2") format("woff2");
+  font-family: "FlowShouJin";
+  src: url("/fonts/YanShiYouRanXiaoKai-Regular.woff2") format("woff2");
   font-display: swap;
   unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
 }

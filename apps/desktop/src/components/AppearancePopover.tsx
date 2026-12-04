@@ -1,10 +1,9 @@
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import type { AppSettings, FontProfile, ThemePreset } from "../types";
 import type { TextSelectionState } from "../inlineFormat";
 import { THEME_PRESETS, buildEffectiveFontFamily } from "../themes";
 import { isLightColor } from "../utils";
 import { isTauriRuntime, startNativeResize } from "../storage";
-import { ColorPicker } from "./ColorPicker";
 import {
   DONE_STAMP_COLORS,
   DONE_STAMP_STYLES,
@@ -12,8 +11,7 @@ import {
   DoneStamp,
   DoneStampFilterDefs
 } from "./DoneStamp";
-import { ORIGIN_STAMP_STYLES, OriginStamp } from "./OriginStamp";
-import { CloseIcon, ImageIcon } from "./Icons";
+import { CloseIcon } from "./Icons";
 
 interface AppearancePopoverProps {
   settings: AppSettings;
@@ -35,48 +33,43 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   allFonts,
   flowNoteDir,
   standalone = false,
-  selectionState,
-  focusTabSignal,
   onUpdate,
-  onApplySelectionColor,
-  onClearSelection,
   onOpenFolder,
   onTestNotification,
   onClose
 }) => {
-  const bgFileRef = useRef<HTMLInputElement>(null);
-  // In non-Tauri Web preview fallback, allow dragging the floating popover within viewport
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const calligraphyFonts = allFonts.filter((f) => f.category === "calligraphy");
-  const classicFonts = allFonts.filter((f) => f.category === "classic");
+  const inferredMode: "light" | "dark" =
+    settings.uiMode ?? (isLightColor(settings.bgColor) ? "light" : "dark");
+  const activePreset =
+    THEME_PRESETS.find(
+      (p) =>
+        p.num === settings.uiTheme &&
+        p.mode === inferredMode
+    ) ||
+    THEME_PRESETS.find(
+      (p) =>
+        p.headerColor.toLowerCase() === settings.headerColor.toLowerCase() &&
+        p.bgColor.toLowerCase() === settings.bgColor.toLowerCase()
+    );
+  const currentNum: "1" | "2" | "3" = activePreset?.num ?? settings.uiTheme ?? "1";
+  const currentMode: "light" | "dark" = activePreset?.mode ?? inferredMode;
 
-  const applyTheme = (preset: ThemePreset) => {
-    const patch: Partial<AppSettings> = {
+  const applyCuratedTheme = (num: "1" | "2" | "3", mode: "light" | "dark") => {
+    const preset: ThemePreset | undefined = THEME_PRESETS.find(
+      (p) => p.num === num && p.mode === mode
+    );
+    if (!preset) return;
+    onUpdate({
+      uiTheme: preset.num,
+      uiMode: preset.mode,
       headerColor: preset.headerColor,
       bgColor: preset.bgColor,
       textColor: null,
       bgOpacity: preset.bgOpacity,
       bgImage: null
-    };
-    if (preset.recommendedFont) {
-      patch.fontId = preset.recommendedFont;
-    }
-    onUpdate(patch);
-  };
-
-  const handleBgUpload = (ev: React.ChangeEvent<HTMLInputElement>) => {
-    const file = ev.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      onUpdate({
-        bgImage: String(reader.result || ""),
-        bgOpacity: settings.bgOpacity > 84 ? 76 : settings.bgOpacity
-      });
-    };
-    reader.readAsDataURL(file);
-    ev.target.value = "";
+    });
   };
 
   const startWebDrag = (ev: React.MouseEvent) => {
@@ -104,7 +97,11 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     <div
       onClick={(e) => e.stopPropagation()}
       className={containerClass}
-      style={!standalone && (dragOffset.x !== 0 || dragOffset.y !== 0) ? { transform: `translate(${dragOffset.x}px, ${dragOffset.y}px)` } : undefined}
+      style={
+        !standalone && (dragOffset.x !== 0 || dragOffset.y !== 0)
+          ? { transform: `translate(${dragOffset.x}px, ${dragOffset.y}px)` }
+          : undefined
+      }
     >
       {/* Native Resize Handles when rendered as standalone floating Tauri window */}
       {standalone && isTauriRuntime() && (
@@ -122,17 +119,12 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
         data-tauri-drag-region={standalone ? true : undefined}
         onMouseDown={startWebDrag}
         onDoubleClick={() => !standalone && setDragOffset({ x: 0, y: 0 })}
-        title={standalone ? "按住标题栏可自由拖动到屏幕任意位置" : "按住标题栏可自由拖动 · 双击复位"}
+        title={standalone ? "拖动移动窗口" : "拖动移动 · 双击复位"}
         className="flex items-center justify-between px-4 py-2.5 border-b border-white/10 bg-white/[0.04] shrink-0 cursor-move select-none"
       >
-        <div data-tauri-drag-region={standalone ? true : undefined} className="flex flex-col min-w-0">
-          <span data-tauri-drag-region={standalone ? true : undefined} className="font-semibold tracking-tight leading-tight">
-            外观 · 书法字体 · 主题定制
-          </span>
-          <span data-tauri-drag-region={standalone ? true : undefined} className="text-[10px] text-white/40 leading-tight mt-0.5">
-            按住此处可自由拖动位置
-          </span>
-        </div>
+        <span data-tauri-drag-region={standalone ? true : undefined} className="font-semibold tracking-tight leading-tight">
+          外观
+        </span>
         <button type="button" onClick={onClose} className="icon-btn w-6 h-6 text-white/60 hover:text-white shrink-0">
           <CloseIcon size={13} />
         </button>
@@ -140,50 +132,112 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto fine-scroll p-4 space-y-4">
-        {/* 1. Built-in Interactive 2D HSV Color Picker (put near top when text is selected for instant access) */}
-        <div className="space-y-2.5">
-          <ColorPicker
-            headerColor={settings.headerColor}
-            bgColor={settings.bgColor}
-            textColor={settings.textColor}
-            autoTextColor={isLightColor(settings.bgColor) ? "#1e2022" : "#eceef0"}
-            selectionState={selectionState}
-            focusTabSignal={focusTabSignal}
-            onChangeHeaderColor={(headerColor) => onUpdate({ headerColor })}
-            onChangeBgColor={(bgColor) => onUpdate({ bgColor })}
-            onChangeTextColor={(textColor) => onUpdate({ textColor })}
-            onApplySelectionColor={onApplySelectionColor}
-            onClearSelection={onClearSelection}
-          />
-
-          {/* Custom Background Image */}
-          <div className="flex items-center gap-1.5 pt-1">
-            <button
-              type="button"
-              onClick={() => bgFileRef.current?.click()}
-              className="flex-1 py-1.5 px-2.5 rounded-lg bg-white/8 hover:bg-white/14 border border-white/10 flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <ImageIcon size={13} />
-              <span>上传自定义背景图</span>
-            </button>
-            {settings.bgImage && (
-              <button
-                type="button"
-                onClick={() => onUpdate({ bgImage: null, bgOpacity: 93 })}
-                className="py-1.5 px-2.5 rounded-lg bg-white/8 hover:bg-white/16 border border-white/10 cursor-pointer"
-              >
-                清除
-              </button>
-            )}
-            <input ref={bgFileRef} type="file" accept="image/*" className="hidden" onChange={handleBgUpload} />
+        {/* 1. Curated Themes: 1 / 2 / 3 + Light / Dark */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-white/55 font-medium">主题</span>
+            <div className="inline-flex rounded-md border border-white/12 bg-white/5 p-0.5 text-[10.5px]">
+              {(
+                [
+                  { id: "light", label: "浅色" },
+                  { id: "dark", label: "深色" }
+                ] as const
+              ).map((m) => {
+                const active = currentMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => applyCuratedTheme(currentNum, m.id)}
+                    className={`px-2 py-0.5 rounded cursor-pointer transition-colors ${
+                      active
+                        ? "bg-white/20 text-white font-medium"
+                        : "text-white/55 hover:text-white/85"
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(["1", "2", "3"] as const).map((num) => {
+              const preset = THEME_PRESETS.find((p) => p.num === num && p.mode === currentMode)!;
+              const active =
+                activePreset?.num === num && activePreset?.mode === currentMode;
+              return (
+                <button
+                  key={num}
+                  type="button"
+                  onClick={() => applyCuratedTheme(num, currentMode)}
+                  className={`flex items-center justify-center gap-2 py-2 px-2 rounded-lg border cursor-pointer transition-colors ${
+                    active
+                      ? "border-[#63c76a] bg-white/14 text-white font-semibold"
+                      : "border-white/10 bg-white/5 text-white/75 hover:bg-white/10"
+                  }`}
+                >
+                  <span
+                    className="w-4 h-4 rounded-full shrink-0 border border-white/25"
+                    style={{
+                      background: `linear-gradient(135deg, ${preset.headerColor} 48%, ${preset.bgColor} 48%)`
+                    }}
+                  />
+                  <span className="text-xs font-mono-code leading-none">{num}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* 1.5 Chinese Calligraphy & Painting Completion Seal Selector (C / D / F × 3 ink colors) */}
+        {/* 2. Unified Font Library (pure font names only) */}
+        <div className="space-y-2 pt-2 border-t border-white/10">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-white/55 font-medium">字体</span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {allFonts.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => onUpdate({ fontId: f.id })}
+                className={`text-left px-2.5 py-2 rounded-lg border cursor-pointer transition-colors ${
+                  settings.fontId === f.id
+                    ? "border-[#63c76a] bg-white/14 text-white"
+                    : "border-white/10 bg-white/5 text-white/85 hover:bg-white/10"
+                }`}
+              >
+                <div
+                  className="text-[13px] leading-snug truncate"
+                  style={{ fontFamily: buildEffectiveFontFamily(f, settings.latinTimesNewRoman) }}
+                >
+                  {f.label}
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <label className="flex items-center justify-between pt-1 cursor-pointer text-white/85">
+            <span className="flex flex-col">
+              <span>英文与数字使用新罗马字体</span>
+              <span className="text-[10px] text-white/45" style={{ fontFamily: '"Times New Roman", serif' }}>
+                Times New Roman · 2026.12.03
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={settings.latinTimesNewRoman}
+              onChange={(e) => onUpdate({ latinTimesNewRoman: e.target.checked })}
+              className="cursor-pointer"
+            />
+          </label>
+        </div>
+
+        {/* 3. Completion Seal & Timestamp Position */}
         <div className="space-y-2 pt-2 border-t border-white/10">
           <DoneStampFilterDefs />
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-white/55 font-medium">完成印章（书画金石风）</span>
+            <span className="text-[11px] text-white/55 font-medium">完成印章</span>
             <div className="flex items-center gap-1.5">
               {DONE_STAMP_COLORS.map((c) => {
                 const active = settings.doneStampColor === c.id;
@@ -192,7 +246,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                     key={c.id}
                     type="button"
                     onClick={() => onUpdate({ doneStampColor: c.id })}
-                    title={`印泥色：${c.label}`}
+                    title={c.label}
                     className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] cursor-pointer transition-colors ${
                       active
                         ? "border-white/65 bg-white/18 text-white font-medium"
@@ -238,10 +292,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
           </div>
 
           <div className="pt-1 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-white/55 font-medium">完成时间戳位置</span>
-              <span className="text-[10px] text-white/40">勾选自动记录</span>
-            </div>
+            <span className="text-[11px] text-white/55 font-medium block">完成时间位置</span>
             <div className="grid grid-cols-2 gap-1.5">
               {DONE_TIME_LAYOUTS.map((opt) => {
                 const active = settings.doneTimeLayout === opt.id;
@@ -263,55 +314,21 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               })}
             </div>
           </div>
-
-          <div className="pt-1.5 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-white/55 font-medium">来源时间印戳（跨日/预拟）</span>
-              <span className="text-[10px] text-white/40">2 款可选</span>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {ORIGIN_STAMP_STYLES.map((st) => {
-                const active = settings.originStampStyle === st.id;
-                return (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => onUpdate({ originStampStyle: st.id })}
-                    className={`flex flex-col items-center justify-center gap-1.5 py-2 px-1.5 rounded-lg border cursor-pointer transition-colors ${
-                      active
-                        ? "border-[#63c76a] bg-white/14"
-                        : "border-white/10 bg-white/5 hover:bg-white/10"
-                    }`}
-                  >
-                    <OriginStamp
-                      styleType={st.id}
-                      origin="2026-11-23 14:30"
-                      bgIsLight={false}
-                    />
-                    <div className="text-[10px] leading-none text-white/70">{st.label}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         </div>
 
-        {/* 1.8 Top Long-Term Task Navigation Bar Size & Style (synced with bar right-click menu) */}
+        {/* 4. Top Tab Bar Size & Style */}
         <div className="space-y-2 pt-2 border-t border-white/10">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-white/55 font-medium">长任务导航栏尺寸与样式</span>
-            <span className="text-[10px] text-white/40">右键标签栏亦可快调</span>
-          </div>
+          <span className="text-[11px] text-white/55 font-medium block">顶部标签栏</span>
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] text-white/50 shrink-0">标签尺寸</span>
+              <span className="text-[10.5px] text-white/50 shrink-0">尺寸</span>
               <div className="grid grid-cols-3 gap-1 flex-1 max-w-[186px]">
                 {(
                   [
-                    { id: "sm", label: "紧凑 S" },
-                    { id: "md", label: "标准 M" },
-                    { id: "lg", label: "宽松 L" }
+                    { id: "sm", label: "S" },
+                    { id: "md", label: "M" },
+                    { id: "lg", label: "L" }
                   ] as const
                 ).map((opt) => {
                   const active = (settings.projectBarSize || "sm") === opt.id;
@@ -334,13 +351,13 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] text-white/50 shrink-0">标题宽度</span>
+              <span className="text-[10.5px] text-white/50 shrink-0">宽度</span>
               <div className="grid grid-cols-3 gap-1 flex-1 max-w-[186px]">
                 {(
                   [
-                    { id: "short", label: "短 ~7字" },
-                    { id: "med", label: "适中 12字" },
-                    { id: "full", label: "完整显示" }
+                    { id: "short", label: "短" },
+                    { id: "med", label: "适中" },
+                    { id: "full", label: "完整" }
                   ] as const
                 ).map((opt) => {
                   const active = (settings.projectBarTitleWidth || "med") === opt.id;
@@ -363,12 +380,12 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] text-white/50 shrink-0">排布方式</span>
+              <span className="text-[10.5px] text-white/50 shrink-0">排布</span>
               <div className="grid grid-cols-2 gap-1 flex-1 max-w-[186px]">
                 {(
                   [
                     { id: "scroll", label: "单行横滚" },
-                    { id: "wrap", label: "自动多行折行" }
+                    { id: "wrap", label: "多行折行" }
                   ] as const
                 ).map((opt) => {
                   const active = (settings.projectBarLayout || "scroll") === opt.id;
@@ -391,13 +408,13 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] text-white/50 shrink-0">视觉样式</span>
+              <span className="text-[10.5px] text-white/50 shrink-0">样式</span>
               <div className="grid grid-cols-3 gap-1 flex-1 max-w-[186px]">
                 {(
                   [
-                    { id: "pill", label: "经典胶囊" },
-                    { id: "bar", label: "底进度条" },
-                    { id: "line", label: "极简下划" }
+                    { id: "pill", label: "胶囊" },
+                    { id: "bar", label: "进度条" },
+                    { id: "line", label: "下划线" }
                   ] as const
                 ).map((opt) => {
                   const active = (settings.projectBarStyle || "pill") === opt.id;
@@ -421,118 +438,11 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
           </div>
         </div>
 
-        {/* 2. 10 Curated Theme Presets */}
-        <div className="space-y-2 pt-2 border-t border-white/10">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-white/55 font-medium">精选主题预设（10 套）</span>
-            <span className="text-[10px] text-white/40">一键换装</span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {THEME_PRESETS.map((preset) => {
-              const active =
-                settings.headerColor.toLowerCase() === preset.headerColor.toLowerCase() &&
-                settings.bgColor.toLowerCase() === preset.bgColor.toLowerCase();
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => applyTheme(preset)}
-                  className={`flex items-center gap-2 px-2 py-1.5 rounded-lg border text-left cursor-pointer transition-colors ${
-                    active
-                      ? "border-[#63c76a] bg-white/14"
-                      : "border-white/10 bg-white/5 hover:bg-white/10"
-                  }`}
-                >
-                  <span
-                    className="w-4 h-4 rounded-full shrink-0 border border-white/25"
-                    style={{
-                      background: `linear-gradient(135deg, ${preset.headerColor} 48%, ${preset.bgColor} 48%)`
-                    }}
-                  />
-                  <div className="min-w-0">
-                    <div className="text-xs leading-tight font-medium truncate">{preset.name}</div>
-                    <div className="text-[10px] text-white/45 truncate">{preset.tag}</div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 3. Calligraphy & Classic Font Library */}
-        <div className="space-y-2.5 pt-2 border-t border-white/10">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-white/55 font-medium">东方书法风格字体</span>
-            <span className="text-[10px] text-white/45">支持放入本地 .ttf</span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {calligraphyFonts.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => onUpdate({ fontId: f.id })}
-                className={`text-left px-2.5 py-2 rounded-lg border cursor-pointer transition-colors ${
-                  settings.fontId === f.id
-                    ? "border-[#63c76a] bg-white/14"
-                    : "border-white/10 bg-white/5 hover:bg-white/10"
-                }`}
-              >
-                <div
-                  className="text-[13px] leading-snug"
-                  style={{ fontFamily: buildEffectiveFontFamily(f, settings.latinTimesNewRoman) }}
-                >
-                  {f.label}
-                </div>
-                <div className="text-[10px] text-white/50 mt-0.5 truncate">{f.sample}</div>
-              </button>
-            ))}
-          </div>
-
-          <div className="text-[11px] text-white/55 font-medium pt-1">经典日常字体</div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {classicFonts.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => onUpdate({ fontId: f.id })}
-                className={`text-left px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
-                  settings.fontId === f.id
-                    ? "border-[#63c76a] bg-white/14"
-                    : "border-white/10 bg-white/5 hover:bg-white/10"
-                }`}
-              >
-                <div
-                  className="text-xs leading-tight"
-                  style={{ fontFamily: buildEffectiveFontFamily(f, settings.latinTimesNewRoman) }}
-                >
-                  {f.label}
-                </div>
-                <div className="text-[10px] text-white/45 mt-0.5 truncate">{f.sample}</div>
-              </button>
-            ))}
-          </div>
-
-          <label className="flex items-center justify-between pt-1 cursor-pointer text-white/85">
-            <span className="flex flex-col">
-              <span>英文与数字默认新罗马字体</span>
-              <span className="text-[10px] text-white/45" style={{ fontFamily: '"Times New Roman", serif' }}>
-                Times New Roman · 2026.11.22 / P191
-              </span>
-            </span>
-            <input
-              type="checkbox"
-              checked={settings.latinTimesNewRoman}
-              onChange={(e) => onUpdate({ latinTimesNewRoman: e.target.checked })}
-              className="cursor-pointer"
-            />
-          </label>
-        </div>
-
-        {/* 4. Typography & Opacity Sliders */}
+        {/* 5. Typography & Opacity Sliders */}
         <div className="space-y-2.5 pt-2 border-t border-white/10">
           <label className="block space-y-1">
             <div className="flex justify-between text-[11px] text-white/65">
-              <span>字号大小</span>
+              <span>字号</span>
               <span className="font-mono-code">{settings.fontSize}px</span>
             </div>
             <input
@@ -548,7 +458,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
           <label className="block space-y-1">
             <div className="flex justify-between text-[11px] text-white/65">
-              <span>行距舒适度</span>
+              <span>行距</span>
               <span className="font-mono-code">{settings.lineHeight.toFixed(2)}</span>
             </div>
             <input
@@ -564,7 +474,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
           <label className="block space-y-1">
             <div className="flex justify-between text-[11px] text-white/65">
-              <span>背景不透明度（毛玻璃感）</span>
+              <span>背景不透明度</span>
               <span className="font-mono-code">{settings.bgOpacity}%</span>
             </div>
             <input
@@ -579,18 +489,15 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
           </label>
         </div>
 
-        {/* 5. Behavior & Data Directory */}
+        {/* 6. Behavior & Data Directory */}
         <div className="space-y-2 pt-2 border-t border-white/10">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-white/55 font-medium">多级待办树状导轨（Tree）</span>
-            <span className="text-[10px] text-white/40">点竖线可折叠</span>
-          </div>
+          <span className="text-[11px] text-white/55 font-medium block">层级导轨</span>
           <div className="grid grid-cols-4 gap-1">
             {(
               [
-                { id: "rounded", label: "圆角树枝" },
-                { id: "minimal", label: "极简竖轨" },
-                { id: "classic", label: "直角Tree" },
+                { id: "rounded", label: "圆角" },
+                { id: "minimal", label: "竖线" },
+                { id: "classic", label: "直角" },
                 { id: "off", label: "关闭" }
               ] as const
             ).map((opt) => {
@@ -613,7 +520,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
             })}
           </div>
 
-          <div className="text-[11px] text-white/55 font-medium pt-1">周视图与窗口行为</div>
+          <div className="text-[11px] text-white/55 font-medium pt-1">周视图与窗口</div>
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
@@ -640,7 +547,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
           </div>
 
           <label className="flex items-center justify-between pt-1 cursor-pointer text-white/80">
-            <span>空日期保持单行紧凑</span>
+            <span>空日期单行紧凑</span>
             <input
               type="checkbox"
               checked={settings.compactEmpty}
@@ -649,7 +556,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
           </label>
 
           <label className="flex items-center justify-between cursor-pointer text-white/80">
-            <span>拖至屏幕边缘自动贴边折叠</span>
+            <span>贴边自动折叠</span>
             <input
               type="checkbox"
               checked={settings.edgeAutoFold}
@@ -657,16 +564,15 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
             />
           </label>
 
-          {/* 6. Meeting Reminders & Upcoming Strip */}
           <div className="pt-2 border-t border-white/10 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-white/55 font-medium">会议通知与会前提醒</span>
+              <span className="text-[11px] text-white/55 font-medium">日程提醒</span>
               <button
                 type="button"
                 onClick={onTestNotification}
                 className="text-[10px] px-2 py-0.5 rounded bg-white/10 hover:bg-white/18 text-white/85 cursor-pointer"
               >
-                测试弹窗
+                测试
               </button>
             </div>
             <div className="grid grid-cols-4 gap-1">
@@ -691,7 +597,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               ))}
             </div>
             <label className="flex items-center justify-between cursor-pointer text-white/80">
-              <span>顶部显示近期 3 天会议条</span>
+              <span>顶部显示近期日程条</span>
               <input
                 type="checkbox"
                 checked={settings.showUpcomingBar}
@@ -702,14 +608,14 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
           <div className="pt-1.5 border-t border-white/10 space-y-1.5">
             <div className="text-[10px] text-white/45 font-mono-code truncate" title={flowNoteDir}>
-              数据目录：{flowNoteDir}
+              {flowNoteDir}
             </div>
             <button
               type="button"
               onClick={onOpenFolder}
               className="w-full py-1.5 rounded-lg bg-white/8 hover:bg-white/14 border border-white/10 text-white/85 cursor-pointer"
             >
-              打开本地 FlowNote 目录（可放自定义 .ttf）
+              打开数据目录
             </button>
           </div>
         </div>

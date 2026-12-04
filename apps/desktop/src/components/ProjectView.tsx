@@ -1704,10 +1704,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             const activeNumStyle: NumberStyle = focusedLine?.numberStyle || rootNumStyle;
             return (
               <>
-                <span className="opacity-65 font-medium min-w-0 truncate">
-                  {focusedLine
-                    ? `任务大纲 · 当前光标 L${(focusedLine.indent ?? 0) + 1}`
-                    : "任务大纲（按住 ⋮⋮ 拖动 · Shift 锁层级 · Alt 单行）"}
+                <span
+                  className="opacity-65 font-medium min-w-0 truncate"
+                  title="按住 ⋮⋮ 拖动 · Shift 锁层级 · Alt 单行"
+                >
+                  {focusedLine ? `大纲 · L${(focusedLine.indent ?? 0) + 1}` : "大纲"}
                 </span>
                 <div className="relative flex items-center gap-1.5 shrink-0 flex-wrap">
                   {(() => {
@@ -2672,7 +2673,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           className="w-full flex items-center justify-between text-[11.5px] font-semibold opacity-75 hover:opacity-100 cursor-pointer select-none"
         >
           <span>
-            {logsExpanded ? "▾" : "▸"} {isTopic ? "课题进展手记" : "进展手记"}（{project.logs.length} 条 · 按时间沉淀过程记录）
+            {logsExpanded ? "▾" : "▸"} {isTopic ? "课题手记" : "进展手记"}
+            {project.logs.length > 0 && (
+              <span className="ml-1.5 text-[10.5px] font-normal opacity-55 tabular-nums">
+                {project.logs.length}
+              </span>
+            )}
           </span>
           <span className="text-[10px] font-normal opacity-65">{logsExpanded ? "收起" : "展开"}</span>
         </button>
