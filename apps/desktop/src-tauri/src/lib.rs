@@ -1147,8 +1147,10 @@ async fn check_github_update() -> Result<UpdateCheckResult, String> {
     tauri::async_runtime::spawn_blocking(|| -> Result<UpdateCheckResult, String> {
         let current = env!("CARGO_PKG_VERSION").to_string();
         let api_url = "https://api.github.com/repos/Chen-jia-shu/Timeflow/releases/latest";
+        let web_latest_url = "https://github.com/Chen-jia-shu/Timeflow/releases/latest";
+        let ua = format!("Timeflow/{}", current);
 
-        let raw_json: String = {
+        let fetch_url = |url: &str, accept: &str| -> Result<String, String> {
             #[cfg(target_os = "windows")]
             {
                 use std::os::windows::process::CommandExt;
@@ -1158,15 +1160,17 @@ async fn check_github_update() -> Result<UpdateCheckResult, String> {
                 let req_id = now_epoch_ms();
                 let resp_path = tmp_dir.join(format!("release_{}.json", req_id));
                 let script_path = tmp_dir.join(format!("check_{}.ps1", req_id));
+
+                // 1. Try Windows PowerShell (respects WinINET/system proxy + TLS 1.2/1.3)
                 let ps_script = r#"
-param($url, $ua, $respFile)
+param($url, $ua, $accept, $respFile)
 $ErrorActionPreference = 'Stop'
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 3072 -bor 12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
 $headers = @{
   'User-Agent' = $ua
-  'Accept'     = 'application/vnd.github+json'
+  'Accept'     = $accept
 }
-$resp = Invoke-WebRequest -Uri $url -Headers $headers -UseBasicParsing -TimeoutSec 12
+$resp = Invoke-WebRequest -Uri $url -Headers $headers -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 12
 if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
   $resp.RawContentStream.Position = 0
   $ms = New-Object System.IO.MemoryStream
@@ -1177,9 +1181,8 @@ if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
   [System.IO.File]::WriteAllText($respFile, $resp.Content, $utf8NoBom)
 }
 "#;
-                fs::write(&script_path, ps_script).map_err(|e| e.to_string())?;
-                let ua = format!("Timeflow/{}", current);
-                let out = Command::new("powershell")
+                let _ = fs::write(&script_path, ps_script);
+                let ps_out = Command::new("powershell")
                     .args([
                         "-NoProfile",
                         "-ExecutionPolicy",
@@ -1188,22 +1191,55 @@ if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
                         "Hidden",
                         "-File",
                         &script_path.to_string_lossy(),
-                        api_url,
+                        url,
                         &ua,
+                        accept,
                         &resp_path.to_string_lossy(),
                     ])
                     .creation_flags(CREATE_NO_WINDOW)
-                    .output()
-                    .map_err(|e| e.to_string())?;
+                    .output();
                 let _ = fs::remove_file(&script_path);
-                if !out.status.success() {
-                    let _ = fs::remove_file(&resp_path);
-                    return Err("无法连接到 GitHub Release，请稍后重试".to_string());
+                if let Ok(out) = ps_out {
+                    if out.status.success() {
+                        if let Ok(content) = fs::read_to_string(&resp_path) {
+                            let _ = fs::remove_file(&resp_path);
+                            let clean = content.trim_start_matches('\u{feff}').trim().to_string();
+                            if !clean.is_empty() {
+                                return Ok(clean);
+                            }
+                        }
+                    }
                 }
-                let content = fs::read_to_string(&resp_path)
-                    .map_err(|_| "无法读取更新信息".to_string())?;
                 let _ = fs::remove_file(&resp_path);
-                content
+
+                // 2. Fallback: Windows built-in curl.exe (handles TLS 1.3 & HTTP/SOCKS proxies natively)
+                let curl_out = Command::new("curl.exe")
+                    .args([
+                        "-fsSL",
+                        "--max-time",
+                        "12",
+                        "-H",
+                        &format!("Accept: {}", accept),
+                        "-H",
+                        &format!("User-Agent: {}", ua),
+                        url,
+                    ])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output();
+                if let Ok(out) = curl_out {
+                    if out.status.success() {
+                        let clean = String::from_utf8_lossy(&out.stdout)
+                            .trim_start_matches('\u{feff}')
+                            .trim()
+                            .to_string();
+                        if !clean.is_empty() {
+                            return Ok(clean);
+                        }
+                    }
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    return Err(err);
+                }
+                Err("network request failed".to_string())
             }
             #[cfg(not(target_os = "windows"))]
             {
@@ -1213,73 +1249,147 @@ if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
                         "--max-time",
                         "12",
                         "-H",
-                        "Accept: application/vnd.github+json",
+                        &format!("Accept: {}", accept),
                         "-H",
-                        &format!("User-Agent: Timeflow/{}", current),
-                        api_url,
+                        &format!("User-Agent: {}", ua),
+                        url,
                     ])
                     .output()
                     .map_err(|e| e.to_string())?;
                 if !out.status.success() {
-                    return Err("无法连接到 GitHub Release，请稍后重试".to_string());
+                    return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
                 }
-                String::from_utf8_lossy(&out.stdout).trim().to_string()
+                Ok(String::from_utf8_lossy(&out.stdout)
+                    .trim_start_matches('\u{feff}')
+                    .trim()
+                    .to_string())
             }
         };
 
-        let clean_json = raw_json.trim_start_matches('\u{feff}').trim();
-        let parsed: serde_json::Value =
-            serde_json::from_str(clean_json).map_err(|_| "解析更新信息失败".to_string())?;
-        let tag = parsed
-            .get("tag_name")
-            .and_then(|v| v.as_str())
-            .unwrap_or(&current)
-            .to_string();
-        let latest = tag.trim_start_matches(['v', 'V']).to_string();
-        let release_url = parsed
-            .get("html_url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("https://github.com/Chen-jia-shu/Timeflow/releases")
-            .to_string();
-        let notes = parsed
-            .get("body")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let published_at = parsed
-            .get("published_at")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        let build_default_assets = |tag: &str, ver: &str| -> Vec<ReleaseAssetInfo> {
+            let base = format!(
+                "https://github.com/Chen-jia-shu/Timeflow/releases/download/{}",
+                tag
+            );
+            vec![
+                ReleaseAssetInfo {
+                    name: format!("Timeflow-Portable-win-x64-{}.zip", tag),
+                    download_url: format!("{}/Timeflow-Portable-win-x64-{}.zip", base, tag),
+                    size: 0,
+                },
+                ReleaseAssetInfo {
+                    name: format!("Timeflow_{}_x64-setup.exe", ver),
+                    download_url: format!("{}/Timeflow_{}_x64-setup.exe", base, ver),
+                    size: 0,
+                },
+                ReleaseAssetInfo {
+                    name: format!("Timeflow_{}_x64_en-US.msi", ver),
+                    download_url: format!("{}/Timeflow_{}_x64_en-US.msi", base, ver),
+                    size: 0,
+                },
+                ReleaseAssetInfo {
+                    name: "SHA256SUMS.txt".to_string(),
+                    download_url: format!("{}/SHA256SUMS.txt", base),
+                    size: 0,
+                },
+            ]
+        };
 
-        let mut assets = Vec::new();
-        if let Some(arr) = parsed.get("assets").and_then(|v| v.as_array()) {
-            for a in arr {
-                let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let url = a
-                    .get("browser_download_url")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let size = a.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
-                if !name.is_empty() && !url.is_empty() {
-                    assets.push(ReleaseAssetInfo {
-                        name,
-                        download_url: url,
-                        size,
-                    });
+        // Try GitHub API first (rich release notes & asset sizes); if blocked or 403 rate-limited
+        // (very common on shared VPN exit IPs), seamlessly fall back to github.com/releases/latest JSON (no rate limit!).
+        let parsed_api = fetch_url(api_url, "application/vnd.github+json")
+            .ok()
+            .and_then(|txt| serde_json::from_str::<serde_json::Value>(&txt).ok())
+            .filter(|v| v.get("tag_name").and_then(|t| t.as_str()).is_some());
+
+        if let Some(parsed) = parsed_api {
+            let tag = parsed
+                .get("tag_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&current)
+                .to_string();
+            let latest = tag.trim_start_matches(['v', 'V']).to_string();
+            let release_url = parsed
+                .get("html_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("https://github.com/Chen-jia-shu/Timeflow/releases")
+                .to_string();
+            let notes = parsed
+                .get("body")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let published_at = parsed
+                .get("published_at")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+
+            let mut assets = Vec::new();
+            if let Some(arr) = parsed.get("assets").and_then(|v| v.as_array()) {
+                for a in arr {
+                    let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let url = a
+                        .get("browser_download_url")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let size = a.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+                    if !name.is_empty() && !url.is_empty() {
+                        assets.push(ReleaseAssetInfo {
+                            name,
+                            download_url: url,
+                            size,
+                        });
+                    }
                 }
             }
+            if assets.is_empty() {
+                assets = build_default_assets(&tag, &latest);
+            }
+            let has_update = parse_semver(&latest) > parse_semver(&current);
+            return Ok(UpdateCheckResult {
+                current_version: current,
+                latest_version: latest,
+                has_update,
+                release_url,
+                notes,
+                published_at,
+                assets,
+            });
         }
 
+        // Fallback: rate-limit-free github.com/releases/latest JSON endpoint
+        let web_raw = fetch_url(web_latest_url, "application/json")
+            .map_err(|e| {
+                let brief = e.lines().next().unwrap_or("").trim();
+                if brief.is_empty() {
+                    "无法连接到 GitHub Release（可点击右侧打开发布页手动查看）".to_string()
+                } else {
+                    format!("无法连接到 GitHub Release（{}）", brief.chars().take(64).collect::<String>())
+                }
+            })?;
+        let web_parsed: serde_json::Value =
+            serde_json::from_str(&web_raw).map_err(|_| "解析更新信息失败".to_string())?;
+        let tag = web_parsed
+            .get("tag_name")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "解析最新版本号失败".to_string())?
+            .to_string();
+        let latest = tag.trim_start_matches(['v', 'V']).to_string();
+        let release_url = format!(
+            "https://github.com/Chen-jia-shu/Timeflow/releases/tag/{}",
+            tag
+        );
+        let assets = build_default_assets(&tag, &latest);
         let has_update = parse_semver(&latest) > parse_semver(&current);
         Ok(UpdateCheckResult {
             current_version: current,
             latest_version: latest,
             has_update,
             release_url,
-            notes,
-            published_at,
+            notes: "已通过 GitHub Releases 直连检测到新版本，点击下方即可一键下载校验并覆盖升级。".to_string(),
+            published_at: String::new(),
             assets,
         })
     })
@@ -1585,8 +1695,14 @@ async fn download_and_install_update(
                 let ps_dl = r#"
 param($url, $outFile)
 $ErrorActionPreference = 'Stop'
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -Uri $url -OutFile $outFile -UseBasicParsing -TimeoutSec 180
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 3072 -bor 12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
+try {
+  Invoke-WebRequest -Uri $url -OutFile $outFile -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 180
+} catch {
+  & curl.exe -fsSL --max-time 180 -o $outFile $url
+  if ($LASTEXITCODE -ne 0) { throw }
+}
+Unblock-File -Path $outFile -ErrorAction SilentlyContinue
 "#;
                 let dl_script = stage_dir.join("dl.ps1");
                 fs::write(&dl_script, ps_dl).map_err(|e| e.to_string())?;
@@ -1620,8 +1736,13 @@ Invoke-WebRequest -Uri $url -OutFile $outFile -UseBasicParsing -TimeoutSec 180
                     let ps_verify = r#"
 param($sumsUrl, $sumsFile, $targetFile, $assetName)
 $ErrorActionPreference = 'Stop'
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -Uri $sumsUrl -OutFile $sumsFile -UseBasicParsing -TimeoutSec 30
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 3072 -bor 12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
+try {
+  Invoke-WebRequest -Uri $sumsUrl -OutFile $sumsFile -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 30
+} catch {
+  & curl.exe -fsSL --max-time 30 -o $sumsFile $sumsUrl
+  if ($LASTEXITCODE -ne 0) { throw }
+}
 $lines = Get-Content -Path $sumsFile
 $expected = $null
 foreach ($line in $lines) {
@@ -1671,6 +1792,7 @@ if ($expected) {
 param($zipPath, $destDir)
 $ErrorActionPreference = 'Stop'
 Expand-Archive -Path $zipPath -DestinationPath $destDir -Force
+Get-ChildItem -Path $destDir -Recurse -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
 "#;
                     let unzip_script = stage_dir.join("unzip.ps1");
                     fs::write(&unzip_script, ps_unzip).map_err(|e| e.to_string())?;

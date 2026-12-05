@@ -73,7 +73,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.6.5");
+  const [appVersion, setAppVersion] = useState<string>("2.6.6");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -1386,7 +1386,16 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   </div>
                 )}
                 {updateErr && (
-                  <div className="text-[10px] text-amber-600 leading-snug">{updateErr}</div>
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-amber-600 leading-snug">
+                    <span className="min-w-0 break-all">{updateErr}</span>
+                    <button
+                      type="button"
+                      onClick={() => openExternalUrl("https://github.com/Chen-jia-shu/Timeflow/releases/latest")}
+                      className="shrink-0 underline cursor-pointer font-medium"
+                    >
+                      打开发布页 ↗
+                    </button>
+                  </div>
                 )}
                 {updateInfo?.hasUpdate && (
                   <div

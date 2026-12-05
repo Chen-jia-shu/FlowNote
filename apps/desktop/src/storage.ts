@@ -749,16 +749,75 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.6.5";
+  return "2.6.6";
+}
+
+function compareSemverStr(a: string, b: string): number {
+  const pa = a.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da !== db) return da > db ? 1 : -1;
+  }
+  return 0;
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
+  const current = await getAppVersion().catch(() => "2.6.6");
   if (isTauriRuntime()) {
-    return invoke<UpdateCheckResult>("check_github_update");
+    try {
+      return await invoke<UpdateCheckResult>("check_github_update");
+    } catch (nativeErr) {
+      // Fallback: WebView2 Chromium network stack natively honors Windows PAC/SOCKS5 proxies
+      try {
+        const ctrl = new AbortController();
+        const tid = window.setTimeout(() => ctrl.abort(), 10000);
+        const res = await fetch(
+          "https://api.github.com/repos/Chen-jia-shu/Timeflow/releases/latest",
+          {
+            headers: { Accept: "application/vnd.github+json" },
+            signal: ctrl.signal,
+            cache: "no-store"
+          }
+        );
+        window.clearTimeout(tid);
+        if (res.ok) {
+          const j = (await res.json()) as {
+            tag_name?: string;
+            html_url?: string;
+            body?: string;
+            published_at?: string;
+            assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
+          };
+          const tag = j.tag_name || `v${current}`;
+          const latest = tag.replace(/^v/i, "");
+          const assets = (j.assets || [])
+            .filter((a) => a.name && a.browser_download_url)
+            .map((a) => ({
+              name: String(a.name),
+              downloadUrl: String(a.browser_download_url),
+              size: Number(a.size || 0)
+            }));
+          return {
+            currentVersion: current,
+            latestVersion: latest,
+            hasUpdate: compareSemverStr(latest, current) > 0,
+            releaseUrl: j.html_url || `https://github.com/Chen-jia-shu/Timeflow/releases/tag/${tag}`,
+            notes: j.body || "",
+            publishedAt: j.published_at || "",
+            assets
+          };
+        }
+      } catch {
+        // fall through to throw native error
+      }
+      throw nativeErr;
+    }
   }
   return {
-    currentVersion: "2.6.5",
-    latestVersion: "2.6.5",
+    currentVersion: current,
+    latestVersion: current,
     hasUpdate: false,
     releaseUrl: "https://github.com/Chen-jia-shu/Timeflow/releases",
     notes: "",
