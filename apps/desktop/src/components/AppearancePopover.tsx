@@ -73,7 +73,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.6.4");
+  const [appVersion, setAppVersion] = useState<string>("2.6.5");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -135,7 +135,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   const tokens = getCuratedThemeTokens(currentTheme.id, bgIsLight);
   const currentFont =
     allFonts.find((f) => f.id === settings.fontId) ||
-    allFonts.find((f) => f.id === "std-system") ||
+    allFonts.find((f) => f.id === "std-kai") ||
     allFonts[0];
   const currentStampStyle =
     DONE_STAMP_STYLES.find((s) => s.id === settings.doneStampStyle)?.label || "方印";
@@ -496,13 +496,13 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   className="px-2.5 pb-2.5 pt-2 border-t ap-divide space-y-2"
                   style={{ backgroundColor: tokens.popoverBg }}
                 >
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {allFonts.map((f) => (
                       <button
                         key={f.id}
                         type="button"
                         onClick={() => onUpdate({ fontId: f.id })}
-                        className={`${btn(settings.fontId === f.id)} text-left px-2.5 py-2 rounded-lg cursor-pointer`}
+                        className={`${btn(settings.fontId === f.id)} text-center px-2 py-2 rounded-lg cursor-pointer`}
                       >
                         <div
                           className="text-[13px] leading-snug truncate"

@@ -1,38 +1,10 @@
 import type { FontProfile, ThemePreset } from "./types";
 
 /**
- * 6 款精选内置排版字体（瘦金体 / 兰亭行楷 / 系统默认 / 宋体 / 楷体 / 仿宋）。
+ * 3 款精选内置排版字体（楷体 / 仿宋 / 行楷）。
  * 开启 latinTimesNewRoman 后，英文与数字默认全部以 Times New Roman（新罗马字体）渲染。
  */
 export const BUILTIN_FONTS: FontProfile[] = [
-  {
-    id: "cal-shoujin",
-    label: "瘦金体",
-    sample: "",
-    category: "calligraphy",
-    cjkStack: '"FZShouJinShu", "ShouJinTi", "FlowShouJin", "STFangsong", serif'
-  },
-  {
-    id: "cal-wang",
-    label: "兰亭行楷",
-    sample: "",
-    category: "calligraphy",
-    cjkStack: '"STXingkai", "FZXingKai-S04S", "FlowZhiMangXing", "KaiTi", serif'
-  },
-  {
-    id: "std-system",
-    label: "系统默认",
-    sample: "",
-    category: "classic",
-    cjkStack: '"Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", sans-serif'
-  },
-  {
-    id: "std-song",
-    label: "宋体",
-    sample: "",
-    category: "classic",
-    cjkStack: '"Songti SC", "SimSun", "Noto Serif SC", serif'
-  },
   {
     id: "std-kai",
     label: "楷体",
@@ -46,6 +18,13 @@ export const BUILTIN_FONTS: FontProfile[] = [
     sample: "",
     category: "classic",
     cjkStack: '"FangSong", "STFangsong", serif'
+  },
+  {
+    id: "cal-wang",
+    label: "行楷",
+    sample: "",
+    category: "calligraphy",
+    cjkStack: '"STXingkai", "FZXingKai-S04S", "FlowZhiMangXing", "KaiTi", serif'
   }
 ];
 

@@ -324,7 +324,7 @@ export default function App() {
   const activeFont = useMemo(
     () =>
       allFonts.find((f) => f.id === settings.fontId) ||
-      BUILTIN_FONTS.find((f) => f.id === "std-system") ||
+      BUILTIN_FONTS.find((f) => f.id === "std-kai") ||
       BUILTIN_FONTS[0],
     [allFonts, settings.fontId]
   );

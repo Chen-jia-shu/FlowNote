@@ -1221,6 +1221,182 @@ test("v2.3.8: direct Markdown backfill of old-date task emits daily incremental 
   }
 });
 
+test("v2.6.5: paired digest check — editing only `updated` on done task never re-emits old date, while editing visible footprint does", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v265-upd-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "p_upd_noise";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    const dec3Done = new Date("2026-12-03T11:05:00+08:00");
+    const cursorAfterDec3 = new Date("2026-12-03T20:23:00+08:00");
+    const dec4Edit1 = new Date("2026-12-04T21:40:00+08:00");
+    const dec4Edit2 = new Date("2026-12-04T21:45:00+08:00");
+
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 更新时间去噪测试",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [x] 12月3日已完成旧任务 <!-- id:ln_done --> <!-- created:2026-12-01 09:00 --> <!-- done:2026-12-03 11:00 --> <!-- updated:2026-12-03 11:01 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, dec3Done, dec3Done);
+
+    // Seed v2 digest index
+    const seed = store.getChangesReportSince(cursorAfterDec3.toISOString());
+    assert.equal(seed.items.length, 0);
+
+    // 1. Change ONLY `updated` comment on the already-done Dec 3 task
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 更新时间去噪测试",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [x] 12月3日已完成旧任务 <!-- id:ln_done --> <!-- created:2026-12-01 09:00 --> <!-- done:2026-12-03 11:00 --> <!-- updated:2026-12-04 21:40 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, dec4Edit1, dec4Edit1);
+
+    // Check twice with the same overlapping cursor — neither call may falsely emit 2026-12-03
+    for (let pass = 0; pass < 2; pass++) {
+      const report = store.getChangesReportSince(cursorAfterDec3.toISOString());
+      assert.ok(report.items.some((x) => x.kind === "project" && x.id === projId));
+      assert.equal(
+        report.items.find((x) => x.kind === "daily" && x.id === "2026-12-03"),
+        undefined,
+        `Pass ${pass + 1}: editing only <!-- updated:... --> on a done task MUST NOT re-emit 2026-12-03`
+      );
+    }
+
+    // 2. Paired control: now edit visible title of that same Dec 3 task -> MUST emit 2026-12-03
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 更新时间去噪测试",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [x] 12月3日已完成旧任务（补充结论） <!-- id:ln_done --> <!-- created:2026-12-01 09:00 --> <!-- done:2026-12-03 11:00 --> <!-- updated:2026-12-04 21:45 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, dec4Edit2, dec4Edit2);
+
+    const visibleReport = store.getChangesReportSince(cursorAfterDec3.toISOString());
+    const dec3Entry = visibleReport.items.find((x) => x.kind === "daily" && x.id === "2026-12-03");
+    assert.ok(dec3Entry, "Editing visible title of Dec 3 task MUST emit 2026-12-03 project_footprint");
+    assert.equal(dec3Entry.changeReason, "project_footprint");
+    assert.equal(dec3Entry.projectFootprintCount, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v2.6.5: clearing last fallback footprint emits repeatable tombstone both with and without daily/*.md, and recovers on re-backfill", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v265-clear-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "p_clear_tombstone";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    const dec1DailyPath = path.join(store.dailyDir, "2026-12-01.md");
+
+    const seedTime = new Date("2026-12-02T10:00:00+08:00");
+    const cursorTime = new Date("2026-12-03T10:00:00+08:00");
+    const clearTime = new Date("2026-12-04T10:00:00+08:00");
+    const refillTime = new Date("2026-12-04T11:00:00+08:00");
+
+    // 2026-12-01 HAS a physical daily/*.md file; 2026-12-02 has NO physical daily/*.md file (pure project footprint)
+    fs.writeFileSync(dec1DailyPath, "- [x] 日常记录\n", "utf8");
+    fs.utimesSync(dec1DailyPath, seedTime, seedTime);
+
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 清空墓碑测试",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [x] 12月1日唯一足迹 <!-- id:ln_d1 --> <!-- done:2026-12-01 14:00 -->",
+        "- [x] 12月2日唯一足迹（无日文件） <!-- id:ln_d2 --> <!-- done:2026-12-02 15:00 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, seedTime, seedTime);
+
+    // Seed index
+    const seedReport = store.getChangesReportSince(cursorTime.toISOString());
+    assert.equal(seedReport.items.length, 0);
+
+    // Remove BOTH lone fallback footprints
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 清空墓碑测试",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [ ] 尚未完成的新任务 <!-- id:ln_open -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, clearTime, clearTime);
+
+    // First call AND repeated call with the SAME overlapping cursor MUST report BOTH 2026-12-01 and 2026-12-02!
+    for (let pass = 0; pass < 2; pass++) {
+      const report = store.getChangesReportSince(cursorTime.toISOString());
+      const d1 = report.items.find((x) => x.kind === "daily" && x.id === "2026-12-01");
+      const d2 = report.items.find((x) => x.kind === "daily" && x.id === "2026-12-02");
+
+      assert.ok(d1, `Pass ${pass + 1}: cleared day WITH daily/*.md MUST be reported`);
+      assert.equal(d1.changeReason, "project_footprint");
+      assert.equal(d1.projectFootprintCount, 0);
+      assert.equal(d1.footprintCleared, true);
+
+      assert.ok(d2, `Pass ${pass + 1}: cleared day WITHOUT daily/*.md MUST also be reported`);
+      assert.equal(d2.changeReason, "project_footprint");
+      assert.equal(d2.projectFootprintCount, 0);
+      assert.equal(d2.footprintCleared, true);
+    }
+
+    assert.equal(store.getDayFull("2026-12-01").projectFootprints, undefined);
+    assert.equal(store.getDayFull("2026-12-02").projectFootprints, undefined);
+
+    // Re-backfill 2026-12-02 -> clears tombstone and reports projectFootprintCount === 1
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 清空墓碑测试",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [x] 12月2日重新补录足迹 <!-- id:ln_d2_new --> <!-- done:2026-12-02 16:00 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, refillTime, refillTime);
+
+    const refilled = store.getChangesReportSince(cursorTime.toISOString());
+    const d2Refilled = refilled.items.find((x) => x.kind === "daily" && x.id === "2026-12-02");
+    assert.ok(d2Refilled, "Re-backfilled day after clear MUST be reported");
+    assert.equal(d2Refilled.projectFootprintCount, 1);
+    assert.equal(d2Refilled.footprintCleared, undefined);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

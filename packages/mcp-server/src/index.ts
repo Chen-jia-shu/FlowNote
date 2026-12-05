@@ -13,7 +13,7 @@ import {
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.6.4";
+const MCP_VERSION = "2.6.5";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -232,7 +232,10 @@ server.tool(
           outlineCount: c.outlineCount,
           dailyNoteChars: c.dailyNoteChars,
           ...(c.kind === "daily"
-            ? { projectFootprintCount: c.projectFootprintCount ?? 0 }
+            ? {
+                projectFootprintCount: c.projectFootprintCount ?? 0,
+                ...(c.footprintCleared ? { footprintCleared: true } : {})
+              }
             : {}),
           ...(missingAssetCount > 0 ? { missingAssetCount } : {}),
           assetPaths: c.assetPaths,

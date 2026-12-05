@@ -28,7 +28,7 @@ export function isTauriRuntime(): boolean {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   weekMode: "rolling",
-  fontId: "std-system",
+  fontId: "std-kai",
   latinTimesNewRoman: true,
   fontSize: 14,
   lineHeight: 1.65,
@@ -749,7 +749,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.6.4";
+  return "2.6.5";
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
@@ -757,8 +757,8 @@ export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
     return invoke<UpdateCheckResult>("check_github_update");
   }
   return {
-    currentVersion: "2.6.4",
-    latestVersion: "2.6.4",
+    currentVersion: "2.6.5",
+    latestVersion: "2.6.5",
     hasUpdate: false,
     releaseUrl: "https://github.com/Chen-jia-shu/Timeflow/releases",
     notes: "",

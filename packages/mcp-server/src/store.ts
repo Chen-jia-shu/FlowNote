@@ -119,6 +119,7 @@ export interface ChangedFileEntry {
   outlineCount?: number;
   dailyNoteChars?: number;
   projectFootprintCount?: number;
+  footprintCleared?: boolean;
   projectFootprints?: ProjectDayFootprintSummary[];
   assetPaths: string[];
   assets: AssetVerification[];
@@ -812,18 +813,38 @@ export class FlowNoteStore {
   }
 
   private loadFootprintDigestIndex(): {
-    byProjectDate: Record<string, { sha256: string; changedAtMs: number; maxStampMs: number }>;
+    schemaVersion: number;
+    byProjectDate: Record<
+      string,
+      { sha256: string; changedAtMs: number; maxStampMs: number; cleared?: boolean }
+    >;
     projectsSeen: Record<string, number>;
     lineCreatedAt: Record<string, string>;
   } {
-    const empty = { byProjectDate: {}, projectsSeen: {}, lineCreatedAt: {} };
+    const empty = { schemaVersion: 2, byProjectDate: {}, projectsSeen: {}, lineCreatedAt: {} };
     if (!fs.existsSync(this.footprintDigestIndexPath)) return empty;
     try {
       const raw = fs.readFileSync(this.footprintDigestIndexPath, "utf8").trim();
       if (!raw) return empty;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return empty;
+      const preservedCreatedAt =
+        parsed.lineCreatedAt && typeof parsed.lineCreatedAt === "object"
+          ? parsed.lineCreatedAt
+          : {};
+      // Schema v2 switches from raw-line digests to canonical visible-footprint digests.
+      // When upgrading from legacy v1 (missing schemaVersion), re-seed project-date buckets cleanly
+      // as cold-start so upgrading never causes a one-time false alarm across historical dates.
+      if (parsed.schemaVersion !== 2) {
+        return {
+          schemaVersion: 2,
+          byProjectDate: {},
+          projectsSeen: {},
+          lineCreatedAt: preservedCreatedAt
+        };
+      }
       return {
+        schemaVersion: 2,
         byProjectDate:
           parsed.byProjectDate && typeof parsed.byProjectDate === "object"
             ? parsed.byProjectDate
@@ -832,10 +853,7 @@ export class FlowNoteStore {
           parsed.projectsSeen && typeof parsed.projectsSeen === "object"
             ? parsed.projectsSeen
             : {},
-        lineCreatedAt:
-          parsed.lineCreatedAt && typeof parsed.lineCreatedAt === "object"
-            ? parsed.lineCreatedAt
-            : {}
+        lineCreatedAt: preservedCreatedAt
       };
     } catch {
       return empty;
@@ -843,12 +861,16 @@ export class FlowNoteStore {
   }
 
   private saveFootprintDigestIndex(index: {
-    byProjectDate: Record<string, { sha256: string; changedAtMs: number; maxStampMs: number }>;
+    schemaVersion: number;
+    byProjectDate: Record<
+      string,
+      { sha256: string; changedAtMs: number; maxStampMs: number; cleared?: boolean }
+    >;
     projectsSeen: Record<string, number>;
     lineCreatedAt: Record<string, string>;
   }): void {
     try {
-      this.atomicWrite(this.footprintDigestIndexPath, JSON.stringify(index, null, 2));
+      this.atomicWrite(this.footprintDigestIndexPath, JSON.stringify({ ...index, schemaVersion: 2 }, null, 2));
     } catch {
       // ignore if read-only filesystem
     }
@@ -1533,13 +1555,27 @@ export class FlowNoteStore {
 
     // Scan projects first so we also know if any modified project produced fallback footprints or backfilled old dates
     const projectFootprintTouchedDates = new Map<string, number>();
+    const footprintClearedDates = new Set<string>();
+    const EMPTY_FOOTPRINT_DIGEST = sha256Hex("__empty__");
     const prevDigestIndex = this.loadFootprintDigestIndex();
     const nextDigestIndex = {
+      schemaVersion: 2,
       byProjectDate: { ...prevDigestIndex.byProjectDate },
       projectsSeen: { ...prevDigestIndex.projectsSeen },
       lineCreatedAt: { ...prevDigestIndex.lineCreatedAt }
     };
     let digestIndexDirty = false;
+
+    const extractStampYmdAndHm = (
+      stamp: string | undefined
+    ): { ymd: string; hhmm: string; normalized: string } | null => {
+      if (!stamp) return null;
+      const s = stamp.trim().replace("T", " ");
+      const m = s.match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2}))?/);
+      if (!m || !DATE_RE.test(m[1])) return null;
+      const hhmm = m[2] ? m[2].padStart(5, "0") : "";
+      return { ymd: m[1], hhmm, normalized: hhmm ? `${m[1]} ${hhmm}` : m[1] };
+    };
 
     for (const f of fs.readdirSync(this.projectsDir).filter((name) => name.endsWith(".md"))) {
       const id = f.slice(0, -3);
@@ -1561,7 +1597,9 @@ export class FlowNoteStore {
       const assetChanged = assetEval.modifiedChanged || assetEval.missingChanged;
       const migrationChanged = projMigrations.some((m) => m.epochMs >= sinceMs);
 
-      // Parse dated outline status lines & progress log lines to compute per-(projectId, date) footprint digests
+      // Parse dated outline status lines & progress log lines using the EXACT same visible-footprint
+      // semantics as `getDayProjectFootprints`, so edits to non-displayed comments (e.g. `updated`
+      // on an already-done task) NEVER cause false old-date footprint alarms.
       const notesAnchorIdx = raw.indexOf("<!-- flownote:notes-start -->");
       const notesHdrIdx = raw.indexOf("\n## 任务笔记\n");
       const notesSplit =
@@ -1571,30 +1609,43 @@ export class FlowNoteStore {
       const mainBody = logSplit >= 0 ? beforeNotes.slice(0, logSplit) : beforeNotes;
       const logBody = logSplit >= 0 ? beforeNotes.slice(logSplit) : "";
 
+      const projectCreatedYmd = extractStampYmdAndHm(meta.createdAt)?.ymd ?? "";
+
       const dateBuckets = new Map<
         string,
-        { lines: Set<string>; maxStampMs: number; stampHit: boolean }
+        { entries: string[]; maxStampMs: number; stampHit: boolean }
       >();
-      const recordDatedLine = (d: string, hhmm: string, signature: string) => {
+      const recordCanonicalEntry = (d: string, hhmm: string, canonicalSig: string) => {
         if (!DATE_RE.test(d)) return;
         const fullStamp = hhmm ? `${d} ${hhmm}` : d;
         const stampMs = this.parseFootprintStampMs(fullStamp, d);
         const hit = contentChanged && (hhmm ? stampMs >= sinceMs : d > sinceYmd);
         let bucket = dateBuckets.get(d);
         if (!bucket) {
-          bucket = { lines: new Set<string>(), maxStampMs: 0, stampHit: false };
+          bucket = { entries: [], maxStampMs: 0, stampHit: false };
           dateBuckets.set(d, bucket);
         }
-        bucket.lines.add(signature);
+        bucket.entries.push(canonicalSig);
         if (stampMs > bucket.maxStampMs) bucket.maxStampMs = stampMs;
         if (hit) bucket.stampHit = true;
       };
 
+      const parsedRows: Array<{
+        indent: number;
+        text: string;
+        lineId: string;
+        box?: string;
+        doingStamp?: string;
+        doneStamp?: string;
+        updStamp?: string;
+        creStamp?: string;
+      }> = [];
+
       for (const rawLn of mainBody.split(/\r?\n/)) {
-        const trimmed = rawLn.trim();
-        if (!trimmed) continue;
-        const idMatch = trimmed.match(/<!--\s*id:([a-zA-Z0-9_-]+)\s*-->/);
-        const creMatch = trimmed.match(/<!--\s*created:([^>]+?)\s*-->/);
+        const trimmedStart = rawLn.trimStart();
+        if (!trimmedStart) continue;
+        const idMatch = rawLn.match(/<!--\s*id:([a-zA-Z0-9_-]+)\s*-->/);
+        const creMatch = rawLn.match(/<!--\s*created:([^>]+?)\s*-->/);
         if (idMatch && creMatch) {
           const lineKey = `${id}:${idMatch[1].trim()}`;
           const creVal = creMatch[1].trim();
@@ -1603,28 +1654,105 @@ export class FlowNoteStore {
             digestIndexDirty = true;
           }
         }
-        const stampMatches = trimmed.matchAll(
-          /<!--\s*(?:done|doing|created):(\d{4}-\d{2}-\d{2})(\s+\d{2}:\d{2})?\s*-->/g
-        );
-        for (const sm of stampMatches) {
-          recordDatedLine(sm[1], sm[2] ? sm[2].trim() : "", trimmed);
-        }
+        const isDash = trimmedStart.startsWith("- ");
+        const isNumbered = !isDash && /^\d+\.\s+/.test(trimmedStart);
+        if (!isDash && !isNumbered) continue;
+        const indent = this.getLineIndent(rawLn);
+        const boxMatch = isDash ? trimmedStart.match(/^-\s*\[([ xX\-~])\]\s*/) : null;
+        const doingMatch = rawLn.match(/<!--\s*doing:([^>]+?)\s*-->/);
+        const doneMatch = rawLn.match(/<!--\s*done:([^>]+?)\s*-->/);
+        const updMatch = rawLn.match(/<!--\s*updated:([^>]+?)\s*-->/);
+        const cleanTxt = (isNumbered
+          ? trimmedStart.replace(/^\d+\.\s+/, "")
+          : trimmedStart.replace(/^-\s*(\[[ xX\-~]\]\s*)?/, "")
+        )
+          .replace(/\s*<!--[^>]*-->/g, "")
+          .replace(/<[^>]+>/g, "")
+          .trim();
+        if (!cleanTxt) continue;
+        parsedRows.push({
+          indent,
+          text: cleanTxt,
+          lineId: idMatch ? idMatch[1].trim() : "",
+          box: boxMatch ? boxMatch[1].toLowerCase() : undefined,
+          doingStamp: doingMatch?.[1]?.trim(),
+          doneStamp: doneMatch?.[1]?.trim(),
+          updStamp: updMatch?.[1]?.trim(),
+          creStamp: creMatch?.[1]?.trim()
+        });
       }
+
+      const buildBreadcrumb = (rowIdx: number): string => {
+        const target = parsedRows[rowIdx];
+        if (!target) return "";
+        if (target.indent <= 0) return target.text;
+        const ancestors: string[] = [];
+        let needed = target.indent - 1;
+        for (let p = rowIdx - 1; p >= 0 && needed >= 0; p--) {
+          if (parsedRows[p].indent === needed) {
+            ancestors.unshift(parsedRows[p].text);
+            needed -= 1;
+          }
+        }
+        return ancestors.length > 0 ? `${ancestors.join(" › ")} › ${target.text}` : target.text;
+      };
+
+      parsedRows.forEach((row, rowIdx) => {
+        const label = buildBreadcrumb(rowIdx);
+        if (row.box === "x") {
+          // Strict completion semantics: when `doneStamp` exists, ignore `updStamp` completely!
+          const eff = extractStampYmdAndHm(row.doneStamp ? row.doneStamp : row.updStamp);
+          if (eff) {
+            recordCanonicalEntry(
+              eff.ymd,
+              eff.hhmm,
+              `task|${row.lineId}|done|${eff.normalized}|${label}`
+            );
+          }
+        } else if (row.box === "-" || row.box === "~") {
+          // Authoritative single doing timestamp: doingStamp -> updStamp -> creStamp
+          const eff = extractStampYmdAndHm(row.doingStamp || row.updStamp || row.creStamp);
+          if (eff) {
+            recordCanonicalEntry(
+              eff.ymd,
+              eff.hhmm,
+              `task|${row.lineId}|doing|${eff.normalized}|${label}`
+            );
+          }
+        } else if (row.creStamp) {
+          const eff = extractStampYmdAndHm(row.creStamp);
+          if (eff && eff.ymd !== projectCreatedYmd) {
+            recordCanonicalEntry(
+              eff.ymd,
+              eff.hhmm,
+              `task|${row.lineId}|todo|${eff.normalized}|${label}`
+            );
+          }
+        }
+      });
 
       for (const rawLn of logBody.split(/\r?\n/)) {
         const trimmed = rawLn.trim();
-        const lm = trimmed.match(/^-\s*`(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?[^`]*`\s*(.+)$/);
+        const lm = trimmed.match(/^-\s*`([^`]+)`\s*(.+)$/);
         if (lm) {
-          recordDatedLine(lm[1], lm[2] ?? "", trimmed);
+          const eff = extractStampYmdAndHm(lm[1]);
+          if (eff) {
+            recordCanonicalEntry(
+              eff.ymd,
+              eff.hhmm,
+              `log|${lm[1].trim()}|${lm[2].trim()}`
+            );
+          }
         }
       }
 
       const projectPreviouslySeen = prevDigestIndex.projectsSeen[id] !== undefined;
       for (const [d, bucket] of dateBuckets.entries()) {
-        const digest = sha256Hex(Array.from(bucket.lines).sort().join("\n"));
+        // Ordered canonical join preserves task order changes while ignoring invisible comments like `updated`
+        const digest = sha256Hex(bucket.entries.join("\n"));
         const key = `${id}:${d}`;
         const prev = prevDigestIndex.byProjectDate[key];
-        if (prev && prev.sha256 === digest) {
+        if (prev && !prev.cleared && prev.sha256 === digest) {
           // Unchanged date bucket: emit ONLY if its previously recorded change/stamp is >= sinceMs
           if (prev.changedAtMs >= sinceMs) {
             projectFootprintTouchedDates.set(
@@ -1637,8 +1765,8 @@ export class FlowNoteStore {
               Math.max(projectFootprintTouchedDates.get(d) ?? 0, bucket.maxStampMs)
             );
           }
-        } else if (prev && prev.sha256 !== digest) {
-          // Real modification or backfill on an existing date bucket!
+        } else if (prev && (prev.cleared || prev.sha256 !== digest)) {
+          // Real modification, re-backfill after clear, or visible content/order change on an existing date bucket!
           const changedAtMs = Math.max(nowMs, stat.mtimeMs);
           nextDigestIndex.byProjectDate[key] = {
             sha256: digest,
@@ -1684,20 +1812,39 @@ export class FlowNoteStore {
         }
       }
 
-      if (projectPreviouslySeen && contentChanged) {
+      // Handle dates whose fallback footprints were cleared (persisting repeatable tombstones!)
+      if (projectPreviouslySeen) {
         const prefix = `${id}:`;
         for (const existingKey of Object.keys(prevDigestIndex.byProjectDate)) {
           if (!existingKey.startsWith(prefix)) continue;
           const existingDate = existingKey.slice(prefix.length);
-          if (!dateBuckets.has(existingDate)) {
-            delete nextDigestIndex.byProjectDate[existingKey];
-            digestIndexDirty = true;
+          if (dateBuckets.has(existingDate)) continue;
+          const prevEntry = prevDigestIndex.byProjectDate[existingKey];
+          if (prevEntry?.cleared) {
+            // Existing persisted clear tombstone: stays repeatable across overlapping cursor retries
+            if (prevEntry.changedAtMs >= sinceMs) {
+              projectFootprintTouchedDates.set(
+                existingDate,
+                Math.max(projectFootprintTouchedDates.get(existingDate) ?? 0, prevEntry.changedAtMs)
+              );
+              footprintClearedDates.add(existingDate);
+            }
+          } else if (contentChanged) {
+            // Transition from non-empty -> cleared: persist tombstone instead of deleting!
             const changedAtMs = Math.max(nowMs, stat.mtimeMs);
+            nextDigestIndex.byProjectDate[existingKey] = {
+              sha256: EMPTY_FOOTPRINT_DIGEST,
+              changedAtMs,
+              maxStampMs: 0,
+              cleared: true
+            };
+            digestIndexDirty = true;
             if (changedAtMs >= sinceMs) {
               projectFootprintTouchedDates.set(
                 existingDate,
                 Math.max(projectFootprintTouchedDates.get(existingDate) ?? 0, changedAtMs)
               );
+              footprintClearedDates.add(existingDate);
             }
           }
         }
@@ -1743,7 +1890,7 @@ export class FlowNoteStore {
       }
     }
 
-    // Union of daily/*.md files, footprints.json date keys, and dates with modified project footprints
+    // Union of daily/*.md files, footprints.json date keys, and dates with modified/cleared project footprints
     const candidateDailyDates = new Set<string>();
     for (const f of fs.readdirSync(this.dailyDir).filter((name) => name.endsWith(".md"))) {
       const date = f.slice(0, -3);
@@ -1781,8 +1928,15 @@ export class FlowNoteStore {
       if (contentChanged || assetChanged || migrationChanged || footprintChanged) {
         const { lines, dailyNote } = splitDailyRaw(raw);
         const dayFootprints = this.getDayProjectFootprints(date);
-        // If `!fileExists` and footprints were neither active nor explicitly recorded in `fpMap[date]`, skip false alarm
-        if (!fileExists && dayFootprints.length === 0 && !fpMap[date] && dayMigrations.length === 0) {
+        const isClearedFootprint = footprintClearedDates.has(date) && dayFootprints.length === 0;
+        // If `!fileExists` and footprints were neither active, explicitly recorded in `fpMap[date]`, nor cleared via tombstone, skip false alarm
+        if (
+          !fileExists &&
+          dayFootprints.length === 0 &&
+          !fpMap[date] &&
+          dayMigrations.length === 0 &&
+          !isClearedFootprint
+        ) {
           continue;
         }
         const textSha = sha256Hex(raw);
@@ -1817,6 +1971,7 @@ export class FlowNoteStore {
           outlineCount: lines.length,
           dailyNoteChars: dailyNote.trim().length,
           projectFootprintCount: dayFootprints.length,
+          ...(isClearedFootprint ? { footprintCleared: true } : {}),
           ...(dayFootprints.length > 0 ? { projectFootprints: dayFootprints } : {}),
           assetPaths,
           assets,
