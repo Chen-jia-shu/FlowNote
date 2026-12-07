@@ -749,7 +749,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.7.0";
+  return "2.7.1";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -764,7 +764,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.7.0");
+  const current = await getAppVersion().catch(() => "2.7.1");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");
@@ -774,7 +774,7 @@ export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
         const ctrl = new AbortController();
         const tid = window.setTimeout(() => ctrl.abort(), 10000);
         const res = await fetch(
-          "https://api.github.com/repos/Chen-jia-shu/Timeflow/releases/latest",
+          "https://api.github.com/repos/Chen-jia-shu/FlowNote/releases/latest",
           {
             headers: { Accept: "application/vnd.github+json" },
             signal: ctrl.signal,
@@ -803,7 +803,7 @@ export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
             currentVersion: current,
             latestVersion: latest,
             hasUpdate: compareSemverStr(latest, current) > 0,
-            releaseUrl: j.html_url || `https://github.com/Chen-jia-shu/Timeflow/releases/tag/${tag}`,
+            releaseUrl: j.html_url || `https://github.com/Chen-jia-shu/FlowNote/releases/tag/${tag}`,
             notes: j.body || "",
             publishedAt: j.published_at || "",
             assets
@@ -819,7 +819,7 @@ export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
     currentVersion: current,
     latestVersion: current,
     hasUpdate: false,
-    releaseUrl: "https://github.com/Chen-jia-shu/Timeflow/releases",
+    releaseUrl: "https://github.com/Chen-jia-shu/FlowNote/releases",
     notes: "",
     publishedAt: "",
     assets: []

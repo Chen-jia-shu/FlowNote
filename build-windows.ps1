@@ -11,6 +11,6 @@ Write-Host "==> [3/3] 编译 Windows 桌面置顶便签安装包 (NSIS .exe & .m
 npm run tauri:build
 
 Write-Host "`n构建完成！安装包位于：" -ForegroundColor Cyan
-Write-Host "  apps\desktop\src-tauri\target\release\bundle\nsis\FlowNote_2.7.0_x64-setup.exe"
-Write-Host "  apps\desktop\src-tauri\target\release\bundle\msi\FlowNote_2.7.0_x64_en-US.msi"
+Write-Host "  apps\desktop\src-tauri\target\release\bundle\nsis\FlowNote_2.7.1_x64-setup.exe"
+Write-Host "  apps\desktop\src-tauri\target\release\bundle\msi\FlowNote_2.7.1_x64_en-US.msi"
 Write-Host "  apps\desktop\src-tauri\target\release\flownote-desktop.exe (绿色单文件可直接运行，可重命名为 FlowNote.exe)"

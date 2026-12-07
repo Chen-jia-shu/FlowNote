@@ -1233,9 +1233,9 @@ fn parse_semver(v: &str) -> (u32, u32, u32) {
 async fn check_github_update() -> Result<UpdateCheckResult, String> {
     tauri::async_runtime::spawn_blocking(|| -> Result<UpdateCheckResult, String> {
         let current = env!("CARGO_PKG_VERSION").to_string();
-        let api_url = "https://api.github.com/repos/Chen-jia-shu/Timeflow/releases/latest";
-        let web_latest_url = "https://github.com/Chen-jia-shu/Timeflow/releases/latest";
-        let ua = format!("Timeflow/{}", current);
+        let api_url = "https://api.github.com/repos/Chen-jia-shu/FlowNote/releases/latest";
+        let web_latest_url = "https://github.com/Chen-jia-shu/FlowNote/releases/latest";
+        let ua = format!("FlowNote/{}", current);
 
         let fetch_url = |url: &str, accept: &str| -> Result<String, String> {
             #[cfg(target_os = "windows")]
@@ -1355,7 +1355,7 @@ if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
 
         let build_default_assets = |tag: &str, ver: &str| -> Vec<ReleaseAssetInfo> {
             let base = format!(
-                "https://github.com/Chen-jia-shu/Timeflow/releases/download/{}",
+                "https://github.com/Chen-jia-shu/FlowNote/releases/download/{}",
                 tag
             );
             vec![
@@ -1399,7 +1399,7 @@ if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
             let release_url = parsed
                 .get("html_url")
                 .and_then(|v| v.as_str())
-                .unwrap_or("https://github.com/Chen-jia-shu/Timeflow/releases")
+                .unwrap_or("https://github.com/Chen-jia-shu/FlowNote/releases")
                 .to_string();
             let notes = parsed
                 .get("body")
@@ -1465,7 +1465,7 @@ if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
             .to_string();
         let latest = tag.trim_start_matches(['v', 'V']).to_string();
         let release_url = format!(
-            "https://github.com/Chen-jia-shu/Timeflow/releases/tag/{}",
+            "https://github.com/Chen-jia-shu/FlowNote/releases/tag/{}",
             tag
         );
         let assets = build_default_assets(&tag, &latest);
@@ -1697,14 +1697,15 @@ fn open_external_url(url: String) -> Result<(), String> {
 
 fn is_allowed_release_url(url: &str) -> bool {
     let u = url.trim();
-    u.starts_with("https://github.com/Chen-jia-shu/Timeflow/")
+    u.starts_with("https://github.com/Chen-jia-shu/FlowNote/")
+        || u.starts_with("https://github.com/Chen-jia-shu/Timeflow/")
         || u.starts_with("https://objects.githubusercontent.com/")
         || u.starts_with("https://release-assets.githubusercontent.com/")
 }
 
 /// Downloads the latest GitHub Release asset, verifies SHA256 against SHA256SUMS.txt,
 /// overwrites the existing executable in-place (Portable ZIP direct swap OR NSIS silent overwrite),
-/// and relaunches the newly updated Timeflow automatically.
+/// and relaunches the newly updated FlowNote automatically.
 #[tauri::command]
 async fn download_and_install_update(
     app: AppHandle,
@@ -1734,7 +1735,7 @@ async fn download_and_install_update(
         let current_exe_name = current_exe
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("Timeflow.exe")
+            .unwrap_or("FlowNote.exe")
             .to_string();
         let is_nsis_installed = current_dir.join("uninstall.exe").exists();
 
@@ -1781,7 +1782,7 @@ async fn download_and_install_update(
                     );
                 };
 
-                let stage_dir = std::env::temp_dir().join("Timeflow-update");
+                let stage_dir = std::env::temp_dir().join("FlowNote-update");
                 let _ = fs::remove_dir_all(&stage_dir);
                 fs::create_dir_all(&stage_dir).map_err(|e| e.to_string())?;
 
@@ -1795,12 +1796,17 @@ async fn download_and_install_update(
                 let ps_dl = r#"
 param($url, $outFile)
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 3072 -bor 12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
 try {
   Invoke-WebRequest -Uri $url -OutFile $outFile -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 180
 } catch {
+  $psMsg = $_.Exception.Message
   & curl.exe -fsSL --max-time 180 -o $outFile $url
-  if ($LASTEXITCODE -ne 0) { throw }
+  if ($LASTEXITCODE -ne 0) {
+    [Console]::Error.WriteLine($psMsg)
+    exit 1
+  }
 }
 Unblock-File -Path $outFile -ErrorAction SilentlyContinue
 "#;
@@ -1822,11 +1828,13 @@ Unblock-File -Path $outFile -ErrorAction SilentlyContinue
                     .output()
                     .map_err(|e| e.to_string())?;
                 if !dl_out.status.success() || !downloaded_file.exists() {
-                    let err_msg = String::from_utf8_lossy(&dl_out.stderr).trim().to_string();
-                    return Err(format!(
-                        "下载失败：{}",
-                        if err_msg.is_empty() { "请检查网络后重试" } else { &err_msg }
-                    ));
+                    let raw_err = String::from_utf8_lossy(&dl_out.stderr);
+                    let brief = raw_err
+                        .lines()
+                        .map(|l| l.trim())
+                        .find(|l| !l.is_empty())
+                        .unwrap_or("请检查网络或点击右侧打开发布页手动下载");
+                    return Err(format!("下载失败：{}", brief.chars().take(120).collect::<String>()));
                 }
 
                 // Verify SHA256 if SHA256SUMS.txt is published with the release
