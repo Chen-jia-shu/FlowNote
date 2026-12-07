@@ -172,6 +172,10 @@ interface ProjectNotesEditorProps {
   placeholder?: string;
   /** Disable collapsing header (e.g. when notes editor is the primary view in DailyNotesView) */
   disableCollapse?: boolean;
+  /** Optional extra action buttons rendered inside the header bar (e.g. 汇总随记 / AI 整理) */
+  headerExtra?: React.ReactNode;
+  /** Hide the built-in focus mode toggle button (e.g. when already mounted inside a Focus Modal) */
+  hideFocusToggle?: boolean;
 }
 
 export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
@@ -189,7 +193,9 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   onExportProjectMd,
   titleLabel,
   placeholder,
-  disableCollapse = false
+  disableCollapse = false,
+  headerExtra,
+  hideFocusToggle = false
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -517,7 +523,9 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
           )}
         </button>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center flex-wrap gap-1 shrink-0">
+          {!isCollapsed && headerExtra}
+
           {!isCollapsed && (
             <div
               className="inline-flex items-center rounded-md p-0.5 border border-current/15 text-[10.5px]"
@@ -591,26 +599,28 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              if (collapsed) setCollapsed(false);
-              onToggleFocusMode();
-            }}
-            title={focusMode ? "退出专注模式，恢复显示上方内容" : "收起上方区块，进入专注写作视野"}
-            className="px-2 py-0.5 rounded border text-[10.5px] cursor-pointer transition-colors"
-            style={
-              focusMode
-                ? {
-                    borderColor: hexToRgba(accentColor, 0.6),
-                    backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.2 : 0.28),
-                    fontWeight: 600
-                  }
-                : { borderColor: "currentColor", opacity: 0.72 }
-            }
-          >
-            {focusMode ? "↙ 退出专注" : "⤢ 专注笔记"}
-          </button>
+          {!hideFocusToggle && (
+            <button
+              type="button"
+              onClick={() => {
+                if (collapsed) setCollapsed(false);
+                onToggleFocusMode();
+              }}
+              title={focusMode ? "退出专注模式，恢复显示上方内容" : "收起上方区块，进入专注写作视野"}
+              className="px-2 py-0.5 rounded border text-[10.5px] cursor-pointer transition-colors"
+              style={
+                focusMode
+                  ? {
+                      borderColor: hexToRgba(accentColor, 0.6),
+                      backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.2 : 0.28),
+                      fontWeight: 600
+                    }
+                  : { borderColor: "currentColor", opacity: 0.72 }
+              }
+            >
+              {focusMode ? "↙ 退出专注" : "⤢ 专注笔记"}
+            </button>
+          )}
         </div>
       </div>
 

@@ -186,6 +186,14 @@ import { HeaderGeoClock, formatCompactHM, formatCoordPair } from "./components/H
 import { DailyNotesView } from "./components/DailyNotesView";
 import { TimelineOverviewView } from "./components/TimelineOverviewView";
 import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
+import {
+  LineMemoBadge,
+  LineMemoCard,
+  LineMemoFocusModal,
+  LineMemoSnippet,
+  type LineMemoPatch
+} from "./components/LineMemoControls";
+import { buildOutlineBreadcrumb } from "./lineMemoUtils";
 
 export default function App() {
   const todayYMD = useMemo(() => getTodayYMD(), []);
@@ -301,6 +309,28 @@ export default function App() {
   } | null>(null);
   const [copiedWeeklyRowId, setCopiedWeeklyRowId] = useState<string | null>(null);
   const copiedWeeklyTimerRef = useRef<number | null>(null);
+  const [weeklyExpandedMemoKeys, setWeeklyExpandedMemoKeys] = useState<Record<string, boolean>>({});
+  const [weeklyActivePopoverKey, setWeeklyActivePopoverKey] = useState<string | null>(null);
+  const [weeklyFocusMemo, setWeeklyFocusMemo] = useState<{
+    ymd: string;
+    lineId: string;
+    logId?: string;
+  } | null>(null);
+  const weeklyMemoOpenMode =
+    settings.memoWeekForcePopover !== false ? "popover" : settings.memoOpenMode ?? "inline";
+  const memoCollapsedStyle = settings.memoCollapsedStyle ?? "badge";
+  const memoContentStyle = settings.memoContentStyle ?? "freeform";
+  const toggleWeeklyLineMemo = useCallback(
+    (ymd: string, lineId: string) => {
+      const key = `${ymd}:${lineId}`;
+      if (weeklyMemoOpenMode === "inline") {
+        setWeeklyExpandedMemoKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+      } else {
+        setWeeklyActivePopoverKey((prev) => (prev === key ? null : key));
+      }
+    },
+    [weeklyMemoOpenMode]
+  );
   const appearanceOpenRef = useRef<boolean>(false);
   const appearanceBusyRef = useRef<boolean>(false);
   const popoverRef = useRef(popover);
@@ -4183,6 +4213,19 @@ export default function App() {
                   </button>
                 )}
 
+                <LineMemoBadge
+                  line={line}
+                  contentStyle={memoContentStyle}
+                  isOpen={
+                    weeklyMemoOpenMode === "inline"
+                      ? Boolean(weeklyExpandedMemoKeys[`${ymd}:${line.id}`])
+                      : weeklyActivePopoverKey === `${ymd}:${line.id}`
+                  }
+                  accentColor={settings.headerColor}
+                  bgIsLight={bgIsLight}
+                  onToggle={() => toggleWeeklyLineMemo(ymd, line.id)}
+                />
+
                 {(() => {
                   const plainText = stripHtml(line.html);
                   const hasCopyable = plainText.length > 0;
@@ -4387,7 +4430,64 @@ export default function App() {
                 )}
               </div>
             )}
+
+            <LineMemoSnippet
+              line={line}
+              collapsedStyle={memoCollapsedStyle}
+              contentStyle={memoContentStyle}
+              isInlineOpen={
+                weeklyMemoOpenMode === "inline" &&
+                Boolean(weeklyExpandedMemoKeys[`${ymd}:${line.id}`])
+              }
+              accentColor={settings.headerColor}
+              onOpen={() => toggleWeeklyLineMemo(ymd, line.id)}
+            />
+
+            {weeklyMemoOpenMode === "inline" &&
+              Boolean(weeklyExpandedMemoKeys[`${ymd}:${line.id}`]) && (
+                <LineMemoCard
+                  line={line}
+                  contentStyle={memoContentStyle}
+                  variant="inline"
+                  accentColor={settings.headerColor}
+                  bgIsLight={bgIsLight}
+                  onUpdateMemo={(patch: LineMemoPatch) =>
+                    mutateDay(ymd, (prev) =>
+                      prev.map((l) => (l.id === line.id ? { ...l, ...patch } : l))
+                    )
+                  }
+                  onOpenFocus={(logId) => setWeeklyFocusMemo({ ymd, lineId: line.id, logId })}
+                  onClose={() =>
+                    setWeeklyExpandedMemoKeys((prev) => ({
+                      ...prev,
+                      [`${ymd}:${line.id}`]: false
+                    }))
+                  }
+                />
+              )}
           </div>
+
+          {weeklyMemoOpenMode === "popover" &&
+            weeklyActivePopoverKey === `${ymd}:${line.id}` && (
+              <LineMemoCard
+                line={line}
+                contentStyle={memoContentStyle}
+                variant="popover"
+                popoverAlign="left"
+                accentColor={settings.headerColor}
+                bgIsLight={bgIsLight}
+                onUpdateMemo={(patch: LineMemoPatch) =>
+                  mutateDay(ymd, (prev) =>
+                    prev.map((l) => (l.id === line.id ? { ...l, ...patch } : l))
+                  )
+                }
+                onOpenFocus={(logId) => {
+                  setWeeklyActivePopoverKey(null);
+                  setWeeklyFocusMemo({ ymd, lineId: line.id, logId });
+                }}
+                onClose={() => setWeeklyActivePopoverKey(null)}
+              />
+            )}
         </div>
       );
     });
@@ -7128,6 +7228,34 @@ ${md}` : md;
           </span>
         </div>
       )}
+      {weeklyFocusMemo && (() => {
+        const dayList = notes[weeklyFocusMemo.ymd] || [];
+        const targetIdx = dayList.findIndex((l) => l.id === weeklyFocusMemo.lineId);
+        const targetLine = targetIdx >= 0 ? dayList[targetIdx] : null;
+        if (!targetLine) return null;
+        return (
+          <LineMemoFocusModal
+            line={targetLine}
+            ownerLabel={`每日待办 · ${weeklyFocusMemo.ymd}`}
+            breadcrumbs={buildOutlineBreadcrumb(dayList, targetIdx)}
+            contentStyle={memoContentStyle}
+            initialLogId={weeklyFocusMemo.logId}
+            flowNoteDir={flowNoteDir}
+            accentColor={settings.headerColor}
+            bgIsLight={bgIsLight}
+            firstLineIndent={Boolean(settings.notesFirstLineIndent)}
+            onToggleFirstLineIndent={() =>
+              updateSettings({ notesFirstLineIndent: !settings.notesFirstLineIndent })
+            }
+            onUpdateMemo={(patch: LineMemoPatch) =>
+              mutateDay(weeklyFocusMemo.ymd, (prev) =>
+                prev.map((l) => (l.id === targetLine.id ? { ...l, ...patch } : l))
+              )
+            }
+            onClose={() => setWeeklyFocusMemo(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

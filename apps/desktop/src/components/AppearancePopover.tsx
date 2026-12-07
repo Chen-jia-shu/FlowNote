@@ -60,7 +60,7 @@ interface AppearancePopoverProps {
   onClose: () => void;
 }
 
-type FoldSection = "theme" | "font" | "typo" | "stamp" | "navDetail" | "reminder" | "ai";
+type FoldSection = "theme" | "font" | "typo" | "stamp" | "memo" | "navDetail" | "reminder" | "ai";
 
 export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   settings,
@@ -75,7 +75,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.5");
+  const [appVersion, setAppVersion] = useState<string>("2.7.6");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -94,6 +94,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     font: false,
     typo: false,
     stamp: false,
+    memo: false,
     navDetail: false,
     reminder: false,
     ai: false
@@ -741,6 +742,115 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         <span className="text-[10px] ap-muted tabular-nums">18:37</span>
                       )}
                     </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Collapsible: 待办随记交互设置 */}
+            <div className="ap-row-border">
+              <button
+                type="button"
+                onClick={() => toggleFold("memo")}
+                className="ap-row ap-row-btn"
+              >
+                <span>待办随记</span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] ap-muted">
+                  <span>
+                    {(settings.memoOpenMode || "inline") === "inline" ? "行内折叠" : "悬浮便签"} ·{" "}
+                    {(settings.memoContentStyle || "freeform") === "freeform" ? "单块" : "时间戳"}
+                  </span>
+                  <span className="text-[10px]">{openFold.memo ? "▾" : "▸"}</span>
+                </span>
+              </button>
+              {openFold.memo && (
+                <div
+                  className="px-3 pb-3 pt-2 border-t ap-divide space-y-2.5 text-[11px]"
+                  style={{ backgroundColor: tokens.popoverBg }}
+                >
+                  <div className="space-y-1">
+                    <div className="text-[10.5px] ap-muted">展开形态</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onUpdate({ memoOpenMode: "inline" })}
+                        className={`${btn((settings.memoOpenMode || "inline") === "inline")} py-1.5 px-2 rounded-lg text-left cursor-pointer`}
+                      >
+                        <div className="font-medium text-[11px]">行内折叠</div>
+                        <div className="text-[9.5px] opacity-65">待办正下方展开</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdate({ memoOpenMode: "popover" })}
+                        className={`${btn((settings.memoOpenMode || "inline") === "popover")} py-1.5 px-2 rounded-lg text-left cursor-pointer`}
+                      >
+                        <div className="font-medium text-[11px]">悬浮便签</div>
+                        <div className="text-[9.5px] opacity-65">行旁浮卡，零位移</div>
+                      </button>
+                    </div>
+                    <label className="flex items-center gap-1.5 pt-1 cursor-pointer select-none text-[10.5px] opacity-85">
+                      <input
+                        type="checkbox"
+                        checked={settings.memoWeekForcePopover !== false}
+                        onChange={(e) => onUpdate({ memoWeekForcePopover: e.target.checked })}
+                        className="accent-current"
+                      />
+                      <span>周视图栏宽较窄，默认单独使用悬浮便签</span>
+                    </label>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[10.5px] ap-muted">收起态展示</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onUpdate({ memoCollapsedStyle: "badge" })}
+                        className={`${btn((settings.memoCollapsedStyle || "badge") === "badge")} py-1 px-2 rounded-md text-[10.5px] cursor-pointer`}
+                      >
+                        仅图标（悬停速览）
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdate({ memoCollapsedStyle: "snippet" })}
+                        className={`${btn((settings.memoCollapsedStyle || "badge") === "snippet")} py-1 px-2 rounded-md text-[10.5px] cursor-pointer`}
+                      >
+                        图标 + 1行摘要
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[10.5px] ap-muted">记录形态</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onUpdate({ memoContentStyle: "freeform" })}
+                        className={`${btn((settings.memoContentStyle || "freeform") === "freeform")} py-1 px-2 rounded-md text-[10.5px] cursor-pointer`}
+                      >
+                        单块自由随记
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdate({ memoContentStyle: "timeline" })}
+                        className={`${btn((settings.memoContentStyle || "freeform") === "timeline")} py-1 px-2 rounded-md text-[10.5px] cursor-pointer`}
+                      >
+                        时间戳多条随记
+                      </button>
+                    </div>
+                    <div className="text-[9.5px] ap-muted leading-relaxed">
+                      单块自由随记同样会在底层写入隐藏时间戳（created / updated），方便知识库与外部 AI 精准增量归纳。
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 pt-1 border-t border-current/10">
+                    <div className="text-[10.5px] ap-muted">AI 整理随记附加要求（选填）</div>
+                    <textarea
+                      rows={2}
+                      value={settings.memoAiCustomPrompt || ""}
+                      onChange={(e) => onUpdate({ memoAiCustomPrompt: e.target.value })}
+                      placeholder="留空即用通用高质量默认提示词；也可按需补充个人写作风格要求…"
+                      className="w-full rounded-lg border border-current/15 bg-transparent px-2 py-1.5 text-[10.5px] leading-relaxed outline-none resize-y"
+                    />
                   </div>
                 </div>
               )}

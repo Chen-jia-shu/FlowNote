@@ -8,12 +8,18 @@ import {
   formatYMD,
   hexToRgba,
   parseYMD,
-  shortMD
+  shortMD,
+  stripHtml
 } from "../utils";
 import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
 import { ProjectNotesEditor } from "./ProjectNotesEditor";
 import { DoneStamp } from "./DoneStamp";
 import { callAiChatCompletion, isAiApiReady } from "../storage";
+import {
+  getLineMemoFullMarkdown,
+  hasLineMemo,
+  isLineMemoTouchedOnDate
+} from "../lineMemoUtils";
 
 const DIGEST_STYLE_NAMES = ["脉络复盘", "产出清单", "凝练手记"] as const;
 
@@ -320,6 +326,29 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
     sourceBlocks.push(`日期：${selectedYmd}（${digest.weekday}）`);
     if (digest.markdownDraft.trim()) {
       sourceBlocks.push(`## 当日待办与课题推进明细\n${digest.markdownDraft.trim()}`);
+    }
+    const dayMemoItems: string[] = [];
+    for (const l of dayLines) {
+      if (l.type === "image" || !hasLineMemo(l)) continue;
+      const t = stripHtml(l.html).trim();
+      const m = getLineMemoFullMarkdown(l);
+      if (t && m) dayMemoItems.push(`- **${t}**：\n${m.split("\n").map((s) => `  > ${s}`).join("\n")}`);
+    }
+    for (const proj of projects) {
+      for (const l of proj.lines || []) {
+        if (l.type === "image" || !hasLineMemo(l)) continue;
+        if (!isLineMemoTouchedOnDate(l, selectedYmd)) continue;
+        const t = stripHtml(l.html).trim();
+        const m = getLineMemoFullMarkdown(l);
+        if (t && m) {
+          dayMemoItems.push(
+            `- **${proj.title} › ${t}**：\n${m.split("\n").map((s) => `  > ${s}`).join("\n")}`
+          );
+        }
+      }
+    }
+    if (dayMemoItems.length > 0) {
+      sourceBlocks.push(`## 当日各待办条目的「随记」补充\n${dayMemoItems.join("\n")}`);
     }
     if (savedNoteValue.trim()) {
       sourceBlocks.push(`## 用户已手写的当日笔记/随想\n${savedNoteValue.trim()}`);

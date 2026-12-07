@@ -226,7 +226,9 @@ fn update_bootstrap_config(
     let cfg_path = bootstrap_config_path();
     let mut obj = fs::read_to_string(&cfg_path)
         .ok()
-        .and_then(|raw| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&raw).ok())
+        .and_then(|raw| {
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&raw).ok()
+        })
         .unwrap_or_default();
 
     if let Some(d) = data_dir {
@@ -332,7 +334,10 @@ fn is_valid_date_name(date: &str) -> bool {
     bytes.len() == 10
         && bytes[4] == b'-'
         && bytes[7] == b'-'
-        && bytes.iter().enumerate().all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
 }
 
 fn is_valid_project_id(id: &str) -> bool {
@@ -504,8 +509,7 @@ fn append_meta_log(
         return Err("Unsupported meta log name".to_string());
     }
     let base_dir = current_base_dir(&state);
-    let parsed: serde_json::Value =
-        serde_json::from_str(&entry_json).map_err(|e| e.to_string())?;
+    let parsed: serde_json::Value = serde_json::from_str(&entry_json).map_err(|e| e.to_string())?;
     append_jsonl_entry(&base_dir, &log_name, &parsed)
 }
 
@@ -689,7 +693,9 @@ fn load_settings(state: State<'_, AppState>) -> Result<Option<String>, String> {
     if !path.exists() {
         return Ok(None);
     }
-    fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
+    fs::read_to_string(path)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -708,7 +714,9 @@ fn load_footprints(state: State<'_, AppState>) -> Result<Option<String>, String>
     if !path.exists() {
         return Ok(None);
     }
-    fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
+    fs::read_to_string(path)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -731,7 +739,10 @@ fn list_custom_fonts(state: State<'_, AppState>) -> Result<Vec<CustomFontFile>, 
     ensure_layout(&base_dir)?;
     let fonts_dir = base_dir.join("fonts");
     let mut list = Vec::new();
-    for entry in fs::read_dir(fonts_dir).map_err(|e| e.to_string())?.flatten() {
+    for entry in fs::read_dir(fonts_dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
         let path = entry.path();
         let ext = path
             .extension()
@@ -758,19 +769,27 @@ fn open_flownote_dir(state: State<'_, AppState>) -> Result<(), String> {
     let dir = &base_dir;
     #[cfg(target_os = "windows")]
     {
-        Command::new("explorer").arg(dir).spawn().map_err(|e| e.to_string())?;
+        Command::new("explorer")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "macos")]
     {
-        Command::new("open").arg(dir).spawn().map_err(|e| e.to_string())?;
+        Command::new("open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "linux")]
     {
-        Command::new("xdg-open").arg(dir).spawn().map_err(|e| e.to_string())?;
+        Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
-
 
 /// Civil date conversion from UNIX epoch seconds (Howard Hinnant algorithm, zero external crates).
 fn civil_from_epoch_secs(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
@@ -846,7 +865,10 @@ fn list_trash_items(state: State<'_, AppState>) -> Result<Vec<TrashItem>, String
     ensure_layout(&base_dir)?;
     let trash_dir = base_dir.join(".flownote").join("trash");
     let mut items = Vec::new();
-    for entry in fs::read_dir(&trash_dir).map_err(|e| e.to_string())?.flatten() {
+    for entry in fs::read_dir(&trash_dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) == Some("json") {
             if let Ok(raw) = fs::read_to_string(&path) {
@@ -991,10 +1013,16 @@ fn create_backup_snapshot(base_dir: &Path, manual: bool) -> Result<Option<Backup
     // Skip automatic empty snapshot on brand-new workspace
     if !manual {
         let has_daily = fs::read_dir(base_dir.join("daily"))
-            .map(|rd| rd.flatten().any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("md")))
+            .map(|rd| {
+                rd.flatten()
+                    .any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("md"))
+            })
             .unwrap_or(false);
         let has_proj = fs::read_dir(base_dir.join("projects"))
-            .map(|rd| rd.flatten().any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("md")))
+            .map(|rd| {
+                rd.flatten()
+                    .any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("md"))
+            })
             .unwrap_or(false);
         if !has_daily && !has_proj {
             return Ok(None);
@@ -1004,7 +1032,11 @@ fn create_backup_snapshot(base_dir: &Path, manual: bool) -> Result<Option<Backup
     fs::create_dir_all(&target).map_err(|e| e.to_string())?;
     let mut file_count = 0usize;
     file_count += copy_dir_files(&base_dir.join("daily"), &target.join("daily"), Some("md"));
-    file_count += copy_dir_files(&base_dir.join("projects"), &target.join("projects"), Some("md"));
+    file_count += copy_dir_files(
+        &base_dir.join("projects"),
+        &target.join("projects"),
+        Some("md"),
+    );
     let meta_dst = target.join(".flownote");
     let _ = fs::create_dir_all(&meta_dst);
     for fname in ["footprints.json", "settings.json"] {
@@ -1039,8 +1071,7 @@ fn create_backup_snapshot(base_dir: &Path, manual: bool) -> Result<Option<Backup
 #[tauri::command]
 fn create_backup_now(state: State<'_, AppState>) -> Result<BackupInfo, String> {
     let base_dir = current_base_dir(&state);
-    create_backup_snapshot(&base_dir, true)?
-        .ok_or_else(|| "创建备份失败".to_string())
+    create_backup_snapshot(&base_dir, true)?.ok_or_else(|| "创建备份失败".to_string())
 }
 
 #[tauri::command]
@@ -1049,7 +1080,10 @@ fn list_backups(state: State<'_, AppState>) -> Result<Vec<BackupInfo>, String> {
     let backups_root = base_dir.join(".flownote").join("backups");
     let _ = fs::create_dir_all(&backups_root);
     let mut list = Vec::new();
-    for entry in fs::read_dir(&backups_root).map_err(|e| e.to_string())?.flatten() {
+    for entry in fs::read_dir(&backups_root)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
         let path = entry.path();
         if path.is_dir() {
             let name = path
@@ -1081,15 +1115,24 @@ fn open_backups_dir(state: State<'_, AppState>) -> Result<(), String> {
     let dir = base_dir.join(".flownote").join("backups");
     #[cfg(target_os = "windows")]
     {
-        Command::new("explorer").arg(&dir).spawn().map_err(|e| e.to_string())?;
+        Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "macos")]
     {
-        Command::new("open").arg(&dir).spawn().map_err(|e| e.to_string())?;
+        Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "linux")]
     {
-        Command::new("xdg-open").arg(&dir).spawn().map_err(|e| e.to_string())?;
+        Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -1115,7 +1158,14 @@ if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
 $owner.Dispose()
 "#;
             let out = Command::new("powershell")
-                .args(["-STA", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script])
+                .args([
+                    "-STA",
+                    "-NoProfile",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    ps_script,
+                ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
                 .map_err(|e| e.to_string())?;
@@ -1125,7 +1175,10 @@ $owner.Dispose()
         #[cfg(target_os = "macos")]
         {
             let out = Command::new("osascript")
-                .args(["-e", r#"POSIX path of (choose folder with prompt "选择 FlowNote 数据同步目录")"#])
+                .args([
+                    "-e",
+                    r#"POSIX path of (choose folder with prompt "选择 FlowNote 数据同步目录")"#,
+                ])
                 .output()
                 .map_err(|e| e.to_string())?;
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -1134,7 +1187,11 @@ $owner.Dispose()
         #[cfg(target_os = "linux")]
         {
             let out = Command::new("zenity")
-                .args(["--file-selection", "--directory", "--title=选择 FlowNote 数据目录"])
+                .args([
+                    "--file-selection",
+                    "--directory",
+                    "--title=选择 FlowNote 数据目录",
+                ])
                 .output();
             if let Ok(o) = out {
                 let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
@@ -1695,15 +1752,20 @@ fn open_external_url(url: String) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        Command::new("open").arg(u).spawn().map_err(|e| e.to_string())?;
+        Command::new("open")
+            .arg(u)
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "linux")]
     {
-        Command::new("xdg-open").arg(u).spawn().map_err(|e| e.to_string())?;
+        Command::new("xdg-open")
+            .arg(u)
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
-
 
 fn is_allowed_release_url(url: &str) -> bool {
     let u = url.trim();
@@ -1727,7 +1789,14 @@ async fn download_and_install_update(
 ) -> Result<(), String> {
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (app, portable_url, portable_name, installer_url, installer_name, sums_url);
+        let _ = (
+            app,
+            portable_url,
+            portable_name,
+            installer_url,
+            installer_name,
+            sums_url,
+        );
         return Err("自动覆盖更新目前仅支持 Windows 桌面端".to_string());
     }
 
@@ -2114,7 +2183,13 @@ fn set_edge_auto_fold(state: State<'_, AppState>, enabled: bool) {
 }
 
 fn emit_dock_state(app: &AppHandle, docked_side: Option<String>, peeking: bool) {
-    let _ = app.emit("flownote://dock-state", DockStatePayload { docked_side, peeking });
+    let _ = app.emit(
+        "flownote://dock-state",
+        DockStatePayload {
+            docked_side,
+            peeking,
+        },
+    );
 }
 
 fn emit_window_morph(app: &AppHandle, kind: &str) {
@@ -2234,15 +2309,24 @@ fn glide_window_pos(
     });
 }
 
-fn apply_dock_collapse(app: &AppHandle, dock_arc: &Arc<Mutex<DockRuntime>>, side: &str) -> Result<(), String> {
-    let win = app.get_webview_window("main").ok_or("main window missing")?;
+fn apply_dock_collapse(
+    app: &AppHandle,
+    dock_arc: &Arc<Mutex<DockRuntime>>,
+    side: &str,
+) -> Result<(), String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or("main window missing")?;
     if win.is_minimized().unwrap_or(false) || !win.is_visible().unwrap_or(true) {
         return Ok(());
     }
     if win.is_maximized().unwrap_or(false) {
         let _ = win.unmaximize();
     }
-    let monitor = win.current_monitor().map_err(|e| e.to_string())?.ok_or("no monitor")?;
+    let monitor = win
+        .current_monitor()
+        .map_err(|e| e.to_string())?
+        .ok_or("no monitor")?;
     let scale = monitor.scale_factor().max(1.0);
     let area = monitor.work_area();
     let wa_x = area.position.x;
@@ -2302,7 +2386,10 @@ fn apply_dock_collapse(app: &AppHandle, dock_arc: &Arc<Mutex<DockRuntime>>, side
 
     // Glide the full-size window smoothly off-edge first (zero DOM reflow!), then snap cleanly to slim handle
     let slide_off = if side == "top" {
-        (cur_pos.x, wa_y - (cur_size.height as i32) + (strip_h as i32))
+        (
+            cur_pos.x,
+            wa_y - (cur_size.height as i32) + (strip_h as i32),
+        )
     } else if side == "left" {
         (wa_x - (cur_size.width as i32) + (strip_w as i32), cur_pos.y)
     } else {
@@ -2334,17 +2421,26 @@ fn apply_dock_collapse(app: &AppHandle, dock_arc: &Arc<Mutex<DockRuntime>>, side
 }
 
 #[tauri::command]
-fn dock_window_edge(app: AppHandle, state: State<'_, AppState>, side: String) -> Result<(), String> {
+fn dock_window_edge(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    side: String,
+) -> Result<(), String> {
     apply_dock_collapse(&app, &state.dock, &side)
 }
 
 #[tauri::command]
 fn peek_docked_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let win = app.get_webview_window("main").ok_or("main window missing")?;
+    let win = app
+        .get_webview_window("main")
+        .ok_or("main window missing")?;
     if win.is_minimized().unwrap_or(false) || win.is_maximized().unwrap_or(false) {
         return Ok(());
     }
-    let monitor = win.current_monitor().map_err(|e| e.to_string())?.ok_or("no monitor")?;
+    let monitor = win
+        .current_monitor()
+        .map_err(|e| e.to_string())?
+        .ok_or("no monitor")?;
     let scale = monitor.scale_factor().max(1.0);
     let area = monitor.work_area();
     let wa_x = area.position.x;
@@ -2360,8 +2456,14 @@ fn peek_docked_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
         return Ok(());
     }
 
-    let w = dock.saved_width.max((360.0 * scale) as u32).min((wa_w as u32).saturating_sub(24));
-    let h = dock.saved_height.max((420.0 * scale) as u32).min((wa_h as u32).saturating_sub(24));
+    let w = dock
+        .saved_width
+        .max((360.0 * scale) as u32)
+        .min((wa_w as u32).saturating_sub(24));
+    let h = dock
+        .saved_height
+        .max((420.0 * scale) as u32)
+        .min((wa_h as u32).saturating_sub(24));
 
     dock.peeking = true;
     dock.peeking_since = Some(Instant::now());
@@ -2447,7 +2549,9 @@ fn undock_window_core(
     dock_arc: &Arc<Mutex<DockRuntime>>,
     comfortable_medium: bool,
 ) -> Result<(), String> {
-    let win = app.get_webview_window("main").ok_or("main window missing")?;
+    let win = app
+        .get_webview_window("main")
+        .ok_or("main window missing")?;
     let _ = win.show();
     if win.is_minimized().unwrap_or(false) {
         let _ = win.unminimize();
@@ -2455,14 +2559,19 @@ fn undock_window_core(
     if win.is_maximized().unwrap_or(false) {
         let _ = win.unmaximize();
     }
-    let monitor = win.current_monitor().map_err(|e| e.to_string())?.ok_or("no monitor")?;
+    let monitor = win
+        .current_monitor()
+        .map_err(|e| e.to_string())?
+        .ok_or("no monitor")?;
     let scale = monitor.scale_factor().max(1.0);
     let area = monitor.work_area();
     let wa_x = area.position.x;
     let wa_y = area.position.y;
     let wa_w = area.size.width as i32;
     let wa_h = area.size.height as i32;
-    let cur_pos = win.outer_position().unwrap_or(PhysicalPosition::new(wa_x, wa_y));
+    let cur_pos = win
+        .outer_position()
+        .unwrap_or(PhysicalPosition::new(wa_x, wa_y));
 
     let mut dock = dock_arc.lock().map_err(|_| "lock poisoned")?;
     let prev_side = dock.docked_side.clone();
@@ -2472,12 +2581,16 @@ fn undock_window_core(
         // Taskbar / tray wake from edge-dock: expand to a comfortable medium window (~620x680 logical px)
         let med_w = (620.0 * scale).round() as u32;
         let med_h = (680.0 * scale).round() as u32;
-        let pref_w = if dock.saved_width >= (480.0 * scale) as u32 && dock.saved_width <= (880.0 * scale) as u32 {
+        let pref_w = if dock.saved_width >= (480.0 * scale) as u32
+            && dock.saved_width <= (880.0 * scale) as u32
+        {
             dock.saved_width
         } else {
             med_w
         };
-        let pref_h = if dock.saved_height >= (540.0 * scale) as u32 && dock.saved_height <= (860.0 * scale) as u32 {
+        let pref_h = if dock.saved_height >= (540.0 * scale) as u32
+            && dock.saved_height <= (860.0 * scale) as u32
+        {
             dock.saved_height
         } else {
             med_h
@@ -2506,7 +2619,9 @@ fn undock_window_core(
     // Tight, agile spring travel distance (capped at ~110 logical px so it feels crisp on wide monitors)
     let travel = (110.0 * scale).round() as i32;
     let safe_cur_y = if cur_pos.y > -10000 {
-        cur_pos.y.clamp(wa_y + 12, (wa_y + wa_h - h as i32 - 12).max(wa_y + 12))
+        cur_pos
+            .y
+            .clamp(wa_y + 12, (wa_y + wa_h - h as i32 - 12).max(wa_y + 12))
     } else {
         target_y
     };
@@ -2549,6 +2664,70 @@ fn undock_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), Strin
     undock_window_core(&app, &state.dock, false)
 }
 
+fn position_appearance_window_for_main(app: &AppHandle, win: &tauri::WebviewWindow) {
+    let Some(main_win) = app.get_webview_window("main") else {
+        return;
+    };
+    let (Ok(main_pos), Ok(main_size), Ok(Some(monitor))) = (
+        main_win.outer_position(),
+        main_win.outer_size(),
+        main_win.current_monitor(),
+    ) else {
+        return;
+    };
+
+    let scale = monitor.scale_factor().max(1.0);
+    let area = monitor.work_area();
+    let wa_x = area.position.x;
+    let wa_y = area.position.y;
+    let wa_w = area.size.width as i32;
+    let wa_h = area.size.height as i32;
+    let wa_right = wa_x + wa_w;
+    let wa_bottom = wa_y + wa_h;
+
+    let actual_size = win.outer_size().ok();
+    let app_w = actual_size
+        .map(|s| s.width as i32)
+        .filter(|&w| w >= 200)
+        .unwrap_or((344.0 * scale) as i32);
+    let app_h = actual_size
+        .map(|s| s.height as i32)
+        .filter(|&h| h >= 260)
+        .unwrap_or((576.0 * scale) as i32);
+
+    let gap = (12.0 * scale) as i32;
+    let header_offset = (46.0 * scale) as i32;
+
+    let is_maximized = main_win.is_maximized().unwrap_or(false);
+    let is_fullscreen = main_win.is_fullscreen().unwrap_or(false);
+
+    // Clamp main window visible rect to its own monitor's work area (Windows maximized windows have -8px invisible borders)
+    let main_left = main_pos.x.clamp(wa_x, wa_right);
+    let main_top = main_pos.y.clamp(wa_y, wa_bottom);
+    let main_right = (main_pos.x + main_size.width as i32).clamp(wa_x, wa_right);
+
+    let right_x = main_right + gap;
+    let left_x = main_left - app_w - gap;
+    let fits_beside_right = !is_maximized && !is_fullscreen && (right_x + app_w <= wa_right);
+    let fits_beside_left = !is_maximized && !is_fullscreen && (left_x >= wa_x);
+
+    let (target_x, preferred_y) = if fits_beside_right {
+        (right_x, main_top)
+    } else if fits_beside_left {
+        (left_x, main_top)
+    } else {
+        // Maximized / fullscreen / wide window: anchor cleanly inside FlowNote's top-right corner
+        // right below the title/toolbar so it stays on FlowNote's own monitor and never covers window controls
+        let inset_right = (14.0 * scale) as i32;
+        let inside_x = (main_right - app_w - inset_right)
+            .clamp(wa_x + gap, (wa_right - app_w - gap).max(wa_x + gap));
+        (inside_x, main_top + header_offset)
+    };
+
+    let max_y = (wa_bottom - app_h - gap).max(wa_y + gap);
+    let target_y = preferred_y.clamp(wa_y + gap, max_y);
+    let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
+}
 
 fn ensure_appearance_window(
     app: &AppHandle,
@@ -2591,38 +2770,7 @@ fn ensure_appearance_window(
     };
 
     let win = builder.build().map_err(|e| e.to_string())?;
-
-    // Position neatly beside the main sticky window so it never covers the text
-    if let Some(main_win) = main_win_opt {
-        if let (Ok(main_pos), Ok(main_size), Ok(Some(monitor))) = (
-            main_win.outer_position(),
-            main_win.outer_size(),
-            main_win.current_monitor(),
-        ) {
-            let scale = monitor.scale_factor().max(1.0);
-            let area = monitor.work_area();
-            let wa_x = area.position.x;
-            let wa_y = area.position.y;
-            let wa_w = area.size.width as i32;
-            let wa_h = area.size.height as i32;
-            let app_w = (344.0 * scale) as i32;
-            let app_h = (576.0 * scale) as i32;
-            let gap = (12.0 * scale) as i32;
-
-            let right_x = main_pos.x + main_size.width as i32 + gap;
-            let left_x = main_pos.x - app_w - gap;
-            let target_x = if right_x + app_w <= wa_x + wa_w {
-                right_x
-            } else if left_x >= wa_x {
-                left_x
-            } else {
-                (wa_x + wa_w - app_w - gap).max(wa_x + gap)
-            };
-            let max_y = (wa_y + wa_h - app_h - gap).max(wa_y + gap);
-            let target_y = main_pos.y.clamp(wa_y + gap, max_y);
-            let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
-        }
-    }
+    position_appearance_window_for_main(app, &win);
 
     let app_handle = app.clone();
     win.on_window_event(move |event| match event {
@@ -2655,6 +2803,8 @@ async fn open_appearance_window(app: AppHandle, focus_tab: Option<String>) -> Re
         .and_then(|w| w.is_always_on_top().ok())
         .unwrap_or(false);
     let _ = win.set_always_on_top(main_pinned);
+    // Always re-anchor to FlowNote's current monitor & geometry (fixes stale dual-monitor / fullscreen placement)
+    position_appearance_window_for_main(&app, &win);
     let _ = win.show();
     let _ = win.unminimize();
     let _ = win.set_focus();
@@ -2914,7 +3064,14 @@ fn send_windows_notification(title: String, body: String) -> Result<(), String> 
              [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast);"
         );
         Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_script])
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &ps_script,
+            ])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| e.to_string())?;
@@ -3054,8 +3211,12 @@ fn spawn_edge_dock_settler(app: AppHandle, dock_arc: Arc<Mutex<DockRuntime>>) {
         std::thread::sleep(Duration::from_millis(45));
 
         let candidate = {
-            let Ok(mut dock) = dock_arc.lock() else { continue };
-            let Some(moved_at) = dock.pending_move_at else { continue };
+            let Ok(mut dock) = dock_arc.lock() else {
+                continue;
+            };
+            let Some(moved_at) = dock.pending_move_at else {
+                continue;
+            };
             if moved_at.elapsed() < Duration::from_millis(110) || is_left_mouse_down() {
                 continue;
             }
@@ -3168,7 +3329,10 @@ fn spawn_daily_file_watcher(
                 break;
             }
             if let Ok(Event { kind, paths, .. }) = res {
-                if !matches!(kind, EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)) {
+                if !matches!(
+                    kind,
+                    EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)
+                ) {
                     continue;
                 }
                 for path in paths {
@@ -3278,8 +3442,10 @@ pub fn run() {
             spawn_edge_dock_settler(handle.clone(), dock.clone());
 
             // 3. Register System Tray icon
-            let show_item = MenuItem::with_id(app, "show", "显示 / 聚焦 FlowNote", true, None::<&str>)?;
-            let undock_item = MenuItem::with_id(app, "undock", "取消贴边并居中", true, None::<&str>)?;
+            let show_item =
+                MenuItem::with_id(app, "show", "显示 / 聚焦 FlowNote", true, None::<&str>)?;
+            let undock_item =
+                MenuItem::with_id(app, "undock", "取消贴边并居中", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出 FlowNote", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &undock_item, &quit_item])?;
 
@@ -3339,7 +3505,8 @@ pub fn run() {
                         if is_docked_collapsed {
                             let _ = undock_window_core(app, &state.dock, true);
                         } else if let Some(w) = app.get_webview_window("main") {
-                            if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) {
+                            if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)
+                            {
                                 if let Ok(mut d) = state.dock.lock() {
                                     d.pending_move_at = None;
                                     d.pending_move_pos = None;
@@ -3374,48 +3541,51 @@ pub fn run() {
 
             // 4. Global shortcut Alt+Shift+N to toggle window visibility
             let shortcut = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyN);
-            let _ = app.global_shortcut().on_shortcut(shortcut, move |app, _sc, event| {
-                if event.state() == ShortcutState::Pressed {
-                    let state = app.state::<AppState>();
-                    let is_docked_collapsed = state
-                        .dock
-                        .lock()
-                        .map(|d| d.docked_side.is_some() && !d.peeking)
-                        .unwrap_or(false);
-                    if is_docked_collapsed {
-                        let _ = undock_window_core(app, &state.dock, true);
-                    } else if let Some(w) = app.get_webview_window("main") {
-                        if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) {
-                            if let Ok(mut d) = state.dock.lock() {
-                                d.pending_move_at = None;
-                                d.pending_move_pos = None;
-                                d.saw_user_drag = false;
-                                d.anim_gen.fetch_add(1, Ordering::SeqCst);
-                                d.internal_move_until =
-                                    Some(Instant::now() + Duration::from_millis(550));
+            let _ = app
+                .global_shortcut()
+                .on_shortcut(shortcut, move |app, _sc, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        let state = app.state::<AppState>();
+                        let is_docked_collapsed = state
+                            .dock
+                            .lock()
+                            .map(|d| d.docked_side.is_some() && !d.peeking)
+                            .unwrap_or(false);
+                        if is_docked_collapsed {
+                            let _ = undock_window_core(app, &state.dock, true);
+                        } else if let Some(w) = app.get_webview_window("main") {
+                            if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)
+                            {
+                                if let Ok(mut d) = state.dock.lock() {
+                                    d.pending_move_at = None;
+                                    d.pending_move_pos = None;
+                                    d.saw_user_drag = false;
+                                    d.anim_gen.fetch_add(1, Ordering::SeqCst);
+                                    d.internal_move_until =
+                                        Some(Instant::now() + Duration::from_millis(550));
+                                }
+                                if let Some(aw) = app.get_webview_window("appearance") {
+                                    let _ = aw.hide();
+                                    let _ = app.emit("flownote://appearance-visibility", false);
+                                }
+                                let _ = w.hide();
+                            } else {
+                                if let Ok(mut d) = state.dock.lock() {
+                                    d.pending_move_at = None;
+                                    d.pending_move_pos = None;
+                                    d.saw_user_drag = false;
+                                    d.was_minimized = false;
+                                    d.internal_move_until =
+                                        Some(Instant::now() + Duration::from_millis(550));
+                                }
+                                let _ = w.show();
+                                let _ = w.unminimize();
+                                let _ = w.set_focus();
+                                emit_window_morph(app, "restore");
                             }
-                            if let Some(aw) = app.get_webview_window("appearance") {
-                                let _ = aw.hide();
-                                let _ = app.emit("flownote://appearance-visibility", false);
-                            }
-                            let _ = w.hide();
-                        } else {
-                            if let Ok(mut d) = state.dock.lock() {
-                                d.pending_move_at = None;
-                                d.pending_move_pos = None;
-                                d.saw_user_drag = false;
-                                d.was_minimized = false;
-                                d.internal_move_until =
-                                    Some(Instant::now() + Duration::from_millis(550));
-                            }
-                            let _ = w.show();
-                            let _ = w.unminimize();
-                            let _ = w.set_focus();
-                            emit_window_morph(app, "restore");
                         }
                     }
-                }
-            });
+                });
 
             // 5. Passively record genuine user drags & guard taskbar minimize/restore state transitions
             if let Some(main_win) = app.get_webview_window("main") {
@@ -3524,7 +3694,11 @@ pub fn run() {
                                 morph_kind = Some(if is_max { "maximize" } else { "float" });
                             }
                             d.last_is_maximized = is_max;
-                            if !is_max && d.docked_side.is_none() && size.width > 240 && size.height > 240 {
+                            if !is_max
+                                && d.docked_side.is_none()
+                                && size.width > 240
+                                && size.height > 240
+                            {
                                 d.saved_width = size.width;
                                 d.saved_height = size.height;
                             }

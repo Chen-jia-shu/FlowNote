@@ -29,7 +29,16 @@ import {
   projectToMarkdown,
   resolveTopicColor
 } from "../projectUtils";
-import { resolveAssetUrl, saveImageAsset } from "../storage";
+import { callAiChatCompletion, isAiApiReady, resolveAssetUrl, saveImageAsset } from "../storage";
+import {
+  UNIVERSAL_MEMO_AI_MODES,
+  buildDirectMemoSummaryMarkdown,
+  buildMemoAiPrompts,
+  buildOutlineBreadcrumb,
+  hasLineMemo,
+  type MemoAiModeId,
+  type MemoAiWriteMode
+} from "../lineMemoUtils";
 import {
   applySameListDrop,
   collectRowKeyRange,
@@ -73,6 +82,13 @@ import {
 } from "./OutlineTreeGuides";
 import { SelectionActionBar } from "./SelectionActionBar";
 import { ProjectNotesEditor } from "./ProjectNotesEditor";
+import {
+  LineMemoBadge,
+  LineMemoCard,
+  LineMemoFocusModal,
+  LineMemoSnippet,
+  type LineMemoPatch
+} from "./LineMemoControls";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { PlusIcon } from "./Icons";
 
@@ -141,6 +157,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [localKeepOriginal, setLocalKeepOriginal] = useState(false);
   const [flashedRowId, setFlashedRowId] = useState<string | null>(null);
   const [rootStyleMenuOpen, setRootStyleMenuOpen] = useState(false);
+  const [styleMenuScope, setStyleMenuScope] = useState<"siblings" | "all-level">("siblings");
   const [inlineStyleRowId, setInlineStyleRowId] = useState<string | null>(null);
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
@@ -151,12 +168,156 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     expandedIds: string[];
   } | null>(null);
   const lastSelectAnchorRef = useRef<string | null>(null);
+  const [expandedMemoIds, setExpandedMemoIds] = useState<Record<string, boolean>>({});
+  const [activePopoverMemoId, setActivePopoverMemoId] = useState<string | null>(null);
+  const [focusMemoTarget, setFocusMemoTarget] = useState<{ lineId: string; logId?: string } | null>(null);
+  const [memoDirectMenuOpen, setMemoDirectMenuOpen] = useState(false);
+  const [memoAiMenuOpen, setMemoAiMenuOpen] = useState(false);
+  const [memoAiWriteMode, setMemoAiWriteMode] = useState<MemoAiWriteMode>("merge");
+  const [memoAiBusy, setMemoAiBusy] = useState<MemoAiModeId | null>(null);
+  const [memoAiError, setMemoAiError] = useState<string | null>(null);
+  const [memoToast, setMemoToast] = useState<string | null>(null);
+  const [notesUndoStack, setNotesUndoStack] = useState<string[]>([]);
+  const memoToastTimerRef = useRef<number | null>(null);
+
+  const memoOpenMode = settings.memoOpenMode ?? "inline";
+  const memoCollapsedStyle = settings.memoCollapsedStyle ?? "badge";
+  const memoContentStyle = settings.memoContentStyle ?? "freeform";
+
+  const showMemoToast = (msg: string) => {
+    setMemoToast(msg);
+    if (memoToastTimerRef.current !== null) window.clearTimeout(memoToastTimerRef.current);
+    memoToastTimerRef.current = window.setTimeout(() => setMemoToast(null), 2600);
+  };
+
+  useEffect(() => {
+    setActivePopoverMemoId(null);
+    setFocusMemoTarget(null);
+    setMemoDirectMenuOpen(false);
+    setMemoAiMenuOpen(false);
+    setMemoAiError(null);
+    setNotesUndoStack([]);
+  }, [project.id]);
 
   useEffect(() => {
     return () => {
       if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      if (memoToastTimerRef.current !== null) window.clearTimeout(memoToastTimerRef.current);
     };
   }, []);
+
+  const updateLineMemo = (lineId: string, patch: LineMemoPatch) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: nowProjectStamp(),
+      lines: prev.lines.map((l) => (l.id === lineId ? { ...l, ...patch } : l))
+    }));
+  };
+
+  const toggleLineMemoOpen = (lineId: string) => {
+    if (memoOpenMode === "inline") {
+      setExpandedMemoIds((prev) => ({ ...prev, [lineId]: !prev[lineId] }));
+    } else {
+      setActivePopoverMemoId((prev) => (prev === lineId ? null : lineId));
+    }
+  };
+
+  const pushNotesUndo = (snapshot: string) => {
+    setNotesUndoStack((prev) => {
+      if (prev.length > 0 && prev[prev.length - 1] === snapshot) return prev;
+      return [...prev.slice(-9), snapshot];
+    });
+  };
+
+  const handleUndoNotes = () => {
+    if (notesUndoStack.length === 0) return;
+    const prevSnapshot = notesUndoStack[notesUndoStack.length - 1];
+    setNotesUndoStack((prev) => prev.slice(0, -1));
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: nowProjectStamp(),
+      notes: prevSnapshot
+    }));
+    showMemoToast("已一键还原至上一版笔记 ✓");
+  };
+
+  const handleDirectSummarizeMemos = (kind: "all-append" | "today-append" | "all-overwrite") => {
+    setMemoDirectMenuOpen(false);
+    const onlyDate = kind === "today-append" ? todayYMD || getTodayYMD() : undefined;
+    const { markdown, count } = buildDirectMemoSummaryMarkdown(project.lines, {
+      onlyDateYmd: onlyDate
+    });
+    if (count === 0 || !markdown) {
+      showMemoToast(onlyDate ? "今日暂无新增或更新的随记" : "大纲中暂无可汇总的随记");
+      return;
+    }
+    const existing = project.notes || "";
+    pushNotesUndo(existing);
+    const nextNotes =
+      kind === "all-overwrite" || !existing.trim()
+        ? `${markdown}\n`
+        : `${existing.trimEnd()}\n\n---\n\n${markdown}\n`;
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: nowProjectStamp(),
+      notes: nextNotes
+    }));
+    showMemoToast(`已汇总 ${count} 条随记到任务笔记 ✓（可一键还原）`);
+  };
+
+  const handleAiSummarizeMemos = async (modeId: MemoAiModeId) => {
+    const aiApi = settings.aiApi;
+    if (!isAiApiReady(aiApi)) {
+      setMemoAiMenuOpen(false);
+      setMemoAiError("尚未配置 AI 模型接口，请先在「设置 → 接入 AI 助手」配置（支持 DeepSeek / 智谱 / Ollama 等）。");
+      return;
+    }
+    const existing = project.notes || "";
+    const { systemPrompt, userPrompt, memoCount } = buildMemoAiPrompts({
+      projectTitle: project.title,
+      lines: project.lines,
+      existingNotes: existing,
+      modeId,
+      writeMode: memoAiWriteMode,
+      customPrompt: settings.memoAiCustomPrompt
+    });
+    if (memoCount === 0) {
+      setMemoAiMenuOpen(false);
+      setMemoAiError("大纲中还没有可整理的「随记」，请先在任意待办右侧点击 +随记 记录内容。");
+      return;
+    }
+
+    const modeSpec =
+      UNIVERSAL_MEMO_AI_MODES.find((m) => m.id === modeId) || UNIVERSAL_MEMO_AI_MODES[0];
+    setMemoAiMenuOpen(false);
+    setMemoAiBusy(modeId);
+    setMemoAiError(null);
+    try {
+      const result = await callAiChatCompletion({
+        baseUrl: aiApi!.baseUrl || "https://open.bigmodel.cn/api/paas/v4",
+        apiKey: aiApi!.apiKey || "",
+        model: aiApi!.model || "glm-4-flash",
+        systemPrompt,
+        userPrompt
+      });
+      pushNotesUndo(existing);
+      const cleanOut = result.trim();
+      const nextNotes =
+        memoAiWriteMode === "append" && existing.trim()
+          ? `${existing.trimEnd()}\n\n---\n\n### ✦ AI ${modeSpec.label}\n\n${cleanOut}\n`
+          : `${cleanOut}\n`;
+      onUpdateProject((prev) => ({
+        ...prev,
+        updatedAt: nowProjectStamp(),
+        notes: nextNotes
+      }));
+      showMemoToast(`AI「${modeSpec.label}」已写入 ✓（可一键还原）`);
+    } catch (err) {
+      setMemoAiError(String(err));
+    } finally {
+      setMemoAiBusy(null);
+    }
+  };
 
   const triggerCopyPlain = (lineId: string | null, text: string) => {
     const clean = (text || "").trim();
@@ -2043,8 +2204,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     <button
                       type="button"
                       onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => setRootStyleMenuOpen((v) => !v)}
-                      title="选择 6 种序号风格或一键同步全部同级项"
+                      onClick={() => {
+                        if (!rootStyleMenuOpen) setStyleMenuScope("siblings");
+                        setRootStyleMenuOpen((v) => !v);
+                      }}
+                      title="选择 6 种序号风格或一键批量修改当前同级项样式"
                       className="px-1.5 py-1 cursor-pointer border-l border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 transition-colors"
                     >
                       风格 ▾
@@ -2072,103 +2236,292 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     </button>
                   )}
 
-                  {rootStyleMenuOpen && (
-                    <>
-                      <div className="fixed inset-0 z-40" onClick={() => setRootStyleMenuOpen(false)} />
-                      <div
-                        className="absolute right-0 top-full mt-1 z-50 w-[264px] rounded-lg border border-current/15 shadow-xl p-1.5 text-[11.5px]"
-                        style={{
-                          backgroundColor: settings.bgColor,
-                          color: settings.textColor || undefined
-                        }}
-                      >
-                        <div className="px-1.5 pt-0.5 pb-1 text-[10.5px] opacity-55">
-                          {focusedLine
-                            ? `选择 L${(focusedLine.indent ?? 0) + 1} 序号风格（立即作用于当前行）`
-                            : "选择默认序号风格（增删/拖动后自动重排）"}
-                        </div>
-                        {NUMBER_STYLE_OPTIONS.map((opt) => {
-                          const active = activeRowMode !== "todo" && activeNumStyle === opt.id;
-                          return (
+                  {rootStyleMenuOpen &&
+                    (() => {
+                      const focusedDepth = focusedLine ? Math.max(0, focusedLine.indent ?? 0) : 0;
+                      const levelTag = `L${focusedDepth + 1}`;
+                      const rootIds = project.lines
+                        .filter((l) => l.type !== "image" && (l.indent ?? 0) === 0)
+                        .map((l) => l.id);
+                      const sameGroupIds = focusedLine ? getSiblingLineIds(focusedLine.id) : rootIds;
+                      const allLevelIds = project.lines
+                        .filter((l) => l.type !== "image" && Math.max(0, l.indent ?? 0) === focusedDepth)
+                        .map((l) => l.id);
+                      const canToggleScope =
+                        Boolean(focusedLine) &&
+                        focusedDepth > 0 &&
+                        allLevelIds.length > sameGroupIds.length;
+                      const effectiveScope: "siblings" | "all-level" = canToggleScope
+                        ? styleMenuScope
+                        : "siblings";
+                      const targetBatchIds =
+                        effectiveScope === "all-level" ? allLevelIds : sameGroupIds;
+                      const targetIdSet = new Set(targetBatchIds);
+                      const targetHasNumbered = project.lines.some(
+                        (l) =>
+                          targetIdSet.has(l.id) &&
+                          (l.type === "numbered" || (l.type === "todo" && Boolean(l.numberStyle)))
+                      );
+                      const targetScopeDesc =
+                        !focusedLine || focusedDepth === 0
+                          ? `全部一级项（${targetBatchIds.length} 项）`
+                          : effectiveScope === "all-level"
+                            ? `全篇 ${levelTag}（${targetBatchIds.length} 项）`
+                            : `本组同级 ${levelTag}（${targetBatchIds.length} 项）`;
+
+                      const syncRootMetadataIfRoot = (
+                        nextMode: ProjectRootLineMode,
+                        nextStyle: NumberStyle
+                      ) => {
+                        if (focusedDepth !== 0) return;
+                        const stamp = nowProjectStamp();
+                        onUpdateProject((prev) => ({
+                          ...prev,
+                          rootLineMode: nextMode === "numbered" ? "numbered" : undefined,
+                          rootNumberStyle: nextStyle !== "arabic" ? nextStyle : undefined,
+                          updatedAt: stamp
+                        }));
+                      };
+
+                      return (
+                        <>
+                          <div className="fixed inset-0 z-40" onClick={() => setRootStyleMenuOpen(false)} />
+                          <div
+                            className="absolute right-0 top-full mt-1 z-50 w-[276px] rounded-lg border border-current/15 shadow-xl p-1.5 text-[11.5px]"
+                            style={{
+                              backgroundColor: settings.bgColor,
+                              color: settings.textColor || undefined
+                            }}
+                          >
+                            <div className="px-1.5 pt-0.5 pb-1 text-[10.5px] opacity-55">
+                              {focusedLine
+                                ? `选择 ${levelTag} 序号风格（同步更新同级已编号项）`
+                                : "选择默认序号风格（增删/拖动后自动重排）"}
+                            </div>
+                            {NUMBER_STYLE_OPTIONS.map((opt) => {
+                              const active = activeRowMode !== "todo" && activeNumStyle === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => {
+                                    if (focusedLine) {
+                                      const nextTarget =
+                                        activeRowMode === "numbered-todo" ? "numbered-todo" : "numbered";
+                                      mutateLines((prev) =>
+                                        prev.map((l) => {
+                                          if (l.type === "image") return l;
+                                          if (l.id === focusedLine.id) {
+                                            const cleanedHtml = stripLeadingManualOrdinal(l.html);
+                                            if (nextTarget === "numbered") {
+                                              return {
+                                                ...l,
+                                                type: "numbered",
+                                                done: false,
+                                                doing: false,
+                                                doingAt: undefined,
+                                                doneAt: undefined,
+                                                numberStyle: opt.id,
+                                                html: cleanedHtml,
+                                                syncVersion:
+                                                  cleanedHtml !== l.html
+                                                    ? (l.syncVersion ?? 0) + 1
+                                                    : l.syncVersion
+                                              };
+                                            }
+                                            return {
+                                              ...l,
+                                              type: "todo",
+                                              numberStyle: opt.id,
+                                              html: cleanedHtml,
+                                              syncVersion:
+                                                cleanedHtml !== l.html
+                                                  ? (l.syncVersion ?? 0) + 1
+                                                  : l.syncVersion
+                                            };
+                                          }
+                                          // Mode 1: harmonize numbering style across already-numbered peers in current scope
+                                          if (
+                                            targetIdSet.has(l.id) &&
+                                            (l.type === "numbered" ||
+                                              (l.type === "todo" && Boolean(l.numberStyle)))
+                                          ) {
+                                            return { ...l, numberStyle: opt.id };
+                                          }
+                                          return l;
+                                        })
+                                      );
+                                      if (focusedDepth === 0) {
+                                        syncRootMetadataIfRoot(
+                                          nextTarget === "numbered" ? "numbered" : rootMode,
+                                          opt.id
+                                        );
+                                      }
+                                    } else {
+                                      applyRootMode("numbered", opt.id, false, null);
+                                    }
+                                    setRootStyleMenuOpen(false);
+                                  }}
+                                  className="w-full flex items-center justify-between gap-2 px-1.5 py-1 rounded cursor-pointer hover:bg-current/10 text-left"
+                                  style={
+                                    active
+                                      ? { backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.16 : 0.24) }
+                                      : undefined
+                                  }
+                                >
+                                  <span className="tabular-nums font-semibold" style={{ color: settings.headerColor }}>
+                                    {opt.sequenceSample}
+                                  </span>
+                                  <span className="opacity-60 text-[10.5px]">
+                                    {opt.label}
+                                    {active ? " ✓" : ""}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                            <div className="my-1 border-t border-current/10" />
+                            {canToggleScope && (
+                              <div className="px-1 pt-0.5 pb-1.5">
+                                <div className="grid grid-cols-2 rounded-md border border-current/15 overflow-hidden text-[10.5px] leading-none">
+                                  <button
+                                    type="button"
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={() => setStyleMenuScope("siblings")}
+                                    className={`py-1 px-1.5 cursor-pointer transition-colors ${
+                                      effectiveScope === "siblings"
+                                        ? "font-semibold opacity-100"
+                                        : "opacity-60 hover:opacity-100 hover:bg-current/8"
+                                    }`}
+                                    style={
+                                      effectiveScope === "siblings"
+                                        ? {
+                                            backgroundColor: hexToRgba(
+                                              settings.headerColor,
+                                              bgIsLight ? 0.16 : 0.24
+                                            )
+                                          }
+                                        : undefined
+                                    }
+                                  >
+                                    仅本组同级 ({sameGroupIds.length})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={() => setStyleMenuScope("all-level")}
+                                    className={`py-1 px-1.5 border-l border-current/15 cursor-pointer transition-colors ${
+                                      effectiveScope === "all-level"
+                                        ? "font-semibold opacity-100"
+                                        : "opacity-60 hover:opacity-100 hover:bg-current/8"
+                                    }`}
+                                    style={
+                                      effectiveScope === "all-level"
+                                        ? {
+                                            backgroundColor: hexToRgba(
+                                              settings.headerColor,
+                                              bgIsLight ? 0.16 : 0.24
+                                            )
+                                          }
+                                        : undefined
+                                    }
+                                  >
+                                    全篇 {levelTag} ({allLevelIds.length})
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                             <button
-                              key={opt.id}
                               type="button"
                               onMouseDown={(e) => e.preventDefault()}
                               onClick={() => {
-                                if (focusedLine) {
-                                  const nextTarget =
-                                    activeRowMode === "numbered-todo" ? "numbered-todo" : "numbered";
-                                  convertLinesType([focusedLine.id], nextTarget, opt.id);
-                                  if ((focusedLine.indent ?? 0) === 0) {
-                                    applyRootMode(nextTarget === "numbered" ? "numbered" : rootMode, opt.id, false, null);
-                                  }
-                                } else {
-                                  applyRootMode("numbered", opt.id, false, null);
+                                if (focusedDepth === 0) {
+                                  applyRootMode("numbered", activeNumStyle, true);
+                                } else if (targetBatchIds.length > 0) {
+                                  convertLinesType(targetBatchIds, "numbered", activeNumStyle);
                                 }
                                 setRootStyleMenuOpen(false);
                               }}
-                              className="w-full flex items-center justify-between gap-2 px-1.5 py-1 rounded cursor-pointer hover:bg-current/10 text-left"
-                              style={
-                                active
-                                  ? { backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.16 : 0.24) }
-                                  : undefined
-                              }
+                              className="w-full text-left px-1.5 py-1 rounded cursor-pointer hover:bg-current/10"
                             >
-                              <span className="tabular-nums font-semibold" style={{ color: settings.headerColor }}>
-                                {opt.sequenceSample}
-                              </span>
-                              <span className="opacity-60 text-[10.5px]">
-                                {opt.label}
-                                {active ? " ✓" : ""}
-                              </span>
+                              ⇢ 将{targetScopeDesc}统一转为「{formatOrderedMarker(1, activeNumStyle)}」纯标题
                             </button>
-                          );
-                        })}
-                        <div className="my-1 border-t border-current/10" />
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => {
-                            applyRootMode("numbered", activeNumStyle, true);
-                            setRootStyleMenuOpen(false);
-                          }}
-                          className="w-full text-left px-1.5 py-1 rounded cursor-pointer hover:bg-current/10"
-                        >
-                          ⇢ 将全部一级项统一转为「{formatOrderedMarker(1, activeNumStyle)}」纯标题
-                        </button>
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => {
-                            const rootIds = project.lines
-                              .filter((l) => l.type !== "image" && (l.indent ?? 0) === 0)
-                              .map((l) => l.id);
-                            convertLinesType(rootIds, "numbered-todo", activeNumStyle);
-                            setRootStyleMenuOpen(false);
-                          }}
-                          className="w-full text-left px-1.5 py-1 rounded cursor-pointer hover:bg-current/10"
-                        >
-                          ⇢ 将全部一级项统一转为「{formatOrderedMarker(1, activeNumStyle)}☐」序号+待办
-                        </button>
-                        {project.lines.some((l) => l.type === "numbered" || (l.type === "todo" && l.numberStyle)) && (
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                if (targetBatchIds.length > 0) {
+                                  convertLinesType(targetBatchIds, "numbered-todo", activeNumStyle);
+                                  syncRootMetadataIfRoot("todo", activeNumStyle);
+                                }
+                                setRootStyleMenuOpen(false);
+                              }}
+                              className="w-full text-left px-1.5 py-1 rounded cursor-pointer hover:bg-current/10"
+                            >
+                              ⇢ 将{targetScopeDesc}统一转为「{formatOrderedMarker(1, activeNumStyle)}☐」序号+待办
+                            </button>
+                            {targetHasNumbered && (
+                              <button
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
+                                  if (targetBatchIds.length > 0) {
+                                    convertLinesType(targetBatchIds, "todo");
+                                    syncRootMetadataIfRoot("todo", rootNumStyle);
+                                  }
+                                  setRootStyleMenuOpen(false);
+                                }}
+                                className="w-full text-left px-1.5 py-1 rounded cursor-pointer hover:bg-current/10"
+                              >
+                                ⇠ 将{targetScopeDesc}转回 ☐ 纯待办方格
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      );
+                    })()}
+
+                  {(() => {
+                    const memoRows = project.lines.filter((l) => l.type !== "image" && hasLineMemo(l));
+                    if (memoRows.length === 0) return null;
+                    const allOpen = memoRows.every((r) => Boolean(expandedMemoIds[r.id]));
+                    return (
+                      <>
+                        {memoOpenMode === "inline" && (
                           <button
                             type="button"
-                            onMouseDown={(e) => e.preventDefault()}
                             onClick={() => {
-                              const rootIds = project.lines
-                                .filter((l) => l.type !== "image" && (l.indent ?? 0) === 0)
-                                .map((l) => l.id);
-                              convertLinesType(rootIds, "todo");
-                              setRootStyleMenuOpen(false);
+                              if (allOpen) {
+                                setExpandedMemoIds({});
+                              } else {
+                                const next: Record<string, boolean> = {};
+                                memoRows.forEach((r) => {
+                                  next[r.id] = true;
+                                });
+                                setExpandedMemoIds(next);
+                              }
                             }}
-                            className="w-full text-left px-1.5 py-1 rounded cursor-pointer hover:bg-current/10"
+                            title={allOpen ? "收起本页全部随记卡片" : `展开本页全部 ${memoRows.length} 条随记`}
+                            className="px-1.5 py-0.5 rounded border border-current/15 opacity-75 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 text-[10.5px]"
                           >
-                            ⇠ 将全部一级项转回 ☐ 纯待办方格
+                            {allOpen ? `随记全收 (${memoRows.length})` : `随记全展 (${memoRows.length})`}
                           </button>
                         )}
-                      </div>
-                    </>
-                  )}
+                        <button
+                          type="button"
+                          onClick={() => handleDirectSummarizeMemos("all-append")}
+                          title="将大纲里所有待办的随记一键追加汇入下方「任务笔记」"
+                          className="px-1.5 py-0.5 rounded border cursor-pointer shrink-0 text-[10.5px] font-medium transition-colors"
+                          style={{
+                            borderColor: hexToRgba(settings.headerColor, 0.35),
+                            backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.08 : 0.14)
+                          }}
+                        >
+                          ↘ 汇入笔记
+                        </button>
+                      </>
+                    );
+                  })()}
 
                   <button
                     type="button"
@@ -2555,6 +2908,19 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           </button>
                         )}
 
+                        <LineMemoBadge
+                          line={line}
+                          contentStyle={memoContentStyle}
+                          isOpen={
+                            memoOpenMode === "inline"
+                              ? Boolean(expandedMemoIds[line.id])
+                              : activePopoverMemoId === line.id
+                          }
+                          accentColor={settings.headerColor}
+                          bgIsLight={bgIsLight}
+                          onToggle={() => toggleLineMemoOpen(line.id)}
+                        />
+
                         {(() => {
                           const plainText = stripHtml(line.html);
                           const hasCopyable = plainText.length > 0;
@@ -2889,7 +3255,48 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           )}
                       </div>
                     )}
+
+                    <LineMemoSnippet
+                      line={line}
+                      collapsedStyle={memoCollapsedStyle}
+                      contentStyle={memoContentStyle}
+                      isInlineOpen={memoOpenMode === "inline" && Boolean(expandedMemoIds[line.id])}
+                      accentColor={settings.headerColor}
+                      onOpen={() => toggleLineMemoOpen(line.id)}
+                    />
+
+                    {memoOpenMode === "inline" && Boolean(expandedMemoIds[line.id]) && (
+                      <LineMemoCard
+                        line={line}
+                        contentStyle={memoContentStyle}
+                        variant="inline"
+                        accentColor={settings.headerColor}
+                        bgIsLight={bgIsLight}
+                        onUpdateMemo={(patch) => updateLineMemo(line.id, patch)}
+                        onOpenFocus={(logId) => setFocusMemoTarget({ lineId: line.id, logId })}
+                        onClose={() =>
+                          setExpandedMemoIds((prev) => ({ ...prev, [line.id]: false }))
+                        }
+                      />
+                    )}
                   </div>
+
+                  {memoOpenMode === "popover" && activePopoverMemoId === line.id && (
+                    <LineMemoCard
+                      line={line}
+                      contentStyle={memoContentStyle}
+                      variant="popover"
+                      popoverAlign="right"
+                      accentColor={settings.headerColor}
+                      bgIsLight={bgIsLight}
+                      onUpdateMemo={(patch) => updateLineMemo(line.id, patch)}
+                      onOpenFocus={(logId) => {
+                        setActivePopoverMemoId(null);
+                        setFocusMemoTarget({ lineId: line.id, logId });
+                      }}
+                      onClose={() => setActivePopoverMemoId(null)}
+                    />
+                  )}
                 </div>
               );
             })}
@@ -2978,6 +3385,18 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
       {/* 4. Notion-Style Markdown Research Notes (A1: Edit / Split / Preview + Slash Menu + KaTeX + Code Copy + Paste Image) */}
       <div data-project-notes-section="true" className={notesFocusMode ? "flex-1 flex flex-col min-h-0" : ""}>
+        {memoAiError && (
+          <div className="mb-2 px-3 py-2 rounded-lg border border-red-500/35 bg-red-500/10 text-[11px] font-ui flex items-start justify-between gap-2">
+            <span className="break-words">{memoAiError}</span>
+            <button
+              type="button"
+              onClick={() => setMemoAiError(null)}
+              className="opacity-70 hover:opacity-100 cursor-pointer shrink-0 px-1"
+            >
+              ✕
+            </button>
+          </div>
+        )}
         <ProjectNotesEditor
           projectId={project.id}
           projectTitle={project.title}
@@ -3000,8 +3419,211 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             const md = projectToMarkdown(project);
             navigator.clipboard?.writeText(md).catch(() => {});
           }}
+          headerExtra={
+            <>
+              {memoToast && (
+                <span
+                  className="text-[10.5px] px-2 py-0.5 rounded-full font-medium"
+                  style={{
+                    backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.24)
+                  }}
+                >
+                  {memoToast}
+                </span>
+              )}
+
+              {notesUndoStack.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleUndoNotes}
+                  title="还原至上一次汇总/AI整理前的笔记内容"
+                  className="px-1.5 py-0.5 rounded border border-current/20 text-[10.5px] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                >
+                  ↩ 一键还原
+                </button>
+              )}
+
+              {/* Direct Memo Aggregation Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMemoAiMenuOpen(false);
+                    setMemoDirectMenuOpen((v) => !v);
+                  }}
+                  title="将大纲中各条待办的「随记」按层级直接汇总写入任务笔记"
+                  className="px-1.5 py-0.5 rounded border border-current/20 text-[10.5px] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer font-medium"
+                >
+                  ↙ 汇总随记 ▾
+                </button>
+                {memoDirectMenuOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-30"
+                      onClick={() => setMemoDirectMenuOpen(false)}
+                    />
+                    <div
+                      className="absolute right-0 top-full mt-1 z-40 w-[228px] rounded-xl border p-1.5 shadow-2xl space-y-0.5 text-[11px] font-ui"
+                      style={{
+                        backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
+                        borderColor: hexToRgba(settings.headerColor, 0.3),
+                        color: bgIsLight ? "#2b2926" : "#e6e3dc"
+                      }}
+                    >
+                      <div className="px-2 py-1 text-[10px] opacity-55">
+                        本地直汇（原样保留原文/公式/代码/图片）
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDirectSummarizeMemos("all-append")}
+                        className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
+                      >
+                        <div className="font-medium">追加全部随记到末尾</div>
+                        <div className="text-[10px] opacity-60">保留现有笔记，按大纲层级附后</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDirectSummarizeMemos("today-append")}
+                        className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
+                      >
+                        <div className="font-medium">仅追加「今日新增/更新」随记</div>
+                        <div className="text-[10px] opacity-60">按隐藏时间戳筛选今日增量</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDirectSummarizeMemos("all-overwrite")}
+                        className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
+                      >
+                        <div className="font-medium">按全部随记重新生成草稿</div>
+                        <div className="text-[10px] opacity-60">覆盖下方笔记（支持一键还原）</div>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Universal AI Memo Organizer Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  disabled={Boolean(memoAiBusy)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMemoDirectMenuOpen(false);
+                    setMemoAiMenuOpen((v) => !v);
+                  }}
+                  title="调用已配置的 AI 模型将大纲中的「随记」汇总梳理并写入任务笔记"
+                  className="px-2 py-0.5 rounded text-[10.5px] font-medium text-white cursor-pointer transition-opacity hover:opacity-95 disabled:opacity-65"
+                  style={{ backgroundColor: settings.headerColor }}
+                >
+                  {memoAiBusy
+                    ? `✦ AI 正在生成${UNIVERSAL_MEMO_AI_MODES.find((m) => m.id === memoAiBusy)?.label || ""}…`
+                    : "✦ AI 整理随记 ▾"}
+                </button>
+                {memoAiMenuOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-30"
+                      onClick={() => setMemoAiMenuOpen(false)}
+                    />
+                    <div
+                      className="absolute right-0 top-full mt-1 z-40 w-[300px] rounded-2xl border p-2.5 shadow-2xl space-y-2 text-[11px] font-ui"
+                      style={{
+                        backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
+                        borderColor: hexToRgba(settings.headerColor, 0.35),
+                        color: bgIsLight ? "#2b2926" : "#e6e3dc"
+                      }}
+                    >
+                      <div className="flex items-center justify-between pb-1 border-b border-current/10">
+                        <span className="font-semibold">✦ AI 整理随记</span>
+                        <span className="text-[10px] opacity-55">自动保留原公式/图片</span>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-[10px] opacity-60">写入策略：</div>
+                        <div className="grid grid-cols-3 rounded-md border border-current/15 overflow-hidden text-[10.5px]">
+                          {(
+                            [
+                              { id: "merge", label: "智能融入笔记" },
+                              { id: "append", label: "追加到末尾" },
+                              { id: "overwrite", label: "覆盖生成" }
+                            ] as const
+                          ).map((wm, idx) => (
+                            <button
+                              key={wm.id}
+                              type="button"
+                              onClick={() => setMemoAiWriteMode(wm.id)}
+                              className={`py-1 px-1 cursor-pointer transition-colors ${
+                                idx > 0 ? "border-l border-current/15" : ""
+                              } ${memoAiWriteMode === wm.id ? "font-semibold text-white" : "opacity-75 hover:opacity-100"}`}
+                              style={
+                                memoAiWriteMode === wm.id
+                                  ? { backgroundColor: settings.headerColor }
+                                  : undefined
+                              }
+                            >
+                              {wm.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        {UNIVERSAL_MEMO_AI_MODES.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => void handleAiSummarizeMemos(m.id)}
+                            className="w-full text-left p-2 rounded-xl border border-current/10 hover:bg-current/8 cursor-pointer transition-colors"
+                          >
+                            <div className="font-semibold flex items-center justify-between">
+                              <span>{m.label}</span>
+                              {m.recommended && (
+                                <span
+                                  className="text-[9.5px] px-1.5 py-0.5 rounded-full"
+                                  style={{
+                                    backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.25)
+                                  }}
+                                >
+                                  推荐
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] opacity-65 mt-0.5 leading-snug">{m.desc}</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            </>
+          }
         />
       </div>
+
+      {focusMemoTarget && (() => {
+        const targetIdx = project.lines.findIndex((l) => l.id === focusMemoTarget.lineId);
+        const targetLine = targetIdx >= 0 ? project.lines[targetIdx] : null;
+        if (!targetLine) return null;
+        return (
+          <LineMemoFocusModal
+            line={targetLine}
+            ownerLabel={project.title}
+            breadcrumbs={buildOutlineBreadcrumb(project.lines, targetIdx)}
+            contentStyle={memoContentStyle}
+            initialLogId={focusMemoTarget.logId}
+            flowNoteDir={flowNoteDir}
+            accentColor={settings.headerColor}
+            bgIsLight={bgIsLight}
+            firstLineIndent={Boolean(settings.notesFirstLineIndent)}
+            onToggleFirstLineIndent={onToggleNotesFirstLineIndent}
+            onUpdateMemo={(patch) => updateLineMemo(targetLine.id, patch)}
+            onClose={() => setFocusMemoTarget(null)}
+          />
+        );
+      })()}
 
       {/* 5. Quiet Project Lifecycle Footer (Archive / Delete) */}
       {!notesFocusMode && (

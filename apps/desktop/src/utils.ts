@@ -1,4 +1,4 @@
-import type { ArchivedWeekGroup, NoteLine, NumberStyle, WeekMode } from "./types";
+import type { ArchivedWeekGroup, LineMemoLogEntry, NoteLine, NumberStyle, WeekMode } from "./types";
 import { htmlToInlineMarkdown, inlineMarkdownToHtml } from "./inlineFormat";
 import { computeOrderedLineNumbers } from "./numberStyles";
 
@@ -92,6 +92,20 @@ export function normalizeLineIndents(lines: NoteLine[]): NoteLine[] {
 const TRAILING_META_COMMENT_RE =
   /\s*<!--\s*(?:(origin|created|updated|doing|done):(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)|(id):([A-Za-z0-9_-]{2,64})|(from):([A-Za-z0-9_.:-]{2,80})|(nomove)|(num):(arabic|chinese|circled|paren|roman|alpha))\s*-->\s*$/;
 
+const MEMO_META_LINE_RE = /^<!--\s*memo:([^>]+?)\s*-->$/;
+const MEMO_LOG_META_LINE_RE = /^<!--\s*memo-log:([^>]+?)\s*-->$/;
+const MEMO_INLINE_LOG_RE = /^`(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})`\s*(.*)$/;
+
+function formatMemoStampForDisk(stamp?: string): string {
+  return (stamp || "").trim().replace(/\s+/, "T");
+}
+
+function parseMemoStampFromDisk(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.trim().replace("T", " ");
+  return /^\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?$/.test(cleaned) ? cleaned : undefined;
+}
+
 /** Serialize NoteLine[] into clean standard Markdown compatible with Codex MCP (2 spaces per level, up to 10 levels) */
 export function linesToMarkdown(
   lines: NoteLine[],
@@ -100,187 +114,333 @@ export function linesToMarkdown(
   const stripMeta = Boolean(options?.stripMeta);
   const valid = normalizeLineIndents(lines.filter((l) => l.type === "image" || stripHtml(l.html) !== ""));
   const orderedMap = computeOrderedLineNumbers(valid);
-  return valid
-    .map((l) => {
-      if (l.type === "image") {
-        return `![${l.name || "image"}](${l.src || ""})`;
-      }
-      const prefix = "  ".repeat(Math.max(0, Math.min(9, l.indent ?? 0)));
-      const text = htmlToInlineMarkdown(l.html);
-      let tailMeta = "";
+  const outBlocks: string[] = [];
+
+  for (const l of valid) {
+    if (l.type === "image") {
+      outBlocks.push(`![${l.name || "image"}](${l.src || ""})`);
+      continue;
+    }
+    const prefix = "  ".repeat(Math.max(0, Math.min(9, l.indent ?? 0)));
+    const text = htmlToInlineMarkdown(l.html);
+    let tailMeta = "";
+    if (!stripMeta) {
+      const idMeta =
+        l.id && /^[A-Za-z0-9_-]{2,64}$/.test(l.id) ? ` <!-- id:${l.id} -->` : "";
+      const fromMeta =
+        l.migratedFrom && /^[A-Za-z0-9_.:-]{2,80}$/.test(l.migratedFrom)
+          ? ` <!-- from:${l.migratedFrom} -->`
+          : "";
+      const originMeta = l.origin ? ` <!-- origin:${l.origin} -->` : "";
+      const createdMeta = l.createdAt ? ` <!-- created:${l.createdAt} -->` : "";
+      const updatedMeta =
+        l.updatedAt && l.updatedAt !== l.createdAt ? ` <!-- updated:${l.updatedAt} -->` : "";
+      const doingMeta =
+        l.type === "todo" && l.doing && !l.done && l.doingAt
+          ? ` <!-- doing:${l.doingAt} -->`
+          : "";
+      const doneMeta = l.type === "todo" && l.done && l.doneAt ? ` <!-- done:${l.doneAt} -->` : "";
+      const numMeta =
+        (l.type === "numbered" && l.numberStyle && l.numberStyle !== "arabic") ||
+        (l.type === "todo" && l.numberStyle)
+          ? ` <!-- num:${l.numberStyle} -->`
+          : "";
+      const noMoveMeta = l.moveDismissed ? " <!-- nomove -->" : "";
+      tailMeta = `${idMeta}${fromMeta}${originMeta}${createdMeta}${updatedMeta}${doingMeta}${doneMeta}${numMeta}${noMoveMeta}`;
+    }
+
+    let mainLine: string;
+    if (l.type === "todo") {
+      const mark = l.done ? "x" : l.doing ? "-" : " ";
+      mainLine = `${prefix}- [${mark}] ${text}${tailMeta}`;
+    } else if (l.type === "numbered") {
+      const seq = orderedMap.get(l.id) ?? 1;
+      mainLine = `${prefix}${seq}. ${text}${tailMeta}`;
+    } else if (l.type === "bullet") {
+      mainLine = `${prefix}- ${text}${tailMeta}`;
+    } else {
+      mainLine = `${prefix}${text}${tailMeta}`;
+    }
+    outBlocks.push(mainLine);
+
+    // Serialize optional item-level "随记" right beneath the outline item as indented blockquote lines
+    const cleanMemo = (l.memo || "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+    const hasFreeMemo = cleanMemo.trim().length > 0;
+    const logs = (l.memoLogs || []).filter((lg) => lg && (lg.text || "").trim().length > 0);
+    if (hasFreeMemo || logs.length > 0) {
+      const memoPrefix = `${prefix}  `;
       if (!stripMeta) {
-        const idMeta =
-          l.id && /^[A-Za-z0-9_-]{2,64}$/.test(l.id) ? ` <!-- id:${l.id} -->` : "";
-        const fromMeta =
-          l.migratedFrom && /^[A-Za-z0-9_.:-]{2,80}$/.test(l.migratedFrom)
-            ? ` <!-- from:${l.migratedFrom} -->`
-            : "";
-        const originMeta = l.origin ? ` <!-- origin:${l.origin} -->` : "";
-        const createdMeta = l.createdAt ? ` <!-- created:${l.createdAt} -->` : "";
-        const updatedMeta =
-          l.updatedAt && l.updatedAt !== l.createdAt ? ` <!-- updated:${l.updatedAt} -->` : "";
-        const doingMeta =
-          l.type === "todo" && l.doing && !l.done && l.doingAt
-            ? ` <!-- doing:${l.doingAt} -->`
-            : "";
-        const doneMeta = l.type === "todo" && l.done && l.doneAt ? ` <!-- done:${l.doneAt} -->` : "";
-        const numMeta =
-          (l.type === "numbered" && l.numberStyle && l.numberStyle !== "arabic") ||
-          (l.type === "todo" && l.numberStyle)
-            ? ` <!-- num:${l.numberStyle} -->`
-            : "";
-        const noMoveMeta = l.moveDismissed ? " <!-- nomove -->" : "";
-        tailMeta = `${idMeta}${fromMeta}${originMeta}${createdMeta}${updatedMeta}${doingMeta}${doneMeta}${numMeta}${noMoveMeta}`;
+        const metaParts: string[] = [];
+        const cTs = formatMemoStampForDisk(l.memoCreatedAt);
+        const uTs = formatMemoStampForDisk(l.memoUpdatedAt);
+        if (cTs) metaParts.push(`created=${cTs}`);
+        if (uTs) metaParts.push(`updated=${uTs}`);
+        if (metaParts.length > 0) {
+          outBlocks.push(`${memoPrefix}> <!-- memo: ${metaParts.join(" ")} -->`);
+        }
       }
-      if (l.type === "todo") {
-        const mark = l.done ? "x" : l.doing ? "-" : " ";
-        return `${prefix}- [${mark}] ${text}${tailMeta}`;
+      if (hasFreeMemo) {
+        for (const sub of cleanMemo.split("\n")) {
+          outBlocks.push(sub.length > 0 ? `${memoPrefix}> ${sub}` : `${memoPrefix}>`);
+        }
       }
-      if (l.type === "numbered") {
-        const seq = orderedMap.get(l.id) ?? 1;
-        return `${prefix}${seq}. ${text}${tailMeta}`;
+      for (const entry of logs) {
+        const entryText = entry.text.replace(/\r\n/g, "\n").replace(/\n+$/, "");
+        if (!stripMeta) {
+          const eid = /^[A-Za-z0-9_-]{2,64}$/.test(entry.id) ? entry.id : uid();
+          const ets = formatMemoStampForDisk(entry.ts);
+          outBlocks.push(`${memoPrefix}> <!-- memo-log: id=${eid} ts=${ets} -->`);
+          for (const sub of entryText.split("\n")) {
+            outBlocks.push(sub.length > 0 ? `${memoPrefix}> ${sub}` : `${memoPrefix}>`);
+          }
+        } else {
+          const entryLines = entryText.split("\n");
+          outBlocks.push(`${memoPrefix}> \`${entry.ts}\` ${entryLines[0]}`);
+          for (let k = 1; k < entryLines.length; k++) {
+            outBlocks.push(entryLines[k].length > 0 ? `${memoPrefix}> ${entryLines[k]}` : `${memoPrefix}>`);
+          }
+        }
       }
-      if (l.type === "bullet") return `${prefix}- ${text}${tailMeta}`;
-      return `${prefix}${text}${tailMeta}`;
-    })
-    .join("\n");
+    }
+  }
+
+  return outBlocks.join("\n");
 }
 
 /** Parse standard Markdown lines (e.g. written by user or Codex MCP) into up-to-10-level NoteLine[] */
 export function markdownToLines(md: string): NoteLine[] {
   if (!md || !md.trim()) return [];
   const seenIds = new Set<string>();
-  const rawLines = md
+  const rawList = md
     .replace(/\r\n/g, "\n")
     .split("\n")
-    .filter((raw) => raw.trim().length > 0)
-    .map((raw): NoteLine => {
-      const leadMatch = raw.match(/^([ \t]*)/);
-      const leadStr = leadMatch ? leadMatch[1].replace(/\t/g, "  ") : "";
-      const indent = Math.min(9, Math.floor(leadStr.length / 2));
-      let trimmed = raw.trimStart();
+    .filter((raw) => raw.trim().length > 0);
 
-      let parsedId: string | undefined;
-      let migratedFrom: string | undefined;
-      let origin: string | undefined;
-      let createdAt: string | undefined;
-      let updatedAt: string | undefined;
-      let doingAt: string | undefined;
-      let doneAt: string | undefined;
-      let parsedNumStyle: NumberStyle | undefined;
-      let moveDismissed = false;
-      while (true) {
-        const metaMatch = trimmed.match(TRAILING_META_COMMENT_RE);
-        if (!metaMatch) break;
-        if (metaMatch[7] === "nomove") {
-          moveDismissed = true;
-        } else if (metaMatch[8] === "num" && metaMatch[9]) {
-          if (!parsedNumStyle) parsedNumStyle = metaMatch[9].trim() as NumberStyle;
-        } else if (metaMatch[3] === "id" && metaMatch[4]) {
-          if (!parsedId) parsedId = metaMatch[4].trim();
-        } else if (metaMatch[5] === "from" && metaMatch[6]) {
-          if (!migratedFrom) migratedFrom = metaMatch[6].trim();
-        } else {
-          const kind = metaMatch[1];
-          const val = (metaMatch[2] || "").trim();
-          if (kind === "origin" && !origin) {
-            origin = val;
-          } else if (kind === "created" && !createdAt) {
-            createdAt = val;
-          } else if (kind === "updated" && !updatedAt) {
-            updatedAt = val;
-          } else if (kind === "doing" && !doingAt) {
-            doingAt = val;
-          } else if (kind === "done" && !doneAt) {
-            doneAt = val;
+  const out: NoteLine[] = [];
+  let activeMemoLines: string[] | null = null;
+  let activeLogEntry: { id: string; ts: string; lines: string[] } | null = null;
+  let activeLogs: LineMemoLogEntry[] | null = null;
+
+  const flushActiveMemo = () => {
+    const prev = out.length > 0 ? out[out.length - 1] : null;
+    if (!prev) {
+      activeMemoLines = null;
+      activeLogEntry = null;
+      activeLogs = null;
+      return;
+    }
+    if (activeLogEntry) {
+      const txt = activeLogEntry.lines.join("\n").replace(/\n+$/, "");
+      if (txt.trim().length > 0) {
+        if (!activeLogs) activeLogs = [];
+        activeLogs.push({ id: activeLogEntry.id, ts: activeLogEntry.ts, text: txt });
+      }
+      activeLogEntry = null;
+    }
+    if (activeMemoLines && activeMemoLines.length > 0) {
+      const joined = activeMemoLines.join("\n").replace(/\n+$/, "");
+      if (joined.trim().length > 0) {
+        prev.memo = prev.memo ? `${prev.memo}\n${joined}` : joined;
+      }
+    }
+    if (activeLogs && activeLogs.length > 0) {
+      prev.memoLogs = [...(prev.memoLogs || []), ...activeLogs];
+    }
+    activeMemoLines = null;
+    activeLogs = null;
+  };
+
+  for (const raw of rawList) {
+    const leadMatch = raw.match(/^([ \t]*)/);
+    const leadStr = leadMatch ? leadMatch[1].replace(/\t/g, "  ") : "";
+    const indent = Math.min(9, Math.floor(leadStr.length / 2));
+    let trimmed = raw.trimStart();
+
+    // Attach indented or follow-up `> ...` memo blockquote lines to the preceding outline item
+    const prev = out.length > 0 ? out[out.length - 1] : null;
+    if (prev && prev.type !== "image" && (trimmed === ">" || trimmed.startsWith("> ") || trimmed.startsWith(">\t"))) {
+      const body = trimmed === ">" ? "" : trimmed.startsWith("> ") ? trimmed.slice(2) : trimmed.slice(2);
+      const bodyTrim = body.trim();
+
+      const memoMeta = bodyTrim.match(MEMO_META_LINE_RE);
+      if (memoMeta) {
+        const kvStr = memoMeta[1];
+        const cMatch = kvStr.match(/created=([^\s]+)/);
+        const uMatch = kvStr.match(/updated=([^\s]+)/);
+        const cParsed = parseMemoStampFromDisk(cMatch?.[1]);
+        const uParsed = parseMemoStampFromDisk(uMatch?.[1]);
+        if (cParsed) prev.memoCreatedAt = cParsed;
+        if (uParsed) prev.memoUpdatedAt = uParsed;
+        continue;
+      }
+
+      const logMeta = bodyTrim.match(MEMO_LOG_META_LINE_RE);
+      if (logMeta) {
+        if (activeLogEntry) {
+          const txt = activeLogEntry.lines.join("\n").replace(/\n+$/, "");
+          if (txt.trim().length > 0) {
+            if (!activeLogs) activeLogs = [];
+            activeLogs.push({ id: activeLogEntry.id, ts: activeLogEntry.ts, text: txt });
           }
         }
-        trimmed = trimmed.slice(0, metaMatch.index).trimEnd();
+        const kvStr = logMeta[1];
+        const idMatch = kvStr.match(/id=([A-Za-z0-9_-]{2,64})/);
+        const tsMatch = kvStr.match(/ts=([^\s]+)/);
+        activeLogEntry = {
+          id: idMatch?.[1] || uid(),
+          ts: parseMemoStampFromDisk(tsMatch?.[1]) || "",
+          lines: []
+        };
+        continue;
       }
 
-      const resolvedId =
-        parsedId && !seenIds.has(parsedId) ? parsedId : uid();
-      seenIds.add(resolvedId);
+      if (!activeLogEntry) {
+        const inlineLog = bodyTrim.match(MEMO_INLINE_LOG_RE);
+        if (inlineLog) {
+          if (!activeLogs) activeLogs = [];
+          activeLogs.push({ id: uid(), ts: inlineLog[1], text: inlineLog[2] });
+          continue;
+        }
+      }
 
-      const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
-      if (imgMatch) {
-        return {
-          id: resolvedId,
-          type: "image",
-          done: false,
-          html: "",
-          indent: 0,
-          name: imgMatch[1] || "image.png",
-          src: imgMatch[2]
-        };
+      if (activeLogEntry) {
+        activeLogEntry.lines.push(body);
+      } else {
+        if (!activeMemoLines) activeMemoLines = [];
+        activeMemoLines.push(body);
       }
-      const todoMatch = trimmed.match(/^-\s*\[([ xX\-~])\]\s*(.*)$/);
-      if (todoMatch) {
-        const ch = todoMatch[1].toLowerCase();
-        const done = ch === "x";
-        const doing = !done && (ch === "-" || ch === "~");
-        return {
-          id: resolvedId,
-          type: "todo",
-          done,
-          doing,
-          numberStyle: parsedNumStyle,
-          html: inlineMarkdownToHtml(todoMatch[2]),
-          indent,
-          migratedFrom,
-          origin,
-          createdAt,
-          updatedAt,
-          doingAt: doing ? doingAt : undefined,
-          doneAt: done ? doneAt : undefined,
-          moveDismissed: moveDismissed || undefined
-        };
+      continue;
+    }
+
+    flushActiveMemo();
+
+    let parsedId: string | undefined;
+    let migratedFrom: string | undefined;
+    let origin: string | undefined;
+    let createdAt: string | undefined;
+    let updatedAt: string | undefined;
+    let doingAt: string | undefined;
+    let doneAt: string | undefined;
+    let parsedNumStyle: NumberStyle | undefined;
+    let moveDismissed = false;
+    while (true) {
+      const metaMatch = trimmed.match(TRAILING_META_COMMENT_RE);
+      if (!metaMatch) break;
+      if (metaMatch[7] === "nomove") {
+        moveDismissed = true;
+      } else if (metaMatch[8] === "num" && metaMatch[9]) {
+        if (!parsedNumStyle) parsedNumStyle = metaMatch[9].trim() as NumberStyle;
+      } else if (metaMatch[3] === "id" && metaMatch[4]) {
+        if (!parsedId) parsedId = metaMatch[4].trim();
+      } else if (metaMatch[5] === "from" && metaMatch[6]) {
+        if (!migratedFrom) migratedFrom = metaMatch[6].trim();
+      } else {
+        const kind = metaMatch[1];
+        const val = (metaMatch[2] || "").trim();
+        if (kind === "origin" && !origin) {
+          origin = val;
+        } else if (kind === "created" && !createdAt) {
+          createdAt = val;
+        } else if (kind === "updated" && !updatedAt) {
+          updatedAt = val;
+        } else if (kind === "doing" && !doingAt) {
+          doingAt = val;
+        } else if (kind === "done" && !doneAt) {
+          doneAt = val;
+        }
       }
-      const numMatch = trimmed.match(/^\d+\.\s+(.*)$/);
-      if (numMatch) {
-        return {
-          id: resolvedId,
-          type: "numbered",
-          done: false,
-          numberStyle: parsedNumStyle,
-          html: inlineMarkdownToHtml(numMatch[1]),
-          indent,
-          migratedFrom,
-          origin,
-          createdAt,
-          updatedAt,
-          moveDismissed: moveDismissed || undefined
-        };
-      }
-      const bulletMatch = trimmed.match(/^[-*•]\s+(.*)$/);
-      if (bulletMatch) {
-        return {
-          id: resolvedId,
-          type: "bullet",
-          done: false,
-          html: inlineMarkdownToHtml(bulletMatch[1]),
-          indent,
-          migratedFrom,
-          origin,
-          createdAt,
-          updatedAt,
-          moveDismissed: moveDismissed || undefined
-        };
-      }
-      return {
+      trimmed = trimmed.slice(0, metaMatch.index).trimEnd();
+    }
+
+    const resolvedId =
+      parsedId && !seenIds.has(parsedId) ? parsedId : uid();
+    seenIds.add(resolvedId);
+
+    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+    if (imgMatch) {
+      out.push({
         id: resolvedId,
-        type: "plain",
+        type: "image",
         done: false,
-        html: inlineMarkdownToHtml(trimmed),
+        html: "",
+        indent: 0,
+        name: imgMatch[1] || "image.png",
+        src: imgMatch[2]
+      });
+      continue;
+    }
+    const todoMatch = trimmed.match(/^-\s*\[([ xX\-~])\]\s*(.*)$/);
+    if (todoMatch) {
+      const ch = todoMatch[1].toLowerCase();
+      const done = ch === "x";
+      const doing = !done && (ch === "-" || ch === "~");
+      out.push({
+        id: resolvedId,
+        type: "todo",
+        done,
+        doing,
+        numberStyle: parsedNumStyle,
+        html: inlineMarkdownToHtml(todoMatch[2]),
+        indent,
+        migratedFrom,
+        origin,
+        createdAt,
+        updatedAt,
+        doingAt: doing ? doingAt : undefined,
+        doneAt: done ? doneAt : undefined,
+        moveDismissed: moveDismissed || undefined
+      });
+      continue;
+    }
+    const numMatch = trimmed.match(/^\d+\.\s+(.*)$/);
+    if (numMatch) {
+      out.push({
+        id: resolvedId,
+        type: "numbered",
+        done: false,
+        numberStyle: parsedNumStyle,
+        html: inlineMarkdownToHtml(numMatch[1]),
         indent,
         migratedFrom,
         origin,
         createdAt,
         updatedAt,
         moveDismissed: moveDismissed || undefined
-      };
+      });
+      continue;
+    }
+    const bulletMatch = trimmed.match(/^[-*•]\s+(.*)$/);
+    if (bulletMatch) {
+      out.push({
+        id: resolvedId,
+        type: "bullet",
+        done: false,
+        html: inlineMarkdownToHtml(bulletMatch[1]),
+        indent,
+        migratedFrom,
+        origin,
+        createdAt,
+        updatedAt,
+        moveDismissed: moveDismissed || undefined
+      });
+      continue;
+    }
+    out.push({
+      id: resolvedId,
+      type: "plain",
+      done: false,
+      html: inlineMarkdownToHtml(trimmed),
+      indent,
+      migratedFrom,
+      origin,
+      createdAt,
+      updatedAt,
+      moveDismissed: moveDismissed || undefined
     });
-  return normalizeLineIndents(rawLines);
+  }
+
+  flushActiveMemo();
+  return normalizeLineIndents(out);
 }
 
 export const DAY_NOTE_ANCHOR = "<!-- flownote:day-note -->";

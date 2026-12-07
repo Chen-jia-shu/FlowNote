@@ -65,7 +65,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   projectBarStyle: "pill",
   navLayoutMode: "auto",
   sidebarWidth: "normal",
-  settingsCloseOnOutsideClick: true
+  settingsCloseOnOutsideClick: true,
+  memoOpenMode: "inline",
+  memoWeekForcePopover: true,
+  memoCollapsedStyle: "badge",
+  memoContentStyle: "freeform",
+  memoAiCustomPrompt: ""
 };
 
 let cachedFlowNoteDir = "";

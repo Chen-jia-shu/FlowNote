@@ -14,6 +14,17 @@ export type DoneStampStyle = "seal-rect" | "seal-oval" | "seal-check";
 export type DoneStampColor = "jade" | "cinnabar";
 export type DoneTimeLayout = "subline" | "merged";
 export type OriginStampStyle = "stamp-seal" | "stamp-postmark";
+export type MemoOpenMode = "inline" | "popover";
+export type MemoCollapsedStyle = "badge" | "snippet";
+export type MemoContentStyle = "freeform" | "timeline";
+
+export interface LineMemoLogEntry {
+  id: string;
+  /** Timestamp "YYYY-MM-DD HH:mm" */
+  ts: string;
+  /** Markdown content (supports multi-line text, formulas, code, images) */
+  text: string;
+}
 
 export const MAX_INDENT = 9; // 10 levels total: 0 (Level 1) .. 9 (Level 10)
 
@@ -42,6 +53,14 @@ export interface NoteLine {
   migratedFrom?: string;
   /** True when user clicked × on the suggested "↪ 移至 MM.DD" badge so it stays hidden */
   moveDismissed?: boolean;
+  /** Free-form Markdown memo ("随记") attached to this outline item */
+  memo?: string;
+  /** Hidden memo creation timestamp "YYYY-MM-DD HH:mm" (always stored on disk for knowledge-base / MCP incremental indexing) */
+  memoCreatedAt?: string;
+  /** Hidden memo last-update timestamp "YYYY-MM-DD HH:mm" (always stored on disk for knowledge-base / MCP incremental indexing) */
+  memoUpdatedAt?: string;
+  /** Optional timestamped multi-entry memo timeline attached to this item */
+  memoLogs?: LineMemoLogEntry[];
   src?: string;
   name?: string;
   /** Incremented ONLY on external/programmatic updates so React never resets caret or kills IME composition */
@@ -194,6 +213,16 @@ export interface AppSettings {
   dailyNoteSavedAt?: Record<string, string>;
   /** When true (default), clicking back onto FlowNote main window or pressing Esc closes Settings; when false, Settings stays pinned open until manually closed */
   settingsCloseOnOutsideClick?: boolean;
+  /** How item-level "随记" cards open: "inline" (Plan A fold) or "popover" (Plan B floating sticky) */
+  memoOpenMode?: MemoOpenMode;
+  /** When true (default), narrow Weekly View columns use floating popover for item memos independently */
+  memoWeekForcePopover?: boolean;
+  /** How collapsed item memos display next to tasks: "badge" (icon + hover peek) or "snippet" (icon + 1-line preview) */
+  memoCollapsedStyle?: MemoCollapsedStyle;
+  /** Item memo editing mode: "freeform" (single block with hidden timestamps) or "timeline" (multi-entry with visible timestamps) */
+  memoContentStyle?: MemoContentStyle;
+  /** Optional custom extra instruction appended to universal AI memo summarization prompts */
+  memoAiCustomPrompt?: string;
 }
 
 export interface AiApiConfig {
