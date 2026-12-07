@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -266,6 +266,10 @@ fn sync_bundled_mcp_to_data_dir(base_dir: &Path) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
+    let old_exe = PathBuf::from(format!("{}.old", exe.to_string_lossy()));
+    if old_exe.exists() {
+        let _ = fs::remove_file(&old_exe);
+    }
     let Some(exe_dir) = exe.parent() else {
         return;
     };
@@ -1725,7 +1729,7 @@ async fn download_and_install_update(
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
-        const DETACHED_PROCESS: u32 = 0x00000008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
 
         let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let current_dir = current_exe
@@ -1945,32 +1949,67 @@ Get-ChildItem -Path $destDir -Recurse -ErrorAction SilentlyContinue | Unblock-Fi
             let ps_apply = r#"
 param([int]$OldPid, [string]$ExtractDir, [string]$TargetDir, [string]$ExeName)
 $ErrorActionPreference = 'SilentlyContinue'
-for ($i = 0; $i -lt 40; $i++) {
-  if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) { break }
-  Start-Sleep -Milliseconds 300
+$logFile = Join-Path (Split-Path -Parent $ExtractDir) 'apply.log'
+function Log($m) {
+  Add-Content -Path $logFile -Value ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss.fff'), $m) -Encoding UTF8 -ErrorAction SilentlyContinue
 }
-Start-Sleep -Milliseconds 400
+Log "Start portable update: OldPid=$OldPid TargetDir=$TargetDir ExeName=$ExeName"
+for ($i = 0; $i -lt 60; $i++) {
+  if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 250
+}
+Start-Sleep -Milliseconds 500
+Log "Old process exited (wait iterations=$i)"
+
 $newExe = Join-Path $ExtractDir 'FlowNote.exe'
 if (-not (Test-Path $newExe)) {
   $newExe = Join-Path $ExtractDir 'Timeflow.exe'
 }
+if (-not (Test-Path $newExe)) {
+  $found = Get-ChildItem -Path $ExtractDir -Recurse -Filter 'FlowNote.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($found) { $newExe = $found.FullName }
+}
 $targetExe = Join-Path $TargetDir $ExeName
+$oldBackup = "$targetExe.old"
+Remove-Item -Path $oldBackup -Force -ErrorAction SilentlyContinue
+
+$replaced = $false
 if (Test-Path $newExe) {
-  for ($r = 0; $r -lt 10; $r++) {
+  for ($r = 0; $r -lt 25; $r++) {
     try {
       Copy-Item -Path $newExe -Destination $targetExe -Force -ErrorAction Stop
+      $replaced = $true
+      Log "Copied new exe directly on attempt $r"
       break
     } catch {
-      Start-Sleep -Milliseconds 400
+      try {
+        if (Test-Path $targetExe) {
+          Move-Item -Path $targetExe -Destination $oldBackup -Force -ErrorAction Stop
+        }
+        Copy-Item -Path $newExe -Destination $targetExe -Force -ErrorAction Stop
+        $replaced = $true
+        Log "Replaced exe via rename-swap on attempt $r"
+        break
+      } catch {
+        Log "Attempt $r failed: $($_.Exception.Message)"
+        Start-Sleep -Milliseconds 400
+      }
     }
   }
+} else {
+  Log "ERROR: newExe not found in $ExtractDir"
 }
+
 foreach ($extra in @('WebView2Loader.dll', 'flownote-mcp.mjs', 'setup-codex-mcp.ps1')) {
   $srcExtra = Join-Path $ExtractDir $extra
   if (Test-Path $srcExtra) {
-    Copy-Item -Path $srcExtra -Destination (Join-Path $TargetDir $extra) -Force -ErrorAction SilentlyContinue
+    $dstExtra = Join-Path $TargetDir $extra
+    Copy-Item -Path $srcExtra -Destination $dstExtra -Force -ErrorAction SilentlyContinue
+    Unblock-File -Path $dstExtra -ErrorAction SilentlyContinue
   }
 }
+Unblock-File -Path $targetExe -ErrorAction SilentlyContinue
+Log "Relaunching $targetExe (replaced=$replaced)"
 Start-Process -FilePath $targetExe -WorkingDirectory $TargetDir
 "#;
             fs::write(&apply_script, ps_apply).map_err(|e| e.to_string())?;
@@ -1988,18 +2027,21 @@ Start-Process -FilePath $targetExe -WorkingDirectory $TargetDir
                     &current_dir.to_string_lossy(),
                     &current_exe_name,
                 ])
-                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
                 .spawn()
                 .map_err(|e| e.to_string())?;
         } else {
             let ps_apply = r#"
 param([int]$OldPid, [string]$InstallerPath, [string]$TargetExe)
 $ErrorActionPreference = 'SilentlyContinue'
-for ($i = 0; $i -lt 40; $i++) {
+for ($i = 0; $i -lt 60; $i++) {
   if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) { break }
-  Start-Sleep -Milliseconds 300
+  Start-Sleep -Milliseconds 250
 }
-Start-Sleep -Milliseconds 400
+Start-Sleep -Milliseconds 500
 $proc = Start-Process -FilePath $InstallerPath -ArgumentList '/S' -Wait -PassThru
 Start-Sleep -Milliseconds 500
 $candidates = @(
@@ -2009,6 +2051,7 @@ $candidates = @(
 )
 foreach ($cand in $candidates) {
   if ($cand -and (Test-Path $cand)) {
+    Unblock-File -Path $cand -ErrorAction SilentlyContinue
     Start-Process -FilePath $cand
     break
   }
@@ -2028,12 +2071,15 @@ foreach ($cand in $candidates) {
                     &downloaded_file.to_string_lossy(),
                     &current_exe.to_string_lossy(),
                 ])
-                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
                 .spawn()
                 .map_err(|e| e.to_string())?;
         }
 
-        // Close all windows cleanly and exit so the detached script replaces the exe & relaunches
+        // Close all windows cleanly and exit so the updater script replaces the exe & relaunches
         let app_exit = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(260));
