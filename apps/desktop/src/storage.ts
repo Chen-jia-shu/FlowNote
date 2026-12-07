@@ -73,8 +73,8 @@ function createStarterNotes(): Record<string, NoteLine[]> {
   const today = getTodayYMD();
   return {
     [today]: [
-      { id: uid(), type: "todo", done: false, html: "欢迎使用 Timeflow！点击左下角「设置」可切换 13 套主题、书法字体与云盘同步目录" },
-      { id: uid(), type: "bullet", done: false, html: "英文与数字如 2026.12.04 / v2.6 默认以 Times New Roman（新罗马字体）渲染" },
+      { id: uid(), type: "todo", done: false, html: "欢迎使用 FlowNote！点击左下角「设置」可切换 13 套主题、书法字体与云盘同步目录" },
+      { id: uid(), type: "bullet", done: false, html: "英文与数字如 2026.12.07 / v2.7 默认以 Times New Roman（新罗马字体）渲染" },
       { id: uid(), type: "bullet", done: false, html: "拖动顶栏贴近屏幕左右边缘会自动折叠收起，鼠标移上去即可滑出" }
     ]
   };
@@ -363,7 +363,7 @@ export async function sendDesktopNotification(title: string, body: string): Prom
   }
 }
 
-export async function openAppearanceWindow(focusTab?: "header" | "bg" | "text"): Promise<void> {
+export async function openAppearanceWindow(focusTab?: "header" | "bg" | "text" | "ai"): Promise<void> {
   if (isTauriRuntime()) {
     await invoke("open_appearance_window", { focusTab: focusTab ?? null });
   }
@@ -439,10 +439,10 @@ export async function listenAppearanceReady(handler: () => void): Promise<Unlist
 }
 
 export async function listenAppearanceFocusTab(
-  handler: (tab: "header" | "bg" | "text") => void
+  handler: (tab: "header" | "bg" | "text" | "ai") => void
 ): Promise<UnlistenFn | null> {
   if (!isTauriRuntime()) return null;
-  return listen<"header" | "bg" | "text">("flownote://appearance-focus-tab", (ev) => handler(ev.payload));
+  return listen<"header" | "bg" | "text" | "ai">("flownote://appearance-focus-tab", (ev) => handler(ev.payload));
 }
 
 export async function loadAllProjects(): Promise<Record<string, ProjectTask>> {
@@ -749,7 +749,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.6.6";
+  return "2.7.0";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -764,7 +764,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.6.6");
+  const current = await getAppVersion().catch(() => "2.7.0");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");

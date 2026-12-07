@@ -31,11 +31,11 @@ export const AppearanceWindowApp: React.FC = () => {
     currentColor: null
   });
   const [focusTabSignal, setFocusTabSignal] = useState<{
-    tab: "header" | "bg" | "text";
+    tab: "header" | "bg" | "text" | "ai";
     seq: number;
   } | null>(() => {
     const raw = new URLSearchParams(window.location.search).get("tab");
-    if (raw === "header" || raw === "bg" || raw === "text") {
+    if (raw === "header" || raw === "bg" || raw === "text" || raw === "ai") {
       return { tab: raw, seq: 1 };
     }
     return null;
@@ -104,7 +104,7 @@ export const AppearanceWindowApp: React.FC = () => {
       onOpenFolder={() => openDataFolder()}
       onTestNotification={() =>
         sendDesktopNotification(
-          "Timeflow 会议提醒测试",
+          "FlowNote 会议提醒测试",
           "如果你看到了这条通知，说明 Windows 原生桌面提醒已正常工作！"
         )
       }

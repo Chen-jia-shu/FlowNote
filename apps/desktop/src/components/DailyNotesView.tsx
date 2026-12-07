@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { AppSettings, NoteLine, ProjectFootprintsMap, ProjectTask } from "../types";
 import { buildDailyDigest } from "../dailyDigest";
+import { buildDayProjectFootprintGroups } from "../projectFootprints";
 import {
   WEEKDAYS_SHORT,
   dayHasContent,
@@ -133,11 +134,87 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   const dayFootprints = footprints?.[selectedYmd];
   const savedNoteValue = dailyNotes[selectedYmd] || "";
   const hasSavedNote = savedNoteValue.trim().length > 0;
+  const savedNoteCutoff = hasSavedNote ? settings.dailyNoteSavedAt?.[selectedYmd] : undefined;
 
   const digest = useMemo(
     () => buildDailyDigest(selectedYmd, dayLines, projects, todayYMD, activeVariant, dayFootprints),
     [selectedYmd, dayLines, projects, todayYMD, activeVariant, dayFootprints]
   );
+
+  // Codex D: Detect project footprints / logs recorded AFTER the daily note's saved snapshot cutoff
+  const postCutoffProgress = useMemo(() => {
+    if (!hasSavedNote || !savedNoteCutoff) return [] as Array<{ projectTitle: string; stamp: string; timeHHMM: string; summary: string }>;
+    const yearPrefix = selectedYmd.slice(0, 4);
+    const normalizeStamp = (raw: string | undefined): string | null => {
+      if (!raw) return null;
+      const s = raw.trim();
+      const full = s.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
+      if (full) return `${full[1]}-${full[2]}-${full[3]} ${full[4]}`;
+      const md = s.match(/^(\d{1,2})\.(\d{1,2})\s+(\d{2}:\d{2})/);
+      if (md) return `${yearPrefix}-${md[1].padStart(2, "0")}-${md[2].padStart(2, "0")} ${md[3]}`;
+      return null;
+    };
+    const cutoffNorm = normalizeStamp(savedNoteCutoff);
+    if (!cutoffNorm) return [];
+
+    const groups = buildDayProjectFootprintGroups(selectedYmd, projects, dayFootprints);
+    const out: Array<{ projectTitle: string; stamp: string; timeHHMM: string; summary: string }> = [];
+    for (const g of groups) {
+      for (const it of g.items) {
+        const norm = normalizeStamp(it.fullStamp);
+        if (norm && norm > cutoffNorm) {
+          const stateLabel =
+            it.recordedState === "done"
+              ? "完成"
+              : it.recordedState === "doing"
+                ? "推进中"
+                : it.isReentered
+                  ? "重纳"
+                  : "新增";
+          const srcHint = it.isFallbackTs ? `（${it.tsSource === "updated" ? "更新" : "创建"}）` : "";
+          out.push({
+            projectTitle: g.projectTitle,
+            stamp: norm,
+            timeHHMM: it.timeHHMM || norm.slice(11, 16),
+            summary: `[${stateLabel}${srcHint}] ${it.fullLabel}`
+          });
+        }
+      }
+      for (const lg of g.logsToday) {
+        const norm = normalizeStamp(lg.ts);
+        if (norm && norm > cutoffNorm) {
+          out.push({
+            projectTitle: g.projectTitle,
+            stamp: norm,
+            timeHHMM: lg.timeHHMM || norm.slice(11, 16),
+            summary: `[手记] ${lg.text}`
+          });
+        }
+      }
+      if (g.noteUpdate) {
+        const norm = normalizeStamp(g.noteUpdate.ts);
+        if (norm && norm > cutoffNorm) {
+          out.push({
+            projectTitle: g.projectTitle,
+            stamp: norm,
+            timeHHMM: g.noteUpdate.timeHHMM || norm.slice(11, 16),
+            summary: g.noteUpdate.heading ? `[笔记更新] ${g.noteUpdate.heading}` : "[笔记更新]"
+          });
+        }
+      }
+    }
+    out.sort((a, b) => a.stamp.localeCompare(b.stamp));
+    return out;
+  }, [hasSavedNote, savedNoteCutoff, selectedYmd, projects, dayFootprints]);
+
+  const savedCutoffLabel = useMemo(() => {
+    if (!savedNoteCutoff) return "";
+    if (savedNoteCutoff.startsWith(selectedYmd + " ")) {
+      return savedNoteCutoff.slice(11, 16);
+    }
+    const m = savedNoteCutoff.match(/^\d{4}-(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
+    return m ? `${m[1]}.${m[2]} ${m[3]}` : savedNoteCutoff;
+  }, [savedNoteCutoff, selectedYmd]);
 
   // Zero-disk-write auto-refinement preview:
   // When opening a day that has activity and no saved note yet, show the refined draft purely in memory.
@@ -202,6 +279,20 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
     setDismissedDraftByDate((prev) => ({ ...prev, [selectedYmd]: false }));
     onUpdateDailyNote(selectedYmd, next);
     showToast("已追加融入下方笔记 ✓");
+  };
+
+  const handleAppendPostCutoffProgress = () => {
+    if (postCutoffProgress.length === 0) return;
+    pushRestoreSnapshot(selectedYmd, savedNoteValue);
+    const lines = postCutoffProgress.map(
+      (item) => `- **${item.projectTitle}**（${item.timeHHMM}）：${item.summary}`
+    );
+    const section = `### ${savedCutoffLabel || "日结"} 后补充进展\n\n${lines.join("\n")}`;
+    const current = savedNoteValue.trimEnd();
+    const next = current ? `${current}\n\n${section}\n` : `${section}\n`;
+    setDismissedDraftByDate((prev) => ({ ...prev, [selectedYmd]: false }));
+    onUpdateDailyNote(selectedYmd, next);
+    showToast(`已补充 ${postCutoffProgress.length} 项后续进展 ✓（可一键还原）`);
   };
 
   const handleRestorePrevious = () => {
@@ -434,6 +525,15 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
             </button>
 
             <div className="flex items-center gap-1.5 flex-wrap">
+              {hasSavedNote && savedCutoffLabel && (
+                <span
+                  title={`当前每日随记最后保存于 ${savedNoteCutoff}（日结保留为当时的快照，不会自动覆写）`}
+                  className="text-[10px] px-1.5 py-0.5 rounded-md border border-current/15 opacity-68 tabular-nums"
+                >
+                  快照截止 {savedCutoffLabel}
+                </span>
+              )}
+
               {actionToast && (
                 <span className="text-[10px] opacity-75 px-1.5 py-0.5 rounded bg-current/8">
                   {actionToast}
@@ -607,6 +707,30 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
               )}
             </div>
           </div>
+
+          {postCutoffProgress.length > 0 && (
+            <div
+              className="px-3 py-1.5 text-[10.5px] flex flex-wrap items-center justify-between gap-2 border-b border-current/10"
+              style={{
+                backgroundColor: bgIsLight
+                  ? "rgba(217, 138, 28, 0.08)"
+                  : "rgba(240, 173, 78, 0.12)"
+              }}
+            >
+              <span className="opacity-90">
+                ⚡ 日结快照（截止 {savedCutoffLabel}）之后，当日仍有{" "}
+                <strong>{postCutoffProgress.length}</strong> 项长任务新进展未写入随记
+              </span>
+              <button
+                type="button"
+                onClick={handleAppendPostCutoffProgress}
+                title="保留原日结快照不覆盖，仅将截止时间之后的新增进展追加到随记末尾"
+                className="px-2 py-0.5 rounded-md border border-current/22 font-medium opacity-90 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 transition-colors"
+              >
+                ↙ 补充新进展
+              </button>
+            </div>
+          )}
 
           {aiErr && (
             <div className="px-3 py-1.5 text-[10.5px] flex items-center justify-between gap-2 border-b border-current/10 text-amber-600 dark:text-amber-400">

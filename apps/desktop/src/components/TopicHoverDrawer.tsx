@@ -242,7 +242,7 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
                 )}
                 <span
                   className={`truncate text-[11.5px] ${
-                    isDone ? "line-through opacity-55" : node.orderedMarker ? "font-medium" : "opacity-88"
+                    isDone ? "opacity-60" : node.orderedMarker ? "font-medium" : "opacity-88"
                   }`}
                 >
                   {node.text}

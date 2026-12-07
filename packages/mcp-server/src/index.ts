@@ -13,7 +13,7 @@ import {
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.6.6";
+const MCP_VERSION = "2.7.0";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -22,7 +22,7 @@ const server = new McpServer({
 
 server.tool(
   "get_server_info",
-  "Report the Timeflow MCP version, loaded module path, Node launcher path, and active FLOWNOTE_DIR.",
+  "Report the FlowNote MCP version, loaded module path, Node launcher path, and active FLOWNOTE_DIR.",
   {},
   async () => {
     const info = {
@@ -88,8 +88,11 @@ function formatProjectFootprintsBlock(footprints?: ProjectDayFootprintSummary[])
             : item.isNewlyAdded
               ? "[+] 当日新增"
               : "[ ] 待办";
+      const tsMeta = item.isFallbackTs
+        ? `${item.ts} · 源=${item.tsSource === "updated" ? "行更新时间" : "行创建时间"}`
+        : item.ts;
       const idSuffix = item.lineId ? ` <!-- ref:project:${fp.projectId}#${item.lineId} -->` : "";
-      lines.push(`  - ${stateTag} ${item.label} (${item.ts})${idSuffix}`);
+      lines.push(`  - ${stateTag} ${item.label} (${tsMeta})${idSuffix}`);
     }
     for (const lg of fp.logsToday) {
       lines.push(`  - [进展手记] ${lg}`);
@@ -186,7 +189,12 @@ server.tool(
       parts.push(fpBlock);
     }
     if (full.dailyNote && full.dailyNote.trim()) {
-      parts.push(`### 当日随记\n${full.dailyNote}`);
+      const cutoffNote = full.dailyNoteUpdatedAt
+        ? `（快照截止: ${full.dailyNoteUpdatedAt}${
+            full.hasFootprintsAfterDailyNote ? " · 截止后仍有当日长任务进展" : ""
+          }）`
+        : "";
+      parts.push(`### 当日随记${cutoffNote}\n${full.dailyNote}`);
     } else {
       parts.push("### 当日随记\n（暂无随记）");
     }
@@ -201,13 +209,13 @@ server.tool(
 
 server.tool(
   "get_changes_since",
-  "Return every Timeflow daily entry and Long-Term Task modified (content, Long-Term Task daily footprints, referenced attachments modified/deleted, or task migrations) on or after a given ISO timestamp, along with explicit archived status, deleted files, task migrations, and per-asset existence/readability/sha256.",
+  "Return every FlowNote daily entry and Long-Term Task modified (content, Long-Term Task daily footprints, referenced attachments modified/deleted, or task migrations) on or after a given ISO timestamp, along with explicit archived status, datedFootprintDates, dailyNoteUpdatedAt, deleted files, task migrations, and per-asset existence/readability/sha256.",
   {
     since_iso: z.string().min(10).describe("ISO-8601 timestamp, e.g. '2026-11-25T00:00:00+08:00'"),
     summary_only: z
       .boolean()
       .optional()
-      .describe("If true, return compact structured JSON manifest (items with archived/sha256/bundleSha256/projectFootprintCount/assets, deletedItems, migrations) without full body text"),
+      .describe("If true, return compact structured JSON manifest (items with archived/sha256/bundleSha256/projectFootprintCount/datedFootprintDates/dailyNoteUpdatedAt/assets, deletedItems, migrations) without full body text"),
     include_archived: z
       .boolean()
       .optional()
@@ -224,7 +232,14 @@ server.tool(
           kind: c.kind,
           id: c.id,
           title: c.title,
-          ...(c.kind === "project" ? { archived: Boolean(c.archived) } : {}),
+          ...(c.kind === "project"
+            ? {
+                archived: Boolean(c.archived),
+                ...(c.datedFootprintDates && c.datedFootprintDates.length > 0
+                  ? { datedFootprintDates: c.datedFootprintDates }
+                  : {})
+              }
+            : {}),
           changeReason: c.changeReason,
           lastModified: c.lastModified,
           sha256: c.sha256,
@@ -233,6 +248,10 @@ server.tool(
           dailyNoteChars: c.dailyNoteChars,
           ...(c.kind === "daily"
             ? {
+                ...(c.dailyNoteUpdatedAt ? { dailyNoteUpdatedAt: c.dailyNoteUpdatedAt } : {}),
+                ...(c.hasFootprintsAfterDailyNote !== undefined
+                  ? { hasFootprintsAfterDailyNote: c.hasFootprintsAfterDailyNote }
+                  : {}),
                 projectFootprintCount: c.projectFootprintCount ?? 0,
                 ...(c.footprintCleared ? { footprintCleared: true } : {})
               }
@@ -302,14 +321,21 @@ server.tool(
           ? `\n\n${formatProjectFootprintsBlock(c.projectFootprints)}`
           : "";
         const mig = formatMigratedOutBlock(c.migratedOut);
-        const note = c.dailyNote ? `\n\n[当日随记]\n${c.dailyNote}` : "";
+        const cutoffTag = c.dailyNoteUpdatedAt
+          ? `（快照截止 ${c.dailyNoteUpdatedAt}${c.hasFootprintsAfterDailyNote ? " · 截止后仍有进展" : ""}）`
+          : "";
+        const note = c.dailyNote ? `\n\n[当日随记${cutoffTag}]\n${c.dailyNote}` : "";
         sections.push(
           `## [每日] ${c.id}（更新于 ${c.lastModified} · ${metaSuffix}）\n${outline}${fp}${mig}${note}`
         );
       } else {
         const archTag = c.archived ? "[已归档 archived=true]" : "[进行中 archived=false]";
+        const datesHint =
+          c.datedFootprintDates && c.datedFootprintDates.length > 0
+            ? ` · 涉及日期=${c.datedFootprintDates.join(",")}`
+            : "";
         sections.push(
-          `## [长任务] ${archTag} ${c.title || c.id} (${c.id}，更新于 ${c.lastModified} · ${metaSuffix})\n${(c.content || "").trim()}`
+          `## [长任务] ${archTag} ${c.title || c.id} (${c.id}，更新于 ${c.lastModified} · ${metaSuffix}${datesHint})\n${(c.content || "").trim()}`
         );
       }
     }

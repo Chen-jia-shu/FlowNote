@@ -63,6 +63,8 @@ export interface AssetVerificationSummary {
   >;
 }
 
+export type FootprintTsSource = "event" | "done" | "doing" | "updated" | "created";
+
 export interface ProjectDayFootprintSummary {
   projectId: string;
   projectTitle: string;
@@ -82,6 +84,8 @@ export interface ProjectDayFootprintSummary {
     ancestorPath?: string;
     currentLabel?: string;
     ts: string;
+    tsSource?: FootprintTsSource;
+    isFallbackTs?: boolean;
   }>;
   logsToday: string[];
   noteUpdate?: { ts: string; heading?: string; source?: "event" | "dated_heading" };
@@ -93,6 +97,8 @@ export interface DailyNote {
   lines: string[];
   exists: boolean;
   dailyNote?: string;
+  dailyNoteUpdatedAt?: string;
+  hasFootprintsAfterDailyNote?: boolean;
   lastModified?: string;
   migratedOut?: TaskMigrationRecord[];
   projectFootprints?: ProjectDayFootprintSummary[];
@@ -118,9 +124,12 @@ export interface ChangedFileEntry {
   bundleSha256: string;
   outlineCount?: number;
   dailyNoteChars?: number;
+  dailyNoteUpdatedAt?: string;
+  hasFootprintsAfterDailyNote?: boolean;
   projectFootprintCount?: number;
   footprintCleared?: boolean;
   projectFootprints?: ProjectDayFootprintSummary[];
+  datedFootprintDates?: string[];
   assetPaths: string[];
   assets: AssetVerification[];
   migratedOut?: TaskMigrationRecord[];
@@ -1174,7 +1183,8 @@ export class FlowNoteStore {
             ...(savedLeaf ? { leafText: savedLeaf } : {}),
             ...(savedAnc ? { ancestorPath: savedAnc } : {}),
             ...(currentLabel ? { currentLabel } : {}),
-            ts: String(fp.ts || date)
+            ts: String(fp.ts || date),
+            tsSource: "event"
           });
         }
       }
@@ -1189,12 +1199,15 @@ export class FlowNoteStore {
             ? matchesStamp(row.doneStamp)
             : matchesStamp(row.updStamp);
           if (matchedDone) {
+            const hasExactDone = Boolean(row.doneStamp);
             items.push({
               lineId: row.lineId,
               state: "done",
               isNewlyAdded: false,
               label,
-              ts: (row.doneStamp ? row.doneStamp : row.updStamp) || date
+              ts: (row.doneStamp ? row.doneStamp : row.updStamp) || date,
+              tsSource: hasExactDone ? "done" : "updated",
+              ...(!hasExactDone ? { isFallbackTs: true } : {})
             });
           }
         } else if (row.box === "-" || row.box === "~") {
@@ -1202,12 +1215,19 @@ export class FlowNoteStore {
           // NEVER evaluate `matchesStamp(updStamp) || matchesStamp(creStamp)` which duplicated 29th's state onto 28th!
           const effDoingStamp = row.doingStamp || row.updStamp || row.creStamp;
           if (matchesStamp(effDoingStamp)) {
+            const tsSource: FootprintTsSource = row.doingStamp
+              ? "doing"
+              : row.updStamp
+                ? "updated"
+                : "created";
             items.push({
               lineId: row.lineId,
               state: "doing",
               isNewlyAdded: false,
               label,
-              ts: effDoingStamp || date
+              ts: effDoingStamp || date,
+              tsSource,
+              ...(tsSource !== "doing" ? { isFallbackTs: true } : {})
             });
           }
         } else if (matchesStamp(row.creStamp) && !matchesStamp(meta.createdAt)) {
@@ -1216,7 +1236,8 @@ export class FlowNoteStore {
             state: "todo",
             isNewlyAdded: true,
             label,
-            ts: row.creStamp || date
+            ts: row.creStamp || date,
+            tsSource: "created"
           });
         }
       });
@@ -1325,10 +1346,71 @@ export class FlowNoteStore {
     return summaries;
   }
 
+  private readDailyNoteSavedAt(date: string): string | undefined {
+    try {
+      const settingsPath = path.join(this.metaDir, "settings.json");
+      if (!fs.existsSync(settingsPath)) return undefined;
+      const parsed = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      const map = parsed?.dailyNoteSavedAt;
+      if (map && typeof map === "object" && typeof map[date] === "string" && map[date].trim()) {
+        return map[date].trim();
+      }
+    } catch {
+      // ignore malformed settings.json
+    }
+    return undefined;
+  }
+
+  private computeDailyNoteCutoffMeta(
+    date: string,
+    dailyNote: string | undefined,
+    fileMtimeMs: number,
+    projectFootprints: ProjectDayFootprintSummary[]
+  ): { dailyNoteUpdatedAt?: string; hasFootprintsAfterDailyNote?: boolean } {
+    if (!dailyNote || !dailyNote.trim()) return {};
+    const savedStamp = this.readDailyNoteSavedAt(date);
+    const savedMs = savedStamp ? this.parseFootprintStampMs(savedStamp, date) : 0;
+    const cutoffMs = savedMs > 0 ? savedMs : fileMtimeMs;
+    if (cutoffMs <= 0) return {};
+
+    let maxFpMs = 0;
+    for (const fp of projectFootprints) {
+      for (const it of fp.items) {
+        const ms = this.parseFootprintStampMs(it.ts, date);
+        if (ms > maxFpMs) maxFpMs = ms;
+      }
+      for (const lg of fp.logsToday) {
+        const ms = this.parseFootprintStampMs(lg, date);
+        if (ms > maxFpMs) maxFpMs = ms;
+      }
+      if (fp.noteUpdate?.ts) {
+        const ms = this.parseFootprintStampMs(fp.noteUpdate.ts, date);
+        if (ms > maxFpMs) maxFpMs = ms;
+      }
+    }
+
+    return {
+      dailyNoteUpdatedAt: new Date(cutoffMs).toISOString(),
+      hasFootprintsAfterDailyNote: maxFpMs > cutoffMs
+    };
+  }
+
   public getDayFull(date: string): DailyNote {
     const base = this.getNoteByDate(date);
     const projectFootprints = this.getDayProjectFootprints(date);
-    return projectFootprints.length > 0 ? { ...base, projectFootprints } : base;
+    const filePath = this.notePath(date);
+    const fileMtimeMs = fs.existsSync(filePath) ? fs.statSync(filePath).mtimeMs : 0;
+    const cutoffMeta = this.computeDailyNoteCutoffMeta(
+      date,
+      base.dailyNote,
+      fileMtimeMs,
+      projectFootprints
+    );
+    return {
+      ...base,
+      ...cutoffMeta,
+      ...(projectFootprints.length > 0 ? { projectFootprints } : {})
+    };
   }
 
   public appendDailyNote(date: string, markdown: string): { date: string; appended: string; dailyNote: string } {
@@ -1873,6 +1955,21 @@ export class FlowNoteStore {
                   ? "migration_out"
                   : "content";
 
+        // Codex C: expose all dates touched by dated footprints/logs in this project so even read-only
+        // consumers without a saved baseline index can spot backfilled historical dates immediately.
+        const touchedDateSet = new Set<string>(dateBuckets.keys());
+        for (const [fpDate, dayMap] of Object.entries(fpMap)) {
+          if (!DATE_RE.test(fpDate) || !dayMap || typeof dayMap !== "object") continue;
+          const pEntry = (dayMap as Record<string, any>)[id];
+          if (
+            pEntry &&
+            ((pEntry.items && Object.keys(pEntry.items).length > 0) || pEntry.noteUpdate)
+          ) {
+            touchedDateSet.add(fpDate);
+          }
+        }
+        const datedFootprintDates = Array.from(touchedDateSet).sort();
+
         entries.push({
           kind: "project",
           id,
@@ -1882,6 +1979,7 @@ export class FlowNoteStore {
           lastModified: new Date(effectiveMs).toISOString(),
           sha256: textSha,
           bundleSha256: computeBundleSha256(textSha, assets),
+          ...(datedFootprintDates.length > 0 ? { datedFootprintDates } : {}),
           assetPaths,
           assets,
           ...(projMigrations.length > 0 ? { migratedOut: projMigrations } : {}),
@@ -1960,6 +2058,12 @@ export class FlowNoteStore {
                     : !contentChanged && migrationChanged
                       ? "migration_out"
                       : "content";
+        const cutoffMeta = this.computeDailyNoteCutoffMeta(
+          date,
+          dailyNote,
+          statMtimeMs,
+          dayFootprints
+        );
 
         entries.push({
           kind: "daily",
@@ -1970,6 +2074,7 @@ export class FlowNoteStore {
           bundleSha256: computeBundleSha256(textSha, assets, dayFootprints),
           outlineCount: lines.length,
           dailyNoteChars: dailyNote.trim().length,
+          ...cutoffMeta,
           projectFootprintCount: dayFootprints.length,
           ...(isClearedFootprint ? { footprintCleared: true } : {}),
           ...(dayFootprints.length > 0 ? { projectFootprints: dayFootprints } : {}),

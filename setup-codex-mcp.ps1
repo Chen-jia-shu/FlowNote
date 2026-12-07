@@ -1,7 +1,7 @@
-# Timeflow Codex MCP 一键接入 / 升级脚本
-# 1. 自动按 Timeflow 四级规则解析实际数据目录（显式参数 > FLOWNOTE_DIR > ~/.timeflow-config.json > 已有 ~/FlowNote 否则 ~/Timeflow）
-# 2. 同时识别 [mcp_servers.timeflow] 与 [mcp_servers.flownote]，修改前对照展示 args 与 FLOWNOTE_DIR，确认后再复制并双项同步更新
-# 3. 若使用自定义自动选版启动脚本选 N，绝不覆盖 config.toml，也不会凭空创建废弃旧目录
+# FlowNote Codex MCP 一键接入 / 升级脚本
+# 1. 自动按 FlowNote 四级规则解析实际数据目录（显式参数 > FLOWNOTE_DIR > ~/.timeflow-config.json > 已有 ~/FlowNote 否则 ~/Timeflow）
+# 2. 同时识别 [mcp_servers.flownote] 与旧版 [mcp_servers.timeflow]，修改前对照展示 args 与 FLOWNOTE_DIR，确认后再复制并双项同步更新
+# 3. 固定落盘到 <DataDir>/mcp/flownote-mcp.mjs（若移动便携包目录，桌面端启动时也会自动同步该文件，Codex 永不断连）
 param(
     [string]$FlowNoteDir = "",
     [switch]$Force
@@ -10,7 +10,7 @@ param(
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-function Resolve-TimeflowDataDir {
+function Resolve-FlowNoteDataDir {
     param([string]$ExplicitDir)
 
     if ($ExplicitDir -and $ExplicitDir.Trim().Length -gt 0) {
@@ -40,7 +40,7 @@ function Resolve-TimeflowDataDir {
     return $NewDefault
 }
 
-$ResolvedDataDir = Resolve-TimeflowDataDir -ExplicitDir $FlowNoteDir
+$ResolvedDataDir = Resolve-FlowNoteDataDir -ExplicitDir $FlowNoteDir
 
 # 1. 定位当前目录下的 MCP 入口文件（兼容便携版 flownote-mcp.mjs 与源码仓库 packages/mcp-server/dist/index.js）
 $PortableMcp = Join-Path $ScriptDir "flownote-mcp.mjs"
@@ -60,41 +60,45 @@ if (Test-Path $PortableMcp) {
 }
 
 if (-not $SourceMcp) {
-    throw "未找到 flownote-mcp.mjs 或 packages\mcp-server\dist\index.js，请在 Timeflow 解压目录或仓库根目录运行本脚本。"
+    throw "未找到 flownote-mcp.mjs 或 packages\mcp-server\dist\index.js，请在 FlowNote 解压目录或仓库根目录运行本脚本。"
 }
 
-# 2. 计算目标固定路径：<DataDir>/mcp/timeflow-mcp.mjs（先核验 config.toml 再落盘，避免误建旧目录）
+# 2. 计算目标固定路径：<DataDir>/mcp/flownote-mcp.mjs（先核验 config.toml 再落盘，避免误建旧目录）
 $McpTargetDir = Join-Path $ResolvedDataDir "mcp"
-$StableMcpWin = Join-Path $McpTargetDir "timeflow-mcp.mjs"
+$StableMcpWin = Join-Path $McpTargetDir "flownote-mcp.mjs"
+$LegacyMcpWin = Join-Path $McpTargetDir "timeflow-mcp.mjs"
 $McpEntry = $StableMcpWin -replace "\\", "/"
 $DataDir = $ResolvedDataDir -replace "\\", "/"
 
-# 3. 检查并安全更新 ~/.codex/config.toml（同时兼容 timeflow 与 flownote 表名）
+# 3. 检查并安全更新 ~/.codex/config.toml（同时兼容 flownote 与旧版 timeflow 表名）
 $CodexDir = Join-Path $env:USERPROFILE ".codex"
 $ConfigPath = Join-Path $CodexDir "config.toml"
 New-Item -ItemType Directory -Force -Path $CodexDir | Out-Null
 
 $Block = @"
-[mcp_servers.timeflow]
+[mcp_servers.flownote]
 command = "node"
 args = ["$McpEntry"]
 
-[mcp_servers.timeflow.env]
+[mcp_servers.flownote.env]
 FLOWNOTE_DIR = "$DataDir"
 "@
 
 function Copy-StableMcp {
     New-Item -ItemType Directory -Force -Path $McpTargetDir | Out-Null
     Copy-Item -Path $SourceMcp -Destination $StableMcpWin -Force
+    if (Test-Path $LegacyMcpWin) {
+        Copy-Item -Path $SourceMcp -Destination $LegacyMcpWin -Force
+    }
 }
 
 if (Test-Path $ConfigPath) {
     $Existing = Get-Content $ConfigPath -Raw -Encoding UTF8
     $ServerName = $null
-    if ($Existing -match "\[mcp_servers\.timeflow\]") {
-        $ServerName = "timeflow"
-    } elseif ($Existing -match "\[mcp_servers\.flownote\]") {
+    if ($Existing -match "\[mcp_servers\.flownote\]") {
         $ServerName = "flownote"
+    } elseif ($Existing -match "\[mcp_servers\.timeflow\]") {
+        $ServerName = "timeflow"
     }
 
     if ($ServerName) {
@@ -162,7 +166,7 @@ if (Test-Path $ConfigPath) {
     [System.IO.File]::WriteAllText($ConfigPath, $Block + "`n", $Utf8NoBom)
 }
 
-Write-Host "已将 Timeflow MCP 写入 $ConfigPath ✓" -ForegroundColor Green
+Write-Host "已成功配置 FlowNote Codex MCP 固定路径入口！" -ForegroundColor Green
 Write-Host "固定入口: $McpEntry" -ForegroundColor Cyan
 Write-Host "数据目录: $DataDir" -ForegroundColor Cyan
-Write-Host "重启 Codex CLI 后可调用 get_server_info 核验当前运行版本与路径！" -ForegroundColor Cyan
+Write-Host "重启 Codex 后即可直接读取与整理你的 FlowNote 笔记。" -ForegroundColor Cyan

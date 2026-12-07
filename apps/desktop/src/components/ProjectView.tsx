@@ -1847,12 +1847,24 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 : rootNumStyle);
             return (
               <>
-                <span
-                  className="opacity-65 font-medium min-w-0 truncate"
-                  title="按住 ⋮⋮ 拖动 · Shift 锁层级 · Alt 单行"
-                >
-                  {focusedLine ? `大纲 · L${(focusedLine.indent ?? 0) + 1}` : "大纲"}
-                </span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="opacity-65 font-medium min-w-0 truncate"
+                    title="按住 ⋮⋮ 拖动 · Shift 锁层级 · Alt 单行"
+                  >
+                    {focusedLine ? `大纲 · L${(focusedLine.indent ?? 0) + 1}` : "大纲"}
+                  </span>
+                  {undoToast && (
+                    <span
+                      className="px-1.5 py-0.5 rounded-full text-[10px] font-medium shrink-0 border border-current/20"
+                      style={{
+                        backgroundColor: bgIsLight ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.10)"
+                      }}
+                    >
+                      ↺ {undoToast}
+                    </span>
+                  )}
+                </div>
                 <div className="relative flex items-center gap-1.5 shrink-0 flex-wrap">
                   {(() => {
                     const collapsibleIds: string[] = [];

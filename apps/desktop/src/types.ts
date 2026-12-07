@@ -190,6 +190,8 @@ export interface AppSettings {
   sidebarWidth?: SidebarWidthMode;
   /** Optional OpenAI-compatible AI API settings for weekly report polishing (stored locally only) */
   aiApi?: AiApiConfig;
+  /** Local save timestamp ("YYYY-MM-DD HH:mm") per daily note date so UI can display snapshot cutoff & post-cutoff progress */
+  dailyNoteSavedAt?: Record<string, string>;
 }
 
 export interface AiApiConfig {

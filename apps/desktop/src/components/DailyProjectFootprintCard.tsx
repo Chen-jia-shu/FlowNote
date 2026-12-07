@@ -2,7 +2,6 @@ import React, { useMemo, useState } from "react";
 import type { AppSettings, NoteLine, ProjectTask } from "../types";
 import type { DayProjectFootprintGroup } from "../projectFootprints";
 import { isTopicProject, resolveTopicColor } from "../projectUtils";
-import { hexToRgba } from "../utils";
 import { DoneStamp } from "./DoneStamp";
 import {
   OutlineFoldChevron,
@@ -375,21 +374,49 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                           {!row.isContextParent && fp && (
                             <div className="shrink-0 flex items-center gap-1 pt-[1px] font-ui select-none">
                               {fp.recordedState === "done" ? (
-                                <DoneStamp
-                                  styleType={settings.doneStampStyle}
-                                  colorKey={settings.doneStampColor}
-                                  bgIsLight={bgIsLight}
-                                  doneAt={fp.fullStamp}
-                                  dayYmd={ymd}
-                                  layout="merged"
-                                  animate={false}
-                                />
+                                <span
+                                  className="inline-flex items-center gap-1"
+                                  title={
+                                    fp.isFallbackTs
+                                      ? `该任务缺少明确的完成时间，当前时间来自任务行更新时间（${fp.fullStamp}）`
+                                      : undefined
+                                  }
+                                >
+                                  <DoneStamp
+                                    styleType={settings.doneStampStyle}
+                                    colorKey={settings.doneStampColor}
+                                    bgIsLight={bgIsLight}
+                                    doneAt={fp.fullStamp}
+                                    dayYmd={ymd}
+                                    layout="merged"
+                                    animate={false}
+                                  />
+                                  {fp.isFallbackTs && (
+                                    <span className="text-[9.5px] px-1 py-[0.5px] rounded border border-current/20 opacity-65">
+                                      更新推算
+                                    </span>
+                                  )}
+                                </span>
                               ) : fp.recordedState === "doing" ? (
                                 <span
+                                  title={
+                                    fp.isFallbackTs
+                                      ? `缺少明确的开始推进时间，当前显示的是任务行${
+                                          fp.tsSource === "updated" ? "更新时间" : "创建时间"
+                                        }（${fp.fullStamp}），并非作业实际启动时间`
+                                      : `推进记录时间：${fp.fullStamp}`
+                                  }
                                   className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[10px] font-medium tabular-nums"
                                   style={{ color: amberText, backgroundColor: amberBg }}
                                 >
-                                  <span>◐ 推进中{fp.timeHHMM ? ` ${fp.timeHHMM}` : ""}</span>
+                                  <span>
+                                    ◐ 推进中
+                                    {fp.timeHHMM
+                                      ? fp.isFallbackTs
+                                        ? ` ${fp.timeHHMM} ${fp.tsSource === "updated" ? "更新" : "创建"}`
+                                        : ` ${fp.timeHHMM}`
+                                      : ""}
+                                  </span>
                                   {laterProgressedToDone && (
                                     <span className="opacity-75">· 现已完</span>
                                   )}
@@ -399,7 +426,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                   title={
                                     fp.isReentered && fp.originalCreatedAt
                                       ? `原创建于 ${fp.originalCreatedAt}，当日重新纳入`
-                                      : undefined
+                                      : `记录时间：${fp.fullStamp}`
                                   }
                                   className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[10px] border border-current/15 opacity-70 tabular-nums"
                                 >

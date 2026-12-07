@@ -374,6 +374,8 @@ function findNoteHeadingForDate(notes: string | undefined, ymd: string): { ts: s
   return null;
 }
 
+export type FootprintTsSource = "event" | "done" | "doing" | "updated" | "created";
+
 export interface DisplayFootprintItem {
   lineId: string;
   /** Recorded state on `ymd` ("done" | "doing" | "todo" where "todo" with baseline "absent" means newly added or re-entered) */
@@ -391,6 +393,10 @@ export interface DisplayFootprintItem {
   currentFullLabel?: string;
   timeHHMM: string;
   fullStamp: string;
+  /** Exact source of `fullStamp` so fallback `updated`/`created` timestamps are clearly distinguished */
+  tsSource: FootprintTsSource;
+  /** True when `fullStamp` was inferred from `updatedAt` or `createdAt` because an exact state-change timestamp was absent */
+  isFallbackTs?: boolean;
   /** Live NoteLine in `ProjectTask` if still present (enables bidirectional checkbox toggle!) */
   liveLine?: NoteLine;
 }
@@ -517,6 +523,7 @@ export function buildDayProjectFootprintGroups(
           currentFullLabel,
           timeHHMM: extractTimeHHMM(fp.ts),
           fullStamp: fp.ts,
+          tsSource: "event",
           liveLine
         });
       }
@@ -538,6 +545,7 @@ export function buildDayProjectFootprintGroups(
         (ln.doneAt ? matchesDayStamp(ln.doneAt, ymd) : matchesDayStamp(ln.updatedAt, ymd))
       ) {
         coveredLineIds.add(ln.id);
+        const hasExactDone = Boolean(ln.doneAt);
         displayItems.push({
           lineId: ln.id,
           recordedState: "done",
@@ -547,6 +555,8 @@ export function buildDayProjectFootprintGroups(
           fullLabel: crumb.fullLabel,
           timeHHMM: extractTimeHHMM(doneStamp),
           fullStamp: doneStamp || ymd,
+          tsSource: hasExactDone ? "done" : "updated",
+          ...(!hasExactDone ? { isFallbackTs: true } : {}),
           liveLine: ln
         });
       } else if (
@@ -557,6 +567,8 @@ export function buildDayProjectFootprintGroups(
       ) {
         coveredLineIds.add(ln.id);
         const stamp = doingStamp || ymd;
+        const tsSource = ln.doingAt ? "doing" : ln.updatedAt ? "updated" : "created";
+        const isFallbackTs = tsSource !== "doing";
         displayItems.push({
           lineId: ln.id,
           recordedState: "doing",
@@ -566,6 +578,8 @@ export function buildDayProjectFootprintGroups(
           fullLabel: crumb.fullLabel,
           timeHHMM: extractTimeHHMM(stamp),
           fullStamp: stamp,
+          tsSource,
+          ...(isFallbackTs ? { isFallbackTs: true } : {}),
           liveLine: ln
         });
       } else if (
@@ -585,6 +599,7 @@ export function buildDayProjectFootprintGroups(
           fullLabel: crumb.fullLabel,
           timeHHMM: extractTimeHHMM(stamp),
           fullStamp: stamp,
+          tsSource: "created",
           liveLine: ln
         });
       }

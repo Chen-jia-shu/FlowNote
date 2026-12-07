@@ -717,7 +717,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => fileInputRef.current?.click()}
-                title="插入本地图片（也支持直接 Ctrl+V 粘贴截图，自动存入 Timeflow/assets）"
+                title="插入本地图片（也支持直接 Ctrl+V 粘贴截图，自动存入数据目录 assets/）"
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer"
               >
                 <svg

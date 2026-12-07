@@ -1,6 +1,6 @@
 import React from "react";
 import { MAX_INDENT, type NoteLine, type TreeGuideStyle } from "../types";
-import { hexToRgba, isLightColor, stripHtml } from "../utils";
+import { isLightColor, stripHtml } from "../utils";
 
 /**
  * Shared Outline Tree Geometry Constants (Single Source of Truth):

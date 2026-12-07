@@ -49,7 +49,7 @@ interface AppearancePopoverProps {
   flowNoteDir: string;
   standalone?: boolean;
   selectionState?: TextSelectionState;
-  focusTabSignal?: { tab: "header" | "bg" | "text"; seq: number } | null;
+  focusTabSignal?: { tab: "header" | "bg" | "text" | "ai"; seq: number } | null;
   onUpdate: (patch: Partial<AppSettings>) => void;
   onApplySelectionColor?: (hex: string | null) => void;
   onClearSelection?: () => void;
@@ -66,6 +66,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   allFonts,
   flowNoteDir,
   standalone = false,
+  focusTabSignal,
   onUpdate,
   onOpenFolder,
   onTestNotification,
@@ -73,7 +74,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.6.6");
+  const [appVersion, setAppVersion] = useState<string>("2.7.0");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -96,6 +97,20 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     reminder: false,
     ai: false
   });
+
+  useEffect(() => {
+    if (!focusTabSignal) return;
+    if (focusTabSignal.tab === "ai") {
+      setOpenFold((prev) => ({ ...prev, ai: true }));
+      window.setTimeout(() => {
+        document
+          .getElementById("ap-ai-section")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    } else if (focusTabSignal.tab === "header" || focusTabSignal.tab === "bg" || focusTabSignal.tab === "text") {
+      setOpenFold((prev) => ({ ...prev, theme: true }));
+    }
+  }, [focusTabSignal]);
 
   const toggleFold = (key: FoldSection) => {
     setOpenFold((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -255,17 +270,21 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   };
 
   const copyAiConfig = async (client: "codex" | "claude" | "cursor") => {
-    const escapedDir = flowNoteDir.split("\\").join("\\\\");
+    const cleanDir = flowNoteDir.replace(/[\\/]+$/, "");
+    const sep = cleanDir.includes("\\") ? "\\" : "/";
+    const stableMcpPath = `${cleanDir}${sep}mcp${sep}flownote-mcp.mjs`;
+    const escapedDir = cleanDir.split("\\").join("\\\\");
+    const escapedMcp = stableMcpPath.split("\\").join("\\\\");
     const snippet =
       client === "codex"
-        ? `[mcp_servers.timeflow]\ncommand = "node"\nargs = ["<Timeflow 目录>/flownote-mcp.mjs"]\n\n[mcp_servers.timeflow.env]\nFLOWNOTE_DIR = "${escapedDir}"`
+        ? `[mcp_servers.flownote]\ncommand = "node"\nargs = ["${escapedMcp}"]\n\n[mcp_servers.flownote.env]\nFLOWNOTE_DIR = "${escapedDir}"`
         : JSON.stringify(
             {
               mcpServers: {
-                timeflow: {
+                flownote: {
                   command: "node",
-                  args: ["<Timeflow 目录>/flownote-mcp.mjs"],
-                  env: { FLOWNOTE_DIR: flowNoteDir }
+                  args: [stableMcpPath],
+                  env: { FLOWNOTE_DIR: cleanDir }
                 }
               }
             },
@@ -276,10 +295,10 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
       await navigator.clipboard.writeText(snippet);
       flashDataToast(
         client === "codex"
-          ? "已复制 Codex MCP 配置 ✓"
+          ? "已复制 Codex MCP 固定路径配置 ✓"
           : client === "claude"
-            ? "已复制 Claude MCP 配置 ✓"
-            : "已复制 Cursor MCP 配置 ✓"
+            ? "已复制 Claude MCP 固定路径配置 ✓"
+            : "已复制 Cursor MCP 固定路径配置 ✓"
       );
     } catch {
       flashDataToast("复制失败，请手动复制");
@@ -1152,7 +1171,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
           <div className="px-1 text-[10.5px] font-medium ap-muted">扩展与关于</div>
           <div className="ap-group">
             {/* Collapsible: 接入 AI 助手 (API + MCP) */}
-            <div>
+            <div id="ap-ai-section">
               <button
                 type="button"
                 onClick={() => toggleFold("ai")}
@@ -1327,7 +1346,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   {/* Part B: Local MCP */}
                   <div className="pt-2 border-t ap-divide space-y-1.5">
                     <div className="ap-muted leading-snug">
-                      本地 MCP 协议配置（让桌面端 AI 工具直接读写本地笔记）：
+                      本地 MCP 固定路径配置（已自动同步到数据目录 mcp/，移动便携包不会断连）：
                     </div>
                     <div className="grid grid-cols-3 gap-1">
                       <button
@@ -1360,7 +1379,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
             {/* Version & Auto-Update */}
             <div className="ap-row ap-row-border">
               <span className="tabular-nums">
-                Timeflow <span className="ap-muted">v{appVersion}</span>
+                FlowNote <span className="ap-muted">v{appVersion}</span>
               </span>
               <button
                 type="button"

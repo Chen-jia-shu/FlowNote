@@ -78,30 +78,6 @@ function formatRefComment(kind: "daily" | "project", ownerId: string, lineId: st
   return ` <!-- ref:${kind}:${ownerId}#${lineId} -->`;
 }
 
-function matchesDateStamp(stamp: string | undefined, ymd: string): boolean {
-  if (!stamp) return false;
-  const s = stamp.trim();
-  if (s.startsWith(ymd)) return true;
-  const md = shortMD(ymd); // e.g. "11.25"
-  // Match project log format "MM.DD HH:mm" or "MM.DD"
-  if (s.startsWith(md + " ") || s === md) return true;
-  return false;
-}
-
-function extractMarkdownHeadings(md: string | undefined, maxCount = 5): string[] {
-  if (!md) return [];
-  const out: string[] = [];
-  for (const ln of md.replace(/\r\n/g, "\n").split("\n")) {
-    const m = ln.trim().match(/^#{1,3}\s+(.+)$/);
-    if (m) {
-      const h = m[1].trim();
-      if (h && !out.includes(h)) out.push(h);
-      if (out.length >= maxCount) break;
-    }
-  }
-  return out;
-}
-
 function humanizeTaskPhrase(raw: string, maxLen = 30): string {
   let s = raw
     .replace(/^[•\-*\s]+/, "")

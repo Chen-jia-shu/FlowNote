@@ -1397,6 +1397,128 @@ test("v2.6.5: clearing last fallback footprint emits repeatable tombstone both w
   }
 });
 
+test("v2.7.0: Codex B tsSource/isFallbackTs distinguishes updated/created fallback from exact doing/done/event + Codex C datedFootprintDates in read-only mode", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v270-bc-"));
+  const prevRo = process.env.FLOWNOTE_READONLY;
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "proj_codex_bc";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    const dec5 = "2026-12-05";
+    const dec3 = "2026-12-03";
+
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 体系计算项目",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [-] 作业 103121（仅行更新时间） <!-- id:ln_upd_only --> <!-- created:2026-12-01 09:00 --> <!-- updated:2026-12-05 16:38 -->",
+        "- [-] 作业 105881（明确开始时间） <!-- id:ln_exact_doing --> <!-- created:2026-12-04 10:00 --> <!-- doing:2026-12-05 02:23 --> <!-- updated:2026-12-05 16:38 -->",
+        "- [x] 历史补录完成项 <!-- id:ln_hist_done --> <!-- done:2026-12-03 19:20 -->",
+        "- [x] 缺少完成时间仅更新时间 <!-- id:ln_done_fb --> <!-- updated:2026-12-05 17:10 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    const day5 = store.getDayFull(dec5);
+    assert.ok(day5.projectFootprints && day5.projectFootprints.length === 1);
+    const items5 = day5.projectFootprints[0].items;
+    const updOnly = items5.find((i) => i.lineId === "ln_upd_only");
+    const exactDoing = items5.find((i) => i.lineId === "ln_exact_doing");
+    const doneFb = items5.find((i) => i.lineId === "ln_done_fb");
+
+    assert.ok(updOnly);
+    assert.equal(updOnly.tsSource, "updated");
+    assert.equal(updOnly.isFallbackTs, true);
+
+    assert.ok(exactDoing);
+    assert.equal(exactDoing.tsSource, "doing");
+    assert.equal(exactDoing.isFallbackTs, undefined);
+    assert.equal(exactDoing.ts, "2026-12-05 02:23");
+
+    assert.ok(doneFb);
+    assert.equal(doneFb.tsSource, "updated");
+    assert.equal(doneFb.isFallbackTs, true);
+
+    // Codex C: Even in strict FLOWNOTE_READONLY=true cold-start mode (no digest index written),
+    // changed project entry exposes `datedFootprintDates` so Codex sees backfilled old date 2026-12-03!
+    process.env.FLOWNOTE_READONLY = "true";
+    const report = store.getChangesReportSince("2026-12-04T00:00:00+08:00");
+    const projEntry = report.items.find((x) => x.kind === "project" && x.id === projId);
+    assert.ok(projEntry, "Expected changed project in read-only incremental report");
+    assert.deepEqual(projEntry.datedFootprintDates, [dec3, dec5]);
+  } finally {
+    if (prevRo === undefined) delete process.env.FLOWNOTE_READONLY;
+    else process.env.FLOWNOTE_READONLY = prevRo;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v2.7.0: Codex D dailyNoteUpdatedAt and hasFootprintsAfterDailyNote detect post-snapshot progress", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v270-d-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const dec5 = "2026-12-05";
+    const dailyPath = path.join(store.dailyDir, `${dec5}.md`);
+    const projPath = path.join(store.projectsDir, "proj_expand.md");
+
+    fs.writeFileSync(
+      dailyPath,
+      [
+        "- [x] 常规检查",
+        "",
+        "<!-- flownote:day-note -->",
+        "## 当日随记",
+        "",
+        "15:18 日结快照：已完成初步测试。",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    const noteTime = new Date(2026, 11, 5, 15, 18, 0, 0);
+    fs.utimesSync(dailyPath, noteTime, noteTime);
+
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 扩窗计算",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [x] 15:18 之后的扩窗作业完成 <!-- id:ln_late --> <!-- done:2026-12-05 18:45 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    const full = store.getDayFull(dec5);
+    assert.ok(full.dailyNoteUpdatedAt, "Expected dailyNoteUpdatedAt to be populated");
+    assert.equal(full.hasFootprintsAfterDailyNote, true);
+
+    // If settings.json records an updated dailyNoteSavedAt AFTER 18:45 (e.g. 19:30), flag becomes false
+    fs.writeFileSync(
+      path.join(store.metaDir, "settings.json"),
+      JSON.stringify({ dailyNoteSavedAt: { [dec5]: "2026-12-05 19:30" } }, null, 2),
+      "utf8"
+    );
+    const fullAfterUpdate = store.getDayFull(dec5);
+    assert.ok(fullAfterUpdate.dailyNoteUpdatedAt);
+    assert.equal(fullAfterUpdate.hasFootprintsAfterDailyNote, false);
+
+    // Also surfaced on getChangesReportSince daily entry
+    const report = store.getChangesReportSince("2026-12-05T00:00:00Z");
+    const dailyEntry = report.items.find((x) => x.kind === "daily" && x.id === dec5);
+    assert.ok(dailyEntry);
+    assert.ok(dailyEntry.dailyNoteUpdatedAt);
+    assert.equal(dailyEntry.hasFootprintsAfterDailyNote, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

@@ -463,7 +463,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       .replace(/^- /gm, "• ")
       .trim();
 
-    const aiPrompt = `请根据以下我用 Timeflow 记录的「${rangeLabel}」工作原始摘要，帮我整理成一份自然、凝练、有人情味且重点突出的周期周报。\n要求：\n1. 合并同一阶段的零碎任务和重复描述，省略无意义的纯编号细节，重点提炼「完成了什么核心工作、得出了什么结论/产出、目前卡点或推进中事项、下阶段计划」；\n2. 语言自然流畅，像真人写给导师/团队/自己的复盘，不要生硬罗列打卡记录；\n3. 保持清晰的分点结构（总览 + 分主题核心进展 + 下阶段计划）。\n\n【原始记录】\n${mdText}`;
+    const aiPrompt = `请根据以下我用 FlowNote 记录的「${rangeLabel}」工作原始摘要，帮我整理成一份自然、凝练、有人情味且重点突出的周期周报。\n要求：\n1. 合并同一阶段的零碎任务和重复描述，省略无意义的纯编号细节，重点提炼「完成了什么核心工作、得出了什么结论/产出、目前卡点或推进中事项、下阶段计划」；\n2. 语言自然流畅，像真人写给导师/团队/自己的复盘，不要生硬罗列打卡记录；\n3. 保持清晰的分点结构（总览 + 分主题核心进展 + 下阶段计划）。\n\n【原始记录】\n${mdText}`;
 
     return {
       reportMarkdown: mdText,
@@ -996,7 +996,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   onClick={() =>
                     downloadFile(
                       activeOutputText,
-                      `Timeflow_周报_${todayYMD}.${
+                      `FlowNote_周报_${todayYMD}.${
                         reportEngine === "local" && reportFormat === "plain" ? "txt" : "md"
                       }`
                     )
@@ -1147,7 +1147,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               style={{ borderTop: `1px solid ${tokens.border}` }}
             >
               <span className="text-[11px] font-mono-code" style={{ color: tokens.muted }}>
-                Timeflow_{todayYMD}_export.md
+                FlowNote_{todayYMD}_export.md
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -1162,7 +1162,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <button
                   type="button"
                   disabled={selectedIds.size === 0}
-                  onClick={() => downloadFile(rawMarkdown, `Timeflow_${todayYMD}_export.md`)}
+                  onClick={() => downloadFile(rawMarkdown, `FlowNote_${todayYMD}_export.md`)}
                   className="px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer text-white disabled:opacity-40"
                   style={{ backgroundColor: tokens.accent }}
                 >

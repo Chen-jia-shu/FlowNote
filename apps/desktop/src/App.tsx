@@ -744,8 +744,20 @@ export default function App() {
         scheduleDaySave(ymd, notesRef.current[ymd] || [], nextMarkdown);
         return next;
       });
+      const hasText = nextMarkdown.trim().length > 0;
+      const curMap = settingsRef.current.dailyNoteSavedAt || {};
+      if (hasText) {
+        const stamp = nowProjectStamp();
+        if (curMap[ymd] !== stamp) {
+          updateSettings({ dailyNoteSavedAt: { ...curMap, [ymd]: stamp } });
+        }
+      } else if (curMap[ymd]) {
+        const nextMap = { ...curMap };
+        delete nextMap[ymd];
+        updateSettings({ dailyNoteSavedAt: nextMap });
+      }
     },
-    [scheduleDaySave]
+    [scheduleDaySave, updateSettings]
   );
 
   const scheduleFootprintsSave = useCallback((nextFp: ProjectFootprintsMap) => {
@@ -2257,7 +2269,7 @@ export default function App() {
         const whenText = minsLeft <= 1 ? "即将开始" : `${minsLeft} 分钟后开始`;
         const body = `${ev.timeHHMM}（${whenText}）· ${ev.summary}`;
         setActiveReminder(ev);
-        sendDesktopNotification("Timeflow 会议提醒", body);
+        sendDesktopNotification("FlowNote 会议提醒", body);
       }
     }
   }, [upcomingEvents, settings.reminderLeadMinutes, clockTick]);
@@ -3650,7 +3662,7 @@ export default function App() {
           style={{ backgroundColor: settings.headerColor }}
         />
         <span className={`${isTop ? "tracking-wider" : "vertical-label"} text-[11px] font-semibold font-ui`}>
-          Timeflow
+          FlowNote
         </span>
       </div>
     );
@@ -4271,7 +4283,7 @@ export default function App() {
                 style={{ backgroundColor: tokens.accent }}
               />
               <span data-tauri-drag-region className="text-[13px] font-semibold tracking-tight">
-                Timeflow
+                FlowNote
               </span>
             </div>
           )}
@@ -4601,7 +4613,7 @@ export default function App() {
           onOpenFolder={() => openDataFolder()}
           onTestNotification={() => {
             sendDesktopNotification(
-              "Timeflow 会议提醒测试",
+              "FlowNote 会议提醒测试",
               `提前 ${settings.reminderLeadMinutes || 15} 分钟自动提醒已就绪，贴边折叠时也会准时弹出！`
             );
             setStatusText("已发送测试通知 ✓");
@@ -5289,7 +5301,7 @@ export default function App() {
           type="button"
           onMouseEnter={() => scheduleTopicDrawerClose()}
           onClick={() => mdImportInputRef.current?.click()}
-          title="导入本地 Markdown 文件（支持 Notion 导出的任务清单或 Timeflow 长任务 .md），自动生成长任务页"
+          title="导入本地 Markdown 文件（支持 Notion 导出的任务清单或 FlowNote 长任务 .md），自动生成长任务页"
           className={`inline-flex items-center gap-1 ${tabPadCls} rounded-md border border-dashed border-current/25 opacity-70 hover:opacity-100 cursor-pointer shrink-0`}
         >
           <ImportFileIcon size={iconSz} />
@@ -5504,7 +5516,7 @@ export default function App() {
             onOpenProjectTab={(pid) => handleJumpToProjectFromDaily(pid)}
             onOpenSettings={() => {
               if (isTauriRuntime()) {
-                openAppearanceWindow();
+                openAppearanceWindow("ai");
               } else {
                 setPopover("appearance");
               }
@@ -5761,7 +5773,7 @@ export default function App() {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="font-semibold text-[13.5px]">欢迎使用 Timeflow</div>
+                        <div className="font-semibold text-[13.5px]">欢迎使用 FlowNote</div>
                         <div className="text-[11.5px] mt-0.5 leading-relaxed" style={{ color: tokens.muted }}>
                           按时间记录每天事项，按课题推进长期项目；每一条进展都会自动沉淀为当日足迹，并支持一键生成周期周报。
                         </div>
@@ -6856,7 +6868,7 @@ export default function App() {
           aiApi={settings.aiApi}
           onOpenSettings={() => {
             if (isTauriRuntime()) {
-              openAppearanceWindow();
+              openAppearanceWindow("ai");
             } else {
               setShowExport(false);
               setPopover("appearance");

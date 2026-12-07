@@ -9,6 +9,7 @@ import {
   emitSettingsPatch,
   getFlowNoteDir,
   isTauriRuntime,
+  listenDataDirChanged,
   listenFootprintsChanges,
   listenMaximizeChanged,
   listenProjectChanges,
@@ -46,6 +47,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   const selfSavedAtRef = useRef<number>(0);
   const lastSelfContentRef = useRef<string>("");
   const footprintsRef = useRef<ProjectFootprintsMap>({});
+  const footprintsDirtyRef = useRef<boolean>(false);
   const selfFootprintAtRef = useRef<number>(0);
   const windowLabel = `proj-${projectId}`;
 
@@ -77,6 +79,16 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   useEffect(() => {
     const cleanups: Array<() => void> = [];
     listenSettingsSync((next) => setSettings(next)).then((u) => u && cleanups.push(u));
+    listenDataDirChanged(async (nextDir) => {
+      setFlowNoteDir(nextDir);
+      const [fonts, loadedFp] = await Promise.all([
+        loadUserCustomFonts(),
+        loadFootprints()
+      ]);
+      setCustomFonts(fonts);
+      footprintsRef.current = loadedFp;
+      footprintsDirtyRef.current = false;
+    }).then((u) => u && cleanups.push(u));
     listenFootprintsChanges((nextFp) => {
       if (Date.now() - selfFootprintAtRef.current < 500) return;
       footprintsRef.current = nextFp;
@@ -128,9 +140,9 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
         getTodayYMD(),
         nowProjectStamp()
       );
-      const fpChanged = nextFp !== footprintsRef.current;
-      if (fpChanged) {
+      if (nextFp !== footprintsRef.current) {
         footprintsRef.current = nextFp;
+        footprintsDirtyRef.current = true;
       }
       setStatusText("保存中…");
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
@@ -138,7 +150,8 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
         selfSavedAtRef.current = Date.now();
         lastSelfContentRef.current = projectToMarkdown(next).trim();
         await saveProject(next);
-        if (fpChanged) {
+        if (footprintsDirtyRef.current) {
+          footprintsDirtyRef.current = false;
           selfFootprintAtRef.current = Date.now();
           await saveFootprints(footprintsRef.current);
         }

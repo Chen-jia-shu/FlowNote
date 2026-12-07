@@ -212,13 +212,99 @@ fn resolve_flownote_dir() -> PathBuf {
     home.join("Timeflow")
 }
 
-fn save_bootstrap_data_dir(dir: &Path) -> Result<(), String> {
+fn update_bootstrap_config(
+    data_dir: Option<&Path>,
+    app_dir: Option<&Path>,
+    mcp_path: Option<&Path>,
+) -> Result<(), String> {
     let cfg_path = bootstrap_config_path();
-    let payload = serde_json::json!({
-        "dataDir": dir.to_string_lossy().to_string()
-    });
-    let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
-    fs::write(&cfg_path, format!("{}\n", text)).map_err(|e| e.to_string())
+    let mut obj = fs::read_to_string(&cfg_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&raw).ok())
+        .unwrap_or_default();
+
+    if let Some(d) = data_dir {
+        obj.insert(
+            "dataDir".to_string(),
+            serde_json::Value::String(d.to_string_lossy().to_string()),
+        );
+    }
+    if let Some(a) = app_dir {
+        obj.insert(
+            "appDir".to_string(),
+            serde_json::Value::String(a.to_string_lossy().to_string()),
+        );
+    }
+    if let Some(m) = mcp_path {
+        obj.insert(
+            "mcpPath".to_string(),
+            serde_json::Value::String(m.to_string_lossy().to_string()),
+        );
+    }
+    obj.insert(
+        "appVersion".to_string(),
+        serde_json::Value::String(env!("CARGO_PKG_VERSION").to_string()),
+    );
+
+    let next_text = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&serde_json::Value::Object(obj)).map_err(|e| e.to_string())?
+    );
+    if fs::read_to_string(&cfg_path).ok().as_deref() == Some(next_text.as_str()) {
+        return Ok(());
+    }
+    fs::write(&cfg_path, next_text).map_err(|e| e.to_string())
+}
+
+fn save_bootstrap_data_dir(dir: &Path) -> Result<(), String> {
+    update_bootstrap_config(Some(dir), None, None)
+}
+
+/// Syncs the bundled `flownote-mcp.mjs` beside the running executable into `<dataDir>/mcp/flownote-mcp.mjs`
+/// so Codex / Claude / Cursor MCP always points to a fixed path that never breaks when the portable folder moves.
+fn sync_bundled_mcp_to_data_dir(base_dir: &Path) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(exe_dir) = exe.parent() else {
+        return;
+    };
+    let candidates = [
+        exe_dir.join("flownote-mcp.mjs"),
+        exe_dir.join("resources").join("flownote-mcp.mjs"),
+    ];
+    let stable_dir = base_dir.join("mcp");
+    let stable_mcp = stable_dir.join("flownote-mcp.mjs");
+
+    if let Some(src) = candidates.into_iter().find(|p| p.exists()) {
+        if fs::create_dir_all(&stable_dir).is_ok() {
+            if let Ok(src_bytes) = fs::read(&src) {
+                let needs_write = fs::read(&stable_mcp)
+                    .map(|cur| cur != src_bytes)
+                    .unwrap_or(true);
+                if needs_write {
+                    let _ = fs::write(&stable_mcp, &src_bytes);
+                }
+                // Also keep legacy filename synced if user's existing MCP config references it
+                let legacy_mcp = stable_dir.join("timeflow-mcp.mjs");
+                if legacy_mcp.exists() {
+                    let legacy_needs_write = fs::read(&legacy_mcp)
+                        .map(|cur| cur != src_bytes)
+                        .unwrap_or(true);
+                    if legacy_needs_write {
+                        let _ = fs::write(&legacy_mcp, &src_bytes);
+                    }
+                }
+            }
+        }
+    }
+
+    let recorded_mcp = if stable_mcp.exists() {
+        Some(stable_mcp.as_path())
+    } else {
+        None
+    };
+    let _ = update_bootstrap_config(None, Some(exe_dir), recorded_mcp);
 }
 
 fn ensure_layout(base_dir: &Path) -> Result<(), String> {
@@ -1011,7 +1097,7 @@ Add-Type -AssemblyName System.Windows.Forms
 $owner = New-Object System.Windows.Forms.Form
 $owner.TopMost = $true
 $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-$dlg.Description = '选择 Timeflow 数据同步目录（如 OneDrive / 坚果云 / iCloud 文件夹）'
+$dlg.Description = '选择 FlowNote 数据同步目录（如 OneDrive / 坚果云 / iCloud 文件夹）'
 $dlg.ShowNewFolderButton = $true
 if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
   Write-Output $dlg.SelectedPath
@@ -1029,7 +1115,7 @@ $owner.Dispose()
         #[cfg(target_os = "macos")]
         {
             let out = Command::new("osascript")
-                .args(["-e", r#"POSIX path of (choose folder with prompt "选择 Timeflow 数据同步目录")"#])
+                .args(["-e", r#"POSIX path of (choose folder with prompt "选择 FlowNote 数据同步目录")"#])
                 .output()
                 .map_err(|e| e.to_string())?;
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -1038,7 +1124,7 @@ $owner.Dispose()
         #[cfg(target_os = "linux")]
         {
             let out = Command::new("zenity")
-                .args(["--file-selection", "--directory", "--title=选择 Timeflow 数据目录"])
+                .args(["--file-selection", "--directory", "--title=选择 FlowNote 数据目录"])
                 .output();
             if let Ok(o) = out {
                 let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
@@ -1102,6 +1188,7 @@ fn switch_data_dir(
     }
 
     save_bootstrap_data_dir(&new_dir)?;
+    sync_bundled_mcp_to_data_dir(&new_dir);
     if let Ok(mut guard) = state.base_dir.lock() {
         *guard = new_dir.clone();
     }
@@ -1273,18 +1360,18 @@ if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
             );
             vec![
                 ReleaseAssetInfo {
-                    name: format!("Timeflow-Portable-win-x64-{}.zip", tag),
-                    download_url: format!("{}/Timeflow-Portable-win-x64-{}.zip", base, tag),
+                    name: format!("FlowNote-Portable-win-x64-{}.zip", tag),
+                    download_url: format!("{}/FlowNote-Portable-win-x64-{}.zip", base, tag),
                     size: 0,
                 },
                 ReleaseAssetInfo {
-                    name: format!("Timeflow_{}_x64-setup.exe", ver),
-                    download_url: format!("{}/Timeflow_{}_x64-setup.exe", base, ver),
+                    name: format!("FlowNote_{}_x64-setup.exe", ver),
+                    download_url: format!("{}/FlowNote_{}_x64-setup.exe", base, ver),
                     size: 0,
                 },
                 ReleaseAssetInfo {
-                    name: format!("Timeflow_{}_x64_en-US.msi", ver),
-                    download_url: format!("{}/Timeflow_{}_x64_en-US.msi", base, ver),
+                    name: format!("FlowNote_{}_x64_en-US.msi", ver),
+                    download_url: format!("{}/FlowNote_{}_x64_en-US.msi", base, ver),
                     size: 0,
                 },
                 ReleaseAssetInfo {
@@ -1455,7 +1542,7 @@ async fn call_ai_chat_completion(
 param($url, $apiKey, $bodyFile, $respFile)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 3072 -bor 12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
 $headers = @{
   'Content-Type' = 'application/json; charset=utf-8'
 }
@@ -1463,15 +1550,28 @@ if ($apiKey -and $apiKey.Trim().Length -gt 0) {
   $headers['Authorization'] = "Bearer $apiKey"
 }
 $bodyBytes = [System.IO.File]::ReadAllBytes($bodyFile)
-$resp = Invoke-WebRequest -Uri $url -Method Post -Headers $headers -Body $bodyBytes -UseBasicParsing -TimeoutSec 90
-if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
-  $resp.RawContentStream.Position = 0
-  $ms = New-Object System.IO.MemoryStream
-  $resp.RawContentStream.CopyTo($ms)
-  [System.IO.File]::WriteAllBytes($respFile, $ms.ToArray())
-} else {
-  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-  [System.IO.File]::WriteAllText($respFile, $resp.Content, $utf8NoBom)
+try {
+  $resp = Invoke-WebRequest -Uri $url -Method Post -Headers $headers -Body $bodyBytes -UseBasicParsing -TimeoutSec 90
+  if ($resp.RawContentStream -and $resp.RawContentStream.Length -gt 0) {
+    $resp.RawContentStream.Position = 0
+    $ms = New-Object System.IO.MemoryStream
+    $resp.RawContentStream.CopyTo($ms)
+    [System.IO.File]::WriteAllBytes($respFile, $ms.ToArray())
+  } else {
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($respFile, $resp.Content, $utf8NoBom)
+  }
+} catch {
+  $psErr = $_.Exception.Message
+  $curlArgs = @('-fsSL', '--max-time', '90', '-X', 'POST', '-H', 'Content-Type: application/json; charset=utf-8')
+  if ($apiKey -and $apiKey.Trim().Length -gt 0) {
+    $curlArgs += @('-H', "Authorization: Bearer $apiKey")
+  }
+  $curlArgs += @('--data-binary', "@$bodyFile", '-o', $respFile, $url)
+  & curl.exe @curlArgs
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $respFile)) {
+    throw $psErr
+  }
 }
 "#;
                 let script_path = tmp_dir.join(format!("call_{}.ps1", req_id));
@@ -1842,7 +1942,10 @@ for ($i = 0; $i -lt 40; $i++) {
   Start-Sleep -Milliseconds 300
 }
 Start-Sleep -Milliseconds 400
-$newExe = Join-Path $ExtractDir 'Timeflow.exe'
+$newExe = Join-Path $ExtractDir 'FlowNote.exe'
+if (-not (Test-Path $newExe)) {
+  $newExe = Join-Path $ExtractDir 'Timeflow.exe'
+}
 $targetExe = Join-Path $TargetDir $ExeName
 if (Test-Path $newExe) {
   for ($r = 0; $r -lt 10; $r++) {
@@ -1891,11 +1994,16 @@ for ($i = 0; $i -lt 40; $i++) {
 Start-Sleep -Milliseconds 400
 $proc = Start-Process -FilePath $InstallerPath -ArgumentList '/S' -Wait -PassThru
 Start-Sleep -Milliseconds 500
-if (Test-Path $TargetExe) {
-  Start-Process -FilePath $TargetExe
-} else {
-  $fallback = Join-Path $env:LOCALAPPDATA 'Timeflow\Timeflow.exe'
-  if (Test-Path $fallback) { Start-Process -FilePath $fallback }
+$candidates = @(
+  (Join-Path $env:LOCALAPPDATA 'FlowNote\FlowNote.exe'),
+  $TargetExe,
+  (Join-Path $env:LOCALAPPDATA 'Timeflow\Timeflow.exe')
+)
+foreach ($cand in $candidates) {
+  if ($cand -and (Test-Path $cand)) {
+    Start-Process -FilePath $cand
+    break
+  }
 }
 "#;
             fs::write(&apply_script, ps_apply).map_err(|e| e.to_string())?;
@@ -2301,7 +2409,7 @@ fn ensure_appearance_window(
     }
 
     let url = match initial_tab {
-        Some(tab) if matches!(tab, "header" | "bg" | "text") => {
+        Some(tab) if matches!(tab, "header" | "bg" | "text" | "ai") => {
             format!("index.html?window=appearance&tab={}", tab)
         }
         _ => "index.html?window=appearance".to_string(),
@@ -2314,7 +2422,7 @@ fn ensure_appearance_window(
         .unwrap_or(false);
 
     let builder = WebviewWindowBuilder::new(app, "appearance", WebviewUrl::App(url.into()))
-        .title("Timeflow 设置")
+        .title("FlowNote 设置")
         .inner_size(344.0, 576.0)
         .min_inner_size(292.0, 380.0)
         .resizable(true)
@@ -2446,7 +2554,7 @@ async fn open_project_window(app: AppHandle, project_id: String) -> Result<(), S
 
     let url = format!("index.html?window=project&id={}", project_id);
     let win = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
-        .title("Timeflow 长任务便签")
+        .title("FlowNote 长任务便签")
         .inner_size(416.0, 576.0)
         .min_inner_size(300.0, 340.0)
         .resizable(true)
@@ -2669,7 +2777,7 @@ async fn detect_local_coordinates() -> Result<Option<DetectedCoords>, String> {
             let ps_script = r#"
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 3072 -bor 12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
 
 function Emit-Coord($lat, $lon, $label) {
   $la = 0.0; $lo = 0.0
@@ -2968,6 +3076,9 @@ pub fn run() {
             let handle = app.handle().clone();
             let _ = app.asset_protocol_scope().allow_directory(&base_dir, true);
 
+            // 0. Sync bundled flownote-mcp.mjs into fixed <dataDir>/mcp/ so moving portable folder never breaks Codex MCP
+            sync_bundled_mcp_to_data_dir(&base_dir);
+
             // 1. Start watching <dataDir>/daily/*.md & projects/*.md for Codex MCP & cloud-sync updates
             spawn_daily_file_watcher(
                 handle.clone(),
@@ -2981,15 +3092,15 @@ pub fn run() {
             spawn_edge_dock_settler(handle.clone(), dock.clone());
 
             // 3. Register System Tray icon
-            let show_item = MenuItem::with_id(app, "show", "显示 / 聚焦 Timeflow", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "show", "显示 / 聚焦 FlowNote", true, None::<&str>)?;
             let undock_item = MenuItem::with_id(app, "undock", "取消贴边并居中", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出 Timeflow", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "退出 FlowNote", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &undock_item, &quit_item])?;
 
             let _tray = TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
-                .tooltip("Timeflow - 置顶时间工作流 (Alt+Shift+N)")
+                .tooltip("FlowNote - 置顶时间工作流 (Alt+Shift+N)")
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "show" => {
                         let state = app.state::<AppState>();
