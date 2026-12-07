@@ -75,7 +75,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.3");
+  const [appVersion, setAppVersion] = useState<string>("2.7.4");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -687,16 +687,14 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         key={st.id}
                         type="button"
                         onClick={() => onUpdate({ doneStampStyle: st.id })}
-                        className={`${btn(settings.doneStampStyle === st.id)} flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-lg cursor-pointer`}
+                        className={`${btn(settings.doneStampStyle === st.id)} flex flex-col items-center justify-center gap-1.5 py-2 px-1.5 rounded-lg cursor-pointer overflow-hidden`}
                       >
-                        <div className="h-5 flex items-center justify-center">
+                        <div className="h-[22px] w-full flex items-center justify-center">
                           <DoneStamp
                             styleType={st.id}
                             colorKey={settings.doneStampColor}
                             bgIsLight={tokens.mode === "light"}
-                            doneAt="2026-11-24 18:37"
-                            dayYmd="2026-11-24"
-                            layout={settings.doneTimeLayout}
+                            layout="subline"
                             animate={false}
                           />
                         </div>
@@ -716,6 +714,29 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         <span className="text-[9.5px] ap-muted leading-tight mt-0.5 font-normal">{opt.desc}</span>
                       </button>
                     ))}
+                  </div>
+                  <div
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg"
+                    style={{
+                      backgroundColor: tokens.cardBg,
+                      border: `1px solid ${tokens.border}`
+                    }}
+                  >
+                    <span className="text-[10px] ap-muted shrink-0">实时效果</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <DoneStamp
+                        styleType={settings.doneStampStyle}
+                        colorKey={settings.doneStampColor}
+                        bgIsLight={tokens.mode === "light"}
+                        doneAt="2026-11-24 18:37"
+                        dayYmd="2026-11-24"
+                        layout={settings.doneTimeLayout}
+                        animate={false}
+                      />
+                      {settings.doneTimeLayout === "subline" && (
+                        <span className="text-[10px] ap-muted tabular-nums">18:37</span>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
