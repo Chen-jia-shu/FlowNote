@@ -655,11 +655,38 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       const targetIndent = Math.max(0, (l.indent ?? 0) - 1);
       let nextType = l.type;
       let nextNumStyle = l.numberStyle;
-      if (relIdx === 0 && l.type === "todo" && !l.numberStyle && stripHtml(l.html) === "") {
-        if (parentSiblingTpl && (parentSiblingTpl.type === "numbered" || parentSiblingTpl.numberStyle)) {
-          nextType = parentSiblingTpl.type;
-          nextNumStyle = parentSiblingTpl.numberStyle;
-        } else if (cur === 1 && targetIndent === 0 && rootMode === "numbered") {
+      if (relIdx === 0) {
+        const isEmpty = stripHtml(l.html) === "";
+        if (parentSiblingTpl?.type === "todo" && parentSiblingTpl.numberStyle) {
+          if (l.type === "todo") {
+            nextNumStyle = parentSiblingTpl.numberStyle;
+          } else if (l.type === "numbered" && isEmpty) {
+            nextType = "todo";
+            nextNumStyle = parentSiblingTpl.numberStyle;
+          }
+        } else if (parentSiblingTpl?.type === "numbered") {
+          if (l.type === "todo" && !l.numberStyle && isEmpty) {
+            nextType = "numbered";
+            nextNumStyle = parentSiblingTpl.numberStyle;
+          } else if (l.type === "numbered") {
+            nextNumStyle = parentSiblingTpl.numberStyle;
+          }
+        } else if (
+          parentSiblingTpl?.type === "todo" &&
+          !parentSiblingTpl.numberStyle &&
+          l.type === "todo" &&
+          l.numberStyle &&
+          isEmpty
+        ) {
+          nextNumStyle = undefined;
+        } else if (
+          cur === 1 &&
+          targetIndent === 0 &&
+          rootMode === "numbered" &&
+          l.type === "todo" &&
+          !l.numberStyle &&
+          isEmpty
+        ) {
           nextType = "numbered";
           nextNumStyle = rootNumStyle;
         }
@@ -711,15 +738,37 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           break;
         }
       }
+      const targetSiblingTpl = inferSiblingTemplate(prev, nextIndent, idx - 1, prev[idx].id);
       const end = getSubtreeEndIndex(prev, idx);
       return prev.map((l, i) => {
         if (i < idx || i >= end) return l;
         const targetIndent = Math.max(0, Math.min(MAX_INDENT, (l.indent ?? 0) + 1));
         let nextType = l.type;
         let nextNumStyle = l.numberStyle;
-        if (i === idx && cur === 0 && targetIndent === 1 && l.type === "numbered") {
-          nextType = "todo";
-          nextNumStyle = undefined;
+        if (i === idx) {
+          const isEmpty = stripHtml(l.html) === "";
+          if (targetSiblingTpl?.type === "todo" && targetSiblingTpl.numberStyle) {
+            if (l.type === "todo" || (cur === 0 && targetIndent === 1 && l.type === "numbered")) {
+              nextType = "todo";
+              nextNumStyle = targetSiblingTpl.numberStyle;
+            }
+          } else if (targetSiblingTpl?.type === "numbered") {
+            if (l.type === "numbered" || (l.type === "todo" && isEmpty)) {
+              nextType = "numbered";
+              nextNumStyle = targetSiblingTpl.numberStyle;
+            }
+          } else if (cur === 0 && targetIndent === 1 && l.type === "numbered") {
+            nextType = "todo";
+            nextNumStyle = undefined;
+          } else if (
+            l.type === "todo" &&
+            l.numberStyle &&
+            isEmpty &&
+            targetSiblingTpl &&
+            !targetSiblingTpl.numberStyle
+          ) {
+            nextNumStyle = undefined;
+          }
         }
         return {
           ...l,
@@ -764,11 +813,16 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       const cur = prev[idx];
       const curIndent = Math.max(0, Math.min(MAX_INDENT, cur.indent ?? 0));
       const hasAfter = stripHtml(afterHtml) !== "";
+      const siblingTpl =
+        cur.type === "todo" && !cur.numberStyle
+          ? inferSiblingTemplate(prev, curIndent, idx)
+          : null;
       const inheritedNumberStyle: NumberStyle | undefined =
         cur.type === "numbered"
           ? cur.numberStyle || inferSiblingNumberStyle(prev, curIndent, idx, rootNumStyle, cur.id)
-          : cur.type === "todo" && cur.numberStyle
-            ? cur.numberStyle
+          : cur.type === "todo"
+            ? cur.numberStyle ||
+              (siblingTpl?.type === "todo" ? siblingTpl.numberStyle : undefined)
             : undefined;
       const nextLine: NoteLine = {
         id: newId,
@@ -2212,7 +2266,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               const isCollapsed = Boolean(collapsedParents[line.id]);
               const treeInfo = rowInfoById.get(line.id);
               const markerLeftPx = getMarkerLeftPx(depth);
-              const gripLeftPx = hasSubtasks ? markerLeftPx - 26 : markerLeftPx - 14;
+              const gripLeftPx = 0;
               const itemTimeline = formatProjectItemTimeline(line, project.createdAt);
               const hasRightBadges = Boolean(
                 itemTimeline || (line.type === "todo" && (line.doing || line.done))
@@ -2453,10 +2507,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               setCollapsedParents((prev) => ({ ...prev, [line.id]: !prev[line.id] }))
                             }
                             title={isCollapsed ? "展开子任务" : "折叠子任务"}
-                            className={`inline-flex items-center gap-0.5 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border font-ui tabular-nums cursor-pointer select-none transition-all ${
+                            className={`inline-flex items-center gap-1 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border font-ui tabular-nums cursor-pointer select-none transition-all hover:bg-current/10 ${
                               isCollapsed
                                 ? "font-semibold opacity-95"
-                                : "border-current/15 opacity-65 hover:opacity-100"
+                                : "border-current/15 opacity-70 hover:opacity-100"
                             }`}
                             style={
                               isCollapsed
@@ -2475,7 +2529,23 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                   : undefined
                             }
                           >
-                            <span>{isCollapsed ? "▸" : "▾"}</span>
+                            <svg
+                              width="9"
+                              height="9"
+                              viewBox="0 0 12 12"
+                              fill="none"
+                              className={`shrink-0 transition-transform duration-150 ${
+                                isCollapsed ? "-rotate-90" : "rotate-0"
+                              }`}
+                            >
+                              <path
+                                d="M2.75 4.25L6 7.75L9.25 4.25"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </svg>
                             <span>
                               {stat.todoTotal > 0
                                 ? `${stat.todoDone === stat.todoTotal ? "✓ " : ""}${stat.todoDone}/${stat.todoTotal}`

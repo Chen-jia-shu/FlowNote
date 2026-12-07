@@ -1,19 +1,20 @@
 import React from "react";
 import { MAX_INDENT, type NoteLine, type TreeGuideStyle } from "../types";
-import { isLightColor, stripHtml } from "../utils";
+import { hexToRgba, isLightColor, stripHtml } from "../utils";
 
 /**
  * Shared Outline Tree Geometry Constants (Single Source of Truth):
  * - At indent `d` (0..9), the Checkbox/Bullet anchor left edge sits at:
- *     `OUTLINE_ROOT_FOLD_SLOT_PX + d * OUTLINE_TREE_STEP_PX` = `15 + d * 24` px.
- * - That guarantees checkboxes at the same level `d` are 100% vertically aligned
- *   regardless of whether an item or its siblings have subtasks (`▾`).
+ *     `OUTLINE_ROOT_FOLD_SLOT_PX + d * OUTLINE_TREE_STEP_PX` = `34 + d * 28` px.
+ * - That leaves:
+ *   - `0..13px`: dedicated left-edge `DragGrip` (`⋮⋮`) column (never overlaps tree spines or fold chevrons)
+ *   - `markerLeft - 20 .. markerLeft`: spacious `20×22px` `OutlineFoldChevron` hit target
  * - The parent checkbox at `lvl - 1` has its horizontal center at:
- *     `spineX = 15 + (lvl - 1) * 24 + 7.5` (`~22px` for L1->L2, `~46px` for L2->L3, etc.),
- *   leaving `17px` of clean horizontal clearance before the child checkbox at `15 + lvl * 24` (`39px`)!
+ *     `spineX = 34 + (lvl - 1) * 28 + 7` (`41px` for L0->L1, `69px` for L1->L2, etc.),
+ *   leaving `21px` of clean horizontal clearance before the child checkbox at `34 + lvl * 28` (`62px`).
  */
-export const OUTLINE_TREE_STEP_PX = 24;
-export const OUTLINE_ROOT_FOLD_SLOT_PX = 15;
+export const OUTLINE_TREE_STEP_PX = 28;
+export const OUTLINE_ROOT_FOLD_SLOT_PX = 34;
 export const OUTLINE_MARKER_WIDTH_PX = 15;
 
 export function getMarkerLeftPx(depth: number): number {
@@ -355,9 +356,9 @@ export const OutlineRowTreeGuides: React.FC<OutlineRowTreeGuidesProps> = ({
         const spineColor = highlightSpine ? threadColor : baseColor;
         const elbowColor = highlightElbow ? threadColor : baseColor;
 
-        // Horizontal reach of the `╰─` elbow from `g.spineX` (`+7px` of parent) toward child marker (`+24px`)
-        // Leaves clearance when child itself has a `▾` fold chevron right before its checkbox!
-        const elbowWidth = info.hasSubtasks ? 5 : 14;
+        // Horizontal reach of the `╰─` elbow from `g.spineX` (`+7px` of parent) toward child marker (`+28px`)
+        // Leaves generous clearance when child itself has a `20×22px` fold chevron right before its checkbox!
+        const elbowWidth = info.hasSubtasks ? 5 : 17;
         const cornerRadius = styleMode === "rounded" ? "5.5px" : "0px";
 
         if (!isCurrentLevel) {
@@ -507,8 +508,9 @@ interface OutlineFoldChevronProps {
 }
 
 /**
- * Absolutely positioned fold chevron (`▾`/`▸`) placed immediately to the left of the row's checkbox
- * (`getMarkerLeftPx(depth) - 13px`), so presence/absence of subtasks NEVER shifts the checkbox column!
+ * Absolutely positioned fold chevron placed immediately to the left of the row's checkbox
+ * (`getMarkerLeftPx(depth) - 20px`) with a generous `20×22px` click target and crisp SVG chevron,
+ * so presence/absence of subtasks NEVER shifts the checkbox column and folding is effortless.
  */
 export const OutlineFoldChevron: React.FC<OutlineFoldChevronProps> = ({
   depth,
@@ -527,13 +529,36 @@ export const OutlineFoldChevron: React.FC<OutlineFoldChevronProps> = ({
         onToggle();
       }}
       title={isCollapsed ? "展开子任务" : "折叠子任务"}
+      aria-label={isCollapsed ? "展开子任务" : "折叠子任务"}
       style={{
-        left: `${markerLeft - 13}px`,
-        ...(isCollapsed ? { color: accentColor, opacity: 0.98 } : undefined)
+        left: `${markerLeft - 20}px`,
+        ...(isCollapsed
+          ? {
+              color: accentColor,
+              backgroundColor: hexToRgba(accentColor, 0.12),
+              opacity: 1
+            }
+          : undefined)
       }}
-      className="absolute top-[4.5px] w-[12px] h-[15px] z-20 rounded inline-flex items-center justify-center text-[10.5px] leading-none opacity-60 hover:opacity-100 hover:bg-current/12 cursor-pointer select-none font-ui transition-opacity"
+      className="absolute top-[2px] w-[20px] h-[22px] z-30 rounded-[5px] inline-flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-current/12 cursor-pointer select-none transition-all duration-150"
     >
-      {isCollapsed ? "▸" : "▾"}
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 12 12"
+        fill="none"
+        className={`pointer-events-none transition-transform duration-150 ${
+          isCollapsed ? "-rotate-90" : "rotate-0"
+        }`}
+      >
+        <path
+          d="M2.75 4.25L6 7.75L9.25 4.25"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
     </button>
   );
 };

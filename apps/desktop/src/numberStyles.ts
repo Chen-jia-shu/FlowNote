@@ -154,8 +154,10 @@ export function stripLeadingManualOrdinal(rawHtml: string): string {
 }
 
 /**
- * Infer the line type & numberStyle from the nearest sibling at `targetIndent` within the same parent block
- * around `anchorIndex` (bounded by any shallower line with indent < targetIndent).
+ * Infer the line type & numberStyle from the sibling group at `targetIndent` within the same parent block
+ * around `anchorIndex` (bounded by any shallower non-image line with indent < targetIndent).
+ * Prioritizes numbered siblings (`todo + numberStyle` or `numbered`) so creating/moving a sibling into a
+ * numbered list automatically continues the sequence (`1. ☐` -> `2. ☐`).
  */
 export function inferSiblingTemplate(
   lines: NoteLine[],
@@ -180,37 +182,39 @@ export function inferSiblingTemplate(
     return { type: "bullet", numberStyle: undefined };
   };
 
+  let fallbackTpl: { type: "todo" | "bullet" | "numbered"; numberStyle?: NumberStyle } | null = null;
+
   // 1. Walk backward from anchorIndex within the same parent block
   for (let i = clampedAnchor; i >= 0; i--) {
     const l = lines[i];
-    if (l.type === "image") {
-      if (depth > 0) break;
-      continue;
-    }
+    if (l.type === "image") continue;
     const ind = Math.max(0, l.indent ?? 0);
     if (ind < depth) break;
     if (ind === depth) {
       const tpl = toTemplate(l);
-      if (tpl) return tpl;
+      if (tpl) {
+        if (tpl.type === "numbered" || tpl.numberStyle) return tpl;
+        if (!fallbackTpl) fallbackTpl = tpl;
+      }
     }
   }
 
-  // 2. Fallback: walk forward from anchorIndex + 1 within the same parent block
+  // 2. Walk forward from anchorIndex + 1 within the same parent block
   for (let i = clampedAnchor + 1; i < lines.length; i++) {
     const l = lines[i];
-    if (l.type === "image") {
-      if (depth > 0) break;
-      continue;
-    }
+    if (l.type === "image") continue;
     const ind = Math.max(0, l.indent ?? 0);
     if (ind < depth) break;
     if (ind === depth) {
       const tpl = toTemplate(l);
-      if (tpl) return tpl;
+      if (tpl) {
+        if (tpl.type === "numbered" || tpl.numberStyle) return tpl;
+        if (!fallbackTpl) fallbackTpl = tpl;
+      }
     }
   }
 
-  return null;
+  return fallbackTpl;
 }
 
 /**

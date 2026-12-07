@@ -75,7 +75,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.4");
+  const [appVersion, setAppVersion] = useState<string>("2.7.5");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -665,20 +665,24 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10.5px] ap-muted">印泥色</span>
                     <div className="flex items-center gap-1">
-                      {DONE_STAMP_COLORS.map((c) => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => onUpdate({ doneStampColor: c.id })}
-                          className={`${btn(settings.doneStampColor === c.id)} flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] cursor-pointer`}
-                        >
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: tokens.mode === "light" ? c.light : c.dark }}
-                          />
-                          <span>{c.label.slice(0, 2)}</span>
-                        </button>
-                      ))}
+                      {DONE_STAMP_COLORS.map((c) => {
+                        const effectiveColor =
+                          settings.doneStampColor === "cinnabar" ? "cinnabar" : "jade";
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => onUpdate({ doneStampColor: c.id })}
+                            className={`${btn(effectiveColor === c.id)} flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] cursor-pointer`}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: tokens.mode === "light" ? c.light : c.dark }}
+                            />
+                            <span>{c.label.slice(0, 2)}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">

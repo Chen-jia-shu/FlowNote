@@ -31,19 +31,6 @@ export const DONE_STAMP_COLORS: DoneStampColorDef[] = [
     darkInner: "rgba(92, 201, 130, 0.24)"
   },
   {
-    id: "pine",
-    label: "松烟石绿",
-    swatch: "#356859",
-    light: "#356859",
-    lightSoft: "rgba(53, 104, 89, 0.11)",
-    lightBorder: "rgba(53, 104, 89, 0.42)",
-    lightInner: "rgba(53, 104, 89, 0.22)",
-    dark: "#6eb89f",
-    darkSoft: "rgba(110, 184, 159, 0.16)",
-    darkBorder: "rgba(110, 184, 159, 0.45)",
-    darkInner: "rgba(110, 184, 159, 0.24)"
-  },
-  {
     id: "cinnabar",
     label: "国画朱砂",
     swatch: "#b33b2e",

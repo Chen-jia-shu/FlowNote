@@ -426,56 +426,155 @@ input[type="range"].slim-range::-webkit-slider-thumb {
 /* ---- Silky GPU-composited window, dock, peek & maximize transitions ---- */
 .tf-shell-smooth {
   transition:
-    border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    inset 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform, opacity;
+    border-radius 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    inset 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @keyframes tfHandleIn {
-  from {
+  0% {
     opacity: 0;
-    transform: scale(0.92);
+    transform: scale(0.86);
   }
-  to {
+  70% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+  100% {
     opacity: 1;
     transform: scale(1);
   }
 }
 .tf-dock-handle-in {
-  animation: tfHandleIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
+  animation: tfHandleIn 230ms cubic-bezier(0.34, 1.38, 0.64, 1);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    box-shadow 180ms ease;
 }
 .tf-dock-handle-in:hover {
-  transform: scale(1.03);
+  transform: scale(1.045);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
 }
 
-@keyframes tfWinMorph {
-  from {
-    opacity: 0.88;
-    transform: scale(0.985);
+@keyframes tfWinRestore {
+  0% {
+    opacity: 0.42;
+    transform: translate3d(0, 12px, 0) scale(0.968);
   }
-  to {
+  62% {
+    opacity: 1;
+    transform: translate3d(0, -1.5px, 0) scale(1.004);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+.tf-win-restore {
+  animation: tfWinRestore 290ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: center bottom;
+  will-change: transform, opacity;
+}
+
+@keyframes tfWinMaximize {
+  0% {
+    opacity: 0.84;
+    transform: scale(0.984);
+  }
+  100% {
     opacity: 1;
     transform: scale(1);
   }
 }
-.tf-win-morph {
-  animation: tfWinMorph 200ms cubic-bezier(0.22, 1, 0.36, 1);
+.tf-win-maximize {
+  animation: tfWinMaximize 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: center center;
+  will-change: transform, opacity;
+}
+
+@keyframes tfWinFloat {
+  0% {
+    opacity: 0.86;
+    transform: scale(1.015);
+  }
+  66% {
+    opacity: 1;
+    transform: scale(0.997);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.tf-win-float {
+  animation: tfWinFloat 260ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: center center;
+  will-change: transform, opacity;
+}
+
+@keyframes tfWinUndock {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.972);
+  }
+  64% {
+    opacity: 1;
+    transform: scale(1.006);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.tf-win-undock {
+  animation: tfWinUndock 265ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: center center;
+  will-change: transform, opacity;
+}
+
+@keyframes tfWinPeek {
+  0% {
+    opacity: 0.82;
+    transform: scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.tf-win-peek {
+  animation: tfWinPeek 210ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: center center;
+  will-change: transform, opacity;
 }
 
 @keyframes tfDrawerSlideIn {
   from {
     opacity: 0;
-    transform: translateX(-14px);
+    transform: translate3d(-14px, 0, 0);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 .tf-drawer-in {
-  animation: tfDrawerSlideIn 190ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: tfDrawerSlideIn 210ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tf-shell-smooth,
+  .tf-dock-handle-in,
+  .tf-win-restore,
+  .tf-win-maximize,
+  .tf-win-float,
+  .tf-win-undock,
+  .tf-win-peek,
+  .tf-drawer-in {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 .ap-group {

@@ -88,6 +88,9 @@ struct DockRuntime {
     peeking_since: Option<Instant>,
     pending_move_pos: Option<PhysicalPosition<i32>>,
     pending_move_at: Option<Instant>,
+    saw_user_drag: bool,
+    was_minimized: bool,
+    last_is_maximized: bool,
     anim_gen: Arc<AtomicU64>,
 }
 
@@ -105,6 +108,9 @@ impl Default for DockRuntime {
             peeking_since: None,
             pending_move_pos: None,
             pending_move_at: None,
+            saw_user_drag: false,
+            was_minimized: false,
+            last_is_maximized: false,
             anim_gen: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -2111,6 +2117,29 @@ fn emit_dock_state(app: &AppHandle, docked_side: Option<String>, peeking: bool) 
     let _ = app.emit("flownote://dock-state", DockStatePayload { docked_side, peeking });
 }
 
+fn emit_window_morph(app: &AppHandle, kind: &str) {
+    let _ = app.emit("flownote://window-morph", kind.to_string());
+}
+
+#[derive(Clone, Copy)]
+enum GlideCurve {
+    EaseOutQuint,
+    SpringOut,
+}
+
+fn eval_glide_curve(curve: GlideCurve, t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    match curve {
+        GlideCurve::EaseOutQuint => 1.0 - (1.0 - t).powi(5),
+        GlideCurve::SpringOut => {
+            // Tactile damped spring (~3.4% subtle overshoot around t=0.58, exact 0 -> 1 endpoints)
+            let raw = 1.0 - (-5.8 * t).exp() * (5.4 * t).cos();
+            let raw_end = 1.0 - (-5.8_f64).exp() * 5.4_f64.cos();
+            raw + t * (1.0 - raw_end)
+        }
+    }
+}
+
 fn set_window_bounds_atomic(win: &tauri::WebviewWindow, x: i32, y: i32, w: u32, h: u32) {
     #[cfg(target_os = "windows")]
     {
@@ -2159,7 +2188,8 @@ fn set_window_pos_fast(win: &tauri::WebviewWindow, x: i32, y: i32) {
     let _ = win.set_position(PhysicalPosition::new(x, y));
 }
 
-/// Pure-position 60fps+ ease-out quartic glide (SWP_NOSIZE avoids WebView2 DOM reflow jitter!)
+/// Pure-position ~120Hz smooth/spring glide (SWP_NOSIZE avoids WebView2 DOM reflow jitter).
+/// Immediately aborts if the window is minimized, maximized, hidden, or superseded.
 fn glide_window_pos(
     win: tauri::WebviewWindow,
     anim_gen: Arc<AtomicU64>,
@@ -2167,28 +2197,36 @@ fn glide_window_pos(
     from: (i32, i32),
     to: (i32, i32),
     duration_ms: u64,
+    curve: GlideCurve,
     on_done: Option<Box<dyn FnOnce(&tauri::WebviewWindow) + Send>>,
 ) {
     std::thread::spawn(move || {
         let start = Instant::now();
         let total = Duration::from_millis(duration_ms.max(16));
         loop {
-            if anim_gen.load(Ordering::SeqCst) != my_gen {
+            if anim_gen.load(Ordering::SeqCst) != my_gen
+                || win.is_minimized().unwrap_or(false)
+                || win.is_maximized().unwrap_or(false)
+                || !win.is_visible().unwrap_or(true)
+            {
                 return;
             }
             let elapsed = start.elapsed();
             let t = (elapsed.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0);
-            // Smooth quartic ease-out (snappy launch, velvety deceleration)
-            let ease = 1.0 - (1.0 - t).powi(4);
+            let ease = eval_glide_curve(curve, t);
             let cur_x = (from.0 as f64 + (to.0 - from.0) as f64 * ease).round() as i32;
             let cur_y = (from.1 as f64 + (to.1 - from.1) as f64 * ease).round() as i32;
             set_window_pos_fast(&win, cur_x, cur_y);
             if t >= 1.0 {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(12));
+            std::thread::sleep(Duration::from_millis(8));
         }
-        if anim_gen.load(Ordering::SeqCst) == my_gen {
+        if anim_gen.load(Ordering::SeqCst) == my_gen
+            && !win.is_minimized().unwrap_or(false)
+            && !win.is_maximized().unwrap_or(false)
+            && win.is_visible().unwrap_or(true)
+        {
             if let Some(cb) = on_done {
                 cb(&win);
             }
@@ -2198,6 +2236,9 @@ fn glide_window_pos(
 
 fn apply_dock_collapse(app: &AppHandle, dock_arc: &Arc<Mutex<DockRuntime>>, side: &str) -> Result<(), String> {
     let win = app.get_webview_window("main").ok_or("main window missing")?;
+    if win.is_minimized().unwrap_or(false) || !win.is_visible().unwrap_or(true) {
+        return Ok(());
+    }
     if win.is_maximized().unwrap_or(false) {
         let _ = win.unmaximize();
     }
@@ -2211,6 +2252,10 @@ fn apply_dock_collapse(app: &AppHandle, dock_arc: &Arc<Mutex<DockRuntime>>, side
 
     let cur_size = win.outer_size().map_err(|e| e.to_string())?;
     let cur_pos = win.outer_position().map_err(|e| e.to_string())?;
+    // Never collapse if Windows just moved the window to iconic (-32000, -32000) sentinel coords
+    if cur_pos.x <= -10000 || cur_pos.y <= -10000 || cur_size.width < 16 || cur_size.height < 16 {
+        return Ok(());
+    }
 
     let min_normal_w = (200.0 * scale) as u32;
     let min_normal_h = (200.0 * scale) as u32;
@@ -2229,6 +2274,8 @@ fn apply_dock_collapse(app: &AppHandle, dock_arc: &Arc<Mutex<DockRuntime>>, side
     dock.peeking_since = None;
     dock.pending_move_pos = None;
     dock.pending_move_at = None;
+    dock.saw_user_drag = false;
+    dock.last_is_maximized = false;
     dock.internal_move_until = Some(Instant::now() + Duration::from_millis(750));
     let anim_gen = dock.anim_gen.clone();
     let my_gen = anim_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -2272,7 +2319,8 @@ fn apply_dock_collapse(app: &AppHandle, dock_arc: &Arc<Mutex<DockRuntime>>, side
             my_gen,
             (cur_pos.x, cur_pos.y),
             slide_off,
-            165,
+            175,
+            GlideCurve::EaseOutQuint,
             Some(Box::new(move |w| {
                 emit_dock_state(&app_clone, Some(side_owned), false);
                 set_window_bounds_atomic(w, target_x, target_y, strip_w, strip_h);
@@ -2293,6 +2341,9 @@ fn dock_window_edge(app: AppHandle, state: State<'_, AppState>, side: String) ->
 #[tauri::command]
 fn peek_docked_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let win = app.get_webview_window("main").ok_or("main window missing")?;
+    if win.is_minimized().unwrap_or(false) || win.is_maximized().unwrap_or(false) {
+        return Ok(());
+    }
     let monitor = win.current_monitor().map_err(|e| e.to_string())?.ok_or("no monitor")?;
     let scale = monitor.scale_factor().max(1.0);
     let area = monitor.work_area();
@@ -2316,6 +2367,7 @@ fn peek_docked_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
     dock.peeking_since = Some(Instant::now());
     dock.pending_move_pos = None;
     dock.pending_move_at = None;
+    dock.saw_user_drag = false;
     dock.internal_move_until = Some(Instant::now() + Duration::from_millis(750));
     let anim_gen = dock.anim_gen.clone();
     let my_gen = anim_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -2334,7 +2386,7 @@ fn peek_docked_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
         (tx, dock.saved_y.clamp(wa_y + pad, max_y))
     };
 
-    // Start off-edge with final (w, h) set ONCE, then pure-position glide smoothly into view
+    // Start off-edge with final (w, h) set ONCE, then 120Hz spring-glide into view
     let peek_inset = (34.0 * scale) as i32;
     let start_pos = if side == "top" {
         (target_x, wa_y - (h as i32) + peek_inset)
@@ -2346,9 +2398,19 @@ fn peek_docked_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
 
     drop(dock);
     emit_dock_state(&app, Some(side), true);
+    emit_window_morph(&app, "peek");
     set_window_bounds_atomic(&win, start_pos.0, start_pos.1, w, h);
     let _ = win.set_focus();
-    glide_window_pos(win, anim_gen, my_gen, start_pos, (target_x, target_y), 195, None);
+    glide_window_pos(
+        win,
+        anim_gen,
+        my_gen,
+        start_pos,
+        (target_x, target_y),
+        220,
+        GlideCurve::SpringOut,
+        None,
+    );
     Ok(())
 }
 
@@ -2386,6 +2448,13 @@ fn undock_window_core(
     comfortable_medium: bool,
 ) -> Result<(), String> {
     let win = app.get_webview_window("main").ok_or("main window missing")?;
+    let _ = win.show();
+    if win.is_minimized().unwrap_or(false) {
+        let _ = win.unminimize();
+    }
+    if win.is_maximized().unwrap_or(false) {
+        let _ = win.unmaximize();
+    }
     let monitor = win.current_monitor().map_err(|e| e.to_string())?.ok_or("no monitor")?;
     let scale = monitor.scale_factor().max(1.0);
     let area = monitor.work_area();
@@ -2425,26 +2494,53 @@ fn undock_window_core(
     dock.peeking_since = None;
     dock.pending_move_pos = None;
     dock.pending_move_at = None;
+    dock.saw_user_drag = false;
+    dock.was_minimized = false;
+    dock.last_is_maximized = false;
     dock.internal_move_until = Some(Instant::now() + Duration::from_millis(750));
     let anim_gen = dock.anim_gen.clone();
     let my_gen = anim_gen.fetch_add(1, Ordering::SeqCst) + 1;
 
     let target_x = wa_x + (wa_w - (w as i32)) / 2;
     let target_y = wa_y + (wa_h - (h as i32)) / 2;
+    // Tight, agile spring travel distance (capped at ~110 logical px so it feels crisp on wide monitors)
+    let travel = (110.0 * scale).round() as i32;
+    let safe_cur_y = if cur_pos.y > -10000 {
+        cur_pos.y.clamp(wa_y + 12, (wa_y + wa_h - h as i32 - 12).max(wa_y + 12))
+    } else {
+        target_y
+    };
     let start_pos = match prev_side.as_deref() {
-        Some("right") => (wa_x + wa_w - (w as i32) - (8.0 * scale) as i32, cur_pos.y.clamp(wa_y + 8, (wa_y + wa_h - h as i32 - 8).max(wa_y + 8))),
-        Some("left") => (wa_x + (8.0 * scale) as i32, cur_pos.y.clamp(wa_y + 8, (wa_y + wa_h - h as i32 - 8).max(wa_y + 8))),
-        Some("top") => (target_x, wa_y + (8.0 * scale) as i32),
-        _ => (cur_pos.x, cur_pos.y),
+        Some("right") => (
+            (target_x + travel).min(wa_x + wa_w - (w as i32) - (8.0 * scale) as i32),
+            safe_cur_y,
+        ),
+        Some("left") => (
+            (target_x - travel).max(wa_x + (8.0 * scale) as i32),
+            safe_cur_y,
+        ),
+        Some("top") => (
+            target_x,
+            (target_y - travel).max(wa_y + (8.0 * scale) as i32),
+        ),
+        _ => (target_x, target_y + (22.0 * scale).round() as i32),
     };
     drop(dock);
 
-    let _ = win.show();
-    let _ = win.unminimize();
     emit_dock_state(app, None, false);
+    emit_window_morph(app, "undock");
     set_window_bounds_atomic(&win, start_pos.0, start_pos.1, w, h);
     let _ = win.set_focus();
-    glide_window_pos(win, anim_gen, my_gen, start_pos, (target_x, target_y), 210, None);
+    glide_window_pos(
+        win,
+        anim_gen,
+        my_gen,
+        start_pos,
+        (target_x, target_y),
+        225,
+        GlideCurve::SpringOut,
+        None,
+    );
     Ok(())
 }
 
@@ -2729,27 +2825,38 @@ fn toggle_maximize_window(
                 d.peeking_since = None;
                 d.pending_move_at = None;
                 d.pending_move_pos = None;
-                d.internal_move_until = Some(Instant::now() + Duration::from_millis(500));
+                d.saw_user_drag = false;
+                d.anim_gen.fetch_add(1, Ordering::SeqCst);
+                d.internal_move_until = Some(Instant::now() + Duration::from_millis(550));
             }
             emit_dock_state(&app, None, false);
         }
     }
 
     let currently_max = win.is_maximized().unwrap_or(false);
+    if label == "main" {
+        if let Ok(mut d) = state.dock.lock() {
+            d.pending_move_at = None;
+            d.pending_move_pos = None;
+            d.saw_user_drag = false;
+            d.was_minimized = false;
+            d.anim_gen.fetch_add(1, Ordering::SeqCst);
+            d.internal_move_until = Some(Instant::now() + Duration::from_millis(550));
+        }
+    }
     let next_max = if currently_max {
         win.unmaximize().map_err(|e| e.to_string())?;
         false
     } else {
-        if label == "main" {
-            if let Ok(mut d) = state.dock.lock() {
-                d.pending_move_at = None;
-                d.pending_move_pos = None;
-                d.internal_move_until = Some(Instant::now() + Duration::from_millis(500));
-            }
-        }
         win.maximize().map_err(|e| e.to_string())?;
         true
     };
+    if label == "main" {
+        if let Ok(mut d) = state.dock.lock() {
+            d.last_is_maximized = next_max;
+        }
+        emit_window_morph(&app, if next_max { "maximize" } else { "float" });
+    }
 
     let _ = app.emit(
         "flownote://maximize-changed",
@@ -2763,6 +2870,14 @@ fn toggle_maximize_window(
 
 #[tauri::command]
 async fn hide_to_tray(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if let Ok(mut d) = state.dock.lock() {
+        d.pending_move_at = None;
+        d.pending_move_pos = None;
+        d.saw_user_drag = false;
+        d.anim_gen.fetch_add(1, Ordering::SeqCst);
+        d.internal_move_until = Some(Instant::now() + Duration::from_millis(600));
+    }
     if let Some(app_win) = app.get_webview_window("appearance") {
         let _ = app_win.hide();
         let _ = app.emit("flownote://appearance-visibility", false);
@@ -2944,42 +3059,59 @@ fn spawn_edge_dock_settler(app: AppHandle, dock_arc: Arc<Mutex<DockRuntime>>) {
             if moved_at.elapsed() < Duration::from_millis(110) || is_left_mouse_down() {
                 continue;
             }
-            if dock
-                .internal_move_until
-                .map(|t| Instant::now() < t)
-                .unwrap_or(false)
+            if dock.was_minimized
+                || !dock.saw_user_drag
+                || dock
+                    .internal_move_until
+                    .map(|t| Instant::now() < t)
+                    .unwrap_or(false)
             {
                 dock.pending_move_at = None;
                 dock.pending_move_pos = None;
+                dock.saw_user_drag = false;
                 continue;
             }
             let pos = dock.pending_move_pos.take();
             dock.pending_move_at = None;
+            dock.saw_user_drag = false;
             (pos, dock.auto_fold, dock.docked_side.clone(), dock.peeking)
         };
 
         let (Some(pos), auto_fold, docked_side, peeking) = candidate else {
             continue;
         };
+        if pos.x <= -10000 || pos.y <= -10000 {
+            continue;
+        }
 
         let Some(win) = app.get_webview_window("main") else {
             continue;
         };
-        if win.is_maximized().unwrap_or(false) {
+        if win.is_minimized().unwrap_or(false)
+            || win.is_maximized().unwrap_or(false)
+            || !win.is_visible().unwrap_or(false)
+        {
             continue;
         }
-        let (Ok(Some(monitor)), Ok(size)) = (win.current_monitor(), win.outer_size()) else {
+        let (Ok(Some(monitor)), Ok(size), Ok(live_pos)) = (
+            win.current_monitor(),
+            win.outer_size(),
+            win.outer_position(),
+        ) else {
             continue;
         };
+        if size.width < 160 || size.height < 160 || live_pos.x <= -10000 || live_pos.y <= -10000 {
+            continue;
+        }
 
         let scale = monitor.scale_factor().max(1.0);
         let area = monitor.work_area();
         let wa_x = area.position.x;
         let wa_y = area.position.y;
         let wa_w = area.size.width as i32;
-        let left_dist = pos.x - wa_x;
-        let right_dist = (wa_x + wa_w) - (pos.x + size.width as i32);
-        let top_dist = pos.y - wa_y;
+        let left_dist = live_pos.x - wa_x;
+        let right_dist = (wa_x + wa_w) - (live_pos.x + size.width as i32);
+        let top_dist = live_pos.y - wa_y;
 
         let snap_threshold = (18.0 * scale) as i32;
         let undock_threshold = (56.0 * scale) as i32;
@@ -2998,8 +3130,8 @@ fn spawn_edge_dock_settler(app: AppHandle, dock_arc: Arc<Mutex<DockRuntime>>) {
                     d.peeking_since = None;
                     d.saved_width = size.width;
                     d.saved_height = size.height;
-                    d.saved_x = pos.x;
-                    d.saved_y = pos.y;
+                    d.saved_x = live_pos.x;
+                    d.saved_y = live_pos.y;
                 }
                 emit_dock_state(&app, None, false);
             }
@@ -3166,9 +3298,18 @@ pub fn run() {
                         if is_docked {
                             let _ = undock_window_core(app, &state.dock, true);
                         } else if let Some(w) = app.get_webview_window("main") {
+                            if let Ok(mut d) = state.dock.lock() {
+                                d.pending_move_at = None;
+                                d.pending_move_pos = None;
+                                d.saw_user_drag = false;
+                                d.was_minimized = false;
+                                d.internal_move_until =
+                                    Some(Instant::now() + Duration::from_millis(550));
+                            }
                             let _ = w.show();
                             let _ = w.unminimize();
                             let _ = w.set_focus();
+                            emit_window_morph(app, "restore");
                         }
                     }
                     "undock" => {
@@ -3198,16 +3339,33 @@ pub fn run() {
                         if is_docked_collapsed {
                             let _ = undock_window_core(app, &state.dock, true);
                         } else if let Some(w) = app.get_webview_window("main") {
-                            if w.is_visible().unwrap_or(false) {
+                            if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) {
+                                if let Ok(mut d) = state.dock.lock() {
+                                    d.pending_move_at = None;
+                                    d.pending_move_pos = None;
+                                    d.saw_user_drag = false;
+                                    d.anim_gen.fetch_add(1, Ordering::SeqCst);
+                                    d.internal_move_until =
+                                        Some(Instant::now() + Duration::from_millis(550));
+                                }
                                 if let Some(aw) = app.get_webview_window("appearance") {
                                     let _ = aw.hide();
                                     let _ = app.emit("flownote://appearance-visibility", false);
                                 }
                                 let _ = w.hide();
                             } else {
+                                if let Ok(mut d) = state.dock.lock() {
+                                    d.pending_move_at = None;
+                                    d.pending_move_pos = None;
+                                    d.saw_user_drag = false;
+                                    d.was_minimized = false;
+                                    d.internal_move_until =
+                                        Some(Instant::now() + Duration::from_millis(550));
+                                }
                                 let _ = w.show();
                                 let _ = w.unminimize();
                                 let _ = w.set_focus();
+                                emit_window_morph(app, "restore");
                             }
                         }
                     }
@@ -3227,43 +3385,151 @@ pub fn run() {
                     if is_docked_collapsed {
                         let _ = undock_window_core(app, &state.dock, true);
                     } else if let Some(w) = app.get_webview_window("main") {
-                        if w.is_visible().unwrap_or(false) {
+                        if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) {
+                            if let Ok(mut d) = state.dock.lock() {
+                                d.pending_move_at = None;
+                                d.pending_move_pos = None;
+                                d.saw_user_drag = false;
+                                d.anim_gen.fetch_add(1, Ordering::SeqCst);
+                                d.internal_move_until =
+                                    Some(Instant::now() + Duration::from_millis(550));
+                            }
                             if let Some(aw) = app.get_webview_window("appearance") {
                                 let _ = aw.hide();
                                 let _ = app.emit("flownote://appearance-visibility", false);
                             }
                             let _ = w.hide();
                         } else {
+                            if let Ok(mut d) = state.dock.lock() {
+                                d.pending_move_at = None;
+                                d.pending_move_pos = None;
+                                d.saw_user_drag = false;
+                                d.was_minimized = false;
+                                d.internal_move_until =
+                                    Some(Instant::now() + Duration::from_millis(550));
+                            }
                             let _ = w.show();
                             let _ = w.unminimize();
                             let _ = w.set_focus();
+                            emit_window_morph(app, "restore");
                         }
                     }
                 }
             });
 
-            // 5. Passively record window moves & guard against accidental OS maximize
+            // 5. Passively record genuine user drags & guard taskbar minimize/restore state transitions
             if let Some(main_win) = app.get_webview_window("main") {
                 let dock_arc = dock.clone();
                 let win_handle = handle.clone();
                 main_win.on_window_event(move |event| match event {
                     WindowEvent::Moved(pos) => {
+                        let is_sentinel = pos.x <= -10000 || pos.y <= -10000;
+                        let is_non_drag_state = is_sentinel
+                            || win_handle
+                                .get_webview_window("main")
+                                .map(|w| {
+                                    w.is_minimized().unwrap_or(false)
+                                        || w.is_maximized().unwrap_or(false)
+                                        || !w.is_visible().unwrap_or(true)
+                                })
+                                .unwrap_or(true);
+
                         if let Ok(mut d) = dock_arc.lock() {
+                            if is_non_drag_state {
+                                d.pending_move_pos = None;
+                                d.pending_move_at = None;
+                                d.saw_user_drag = false;
+                                if is_sentinel {
+                                    d.was_minimized = true;
+                                    d.anim_gen.fetch_add(1, Ordering::SeqCst);
+                                    d.internal_move_until =
+                                        Some(Instant::now() + Duration::from_millis(700));
+                                }
+                                return;
+                            }
+                            if d.was_minimized {
+                                // Taskbar restore Moved arriving before Resized — ignore as OS move
+                                d.pending_move_pos = None;
+                                d.pending_move_at = None;
+                                d.saw_user_drag = false;
+                                d.internal_move_until =
+                                    Some(Instant::now() + Duration::from_millis(550));
+                                return;
+                            }
                             if d.internal_move_until
                                 .map(|t| Instant::now() < t)
                                 .unwrap_or(false)
                             {
+                                d.pending_move_pos = None;
+                                d.pending_move_at = None;
+                                d.saw_user_drag = false;
                                 return;
                             }
-                            d.pending_move_pos = Some(*pos);
-                            d.pending_move_at = Some(Instant::now());
+                            let dragging_now = if cfg!(target_os = "windows") {
+                                is_left_mouse_down()
+                            } else {
+                                true
+                            };
+                            if dragging_now {
+                                d.saw_user_drag = true;
+                            }
+                            if d.saw_user_drag {
+                                d.pending_move_pos = Some(*pos);
+                                d.pending_move_at = Some(Instant::now());
+                            }
                         }
                     }
                     WindowEvent::Resized(size) => {
-                        let is_max = win_handle
+                        let (is_min, is_max) = win_handle
                             .get_webview_window("main")
-                            .map(|w| w.is_maximized().unwrap_or(false))
-                            .unwrap_or(false);
+                            .map(|w| {
+                                let min = size.width == 0
+                                    || size.height == 0
+                                    || w.is_minimized().unwrap_or(false);
+                                let max = !min && w.is_maximized().unwrap_or(false);
+                                (min, max)
+                            })
+                            .unwrap_or((size.width == 0 || size.height == 0, false));
+
+                        if is_min {
+                            if let Ok(mut d) = dock_arc.lock() {
+                                d.was_minimized = true;
+                                d.pending_move_pos = None;
+                                d.pending_move_at = None;
+                                d.saw_user_drag = false;
+                                d.anim_gen.fetch_add(1, Ordering::SeqCst);
+                                d.internal_move_until =
+                                    Some(Instant::now() + Duration::from_millis(700));
+                            }
+                            // Do NOT emit maximize-changed: false while minimized (prevents UI flicker/layout thrash)
+                            return;
+                        }
+
+                        let mut morph_kind: Option<&'static str> = None;
+                        if let Ok(mut d) = dock_arc.lock() {
+                            if d.was_minimized {
+                                d.was_minimized = false;
+                                d.pending_move_pos = None;
+                                d.pending_move_at = None;
+                                d.saw_user_drag = false;
+                                d.internal_move_until =
+                                    Some(Instant::now() + Duration::from_millis(550));
+                                morph_kind = Some("restore");
+                            } else if is_max != d.last_is_maximized {
+                                d.pending_move_pos = None;
+                                d.pending_move_at = None;
+                                d.saw_user_drag = false;
+                                d.internal_move_until =
+                                    Some(Instant::now() + Duration::from_millis(450));
+                                morph_kind = Some(if is_max { "maximize" } else { "float" });
+                            }
+                            d.last_is_maximized = is_max;
+                            if !is_max && d.docked_side.is_none() && size.width > 240 && size.height > 240 {
+                                d.saved_width = size.width;
+                                d.saved_height = size.height;
+                            }
+                        }
+
                         let _ = win_handle.emit(
                             "flownote://maximize-changed",
                             MaximizeChangedPayload {
@@ -3271,16 +3537,22 @@ pub fn run() {
                                 maximized: is_max,
                             },
                         );
-                        if !is_max {
-                            if let Ok(mut d) = dock_arc.lock() {
-                                if d.docked_side.is_none() && size.width > 240 && size.height > 240 {
-                                    d.saved_width = size.width;
-                                    d.saved_height = size.height;
-                                }
-                            }
+                        if let Some(kind) = morph_kind {
+                            emit_window_morph(&win_handle, kind);
                         }
                     }
                     WindowEvent::Focused(true) => {
+                        let win_ready = win_handle
+                            .get_webview_window("main")
+                            .map(|w| {
+                                w.is_visible().unwrap_or(false)
+                                    && !w.is_minimized().unwrap_or(false)
+                                    && !w.is_maximized().unwrap_or(false)
+                            })
+                            .unwrap_or(false);
+                        if !win_ready {
+                            return;
+                        }
                         let should_expand = dock_arc
                             .lock()
                             .map(|d| {
@@ -3288,7 +3560,10 @@ pub fn run() {
                                     .internal_move_until
                                     .map(|t| Instant::now() < t)
                                     .unwrap_or(false);
-                                !in_internal && d.docked_side.is_some() && !d.peeking
+                                !in_internal
+                                    && !d.was_minimized
+                                    && d.docked_side.is_some()
+                                    && !d.peeking
                             })
                             .unwrap_or(false);
                         if should_expand {

@@ -12,7 +12,7 @@ import {
   type TaskMigrationItem,
   type TaskMigrationRecord
 } from "./types";
-import { computeOrderedLineNumbers, formatOrderedMarker } from "./numberStyles";
+import { computeOrderedLineNumbers, formatOrderedMarker, inferSiblingTemplate } from "./numberStyles";
 import { BUILTIN_FONTS, TEXT_SWATCHES, buildClockFontFamily, buildEffectiveFontFamily, getCuratedThemeTokens } from "./themes";
 import { AppSidebar } from "./components/AppSidebar";
 import {
@@ -45,6 +45,8 @@ import {
   listenProjectChanges,
   listenProjectDeleted,
   listenSettingsPatch,
+  listenWindowMorph,
+  type WindowMorphKind,
   loadAllDayData,
   loadAllProjects,
   loadFootprints,
@@ -191,6 +193,39 @@ export default function App() {
   const [dailyNotes, setDailyNotes] = useState<Record<string, string>>({});
   const [selectedDailyNoteYmd, setSelectedDailyNoteYmd] = useState(todayYMD);
   const [isMaximized, setIsMaximized] = useState(false);
+  const [winMorphClass, setWinMorphClass] = useState<string>("");
+  const winMorphTimerRef = useRef<number | null>(null);
+  const winMorphRafRef = useRef<number | null>(null);
+  const triggerWindowMorph = useCallback((kind: WindowMorphKind) => {
+    const cls =
+      kind === "restore"
+        ? "tf-win-restore"
+        : kind === "maximize"
+          ? "tf-win-maximize"
+          : kind === "float"
+            ? "tf-win-float"
+            : kind === "undock"
+              ? "tf-win-undock"
+              : "tf-win-peek";
+    if (winMorphTimerRef.current !== null) {
+      window.clearTimeout(winMorphTimerRef.current);
+      winMorphTimerRef.current = null;
+    }
+    if (winMorphRafRef.current !== null) {
+      window.cancelAnimationFrame(winMorphRafRef.current);
+      winMorphRafRef.current = null;
+    }
+    // Clear first so consecutive transitions cleanly re-trigger the CSS keyframe without remounting React
+    setWinMorphClass("");
+    winMorphRafRef.current = window.requestAnimationFrame(() => {
+      winMorphRafRef.current = null;
+      setWinMorphClass(cls);
+      winMorphTimerRef.current = window.setTimeout(() => {
+        winMorphTimerRef.current = null;
+        setWinMorphClass("");
+      }, 320);
+    });
+  }, []);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [userFonts, setUserFonts] = useState<FontProfile[]>([]);
   const [flowNoteDir, setFlowNoteDir] = useState("~/Timeflow");
@@ -417,6 +452,21 @@ export default function App() {
         if (label === "main") setIsMaximized(maximized);
       });
       if (uMax) cleanups.push(uMax);
+
+      const uMorph = await listenWindowMorph((kind) => {
+        triggerWindowMorph(kind);
+      });
+      if (uMorph) cleanups.push(uMorph);
+      cleanups.push(() => {
+        if (winMorphTimerRef.current !== null) {
+          window.clearTimeout(winMorphTimerRef.current);
+          winMorphTimerRef.current = null;
+        }
+        if (winMorphRafRef.current !== null) {
+          window.cancelAnimationFrame(winMorphRafRef.current);
+          winMorphRafRef.current = null;
+        }
+      });
 
       const uDataDir = await listenDataDirChanged(async (nextDir) => {
         const [reDay, reProjs, reFp, reSet, reFonts] = await Promise.all([
@@ -1791,10 +1841,44 @@ export default function App() {
     ) {
       parentSubEnd++;
     }
-    const moved = prev.slice(i, ownSubEnd).map((l) => ({
-      ...l,
-      indent: Math.max(0, (l.indent ?? 0) - 1)
-    }));
+    const targetParentIndent = Math.max(0, curIndent - 1);
+    const parentSiblingTpl = inferSiblingTemplate(prev, targetParentIndent, i - 1, prev[i].id);
+    const moved = prev.slice(i, ownSubEnd).map((l, relIdx) => {
+      let nextType = l.type;
+      let nextNumStyle = l.numberStyle;
+      if (relIdx === 0) {
+        const isEmpty = stripHtml(l.html) === "";
+        if (parentSiblingTpl?.type === "todo" && parentSiblingTpl.numberStyle) {
+          if (l.type === "todo") {
+            nextNumStyle = parentSiblingTpl.numberStyle;
+          } else if (l.type === "numbered" && isEmpty) {
+            nextType = "todo";
+            nextNumStyle = parentSiblingTpl.numberStyle;
+          }
+        } else if (parentSiblingTpl?.type === "numbered") {
+          if (l.type === "todo" && !l.numberStyle && isEmpty) {
+            nextType = "numbered";
+            nextNumStyle = parentSiblingTpl.numberStyle;
+          } else if (l.type === "numbered") {
+            nextNumStyle = parentSiblingTpl.numberStyle;
+          }
+        } else if (
+          parentSiblingTpl?.type === "todo" &&
+          !parentSiblingTpl.numberStyle &&
+          l.type === "todo" &&
+          l.numberStyle &&
+          isEmpty
+        ) {
+          nextNumStyle = undefined;
+        }
+      }
+      return {
+        ...l,
+        type: nextType,
+        numberStyle: nextNumStyle,
+        indent: Math.max(0, (l.indent ?? 0) - 1)
+      };
+    });
     const next = [...prev];
     if (parentSubEnd > ownSubEnd) {
       const siblingsAfter = prev.slice(ownSubEnd, parentSubEnd);
@@ -1839,10 +1923,42 @@ export default function App() {
         mutateDay(ymd, (prev) => {
           const i = prev.findIndex((l) => l.id === lineId);
           if (i === -1) return prev;
+          const nextIndent = Math.min(MAX_INDENT, (prev[i].indent ?? 0) + 1);
+          const targetSiblingTpl = inferSiblingTemplate(prev, nextIndent, i - 1, prev[i].id);
           const subEnd = getSubtreeEnd(prev, i);
-          return prev.map((l, k) =>
-            k >= i && k < subEnd ? { ...l, indent: Math.min(MAX_INDENT, (l.indent ?? 0) + 1) } : l
-          );
+          return prev.map((l, k) => {
+            if (k < i || k >= subEnd) return l;
+            let nextType = l.type;
+            let nextNumStyle = l.numberStyle;
+            if (k === i) {
+              const isEmpty = stripHtml(l.html) === "";
+              if (targetSiblingTpl?.type === "todo" && targetSiblingTpl.numberStyle) {
+                if (l.type === "todo" || (l.type === "numbered" && isEmpty)) {
+                  nextType = "todo";
+                  nextNumStyle = targetSiblingTpl.numberStyle;
+                }
+              } else if (targetSiblingTpl?.type === "numbered") {
+                if (l.type === "numbered" || (l.type === "todo" && isEmpty)) {
+                  nextType = "numbered";
+                  nextNumStyle = targetSiblingTpl.numberStyle;
+                }
+              } else if (
+                l.type === "todo" &&
+                l.numberStyle &&
+                isEmpty &&
+                targetSiblingTpl &&
+                !targetSiblingTpl.numberStyle
+              ) {
+                nextNumStyle = undefined;
+              }
+            }
+            return {
+              ...l,
+              type: nextType,
+              numberStyle: nextNumStyle,
+              indent: Math.min(MAX_INDENT, (l.indent ?? 0) + 1)
+            };
+          });
         });
       } else {
         if (curIndent <= 0) return;
@@ -1873,13 +1989,17 @@ export default function App() {
         const parent = prev[parentIdx];
         const parentIndent = Math.max(0, Math.min(MAX_INDENT, parent.indent ?? 0));
         if (parentIndent >= MAX_INDENT) return prev;
+        const childIndent = parentIndent + 1;
         const insertAt = getSubtreeEnd(prev, parentIdx);
+        const siblingTpl =
+          insertAt > parentIdx + 1 ? inferSiblingTemplate(prev, childIndent, insertAt - 1) : null;
         const childLine: NoteLine = {
           id: newLineId,
-          type: parent.type === "todo" ? "todo" : "bullet",
+          type: siblingTpl ? siblingTpl.type : parent.type === "todo" ? "todo" : "bullet",
           done: false,
+          numberStyle: siblingTpl ? siblingTpl.numberStyle : undefined,
           html: "",
-          indent: parentIndent + 1,
+          indent: childIndent,
           syncVersion: 1
         };
         const copy = [...prev];
@@ -1923,6 +2043,10 @@ export default function App() {
             ? cur.type
             : "bullet";
         const curIndent = Math.max(0, Math.min(MAX_INDENT, cur.indent ?? 0));
+        const siblingTpl =
+          nextType === "todo" && !cur.numberStyle
+            ? inferSiblingTemplate(prev, curIndent, idx)
+            : null;
         const newLine: NoteLine = {
           id: newLineId,
           type: nextType,
@@ -1930,8 +2054,9 @@ export default function App() {
           numberStyle:
             nextType === "numbered"
               ? cur.numberStyle || "arabic"
-              : nextType === "todo" && cur.numberStyle
-                ? cur.numberStyle
+              : nextType === "todo"
+                ? cur.numberStyle ||
+                  (siblingTpl?.type === "todo" ? siblingTpl.numberStyle : undefined)
                 : undefined,
           html: afterHtml,
           indent: curIndent,
@@ -3821,7 +3946,7 @@ export default function App() {
       const isCollapsed = Boolean(collapsedParents[collapseKey]);
       const treeInfo = rowInfoById.get(line.id);
       const markerLeftPx = getMarkerLeftPx(depth);
-      const gripLeftPx = hasSubtasks ? markerLeftPx - 26 : markerLeftPx - 14;
+      const gripLeftPx = 0;
       const parsed = !line.done ? parseLineSchedule(line.html, ymd) : null;
       const canMoveDate = Boolean(parsed?.explicitDate && parsed.explicitDate !== ymd && !line.moveDismissed);
       const canPromote = stripHtml(line.html) !== "" && (depth === 0 || hasSubtasks);
@@ -3894,7 +4019,11 @@ export default function App() {
           <span
             data-checkbox-anchor
             className={`relative z-10 ${
-              line.type === "numbered" ? "min-w-[15px]" : "w-[15px]"
+              line.type === "numbered"
+                ? "min-w-[15px]"
+                : line.type === "todo" && line.numberStyle
+                  ? "inline-flex items-center gap-1 shrink-0"
+                  : "w-[15px]"
             } shrink-0 inline-flex items-center justify-center`}
             style={{ height: `${settings.lineHeight}em` }}
           >
@@ -3909,19 +4038,34 @@ export default function App() {
                 )}
               </span>
             ) : line.type === "todo" ? (
-              <TriStateCheckbox
-                line={line}
-                isChild={isChild}
-                accentColor={settings.headerColor}
-                accentIsLight={headerIsLight}
-                bgIsLight={bgIsLight}
-                onCycle={() => {
-                  const nowStamp = formatOriginValue(getTodayYMD());
-                  mutateDay(ymd, (prev) =>
-                    prev.map((l) => (l.id === line.id ? cycleTodoLineState(l, nowStamp) : l))
-                  );
-                }}
-              />
+              <>
+                {line.numberStyle && (
+                  <span
+                    className={`tabular-nums whitespace-nowrap select-none leading-none ${
+                      isChild ? "font-medium text-[0.94em]" : "font-semibold text-[0.98em]"
+                    }`}
+                    style={{ color: settings.headerColor }}
+                  >
+                    {formatOrderedMarker(
+                      computeOrderedLineNumbers(fullList).get(line.id) ?? 1,
+                      line.numberStyle
+                    )}
+                  </span>
+                )}
+                <TriStateCheckbox
+                  line={line}
+                  isChild={isChild}
+                  accentColor={settings.headerColor}
+                  accentIsLight={headerIsLight}
+                  bgIsLight={bgIsLight}
+                  onCycle={() => {
+                    const nowStamp = formatOriginValue(getTodayYMD());
+                    mutateDay(ymd, (prev) =>
+                      prev.map((l) => (l.id === line.id ? cycleTodoLineState(l, nowStamp) : l))
+                    );
+                  }}
+                />
+              </>
             ) : line.type === "bullet" ? (
               <button
                 type="button"
@@ -3998,10 +4142,10 @@ export default function App() {
                     type="button"
                     onClick={() => toggleParentCollapse(ymd, line)}
                     title={isCollapsed ? "展开子待办" : "折叠子待办"}
-                    className={`inline-flex items-center gap-0.5 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border font-ui tabular-nums cursor-pointer select-none transition-all ${
+                    className={`inline-flex items-center gap-1 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border font-ui tabular-nums cursor-pointer select-none transition-all hover:bg-current/10 ${
                       isCollapsed
                         ? "font-semibold opacity-95"
-                        : "border-current/15 opacity-65 hover:opacity-100"
+                        : "border-current/15 opacity-70 hover:opacity-100"
                     }`}
                     style={
                       isCollapsed
@@ -4015,7 +4159,23 @@ export default function App() {
                         : undefined
                     }
                   >
-                    <span>{isCollapsed ? "▸" : "▾"}</span>
+                    <svg
+                      width="9"
+                      height="9"
+                      viewBox="0 0 12 12"
+                      fill="none"
+                      className={`shrink-0 transition-transform duration-150 ${
+                        isCollapsed ? "-rotate-90" : "rotate-0"
+                      }`}
+                    >
+                      <path
+                        d="M2.75 4.25L6 7.75L9.25 4.25"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
                     <span>
                       {stat.todoTotal > 0 ? `${stat.todoDone}/${stat.todoTotal}` : `${stat.total}项`}
                       {isCollapsed ? " 已折叠" : ""}
@@ -4237,8 +4397,7 @@ export default function App() {
     <div
       onMouseEnter={handleWindowMouseEnter}
       onMouseLeave={handleWindowMouseLeave}
-      key={isMaximized ? "max" : "float"}
-      className={`tf-shell-smooth tf-win-morph flex flex-col overflow-hidden select-text ${
+      className={`tf-shell-smooth ${winMorphClass} flex flex-col overflow-hidden select-text ${
         isFloatingShell
           ? "absolute inset-[10px] rounded-[22px]"
           : isMaximized

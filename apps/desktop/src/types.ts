@@ -11,7 +11,7 @@ export type TodoStatus = "todo" | "doing" | "done";
 export type WeekMode = "rolling" | "natural";
 export type DockedSide = "left" | "right" | "top" | null;
 export type DoneStampStyle = "seal-rect" | "seal-oval" | "seal-check";
-export type DoneStampColor = "jade" | "pine" | "cinnabar";
+export type DoneStampColor = "jade" | "cinnabar";
 export type DoneTimeLayout = "subline" | "merged";
 export type OriginStampStyle = "stamp-seal" | "stamp-postmark";
 

@@ -644,6 +644,15 @@ export async function listenMaximizeChanged(
   );
 }
 
+export type WindowMorphKind = "restore" | "maximize" | "float" | "undock" | "peek";
+
+export async function listenWindowMorph(
+  handler: (kind: WindowMorphKind) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<WindowMorphKind>("flownote://window-morph", (ev) => handler(ev.payload));
+}
+
 export async function detectLocalCoordinatesNative(): Promise<LocationCoords | null> {
   if (!isTauriRuntime()) return null;
   try {
@@ -770,7 +779,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.7.4";
+  return "2.7.5";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -785,7 +794,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.7.4");
+  const current = await getAppVersion().catch(() => "2.7.5");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");
