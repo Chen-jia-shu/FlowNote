@@ -192,6 +192,8 @@ export interface AppSettings {
   aiApi?: AiApiConfig;
   /** Local save timestamp ("YYYY-MM-DD HH:mm") per daily note date so UI can display snapshot cutoff & post-cutoff progress */
   dailyNoteSavedAt?: Record<string, string>;
+  /** When true (default), clicking back onto FlowNote main window or pressing Esc closes Settings; when false, Settings stays pinned open until manually closed */
+  settingsCloseOnOutsideClick?: boolean;
 }
 
 export interface AiApiConfig {

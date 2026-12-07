@@ -409,6 +409,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         )}
         <button
           type="button"
+          data-settings-trigger="true"
           onClick={() => {
             onOpenAppearance();
             onCloseDrawer?.();

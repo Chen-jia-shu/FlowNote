@@ -17,6 +17,7 @@ import {
   checkGithubUpdate,
   createBackupNow,
   downloadAndInstallUpdate,
+  emitAppearanceBusy,
   emitDemoWorkspaceAction,
   emptyTrash,
   getAppVersion,
@@ -74,7 +75,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.1");
+  const [appVersion, setAppVersion] = useState<string>("2.7.2");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -97,6 +98,26 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     reminder: false,
     ai: false
   });
+
+  const isBusyModal = installingUpdate || dirBusy || Boolean(pendingDir);
+
+  useEffect(() => {
+    void emitAppearanceBusy(isBusyModal);
+    return () => {
+      void emitAppearanceBusy(false);
+    };
+  }, [isBusyModal]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isBusyModal && settings.settingsCloseOnOutsideClick !== false) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isBusyModal, settings.settingsCloseOnOutsideClick, onClose]);
 
   useEffect(() => {
     if (!focusTabSignal) return;
@@ -382,7 +403,12 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   const activePal = currentMode === "light" ? currentTheme.light : currentTheme.dark;
 
   return (
-    <div onClick={(e) => e.stopPropagation()} className={containerClass} style={panelStyle}>
+    <div
+      data-appearance-popover="true"
+      onClick={(e) => e.stopPropagation()}
+      className={containerClass}
+      style={panelStyle}
+    >
       {/* Native Resize Handles when rendered as standalone floating Tauri window */}
       {standalone && isTauriRuntime() && (
         <>
@@ -910,6 +936,28 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               {renderSwitch(settings.edgeAutoFold, () =>
                 onUpdate({ edgeAutoFold: !settings.edgeAutoFold })
               )}
+            </div>
+
+            <div className="ap-row ap-row-border">
+              <span>设置窗口</span>
+              <div className="grid grid-cols-2 gap-1 w-[172px]">
+                <button
+                  type="button"
+                  title="点击 FlowNote 主窗空白/内容区或按 Esc 自动收起设置；切去浏览器或弹系统选框不会误关"
+                  onClick={() => onUpdate({ settingsCloseOnOutsideClick: true })}
+                  className={`${btn(settings.settingsCloseOnOutsideClick !== false)} py-1 rounded-md text-[10.5px] cursor-pointer`}
+                >
+                  点主窗关闭
+                </button>
+                <button
+                  type="button"
+                  title="设置窗口始终保持浮于 FlowNote 主窗上方，仅手动点击右上角 × 或设置按钮关闭"
+                  onClick={() => onUpdate({ settingsCloseOnOutsideClick: false })}
+                  className={`${btn(settings.settingsCloseOnOutsideClick === false)} py-1 rounded-md text-[10.5px] cursor-pointer`}
+                >
+                  始终常驻
+                </button>
+              </div>
             </div>
 
             {/* Collapsible Reminders */}

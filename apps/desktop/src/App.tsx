@@ -32,7 +32,9 @@ import {
   listenUpdateProgress,
   openExternalUrl,
   isTauriRuntime,
+  listenAppearanceBusy,
   listenAppearanceReady,
+  listenAppearanceVisibility,
   listenApplySelectionColor,
   listenClearSelection,
   listenDockStateChanges,
@@ -149,11 +151,11 @@ import {
   ListIcon,
   MaximizeIcon,
   MoreHorizontalIcon,
-  PaletteIcon,
   PinIcon,
   PlusIcon,
   RestoreIcon,
   SearchIcon,
+  SettingsIcon,
   TimelineGridIcon
 } from "./components/Icons";
 import { CalendarPopover } from "./components/CalendarPopover";
@@ -264,6 +266,10 @@ export default function App() {
   } | null>(null);
   const [copiedWeeklyRowId, setCopiedWeeklyRowId] = useState<string | null>(null);
   const copiedWeeklyTimerRef = useRef<number | null>(null);
+  const appearanceOpenRef = useRef<boolean>(false);
+  const appearanceBusyRef = useRef<boolean>(false);
+  const popoverRef = useRef(popover);
+  popoverRef.current = popover;
   const triggerCopyWeeklyPlain = useCallback((lineId: string | null, text: string) => {
     const clean = (text || "").trim();
     if (!clean) return;
@@ -516,12 +522,58 @@ export default function App() {
         setActivePageTab(id);
       });
       if (uFocusTab) cleanups.push(uFocusTab);
+
+      const uAppVis = await listenAppearanceVisibility((visible) => {
+        appearanceOpenRef.current = visible;
+        if (!visible) appearanceBusyRef.current = false;
+      });
+      if (uAppVis) cleanups.push(uAppVis);
+
+      const uAppBusy = await listenAppearanceBusy((busy) => {
+        appearanceBusyRef.current = busy;
+      });
+      if (uAppBusy) cleanups.push(uAppBusy);
     })();
 
     return () => {
       cleanups.forEach((fn) => fn());
       if (unpeekTimerRef.current) window.clearTimeout(unpeekTimerRef.current);
       if (footprintSaveTimerRef.current) window.clearTimeout(footprintSaveTimerRef.current);
+    };
+  }, []);
+
+  // Close Settings cleanly when user clicks back onto the FlowNote main window (or presses Esc)
+  // while leaving external apps / OS folder dialogs / active updates completely unaffected.
+  useEffect(() => {
+    const closeIfAllowed = (target: HTMLElement | null) => {
+      if (settingsRef.current.settingsCloseOnOutsideClick === false) return;
+      if (appearanceBusyRef.current) return;
+      if (target?.closest('[data-settings-trigger="true"]')) return;
+      if (isTauriRuntime()) {
+        if (!appearanceOpenRef.current) return;
+        appearanceOpenRef.current = false;
+        closeAppearanceWindow().catch(() => {});
+      } else if (popoverRef.current === "appearance") {
+        if (target?.closest('[data-appearance-popover="true"]')) return;
+        setPopover(null);
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      closeIfAllowed(e.target as HTMLElement | null);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        closeIfAllowed(null);
+      }
+    };
+
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
     };
   }, []);
 
@@ -4389,6 +4441,7 @@ export default function App() {
               </button>
               <button
                 type="button"
+                data-settings-trigger="true"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   if (isTauriRuntime()) {
@@ -4401,7 +4454,7 @@ export default function App() {
                 title="设置"
                 className="icon-btn w-7 h-7"
               >
-                <PaletteIcon size={14} />
+                <SettingsIcon size={14} />
               </button>
               <button
                 type="button"
@@ -4765,6 +4818,7 @@ export default function App() {
 
             <button
               type="button"
+              data-settings-trigger="true"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 if (isTauriRuntime()) {
@@ -4777,7 +4831,7 @@ export default function App() {
               className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
             >
               <span className="inline-flex items-center gap-2">
-                <PaletteIcon size={13} className="opacity-75" />
+                <SettingsIcon size={13} className="opacity-75" />
                 <span>设置</span>
               </span>
             </button>

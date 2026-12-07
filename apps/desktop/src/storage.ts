@@ -64,7 +64,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   projectBarLayout: "scroll",
   projectBarStyle: "pill",
   navLayoutMode: "auto",
-  sidebarWidth: "normal"
+  sidebarWidth: "normal",
+  settingsCloseOnOutsideClick: true
 };
 
 let cachedFlowNoteDir = "";
@@ -445,6 +446,26 @@ export async function listenAppearanceFocusTab(
   return listen<"header" | "bg" | "text" | "ai">("flownote://appearance-focus-tab", (ev) => handler(ev.payload));
 }
 
+export async function listenAppearanceVisibility(
+  handler: (visible: boolean) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<boolean>("flownote://appearance-visibility", (ev) => handler(Boolean(ev.payload)));
+}
+
+export async function emitAppearanceBusy(busy: boolean): Promise<void> {
+  if (isTauriRuntime()) {
+    await emit("flownote://appearance-busy", busy);
+  }
+}
+
+export async function listenAppearanceBusy(
+  handler: (busy: boolean) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<boolean>("flownote://appearance-busy", (ev) => handler(Boolean(ev.payload)));
+}
+
 export async function loadAllProjects(): Promise<Record<string, ProjectTask>> {
   if (isTauriRuntime()) {
     const rawMap = await invoke<Record<string, string>>("load_all_projects");
@@ -749,7 +770,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.7.1";
+  return "2.7.2";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -764,7 +785,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.7.1");
+  const current = await getAppVersion().catch(() => "2.7.2");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");
