@@ -233,12 +233,20 @@ export function computeProjectStats(lines: NoteLine[]): {
 }
 
 export const TOPIC_COLOR_PALETTE: Array<{ id: string; hex: string; label: string }> = [
+  // Keep the original six first: saved topic stripes are literal hex values.
   { id: "jade", hex: "#3f8f63", label: "松石绿" },
   { id: "indigo", hex: "#4f78c4", label: "靛青蓝" },
   { id: "amber", hex: "#c98a2e", label: "琥珀金" },
   { id: "plum", hex: "#8d5bb8", label: "紫檀紫" },
   { id: "cinnabar", hex: "#c45a5a", label: "朱砂红" },
-  { id: "teal", hex: "#2f9499", label: "孔雀青" }
+  { id: "teal", hex: "#2f9499", label: "孔雀青" },
+  // Borrow hues from the built-in themes, adjusted for thin marks on light and dark surfaces.
+  { id: "cobalt", hex: "#3865e5", label: "钴蓝" },
+  { id: "tangerine", hex: "#df5708", label: "丹橘" },
+  { id: "berry", hex: "#d81b60", label: "莓果红" },
+  { id: "sprout", hex: "#75871e", label: "春芽绿" },
+  { id: "linen", hex: "#8c6244", label: "亚麻棕" },
+  { id: "mica", hex: "#6e7885", label: "云母灰" }
 ];
 
 export function isTopicProject(proj?: ProjectTask | null): boolean {

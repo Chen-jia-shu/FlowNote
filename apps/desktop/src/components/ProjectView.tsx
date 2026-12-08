@@ -16,7 +16,6 @@ import {
   stripLeadingManualOrdinal
 } from "../numberStyles";
 import {
-  TOPIC_COLOR_PALETTE,
   buildAutoMatrix,
   computeProjectStats,
   computeTopicAggregateStats,
@@ -70,6 +69,7 @@ import {
 } from "../utils";
 import { EditableLine } from "./EditableLine";
 import { TriStateCheckbox } from "./TriStateCheckbox";
+import { TopicColorChoices, TopicColorToggle } from "./TopicColorPicker";
 import { DoneStamp, DoneTimeStamp } from "./DoneStamp";
 import { OriginStamp } from "./OriginStamp";
 import {
@@ -99,6 +99,7 @@ import { PlusIcon } from "./Icons";
 import { TopicSwimlanePool } from "./TopicSwimlanePool";
 import { getOrderedTopicChildren } from "../topicQueueUtils";
 import type { TopicQueueLayout } from "../types";
+import type { TopicActivityMap } from "../topicActivity";
 
 interface ProjectViewProps {
   project: ProjectTask;
@@ -108,6 +109,7 @@ interface ProjectViewProps {
   standalone?: boolean;
   flowNoteDir?: string;
   allProjects?: ProjectTask[];
+  categoryActivity?: TopicActivityMap;
   weekDates?: string[];
   todayYMD?: string;
   keepOriginal?: boolean;
@@ -139,6 +141,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   standalone = false,
   flowNoteDir,
   allProjects = [],
+  categoryActivity,
   weekDates,
   todayYMD,
   keepOriginal,
@@ -158,6 +161,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   jumpTargetSignal
 }) => {
   const [showMatrix, setShowMatrix] = useState(false);
+  const [showTopicColors, setShowTopicColors] = useState(false);
+  const topicColorsId = React.useId();
   const [logsExpanded, setLogsExpanded] = useState(true);
   const [logDraft, setLogDraft] = useState("");
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
@@ -201,6 +206,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   };
 
   useEffect(() => {
+    setShowTopicColors(false);
     setActivePopoverMemoId(null);
     setFocusMemoTarget(null);
     setMemoDirectMenuOpen(false);
@@ -1126,7 +1132,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     const txt = logDraft.trim();
     if (!txt) return;
     const stamp = nowProjectStamp();
-    const ts = stamp.slice(5).replace("-", ".");
+    // Preserve the full date in new progress logs; old yearless stamps remain readable.
+    const ts = stamp;
     onUpdateProject((prev) => ({
       ...prev,
       updatedAt: stamp,
@@ -1588,8 +1595,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
   /** Child tasks in swimlane queue order (lane by lane) — feeds topic summaries & AI synthesis */
   const topicChildTasks = useMemo(
-    () => getOrderedTopicChildren(rawTopicChildTasks, topicQueueLayout),
-    [rawTopicChildTasks, topicQueueLayout]
+    () => getOrderedTopicChildren(rawTopicChildTasks, topicQueueLayout, categoryActivity),
+    [rawTopicChildTasks, topicQueueLayout, categoryActivity]
   );
 
   const unassignedTasks = useMemo(() => {
@@ -1808,23 +1815,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           </div>
           <div className="flex items-center gap-1 shrink-0 font-ui text-[10.5px] select-none">
             {isTopic && onSetTopicColor && (
-              <div className="hidden sm:flex items-center gap-1 mr-1" title="切换细色条颜色">
-                {TOPIC_COLOR_PALETTE.map((sw) => {
-                  const active = stripeAccent.toLowerCase() === sw.hex.toLowerCase();
-                  return (
-                    <button
-                      key={sw.id}
-                      type="button"
-                      onClick={() => onSetTopicColor(project.id, sw.hex)}
-                      title={`细色条：${sw.label}`}
-                      className={`w-3.5 h-3.5 rounded-full cursor-pointer transition-transform ${
-                        active ? "scale-115 ring-1 ring-offset-1 ring-current/60" : "opacity-60 hover:opacity-100"
-                      }`}
-                      style={{ backgroundColor: sw.hex }}
-                    />
-                  );
-                })}
-              </div>
+              <TopicColorToggle
+                current={stripeAccent} controls={topicColorsId} expanded={showTopicColors}
+                onClick={() => setShowTopicColors((open) => !open)}
+              />
             )}
             {!isTopic && (
               <button
@@ -1860,6 +1854,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             )}
           </div>
         </div>
+
+        {isTopic && onSetTopicColor && (
+          <div id={topicColorsId} hidden={!showTopicColors} className="ml-auto max-w-[38rem] rounded-lg border border-current/15 p-2">
+            {showTopicColors && <TopicColorChoices current={stripeAccent} onSelect={(hex) => onSetTopicColor(project.id, hex)} />}
+          </div>
+        )}
 
         {/* Overall Progress Strip + Title Start / Last Update Timestamps */}
         <div className="space-y-1 font-ui text-[11px] select-none pl-0.5">
@@ -1912,7 +1912,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         {/* 1.5 Topic Parallel Swimlane Queues (hover-scroll lanes · circular progress · stepless height) */}
         {isTopic && (
           <TopicSwimlanePool
+            key={project.id}
             topic={project}
+            activity={categoryActivity}
+            todayYMD={todayYMD}
             childTasks={rawTopicChildTasks}
             unassignedTasks={unassignedTasks}
             layout={topicQueueLayout}

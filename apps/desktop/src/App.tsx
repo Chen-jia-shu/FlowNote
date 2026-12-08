@@ -94,6 +94,8 @@ import {
   buildDayProjectFootprintGroups,
   recordProjectDiffFootprints
 } from "./projectFootprints";
+import { getTopicActivity } from "./topicActivity";
+import { pinNewCategoryTask } from "./topicQueueUtils";
 import { DEMO_PROJECT_IDS, buildDemoWorkspace, hasDemoWorkspace } from "./demoWorkspace";
 import {
   applySameListDrop,
@@ -739,6 +741,19 @@ export default function App() {
       return a.createdAt.localeCompare(b.createdAt);
     });
   }, [projects, settings.projectTabOrder]);
+
+  // A desktop sticky can remain open for days. Reclassify at the local date rollover,
+  // including after sleep, without touching project metadata or the user's manual pins.
+  const [activityDay, setActivityDay] = useState(getTodayYMD);
+  useEffect(() => {
+    const refresh = () => setActivityDay(getTodayYMD());
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, []);
+  const categoryActivity = useMemo(() => getTopicActivity(
+    sortedProjects.filter(p => p.topicId && !p.archived && !isTopicProject(p)), footprints, activityDay
+  ), [sortedProjects, footprints, activityDay]);
 
   const reorderProjectTabs = useCallback(
     (sourceId: string, targetId: string, position: "before" | "after"): boolean => {
@@ -5212,6 +5227,7 @@ export default function App() {
             todayYMD={todayYMD}
             sortedProjects={sortedProjects}
             topicQueueLayouts={settings.topicQueueLayouts}
+            categoryActivity={categoryActivity}
             navSize={settings.projectBarSize}
             sidebarWidth={settings.sidebarWidth}
             availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
@@ -5259,6 +5275,7 @@ export default function App() {
                 todayYMD={todayYMD}
                 sortedProjects={sortedProjects}
                 topicQueueLayouts={settings.topicQueueLayouts}
+                categoryActivity={categoryActivity}
                 navSize={settings.projectBarSize}
                 sidebarWidth={settings.sidebarWidth}
                 availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
@@ -5897,6 +5914,7 @@ export default function App() {
         ) : activePageTab !== "weekly" && projects[activePageTab] ? (
           <ProjectView
             project={projects[activePageTab]}
+            categoryActivity={categoryActivity}
             settings={settings}
             bgIsLight={bgIsLight}
             headerIsLight={headerIsLight}
@@ -5919,18 +5937,11 @@ export default function App() {
               const newId = createNewProject("新建长任务", undefined, tid);
               const layouts = settingsRef.current.topicQueueLayouts || {};
               const lay = layouts[tid];
-              if (qid && lay?.queues?.some((q) => q.id === qid)) {
-                updateSettings({
-                  topicQueueLayouts: {
-                    ...layouts,
-                    [tid]: {
-                      ...lay,
-                      queues: lay.queues.map((q) =>
-                        q.id === qid ? { ...q, taskIds: [...q.taskIds.filter((x) => x !== newId), newId] } : q
-                      )
-                    }
-                  }
-                });
+              if (qid) {
+                // New topics have no saved layout yet. Explicit category creation must still pin the new task.
+                const siblings = sortedProjects.filter(p => p.topicId === tid && !p.archived && !isTopicProject(p));
+                const next = pinNewCategoryTask(siblings, lay, resolveTopicColor(projects[tid], settings.headerColor), newId, qid, categoryActivity);
+                if (next) updateSettings({ topicQueueLayouts: { ...layouts, [tid]: next } });
               }
             }}
             onUpdateTopicQueueLayout={(tid, nextLayout) =>

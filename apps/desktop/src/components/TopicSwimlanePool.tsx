@@ -1,20 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { ProjectTask, TopicQueueHorizontalMode, TopicQueueLayout } from "../types";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { ProjectFootprintsMap, ProjectTask, TopicQueueLayout } from "../types";
 import { computeProjectStats } from "../projectUtils";
+import { ACTIVITY_RULES, getTopicActivity, type TopicActivityMap } from "../topicActivity";
 import {
-  DEFAULT_TOPIC_LANE_HEIGHT,
-  MAX_TOPIC_LANE_HEIGHT,
-  MIN_TOPIC_LANE_HEIGHT,
-  TOPIC_QUEUE_PALETTE,
-  clampLaneHeight,
-  getQueueDisplayName,
-  nextQueueColor,
-  resolveEffectiveTopicQueues,
-  toPersistedLayout,
-  topicQueueUid,
-  type EffectiveTopicQueue
+  DEFAULT_TOPIC_LANE_HEIGHT, MIN_TOPIC_LANE_HEIGHT, MAX_TOPIC_LANE_HEIGHT, LANE_GAP, MIN_LANE_WIDTH, MAX_LANE_WIDTH,
+  TOPIC_QUEUE_PALETTE, clampLaneHeight, clampLaneWidth, getManualAssignments, getQueueDisplayName, moveCategoryTask,
+  newActivityCategories, nextQueueColor, requestedWidths, resolveEffectiveTopicQueues, toPersistedLayout,
+  topicQueueUid, type EffectiveTopicQueue
 } from "../topicQueueUtils";
-import { PlusIcon } from "./Icons";
+import { useCategoryDrag } from "./useCategoryDrag";
+import { CategoryPopover } from "./CategoryPopover";
+import "./TopicCategories.css";
 
 type StatusFilter = "all" | "doing" | "todo" | "high";
 
@@ -91,665 +88,303 @@ export const CircularProgressRing: React.FC<CircularProgressRingProps> = ({
 };
 
 interface TopicSwimlanePoolProps {
-  topic: ProjectTask;
-  childTasks: ProjectTask[];
-  unassignedTasks: ProjectTask[];
-  layout?: TopicQueueLayout;
-  bgIsLight: boolean;
-  bgColor: string;
-  textColor?: string | null;
-  stripeAccent: string;
-  progressGreen: string;
-  runningAmber: string;
+  topic: ProjectTask; childTasks: ProjectTask[]; unassignedTasks: ProjectTask[]; layout?: TopicQueueLayout;
+  footprints?: ProjectFootprintsMap; todayYMD?: string; activity?: TopicActivityMap;
+  bgIsLight: boolean; bgColor: string; textColor?: string | null; stripeAccent: string; progressGreen: string; runningAmber: string;
   onUpdateLayout?: (next: TopicQueueLayout) => void;
   onOpenProject?: (projectId: string) => void;
   onAssignTaskToTopic?: (taskId: string, topicId: string | null) => void;
   onCreateTaskInTopic?: (topicId: string, queueId?: string) => void;
 }
 
-const DRAG_MIME = "application/x-flownote-topic-task";
+type Menu = { kind: "move" | "manage" | "delete" | "attach" | "rules"; id?: string; anchor: HTMLElement };
+type Sizing = { id: string; origin: number; initial: number; value: number };
+const TOPIC_HEIGHT = "__height";
+const filters: { id: StatusFilter; label: string; title: string }[] = [
+  { id: "all", label: "全部", title: "显示所有进度" }, { id: "doing", label: "推进中", title: "含正在推进的待办项" },
+  { id: "todo", label: "待启动", title: "无已完成或推进中的待办项" }, { id: "high", label: "高进度", title: "待办完成比例至少 60%" }
+];
+const getName = (q: EffectiveTopicQueue) => getQueueDisplayName(q).name;
+const desc = (q: EffectiveTopicQueue) => q.activityRule ? ACTIVITY_RULES[q.activityRule].description : "手动整理，不按活跃度调整。";
+const summary = { sustained: "跨周持续推进", recent: "近一周有推进", quiet: "近期未见推进" } as const;
+const inkFor = (light: boolean, override?: string | null) => override || (light ? "#26342e" : "#e8eee9");
 
 export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
-  topic,
-  childTasks,
-  unassignedTasks,
-  layout,
-  bgIsLight,
-  bgColor,
-  textColor,
-  stripeAccent,
-  progressGreen,
-  runningAmber,
-  onUpdateLayout,
-  onOpenProject,
-  onAssignTaskToTopic,
-  onCreateTaskInTopic
+  topic, childTasks, unassignedTasks, layout, footprints, todayYMD, activity: givenActivity,
+  bgIsLight, bgColor, textColor, stripeAccent, progressGreen, runningAmber,
+  onUpdateLayout, onOpenProject, onCreateTaskInTopic, onAssignTaskToTopic
 }) => {
   const [collapsed, setCollapsed] = useState(false);
-  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [filter, setFilter] = useState<StatusFilter>("all");
-  const [creatingQueue, setCreatingQueue] = useState(false);
-  const [newQueueName, setNewQueueName] = useState("");
-  const [newQueueColor, setNewQueueColor] = useState(TOPIC_QUEUE_PALETTE[1]);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<{ queueId: string; beforeId: string | null } | null>(null);
-  const [liveHeight, setLiveHeight] = useState<number | null>(null);
-  const resizeRef = useRef<{ startY: number; startH: number } | null>(null);
-  const liveHeightRef = useRef<number | null>(null);
-  liveHeightRef.current = liveHeight;
-
-  const queues = useMemo(
-    () => resolveEffectiveTopicQueues(childTasks, layout, stripeAccent),
-    [childTasks, layout, stripeAccent]
-  );
-  const statsById = useMemo(() => {
-    const m: Record<string, ReturnType<typeof computeProjectStats>> = {};
-    for (const t of childTasks) m[t.id] = computeProjectStats(t.lines);
-    return m;
-  }, [childTasks]);
-
-  const savedHeight = clampLaneHeight(layout?.laneHeight);
-  const laneHeight = liveHeight ?? savedHeight;
-  const horizontalMode: TopicQueueHorizontalMode = layout?.horizontalMode || "fit";
-  const cardColors = layout?.cardColors || {};
-  const editable = Boolean(onUpdateLayout);
-
-  const commit = (nextQueues: EffectiveTopicQueue[], patch?: Partial<TopicQueueLayout>) => {
-    if (!onUpdateLayout) return;
-    onUpdateLayout({ ...toPersistedLayout(nextQueues, layout), ...(patch || {}) });
-  };
-  const patchLayout = (patch: Partial<TopicQueueLayout>) => {
-    if (!onUpdateLayout) return;
-    onUpdateLayout({ ...toPersistedLayout(queues, layout), ...patch });
-  };
-
-  const cloneQueues = () => queues.map((q) => ({ ...q, tasks: [...q.tasks] }));
-
-  const moveTask = (taskId: string, toQueueId: string, beforeId: string | null) => {
-    const next = cloneQueues();
-    let moving: ProjectTask | undefined;
-    for (const q of next) {
-      const i = q.tasks.findIndex((t) => t.id === taskId);
-      if (i >= 0) {
-        moving = q.tasks[i];
-        q.tasks.splice(i, 1);
-      }
-    }
-    if (!moving) return;
-    const target = next.find((q) => q.id === toQueueId) || next[0];
-    const at = beforeId ? target.tasks.findIndex((t) => t.id === beforeId) : -1;
-    if (at >= 0) target.tasks.splice(at, 0, moving);
-    else target.tasks.push(moving);
-    commit(next);
-  };
-
-  // ── stepless lane height drag ──
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [editor, setEditor] = useState<{ id?: string; name: string; color: string } | null>(null);
+  const [notice, setNotice] = useState("");
+  const [available, setAvailable] = useState(0);
+  const [live, setLive] = useState<Sizing | null>(null);
+  const sizing = useRef<Sizing | null>(null);
+  const ink = inkFor(bgIsLight, textColor);
+  const editable = !!onUpdateLayout;
+  const activity = useMemo(() => givenActivity ?? getTopicActivity(childTasks, footprints, todayYMD), [childTasks, footprints, todayYMD, givenActivity]);
+  const queues = useMemo(() => resolveEffectiveTopicQueues(childTasks, layout, stripeAccent, activity), [childTasks, layout, stripeAccent, activity]);
+  const stats = useMemo(() => new Map(childTasks.map(t => [t.id, computeProjectStats(t.lines)])), [childTasks]);
+  const pins = useMemo(() => getManualAssignments(layout), [layout]);
+  const track = bgIsLight ? "rgba(39,54,49,.12)" : "rgba(235,245,241,.19)";
+  const mode = layout?.horizontalMode || "fit";
+  const rowHeight = live?.id === TOPIC_HEIGHT ? live.value : clampLaneHeight(layout?.laneHeight);
+  const widthGroups = live && live.id !== TOPIC_HEIGHT ? queues.map(q => q.id === live.id ? { ...q, width: live.value } : q) : queues;
+  const widths = requestedWidths(widthGroups, available, mode);
+  const overflow = available > 0 && widths.reduce((a, b) => a + b, (widths.length - 1) * LANE_GAP) > available + 1;
+  const customWidths = widthGroups.some(q => q.width !== undefined);
+  const missingRules = newActivityCategories().filter(spec => !queues.some(q => q.activityRule === spec.activityRule));
+  const announce = (msg: string) => setNotice(msg);
   useEffect(() => {
-    if (liveHeight === null) return;
-    const onMove = (e: PointerEvent) => {
-      const st = resizeRef.current;
-      if (!st) return;
-      const h = Math.max(MIN_TOPIC_LANE_HEIGHT, Math.min(MAX_TOPIC_LANE_HEIGHT, st.startH + (e.clientY - st.startY)));
-      setLiveHeight(Math.round(h));
-    };
-    const onUp = () => {
-      resizeRef.current = null;
-      const h = liveHeightRef.current;
-      if (h !== null) patchLayout({ laneHeight: h });
-      setLiveHeight(null);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp, { once: true });
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveHeight !== null]);
+    if (!notice) return;
+    const id = window.setTimeout(() => setNotice(""), 3600);
+    return () => window.clearTimeout(id);
+  }, [notice]);
 
-  const passesFilter = (t: ProjectTask) => {
-    const s = statsById[t.id];
-    if (!s || filter === "all") return true;
-    if (filter === "doing") return s.doingCount > 0;
-    if (filter === "todo") return s.doneCount === 0 && s.doingCount === 0;
-    return s.percent >= 60;
+  const save = (q = queues, patch: Partial<TopicQueueLayout> = {}, assignments = pins) =>
+    onUpdateLayout?.({ ...toPersistedLayout(q, layout, assignments), ...patch });
+  const move = (id: string, dest: string, before: string | null, pin = false) => {
+    const next = moveCategoryTask(queues, layout, id, dest, before, pin);
+    if (!next || !onUpdateLayout) return;
+    onUpdateLayout(next);
+    const q = queues.find(g => g.id === dest)!;
+    announce(`已放入「${getName(q)}」`);
   };
+  const drag = useCategoryDrag((id, t) => move(id, t.categoryId, t.beforeId));
+  const requestBoardFocus = (attr: "taskGrip" | "categoryOptions", id: string) => {
+    requestAnimationFrame(() => Array.from(drag.viewport.current?.querySelectorAll<HTMLElement>(attr === "taskGrip" ? "[data-task-grip]" : "[data-category-options]") || [])
+      .find(el => el.dataset[attr] === id)?.focus({ preventScroll: true }));
+  };
+  useLayoutEffect(() => {
+    const el = drag.viewport.current;
+    if (!el || collapsed) return;
+    const measure = () => setAvailable(Math.max(0, el.clientWidth - 12)); // 6px inner clearance at each outer edge
+    measure();
+    const obs = new ResizeObserver(measure);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [collapsed, drag.viewport]);
 
-  const sortDoingFirst = () => {
+  const open = (kind: Menu["kind"], anchor: HTMLElement, id?: string) => setMenu(old =>
+    old?.kind === kind && old.id === id ? null : { kind, anchor, id });
+  const close = () => setMenu(null);
+  const chooseMode = (m: "fit" | "scroll") => {
+    save(queues.map(q => ({ ...q, width: undefined })), { horizontalMode: m });
+    if (m === "fit") drag.viewport.current?.scrollTo({ left: 0 });
+  };
+  const setSize = (id: string, n?: number) => {
+    if (id === TOPIC_HEIGHT) save(queues, { laneHeight: clampLaneHeight(n) });
+    else save(queues.map(q => q.id === id ? { ...q, width: n !== undefined ? clampLaneWidth(n) : undefined } : q));
+  };
+  const resizeKeys = (e: React.KeyboardEvent, id: string, value: number) => {
+    const vertical = id === TOPIC_HEIGHT;
+    if (e.key === "Home") { e.preventDefault(); setSize(id); }
+    if (e.key === (vertical ? "ArrowUp" : "ArrowLeft") || e.key === (vertical ? "ArrowDown" : "ArrowRight")) {
+      e.preventDefault(); setSize(id, value + (e.key === "ArrowLeft" || e.key === "ArrowUp" ? -16 : 16));
+    }
+  };
+  const startSize = (e: React.PointerEvent<HTMLButtonElement>, id: string, value: number) => {
+    if (!editable || e.button !== 0 || !e.isPrimary) return;
+    e.preventDefault(); e.stopPropagation();
+    const v = { id, origin: id === TOPIC_HEIGHT ? e.clientY : e.clientX, initial: value, value };
+    e.currentTarget.setPointerCapture(e.pointerId); sizing.current = v; setLive(v);
+  };
+  const onSizeMove = (e: React.PointerEvent) => {
+    const s = sizing.current;
+    if (!s || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const n = s.initial + (s.id === TOPIC_HEIGHT ? e.clientY : e.clientX) - s.origin;
+    const next = { ...s, value: s.id === TOPIC_HEIGHT ? clampLaneHeight(n) : clampLaneWidth(n) };
+    sizing.current = next; setLive(next);
+  };
+  const endSize = (e: React.PointerEvent, commit: boolean) => {
+    const s = sizing.current;
+    if (!s) return;
+    sizing.current = null; setLive(null);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    if (commit && s.value !== s.initial) setSize(s.id, s.value);
+  };
+  const cycleColor = (id: string, inherited: string) => {
+    const colors = { ...layout?.cardColors };
+    const cycle = TOPIC_QUEUE_PALETTE.filter(c => c.toLowerCase() !== inherited.toLowerCase());
+    const index = cycle.indexOf(colors[id]);
+    if (index + 1 >= cycle.length) delete colors[id]; else colors[id] = cycle[index + 1];
+    save(queues, { cardColors: colors });
+  };
+  const sortByProgress = () => {
     const rank = (t: ProjectTask) => {
-      const s = statsById[t.id];
-      if (!s) return [3, 0];
-      if (s.totalTodos > 0 && s.doneCount === s.totalTodos) return [2, -s.percent];
-      if (s.doingCount > 0) return [0, -s.percent];
-      return [1, -s.percent];
+      const s = stats.get(t.id)!;
+      return s.totalTodos > 0 && s.totalTodos === s.doneCount ? 2 : s.doingCount ? 0 : 1;
     };
-    const next = cloneQueues().map((q) => ({
-      ...q,
-      tasks: [...q.tasks].sort((a, b) => {
-        const ra = rank(a);
-        const rb = rank(b);
-        return ra[0] - rb[0] || ra[1] - rb[1];
-      })
-    }));
-    commit(next);
+    save(queues.map(q => ({ ...q, tasks: [...q.tasks].sort((a, b) => rank(a) - rank(b) || stats.get(b.id)!.percent - stats.get(a.id)!.percent) })));
+    announce("已按进度调整各分类内部的顺序");
   };
-
-  const createQueue = () => {
-    const next = cloneQueues();
-    next.push({
-      id: topicQueueUid(),
-      name: newQueueName.trim(),
-      color: newQueueColor,
-      taskIds: [],
-      tasks: []
-    });
-    commit(next);
-    setCreatingQueue(false);
-    setNewQueueName("");
-    setNewQueueColor(TOPIC_QUEUE_PALETTE[(next.length + 1) % TOPIC_QUEUE_PALETTE.length]);
+  const passes = (t: ProjectTask) => {
+    const s = stats.get(t.id)!;
+    return filter === "all" || (filter === "doing" ? s.doingCount > 0 : filter === "todo" ? !s.doingCount && !s.doneCount : s.percent >= 60);
   };
-
-  const deleteQueue = (qid: string) => {
-    if (queues.length <= 1) return;
-    const next = cloneQueues();
-    const idx = next.findIndex((q) => q.id === qid);
-    if (idx < 0) return;
-    const [removed] = next.splice(idx, 1);
-    const heir = next[Math.max(0, idx - 1)];
-    heir.tasks.push(...removed.tasks);
-    commit(next);
+  const saveEditor = () => {
+    if (!editor) return;
+    const name = editor.name.trim();
+    if (editor.id) save(queues.map(q => q.id === editor.id ? { ...q, name, color: editor.color } : q));
+    else save([...queues, { id: topicQueueUid(), name: name || "自定义分类", color: editor.color, taskIds: [], tasks: [] }]);
+    setEditor(null);
   };
-
-  const shiftQueue = (qid: string, dir: -1 | 1) => {
-    const next = cloneQueues();
-    const i = next.findIndex((q) => q.id === qid);
-    const j = i + dir;
-    if (i < 0 || j < 0 || j >= next.length) return;
-    [next[i], next[j]] = [next[j], next[i]];
-    commit(next);
+  const reorderGroup = (q: EffectiveTopicQueue, by: number) => {
+    const ix = queues.indexOf(q), dest = ix + by;
+    if (ix < 0 || dest < 0 || dest >= queues.length) return;
+    const next = [...queues]; [next[ix], next[dest]] = [next[dest], next[ix]]; save(next);
+    close(); requestBoardFocus("categoryOptions", q.id);
   };
-
-  const cycleCardColor = (taskId: string, laneColor: string) => {
-    const cur = cardColors[taskId];
-    const palette = TOPIC_QUEUE_PALETTE.filter((c) => c.toLowerCase() !== laneColor.toLowerCase());
-    const nextColors = { ...cardColors };
-    if (!cur) nextColors[taskId] = palette[0];
-    else {
-      const i = palette.findIndex((c) => c.toLowerCase() === cur.toLowerCase());
-      if (i < 0 || i >= palette.length - 1) delete nextColors[taskId];
-      else nextColors[taskId] = palette[i + 1];
-    }
-    patchLayout({ cardColors: nextColors });
+  const remove = (q: EffectiveTopicQueue) => {
+    const destination = queues.find(k => k.id !== q.id);
+    if (!destination) return;
+    const nextPins = { ...pins };
+    // Preserve the location of manually placed tasks, including currently archived ones.
+    for (const id of Object.keys(nextPins)) if (nextPins[id] === q.id) nextPins[id] = destination.id;
+    for (const t of q.tasks) nextPins[t.id] = destination.id;
+    save(queues.filter(k => k.id !== q.id).map(k => k.id === destination.id ? { ...k, tasks: [...k.tasks, ...q.tasks] } : k), {}, nextPins);
+    close(); announce(`已删除分类，长任务保留在「${getName(destination)}」`); requestBoardFocus("categoryOptions", destination.id);
   };
+  const menuGroup = queues.find(q => q.id === menu?.id);
+  const taskGroup = menu?.kind === "move" ? queues.find(q => q.tasks.some(t => t.id === menu.id)) : undefined;
+  const menuTask = taskGroup?.tasks.find(t => t.id === menu?.id);
+  const numShown = childTasks.filter(passes).length;
+  const variableStyle = { "--tf-board-ink": ink, "--tf-board-accent": stripeAccent, "--tf-card-bg": bgIsLight ? "rgba(255,255,255,.84)" : "rgba(24,29,35,.64)",
+    "--tf-lane-bg": bgIsLight ? "rgba(245,248,245,.65)" : "rgba(15,20,24,.3)" } as React.CSSProperties;
 
-  const commitRename = (q: EffectiveTopicQueue) => {
-    const next = cloneQueues().map((x) => (x.id === q.id ? { ...x, name: renameDraft.trim() } : x));
-    commit(next);
-    setRenamingId(null);
-  };
-
-  const trackColor = bgIsLight ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.12)";
-  const laneBg = bgIsLight ? "rgba(255,255,255,0.42)" : "rgba(0,0,0,0.16)";
-  const cardBg = bgIsLight ? "rgba(255,255,255,0.78)" : "rgba(0,0,0,0.26)";
-  const cardBorder = bgIsLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.09)";
-  const pillBase =
-    "px-1.5 py-[1px] rounded-md text-[10.5px] cursor-pointer transition-colors whitespace-nowrap";
-
-  const filterPills: Array<{ id: StatusFilter; label: string }> = [
-    { id: "all", label: "全部" },
-    { id: "doing", label: "推进中" },
-    { id: "todo", label: "待启动" },
-    { id: "high", label: "高进度" }
-  ];
-
-  const renderLane = (q: EffectiveTopicQueue, qi: number) => {
-    const { name, isAuto } = getQueueDisplayName(q);
-    const visible = q.tasks.filter(passesFilter);
-    let done = 0;
-    let total = 0;
-    let doing = 0;
-    for (const t of q.tasks) {
-      const s = statsById[t.id];
-      if (!s) continue;
-      done += s.doneCount;
-      total += s.totalTodos;
-      doing += s.doingCount;
-    }
-    const lanePct = total > 0 ? (done / total) * 100 : 0;
-    const laneDoingPct = total > 0 ? (doing / total) * 100 : 0;
-    const isDropLane = dragTaskId !== null && dropTarget?.queueId === q.id;
-
-    return (
-      <div
-        key={q.id}
-        className="lane-col group/lane relative flex flex-col rounded-lg border min-w-0"
-        style={{
-          backgroundColor: laneBg,
-          borderColor: isDropLane ? q.color : cardBorder,
-          boxShadow: isDropLane ? `0 0 0 1px ${q.color}55` : undefined,
-          ...(horizontalMode === "scroll" ? { width: 210, flex: "0 0 210px" } : {})
-        }}
-      >
-        <span
-          aria-hidden="true"
-          className="absolute left-0 right-0 top-0 h-[2.5px] rounded-t-lg"
-          style={{ backgroundColor: q.color, opacity: 0.85 }}
-        />
-        {/* Lane header */}
-        <div className="flex items-center gap-1 px-1.5 pt-2 pb-1 min-w-0">
-          <button
-            type="button"
-            disabled={!editable}
-            onClick={() => commit(cloneQueues().map((x) => (x.id === q.id ? { ...x, color: nextQueueColor(x.color) } : x)))}
-            title="点击切换队列颜色"
-            className="w-2.5 h-2.5 rounded-full shrink-0 cursor-pointer ring-1 ring-black/10"
-            style={{ backgroundColor: q.color }}
-          />
-          {renamingId === q.id ? (
-            <input
-              autoFocus
-              value={renameDraft}
-              onChange={(e) => setRenameDraft(e.target.value)}
-              onBlur={() => commitRename(q)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitRename(q);
-                if (e.key === "Escape") setRenamingId(null);
-              }}
-              placeholder="留空 = 自动命名"
-              className="flex-1 min-w-0 bg-transparent border-b border-current/30 outline-none text-[11.5px] font-semibold px-0.5"
-            />
-          ) : (
-            <button
-              type="button"
-              disabled={!editable}
-              onClick={() => {
-                setRenamingId(q.id);
-                setRenameDraft(q.name || "");
-              }}
-              title={isAuto ? `自动命名：${name}（点击自定义名称）` : `${name}（点击重命名，清空恢复自动命名）`}
-              className="flex-1 min-w-0 text-left truncate text-[11.5px] font-semibold cursor-text"
-            >
-              {name}
-            </button>
-          )}
-          {isAuto && renamingId !== q.id && (
-            <span className="shrink-0 px-1 rounded text-[8.5px] leading-[14px] opacity-60 border border-current/20">自动</span>
-          )}
-          <span className="shrink-0 text-[10px] opacity-55 tabular-nums">{q.tasks.length}</span>
-          <CircularProgressRing
-            size={22}
-            stroke={2.5}
-            donePct={lanePct}
-            doingPct={laneDoingPct}
-            color={lanePct >= 100 ? progressGreen : q.color}
-            doingColor={runningAmber}
-            trackColor={trackColor}
-            showText={false}
-          />
-        </div>
-        {/* Lane hover tools */}
-        {editable && (
-          <div className="absolute right-1 top-[26px] z-10 hidden group-hover/lane:flex items-center gap-0.5 rounded-md px-0.5 text-[10.5px] shadow-sm"
-            style={{ backgroundColor: bgColor, color: textColor || undefined }}
-          >
-            <button type="button" disabled={qi === 0} onClick={() => shiftQueue(q.id, -1)} title="左移队列" className="px-1 rounded hover:bg-current/10 disabled:opacity-25 cursor-pointer">‹</button>
-            <button type="button" disabled={qi === queues.length - 1} onClick={() => shiftQueue(q.id, 1)} title="右移队列" className="px-1 rounded hover:bg-current/10 disabled:opacity-25 cursor-pointer">›</button>
-            {onCreateTaskInTopic && (
-              <button type="button" onClick={() => onCreateTaskInTopic(topic.id, q.id)} title="在此队列新建长任务" className="px-1 rounded hover:bg-current/10 cursor-pointer">+</button>
-            )}
-            {queues.length > 1 && (
-              <button
-                type="button"
-                onClick={() => deleteQueue(q.id)}
-                title="删除队列（队列内长任务会移入相邻队列，不会删除任务）"
-                className="px-1 rounded hover:bg-current/10 cursor-pointer"
-              >
-                ×
-              </button>
-            )}
-          </div>
-        )}
-        {/* Lane body */}
-        <div
-          className="lane-scroll relative px-1.5 pb-1.5 space-y-1.5"
-          style={{
-            height: laneHeight,
-            maskImage: "linear-gradient(to bottom, black calc(100% - 14px), transparent)",
-            WebkitMaskImage: "linear-gradient(to bottom, black calc(100% - 14px), transparent)"
-          }}
-          onDragOver={(e) => {
-            if (!dragTaskId) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = "move";
-            if (e.target === e.currentTarget) setDropTarget({ queueId: q.id, beforeId: null });
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            const id = e.dataTransfer.getData(DRAG_MIME) || dragTaskId;
-            if (id && dropTarget) moveTask(id, dropTarget.queueId, dropTarget.beforeId);
-            else if (id) moveTask(id, q.id, null);
-            setDragTaskId(null);
-            setDropTarget(null);
-          }}
-        >
-          {visible.length === 0 && (
-            <div className="mt-2 px-2 py-3 rounded-md border border-dashed border-current/20 text-[10.5px] opacity-55 text-center">
-              {q.tasks.length === 0 ? "拖入长任务到此队列" : "无符合筛选的长任务"}
-            </div>
-          )}
-          {visible.map((t) => {
-            const s = statsById[t.id] || { totalTodos: 0, doneCount: 0, doingCount: 0, percent: 0 };
-            const cardColor = cardColors[t.id] || q.color;
-            const isDone = s.totalTodos > 0 && s.doneCount === s.totalTodos;
-            const showBefore = dragTaskId && dropTarget?.queueId === q.id && dropTarget.beforeId === t.id && dragTaskId !== t.id;
-            return (
-              <React.Fragment key={t.id}>
-                {showBefore && <div className="h-[2px] rounded-full" style={{ backgroundColor: q.color }} />}
-                <div
-                  draggable={editable}
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData(DRAG_MIME, t.id);
-                    e.dataTransfer.effectAllowed = "move";
-                    setDragTaskId(t.id);
-                  }}
-                  onDragEnd={() => {
-                    setDragTaskId(null);
-                    setDropTarget(null);
-                  }}
-                  onDragOver={(e) => {
-                    if (!dragTaskId) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const after = e.clientY > rect.top + rect.height / 2;
-                    const idx = visible.findIndex((x) => x.id === t.id);
-                    const beforeId = after ? visible[idx + 1]?.id ?? null : t.id;
-                    setDropTarget({ queueId: q.id, beforeId });
-                  }}
-                  onClick={() => onOpenProject?.(t.id)}
-                  title={`${t.title || "未命名长任务"}\n点击进入详情 · 拖拽调整队列/顺序`}
-                  className="group/tcard relative overflow-hidden rounded-md border pl-2.5 pr-1.5 py-1.5 cursor-pointer transition-all hover:shadow-sm flex items-center gap-1.5"
-                  style={{
-                    backgroundColor: cardBg,
-                    borderColor: cardBorder,
-                    opacity: dragTaskId === t.id ? 0.4 : 1
-                  }}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3px]"
-                    style={{ backgroundColor: cardColor, opacity: s.percent > 0 || s.doingCount > 0 ? 0.95 : 0.45 }}
-                  />
-                  <div className="flex-1 min-w-0 space-y-0.5">
-                    <div className="text-[11.5px] font-medium leading-snug line-clamp-2 break-all">
-                      {t.title || "未命名长任务"}
-                    </div>
-                    <div className="flex items-center gap-1.5 text-[9.5px] opacity-70 font-mono tabular-nums">
-                      <span>
-                        {s.doneCount}/{s.totalTodos}
-                      </span>
-                      {s.doingCount > 0 ? (
-                        <span style={{ color: runningAmber }} className="font-semibold opacity-100">
-                          ●{s.doingCount}
-                        </span>
-                      ) : isDone ? (
-                        <span style={{ color: progressGreen }} className="font-semibold opacity-100">✓</span>
-                      ) : null}
-                      <span className="ml-auto hidden group-hover/tcard:inline-flex items-center gap-1 font-sans">
-                        {editable && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              cycleCardColor(t.id, q.color);
-                            }}
-                            title={cardColors[t.id] ? "切换单卡颜色（循环后恢复继承队列色）" : "为此卡片单独标色"}
-                            className="w-2.5 h-2.5 rounded-full ring-1 ring-current/25 cursor-pointer"
-                            style={{ backgroundColor: cardColors[t.id] || "transparent" }}
-                          />
-                        )}
-                        {onAssignTaskToTopic && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onAssignTaskToTopic(t.id, null);
-                            }}
-                            title="从本课题移出（恢复为独立长任务）"
-                            className="px-0.5 rounded hover:bg-current/10 cursor-pointer"
-                          >
-                            移出
-                          </button>
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                  <CircularProgressRing
-                    size={32}
-                    stroke={3}
-                    donePct={s.percent}
-                    doingPct={s.totalTodos > 0 ? (s.doingCount / s.totalTodos) * 100 : 0}
-                    color={isDone ? progressGreen : cardColor}
-                    doingColor={runningAmber}
-                    trackColor={trackColor}
-                  />
-                </div>
-              </React.Fragment>
-            );
-          })}
-          {dragTaskId && dropTarget?.queueId === q.id && dropTarget.beforeId === null && (
-            <div className="h-[2px] rounded-full" style={{ backgroundColor: q.color }} />
-          )}
-          <div className="h-2" />
-        </div>
-      </div>
-    );
-  };
-
-  return (
-    <div className="pt-2 border-t border-current/10 space-y-2 pl-0.5 font-ui select-none">
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-[11px]">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setCollapsed((v) => !v)}
-            className="inline-flex items-center gap-1 font-medium opacity-75 hover:opacity-100 cursor-pointer"
-          >
-            <span>{collapsed ? "▸" : "▾"}</span>
-            <span>
-              长任务泳道（{queues.length} 队列 · {childTasks.length} 个）
-            </span>
-          </button>
-          {!collapsed && childTasks.length > 0 && (
-            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg border border-current/12">
-              {filterPills.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setFilter(f.id)}
-                  className={pillBase}
-                  style={
-                    filter === f.id
-                      ? { backgroundColor: `${stripeAccent}22`, color: stripeAccent, fontWeight: 600 }
-                      : { opacity: 0.7 }
-                  }
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="relative flex flex-wrap items-center gap-1.5">
-          {!collapsed && editable && (
-            <>
-              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg border border-current/12">
-                {(["fit", "scroll"] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => patchLayout({ horizontalMode: m })}
-                    title={m === "fit" ? "所有队列按窗口宽度自适应全部展示" : "队列保持舒适宽度，可横向滚动"}
-                    className={pillBase}
-                    style={
-                      horizontalMode === m
-                        ? { backgroundColor: `${stripeAccent}22`, color: stripeAccent, fontWeight: 600 }
-                        : { opacity: 0.7 }
-                    }
-                  >
-                    {m === "fit" ? "⊞ 横向全展" : "⇄ 横向滚动"}
-                  </button>
-                ))}
-              </div>
-              {childTasks.length > 1 && (
-                <button
-                  type="button"
-                  onClick={sortDoingFirst}
-                  title="各队列内：推进中置顶 → 待启动 → 已完成，同组按进度降序"
-                  className="px-2 py-0.5 rounded-md border border-current/15 text-[10.5px] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                >
-                  ⇅ 推进置顶
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setCreatingQueue((v) => !v)}
-                className="px-2 py-0.5 rounded-md border border-current/15 text-[10.5px] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-              >
-                + 新建队列
-              </button>
-            </>
-          )}
-          {unassignedTasks.length > 0 && onAssignTaskToTopic && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setAttachMenuOpen((v) => !v)}
-                className="px-2 py-0.5 rounded-md border border-current/15 text-[10.5px] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-              >
-                + 归入已有长任务 ▾
-              </button>
-              {attachMenuOpen && (
-                <>
-                  <div className="fixed inset-0 z-40" onClick={() => setAttachMenuOpen(false)} />
-                  <div
-                    className="absolute right-0 top-full mt-1 z-50 w-[230px] max-h-56 overflow-y-auto fine-scroll rounded-lg border border-current/15 shadow-xl p-1 text-[11.5px]"
-                    style={{ backgroundColor: bgColor, color: textColor || undefined }}
-                  >
-                    <div className="px-2 py-1 text-[10px] opacity-55">选择未归类的独立长任务归入本课题</div>
-                    {unassignedTasks.map((ut) => (
-                      <button
-                        key={ut.id}
-                        type="button"
-                        onClick={() => {
-                          onAssignTaskToTopic(ut.id, topic.id);
-                          setAttachMenuOpen(false);
-                        }}
-                        className="w-full text-left px-2 py-1 rounded hover:bg-current/10 truncate cursor-pointer"
-                      >
-                        {ut.title || "未命名长任务"}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-          {onCreateTaskInTopic && (
-            <button
-              type="button"
-              onClick={() => onCreateTaskInTopic(topic.id)}
-              className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md border border-dashed border-current/25 text-[10.5px] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-            >
-              <PlusIcon size={10} />
-              <span>新建长任务</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Inline new-queue creator */}
-      {!collapsed && creatingQueue && (
-        <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 rounded-lg border border-current/15 text-[11px]">
-          <input
-            autoFocus
-            value={newQueueName}
-            onChange={(e) => setNewQueueName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") createQueue();
-              if (e.key === "Escape") setCreatingQueue(false);
-            }}
-            placeholder="队列名称（留空 = 按任务内容自动命名）"
-            className="flex-1 min-w-[160px] bg-transparent border-b border-current/25 outline-none px-0.5 py-0.5"
-          />
-          <div className="flex items-center gap-1">
-            {TOPIC_QUEUE_PALETTE.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setNewQueueColor(c)}
-                className="w-3.5 h-3.5 rounded-full cursor-pointer"
-                style={{
-                  backgroundColor: c,
-                  boxShadow: newQueueColor === c ? `0 0 0 2px ${bgColor}, 0 0 0 3.5px ${c}` : undefined
-                }}
-              />
-            ))}
-          </div>
-          <button type="button" onClick={createQueue} className="px-2 py-0.5 rounded-md text-white cursor-pointer" style={{ backgroundColor: newQueueColor }}>
-            创建
-          </button>
-          <button type="button" onClick={() => setCreatingQueue(false)} className="px-1.5 py-0.5 rounded-md opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer">
-            取消
-          </button>
-        </div>
-      )}
-
-      {!collapsed &&
-        (childTasks.length === 0 && queues.length <= 1 ? (
-          <div className="px-3 py-3 rounded-lg border border-dashed border-current/20 text-[11.5px] opacity-65 text-center">
-            该课题暂未收纳长任务 — 点击右上角「新建长任务」或「归入已有长任务」，也可右键顶栏任意长任务标签将其归入本课题。
-          </div>
-        ) : (
-          <div>
-            {horizontalMode === "fit" ? (
-              <div
-                className="grid gap-1.5"
-                style={{ gridTemplateColumns: `repeat(${queues.length}, minmax(0, 1fr))` }}
-              >
-                {queues.map(renderLane)}
-              </div>
-            ) : (
-              <div className="pool-scroll pb-1">
-                <div className="flex gap-1.5 w-max">{queues.map(renderLane)}</div>
-              </div>
-            )}
-            {/* Stepless bottom-edge height handle */}
-            <div
-              className={`pool-resize-handle relative flex items-center justify-center h-3 mt-0.5 ${liveHeight !== null ? "is-dragging" : ""}`}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                resizeRef.current = { startY: e.clientY, startH: laneHeight };
-                setLiveHeight(laneHeight);
-              }}
-              onDoubleClick={() => patchLayout({ laneHeight: DEFAULT_TOPIC_LANE_HEIGHT })}
-              title="按住上下拖拽无极调节泳道高度（双击复位）"
-            >
-              <span className="pool-resize-grip h-[3px] w-9 rounded-full" style={{ backgroundColor: stripeAccent }} />
-              {liveHeight !== null && (
-                <span
-                  className="absolute right-0 -top-0.5 px-1.5 py-[1px] rounded text-[10px] tabular-nums font-mono"
-                  style={{ backgroundColor: `${stripeAccent}22`, color: stripeAccent }}
-                >
-                  ↕ 拖拽调高 · {liveHeight}px（双击复位）
-                </span>
-              )}
-            </div>
-          </div>
-        ))}
+  return <section className="tf-category-board font-ui" data-topic-board="" aria-label="课题长任务分类" style={variableStyle}
+    onClickCapture={e => { if (e.detail > 0 && performance.now() < drag.suppressClickUntil.current) { e.stopPropagation(); e.preventDefault(); } }}>
+    <div className="tf-board-header">
+      <button type="button" className="tf-board-title" onClick={() => setCollapsed(!collapsed)} aria-expanded={!collapsed}>
+        <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span> 长任务分类 <small>{queues.length} 类 · {childTasks.length} 个</small>
+      </button>
+      {!collapsed && <button type="button" className="tf-text-button" onClick={e => open("rules", e.currentTarget)}>分类依据 <span aria-hidden="true">ⓘ</span></button>}
     </div>
-  );
+    {!collapsed && <>
+      <div className="tf-board-bar"><div className="tf-filters" role="group" aria-label="按进度筛选">
+        <span className="tf-label">按进度</span>
+        {filters.map(f => <button key={f.id} type="button" title={f.title} aria-pressed={f.id === filter} onClick={() => setFilter(f.id)}>{f.label}</button>)}
+      </div>
+      {editable && <div className="tf-board-actions">
+        {childTasks.length > 1 && <button type="button" onClick={sortByProgress} title="在每个分类内按推进中、待启动、完成排序">⇅ 推进置顶</button>}
+        <button type="button" onClick={() => setEditor({ name: "", color: TOPIC_QUEUE_PALETTE[(queues.length + 1) % TOPIC_QUEUE_PALETTE.length] })}>＋ 新建分类</button>
+      </div>}</div>
+      {editor && <form className="tf-category-editor" onSubmit={e => { e.preventDefault(); saveEditor(); }}>
+        <label>{editor.id ? "编辑分类" : "新建分类"} <input autoFocus maxLength={60} aria-label="分类名称" placeholder="分类名称" value={editor.name} onChange={e => setEditor({ ...editor, name: e.target.value })} onKeyDown={e => { if (e.key === "Escape") setEditor(null); }} /></label>
+        <div role="group" aria-label="分类颜色" className="tf-color-options">{TOPIC_QUEUE_PALETTE.map((c, i) => <button key={c} type="button" aria-label={`分类色 ${i + 1}`} aria-pressed={editor.color === c} onClick={() => setEditor({ ...editor, color: c })}><i style={{ backgroundColor: c }} /></button>)}</div>
+        <button type="submit" className="tf-primary">{editor.id ? "保存" : "创建"}</button><button type="button" onClick={() => setEditor(null)}>取消</button>
+      </form>}
+      <div className="tf-board-context">
+        <div className="tf-view-modes" role="group" aria-label="横向布局">
+          {editable && <><button type="button" title="按可用宽度重置所有列；窄窗口保留可读宽度" aria-pressed={!customWidths && mode === "fit"} onClick={() => chooseMode("fit")}>⊞ 横向全展</button>
+          <button type="button" title="用舒适列宽展开；空间不足时横向滚动" aria-pressed={!customWidths && mode === "scroll"} onClick={() => chooseMode("scroll")}>⇄ 横向滚动</button>{customWidths && <span className="tf-width-status">自调 · {overflow ? "可横向滚动" : "已全展"}</span>}</>}
+        </div>
+        <div className="tf-add-actions">
+          {!!unassignedTasks.length && onAssignTaskToTopic && <button type="button" onClick={e => open("attach", e.currentTarget)}>归入已有长任务</button>}
+          {onCreateTaskInTopic && <button type="button" onClick={() => onCreateTaskInTopic(topic.id)}>＋ 新建长任务</button>}
+        </div>
+      </div>
+      <div ref={drag.viewport} data-category-scroll="" data-layout={overflow ? "scroll" : "fit"} className="tf-category-scroll" aria-label="分类看板">
+        <div className="tf-category-track" style={{ gap: LANE_GAP }}>
+          {queues.map((q, index) => {
+            const name = getName(q);
+            const tasks = q.tasks.filter(passes);
+            const isTarget = drag.target?.categoryId === q.id;
+            const pinned = q.tasks.filter(t => pins[t.id] === q.id).length;
+            const laneProps = { "--tf-lane-accent": q.color, flexBasis: widths[index] } as React.CSSProperties;
+            return <section key={q.id} data-category-lane={q.id} data-drop-target={isTarget || undefined} className="tf-category-lane" style={laneProps} aria-label={name}>
+              <div className="tf-lane-header">
+                <div className="tf-lane-title"><span className="tf-lane-dot" /><h4 title={name}>{name}</h4><span className="tf-count">{filter === "all" ? q.tasks.length : `${tasks.length}/${q.tasks.length}`}</span></div>
+                {editable && <button type="button" className="tf-lane-more" data-category-options={q.id} aria-label={`管理分类：${name}`} aria-haspopup="dialog" onClick={e => open("manage", e.currentTarget, q.id)} title="重命名、颜色、顺序及更多">···</button>}
+                <div className="tf-lane-meta" title={desc(q)}>{q.activityRule ? summary[q.activityRule] : "自定义分类"}{pinned > 0 && <span> · {pinned} 项手动</span>}</div>
+              </div>
+              <div data-category-body="" className="tf-category-body" style={{ height: rowHeight }}>
+                {tasks.length === 0 && <div className="tf-board-empty">{q.tasks.length ? "无符合此进度的任务" : "拖入长任务到此分类"}</div>}
+                {tasks.map(t => {
+                  const s = stats.get(t.id)!, a = activity.get(t.id);
+                  const title = t.title || "未命名长任务";
+                  const cardColor = layout?.cardColors?.[t.id] || q.color;
+                  return <div key={t.id} data-task-card={t.id} data-dragging={drag.dragging?.id === t.id || undefined}
+                    data-insert-before={isTarget && drag.target?.beforeId === t.id || undefined}
+                    className="tf-task-card" style={{ "--tf-card-accent": cardColor } as React.CSSProperties}
+                    onPointerDown={e => { if (editable && !(e.target as Element).closest("[data-card-action]")) drag.start(e, t.id, title, false); }}>
+                    {editable && <button type="button" className="tf-task-grip" data-card-action="" data-task-grip={t.id}
+                      title="按住拖动；点击或按回车选择目标分类" aria-label={`移动任务：${title}`} aria-haspopup="dialog"
+                      onPointerDown={e => drag.start(e, t.id, title, true)} onClick={e => open("move", e.currentTarget, t.id)}>
+                      <svg width="12" height="18" viewBox="0 0 12 18" aria-hidden="true" fill="currentColor">{[3, 9, 15].map(y => <g key={y}><circle cx="3" cy={y} r="1.45"/><circle cx="9" cy={y} r="1.45"/></g>)}</svg>
+                    </button>}
+                    <button type="button" className="tf-card-content" disabled={!onOpenProject} onClick={() => onOpenProject?.(t.id)} title={title}>
+                      <strong>{title}</strong>
+                      <span className="tf-card-stats" title={`已完成 ${s.doneCount} / ${s.totalTodos} 个待办`}><span>{s.doneCount}/{s.totalTodos}</span>
+                        {s.doingCount > 0 && <span style={{ color: runningAmber }}>● {s.doingCount}</span>}
+                        {pins[t.id] && <span className="tf-manual">手动</span>}
+                      </span>
+                    </button>
+                    <div className="tf-task-tail">
+                      <span title={`完成比例 ${s.percent}%；${a?.lastDay ? "最近推进 " + a.lastDay : "尚无推进时间标记"}`}>
+                        <CircularProgressRing size={32} stroke={3} donePct={s.percent} doingPct={s.totalTodos ? s.doingCount / s.totalTodos * 100 : 0} color={s.percent === 100 ? progressGreen : cardColor} doingColor={runningAmber} trackColor={track} />
+                      </span>
+                      {editable && <button type="button" data-card-action="" className="tf-card-color" aria-label={`更换任务颜色：${title}`} title="更换卡片颜色，循环后恢复分类色" onClick={() => cycleColor(t.id, q.color)}>
+                        <span style={{ background: cardColor }} /><small>换色</small></button>}
+                    </div>
+                  </div>;
+                })}
+                <div className="tf-end-mark" data-insert-end={isTarget && drag.target?.beforeId === null || undefined}/>
+              </div>
+              {editable && <button type="button" role="separator" aria-orientation="vertical" aria-label={`调整「${name}」宽度`} aria-valuenow={widths[index]} aria-valuemin={MIN_LANE_WIDTH} aria-valuemax={MAX_LANE_WIDTH}
+                data-category-resize={q.id} className="tf-side-handle" title="左右拖动调整列宽 · 方向键微调 · 双击复位"
+                onPointerDown={e => startSize(e, q.id, widths[index])} onPointerMove={onSizeMove} onPointerUp={e => endSize(e, true)} onPointerCancel={e => endSize(e, false)} onLostPointerCapture={e => endSize(e, false)}
+                onKeyDown={e => resizeKeys(e, q.id, widths[index])} onDoubleClick={() => setSize(q.id)}><i /></button>}
+            </section>;
+          })}
+        </div>
+      </div>
+      {editable && <button type="button" role="separator" aria-label="调整分类高度" aria-orientation="horizontal" aria-valuemin={MIN_TOPIC_LANE_HEIGHT} aria-valuemax={MAX_TOPIC_LANE_HEIGHT} aria-valuenow={rowHeight} className="tf-bottom-handle" title="上下拖动调整高度 · 双击复位"
+        onPointerDown={e => startSize(e, TOPIC_HEIGHT, rowHeight)} onPointerMove={onSizeMove} onPointerUp={e => endSize(e, true)} onPointerCancel={e => endSize(e, false)} onLostPointerCapture={e => endSize(e, false)} onDoubleClick={() => setSize(TOPIC_HEIGHT, DEFAULT_TOPIC_LANE_HEIGHT)} onKeyDown={e => resizeKeys(e, TOPIC_HEIGHT, rowHeight)}><i /></button>}
+      <div className="tf-board-foot" role="status" aria-live="polite">{notice || (live ? (live.id === TOPIC_HEIGHT ? "分类高度" : "分类宽度") + " · " + live.value + " px" : filter !== "all" ? `按进度筛选 · 显示 ${numShown} / ${childTasks.length} 项` : editable ? "拖动卡片可跨分类；点击六点手柄也能移动。拖动分类侧边可调宽。" : "按进度筛选不影响分类。")}</div>
+    </>}
+    {drag.dragging && createPortal(<div ref={drag.ghost} className="tf-drag-ghost" style={{ background: bgColor, color: ink }} aria-hidden="true">⠿ {drag.dragging.title}</div>, document.body)}
+    {menu && <CategoryPopover key={menu.kind + (menu.id || "")} anchor={menu.anchor} bg={bgColor} ink={ink} onClose={close}
+      label={menu.kind === "move" ? "移动到分类" : menu.kind === "manage" ? "管理分类" : menu.kind === "delete" ? "删除这个分类？" : menu.kind === "attach" ? "归入本课题" : "按什么分类？"}>
+      {menu.kind === "rules" && <>
+        {newActivityCategories().map(q => <p className="tf-rule" key={q.id}><i style={{ backgroundColor: q.color }}/><span><strong>{ACTIVITY_RULES[q.activityRule!].name}</strong>{ACTIVITY_RULES[q.activityRule!].description}</span></p>)}
+        <p className="tf-pop-note">按本地自然日统计。推进日志、待办状态时间标记、后续新增条目、随记和每日足迹计入；同一天只计一次。单纯创建任务、改名或归入课题不计入。旧版无年份手记仅在能确定年份时计入。</p>
+        <p className="tf-pop-note">进度筛选不会更改分类。跨分类移动后保留你的选择；在卡片手柄菜单可恢复自动。自动目标分类不存在时，未指定的任务进入首个分类。</p>
+        {editable && missingRules.length > 0 && <button type="button" className="tf-menu-action" onClick={() => {
+          const ids = new Set(queues.map(q => q.id));
+          save([...queues, ...missingRules.map(q => ({ ...q, id: ids.has(q.id) ? topicQueueUid() : q.id, tasks: [] }))]); close(); announce("已补充活跃度分类，保留原有分类和手动归属");
+        }}>＋ 补充活跃度分类（{missingRules.length}）</button>}
+      </>}
+      {menu.kind === "attach" && <>
+        <p className="tf-pop-note">选择尚未归入课题的长任务。归入后按当前的分类规则显示。</p>
+        {unassignedTasks.map(t => <button type="button" className="tf-menu-action" key={t.id} onClick={() => { onAssignTaskToTopic?.(t.id, topic.id); close(); }}>{t.title || "未命名长任务"}</button>)}
+      </>}
+      {menu.kind === "move" && menuTask && taskGroup && <>
+        <p className="tf-pop-note">{menuTask.title || "未命名长任务"} · 当前：{getName(taskGroup)}</p>
+        {queues.map(q => <button type="button" key={q.id} className="tf-menu-action" disabled={taskGroup.id === q.id}
+          onClick={() => { move(menuTask.id, q.id, null, true); close(); requestBoardFocus("taskGrip", menuTask.id); }}>
+          <i style={{ backgroundColor: q.color }} />{getName(q)}{taskGroup.id === q.id && <small>当前</small>}
+        </button>)}
+        {pins[menuTask.id] && <button type="button" className="tf-menu-action tf-menu-break" onClick={() => {
+          const a = { ...pins }; delete a[menuTask.id]; save(queues, {}, a); close(); announce("此任务已恢复自动分类"); requestBoardFocus("taskGrip", menuTask.id);
+        }}>↺ 恢复自动分类</button>}
+      </>}
+      {menu.kind === "manage" && menuGroup && <>
+        <p className="tf-pop-note">{getName(menuGroup)} · {desc(menuGroup)}{menuGroup.activityRule ? " 改名不改变此规则。" : ""}</p>
+        <button type="button" className="tf-menu-action" onClick={() => { setEditor({ id: menuGroup.id, name: menuGroup.name || getName(menuGroup), color: menuGroup.color }); close(); }}>编辑名称和颜色</button>
+        {onCreateTaskInTopic && <button type="button" className="tf-menu-action" onClick={() => { onCreateTaskInTopic(topic.id, menuGroup.id); close(); }}>＋ 在此分类新建长任务</button>}
+        <div className="tf-menu-pair"><button type="button" disabled={queues[0].id === menuGroup.id} onClick={() => reorderGroup(menuGroup, -1)}>← 左移分类</button>
+          <button type="button" disabled={queues.at(-1)?.id === menuGroup.id} onClick={() => reorderGroup(menuGroup, 1)}>右移分类 →</button></div>
+        <button type="button" className="tf-menu-action" onClick={() => { save(queues.map(q => q.id === menuGroup.id ? { ...q, color: nextQueueColor(q.color) } : q)); close(); }}>更换分类颜色</button>
+        {queues.length > 1 && <button type="button" className="tf-menu-action tf-menu-break" onClick={() => setMenu({ ...menu, kind: "delete" })}>删除此分类…</button>}
+      </>}
+      {menu.kind === "delete" && menuGroup && <>
+        <p className="tf-pop-note">仅删除「{getName(menuGroup)}」分类，保留所有长任务。该分类中的 {menuGroup.tasks.length} 个长任务将归到「{getName(queues.find(q => q.id !== menuGroup.id)!)}」，不会移出课题。</p>
+        <button type="button" className="tf-menu-action" onClick={close}>取消</button>
+        <button type="button" className="tf-menu-action" onClick={() => remove(menuGroup)}>确认删除分类</button>
+      </>}
+    </CategoryPopover>}
+  </section>;
 };

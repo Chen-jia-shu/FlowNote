@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import type { ProjectBarSize, ProjectTask, SidebarWidthMode, TopicQueueLayout } from "../types";
+import type { TopicActivityMap } from "../topicActivity";
 import type { CuratedThemeTokens } from "../themes";
 import { computeProjectStats, computeTopicAggregateStats, isTopicProject } from "../projectUtils";
 import { shortMD } from "../utils";
@@ -24,6 +25,7 @@ interface AppSidebarProps {
   onCloseDrawer?: () => void;
   /** Per-topic swimlane queue layouts so expanded topics list children in queue order */
   topicQueueLayouts?: Record<string, TopicQueueLayout>;
+  categoryActivity?: TopicActivityMap;
 }
 
 export const AppSidebar: React.FC<AppSidebarProps> = ({
@@ -43,7 +45,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onOpenAppearance,
   onContextMenuProject,
   onCloseDrawer,
-  topicQueueLayouts
+  topicQueueLayouts,
+  categoryActivity
 }) => {
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>(() => {
@@ -324,7 +327,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
                   {isTopic && !isCollapsed && children.length > 0 && (() => {
                     const layout = topicQueueLayouts?.[proj.id];
-                    const lanes = resolveEffectiveTopicQueues(children, layout, stripeColor);
+                    const lanes = resolveEffectiveTopicQueues(children, layout, stripeColor, categoryActivity);
                     const multi = lanes.length > 1;
                     const cardColors = layout?.cardColors || {};
                     return (

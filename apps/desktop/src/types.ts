@@ -137,17 +137,26 @@ export type FrostedGlassLevel = "off" | "soft" | "medium" | "heavy";
 
 export type TopicQueueHorizontalMode = "fit" | "scroll";
 
+export type TopicActivityRule = "sustained" | "recent" | "quiet";
+
 export interface TopicQueueSpec {
   id: string;
   /** Custom queue name; empty string = auto-named from contained tasks */
   name: string;
   color: string;
+  /** Stable automatic rule, independent of a customized label or its position. */
+  activityRule?: TopicActivityRule;
+  /** Desired lane width in px; narrower boards scroll instead of crushing controls. */
+  width?: number;
   /** Ordered Long-Term Task IDs inside this queue */
   taskIds: string[];
 }
 
 export interface TopicQueueLayout {
   queues: TopicQueueSpec[];
+  /** All v1 taskIds are ordering hints; only explicit moves pin category membership. */
+  categoryVersion?: 1;
+  manualAssignments?: Record<string, string>;
   /** Optional per-task color override (taskId -> hex) */
   cardColors?: Record<string, string>;
   /** Lane body height in px (stepless, 120–520) */

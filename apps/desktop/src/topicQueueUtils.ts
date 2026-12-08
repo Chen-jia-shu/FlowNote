@@ -1,4 +1,6 @@
-import type { ProjectTask, TopicQueueLayout, TopicQueueSpec } from "./types";
+import type { ProjectTask, TopicActivityRule, TopicQueueLayout, TopicQueueSpec } from "./types";
+
+import { ACTIVITY_RULES, getTopicActivity, type TopicActivityMap } from "./topicActivity";
 
 export const TOPIC_QUEUE_PALETTE = [
   "#3f8f63",
@@ -69,7 +71,7 @@ function titleTokens(title: string): string[] {
  */
 export function inferAutoQueueName(tasks: ProjectTask[]): string {
   const titles = tasks.map((t) => (t.title || "").trim()).filter(Boolean);
-  if (titles.length === 0) return "空队列";
+  if (titles.length === 0) return "未命名分类";
   if (titles.length === 1) {
     const tag = extractBracketTag(titles[0]);
     if (tag) return tag;
@@ -118,65 +120,124 @@ export interface EffectiveTopicQueue extends TopicQueueSpec {
   tasks: ProjectTask[];
 }
 
-/**
- * Merge the saved layout with the actual child tasks of the topic:
- * - drops task IDs that no longer belong to the topic
- * - appends newly-attached tasks to the first queue
- * - creates one auto-named default queue when nothing is saved yet
- */
-export function resolveEffectiveTopicQueues(
-  childTasks: ProjectTask[],
-  layout: TopicQueueLayout | undefined,
-  defaultColor: string
-): EffectiveTopicQueue[] {
-  const byId = new Map(childTasks.map((t) => [t.id, t] as const));
-  const saved = layout?.queues && layout.queues.length > 0
-    ? layout.queues
-    : [{ id: DEFAULT_QUEUE_ID, name: "", color: defaultColor, taskIds: [] as string[] }];
+export const MIN_LANE_WIDTH = 172;
+export const COMFORT_LANE_WIDTH = 260;
+export const MAX_LANE_WIDTH = 560;
+export const LANE_GAP = 12;
 
-  const seen = new Set<string>();
-  const result: EffectiveTopicQueue[] = saved.map((q) => {
-    const tasks: ProjectTask[] = [];
-    for (const id of q.taskIds || []) {
-      const t = byId.get(id);
-      if (t && !seen.has(id)) {
-        seen.add(id);
-        tasks.push(t);
-      }
-    }
-    return { ...q, taskIds: tasks.map((t) => t.id), tasks };
-  });
+export function clampLaneWidth(width: number): number {
+  return Math.max(MIN_LANE_WIDTH, Math.min(MAX_LANE_WIDTH, Math.round(Number.isFinite(width) ? width : COMFORT_LANE_WIDTH)));
+}
 
-  const leftovers = childTasks.filter((t) => !seen.has(t.id));
-  if (leftovers.length > 0) {
-    result[0].tasks = [...result[0].tasks, ...leftovers];
-    result[0].taskIds = result[0].tasks.map((t) => t.id);
+const rules: TopicActivityRule[] = ["sustained", "recent", "quiet"];
+export function newActivityCategories(): TopicQueueSpec[] {
+  return rules.map(rule => ({
+    id: `activity_${rule}`, activityRule: rule, name: "", color: ACTIVITY_RULES[rule].color, taskIds: []
+  }));
+}
+
+/** Never silently replace an existing nonempty/renamed/customized legacy board. */
+function pristineLegacy(layout?: TopicQueueLayout) {
+  const q = layout?.queues?.[0];
+  return !layout?.queues?.length || (!layout.categoryVersion && layout.queues.length === 1 && q?.id === DEFAULT_QUEUE_ID && !q.name?.trim() && !q.taskIds?.length);
+}
+
+export function getManualAssignments(layout?: TopicQueueLayout): Record<string, string> {
+  if (layout?.categoryVersion === 1) return { ...layout.manualAssignments };
+  const assignments: Record<string, string> = {};
+  if (layout && !pristineLegacy(layout)) {
+    for (const q of layout.queues) for (const id of q.taskIds || []) if (!assignments[id]) assignments[id] = q.id;
   }
-  return result;
+  return assignments;
+}
+
+export function automaticCategoryId(queues: TopicQueueSpec[], rule?: TopicActivityRule): string {
+  return (queues.find(q => q.activityRule === rule && rule !== undefined) || queues[0]).id;
+}
+
+export function resolveEffectiveTopicQueues(
+  childTasks: ProjectTask[], layout: TopicQueueLayout | undefined, defaultColor: string, activity?: TopicActivityMap
+): EffectiveTopicQueue[] {
+  const definitions = pristineLegacy(layout) ? newActivityCategories() : layout!.queues;
+  const categories: EffectiveTopicQueue[] = definitions.map(q => ({ ...q, color: q.color || defaultColor, tasks: [] }));
+  const manual = getManualAssignments(layout);
+  const byCategory = new Map(categories.map(q => [q.id, q]));
+  const activityMap = activity ?? getTopicActivity(childTasks);
+  const seen = new Set<string>();
+  for (const t of childTasks) {
+    if (seen.has(t.id)) continue;
+    seen.add(t.id);
+    const group = byCategory.get(manual[t.id]) ?? byCategory.get(automaticCategoryId(categories, activityMap.get(t.id)?.rule))!;
+    group.tasks.push(t);
+  }
+  for (const q of categories) {
+    const order = new Map((q.taskIds || []).map((id, i) => [id, i]));
+    q.tasks.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
+    q.taskIds = q.tasks.map(t => t.id);
+  }
+  return categories;
 }
 
 export function getQueueDisplayName(q: EffectiveTopicQueue): { name: string; isAuto: boolean } {
   const custom = (q.name || "").trim();
   if (custom) return { name: custom, isAuto: false };
-  return { name: inferAutoQueueName(q.tasks), isAuto: true };
+  return { name: q.activityRule ? ACTIVITY_RULES[q.activityRule].name : inferAutoQueueName(q.tasks), isAuto: true };
 }
 
-/** Child tasks flattened in queue order (lane by lane) — used by sidebar & topic summaries */
 export function getOrderedTopicChildren(
-  childTasks: ProjectTask[],
-  layout: TopicQueueLayout | undefined
+  childTasks: ProjectTask[], layout: TopicQueueLayout | undefined, activity?: TopicActivityMap
 ): ProjectTask[] {
-  if (!layout?.queues?.length) return childTasks;
-  return resolveEffectiveTopicQueues(childTasks, layout, TOPIC_QUEUE_PALETTE[0]).flatMap((q) => q.tasks);
+  return resolveEffectiveTopicQueues(childTasks, layout, TOPIC_QUEUE_PALETTE[0], activity).flatMap(q => q.tasks);
 }
 
-/** Convert effective queues back to a persistable layout */
-export function toPersistedLayout(
-  queues: EffectiveTopicQueue[],
-  base: TopicQueueLayout | undefined
-): TopicQueueLayout {
+export function toPersistedLayout(queues: EffectiveTopicQueue[], base?: TopicQueueLayout, pins = getManualAssignments(base)): TopicQueueLayout {
+  const validCategoryIds = new Set(queues.map(q => q.id));
+  const allLive = new Set(queues.flatMap(q => q.tasks.map(t => t.id)));
   return {
-    ...(base || {}),
-    queues: queues.map((q) => ({ id: q.id, name: q.name, color: q.color, taskIds: q.tasks.map((t) => t.id) }))
+    ...base,
+    categoryVersion: 1,
+    manualAssignments: Object.fromEntries(Object.entries(pins).filter(([, qid]) => validCategoryIds.has(qid))),
+    queues: queues.map(({ tasks, ...q }) => {
+      // Keep order hints for archived children. They are not rendered, but unarchiving does not lose their place.
+      const hidden = base?.queues?.find(old => old.id === q.id)?.taskIds?.filter(id => !allLive.has(id)) ?? [];
+      return { ...q, taskIds: [...new Set([...tasks.map(t => t.id), ...hidden])] };
+    })
   };
+}
+
+export function moveCategoryTask(
+  groups: EffectiveTopicQueue[], base: TopicQueueLayout | undefined, taskId: string, targetId: string, beforeId: string | null,
+  forcePin = false
+): TopicQueueLayout | null {
+  const source = groups.find(q => q.tasks.some(t => t.id === taskId));
+  const target = groups.find(q => q.id === targetId);
+  if (!source || !target || taskId === beforeId) return null;
+  const moving = source.tasks.find(t => t.id === taskId)!;
+  const next = groups.map(q => ({ ...q, tasks: q.tasks.filter(t => t.id !== taskId) }));
+  const list = next.find(q => q.id === targetId)!.tasks;
+  const at = beforeId ? list.findIndex(t => t.id === beforeId) : -1;
+  list.splice(at < 0 ? list.length : at, 0, moving);
+  const pins = getManualAssignments(base);
+  // Reordering an automatic card within its own category doesn't opt it out of future reclassification.
+  if (source.id !== targetId || forcePin) pins[taskId] = targetId;
+  return toPersistedLayout(next, base, pins);
+}
+
+export function pinNewCategoryTask(
+  childTasks: ProjectTask[], base: TopicQueueLayout | undefined, color: string, taskId: string, targetId: string, activity?: TopicActivityMap
+): TopicQueueLayout | undefined {
+  const groups = resolveEffectiveTopicQueues(childTasks, base, color, activity);
+  if (!groups.some(q => q.id === targetId)) return undefined;
+  const next = toPersistedLayout(groups, base, { ...getManualAssignments(base), [taskId]: targetId });
+  return { ...next, queues: next.queues.map(q => q.id === targetId ? { ...q, taskIds: [...q.taskIds.filter(id => id !== taskId), taskId] } : q) };
+}
+
+/** Fixed requested widths, flexible surplus: the same board naturally fits or scrolls as the window changes. */
+export function requestedWidths(groups: TopicQueueSpec[], available: number, mode: "fit" | "scroll"): number[] {
+  const room = Math.max(0, available - Math.max(0, groups.length - 1) * LANE_GAP);
+  const fixed = groups.filter(q => q.width !== undefined);
+  const remaining = groups.length - fixed.length;
+  const remainingRoom = room - fixed.reduce((sum, q) => sum + clampLaneWidth(q.width!), 0);
+  const auto = mode === "scroll" ? COMFORT_LANE_WIDTH : clampLaneWidth(Math.floor(remainingRoom / (remaining || 1)));
+  return groups.map(q => q.width === undefined ? auto : clampLaneWidth(q.width));
 }

@@ -7,7 +7,8 @@ import type {
   ProjectBarTitleWidth,
   ProjectTask
 } from "../types";
-import { TOPIC_COLOR_PALETTE, isTopicProject, resolveTopicColor } from "../projectUtils";
+import { isTopicProject, resolveTopicColor } from "../projectUtils";
+import { TopicColorChoices } from "./TopicColorPicker";
 import { hexToRgba } from "../utils";
 
 interface ProjectBarContextMenuProps {
@@ -178,32 +179,9 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
                   + 在本课题下新建长任务
                 </button>
               )}
-              {onSetTopicColor && (
-                <div className="px-2 py-1.5 space-y-1">
-                  <div className="text-[10px] opacity-55">细色条颜色</div>
-                  <div className="flex items-center gap-1.5">
-                    {TOPIC_COLOR_PALETTE.map((swatch) => {
-                      const active = activeTopicColor?.toLowerCase() === swatch.hex.toLowerCase();
-                      return (
-                        <button
-                          key={swatch.id}
-                          type="button"
-                          title={swatch.label}
-                          onClick={() => onSetTopicColor(project.id, swatch.hex)}
-                          className="w-6 h-5 rounded-md border flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
-                          style={{
-                            borderColor: active ? swatch.hex : mutedBorder,
-                            backgroundColor: active ? hexToRgba(swatch.hex, 0.16) : "transparent"
-                          }}
-                        >
-                          <span
-                            className="w-[4px] h-3 rounded-full"
-                            style={{ backgroundColor: swatch.hex }}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
+              {onSetTopicColor && activeTopicColor && (
+                <div className="px-2 py-1.5">
+                  <TopicColorChoices current={activeTopicColor} onSelect={(hex) => onSetTopicColor(project.id, hex)} />
                 </div>
               )}
             </>
