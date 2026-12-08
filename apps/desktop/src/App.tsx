@@ -6551,7 +6551,7 @@ export default function App() {
               return (
                 <div
                   key={g.key}
-                  className="rounded-xl border border-current/10 overflow-hidden"
+                  className="rounded-xl border border-current/10"
                   style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.03)" : "rgba(255,255,255,0.035)" }}
                 >
                   <div className="flex items-center justify-between px-3 py-2 text-xs">

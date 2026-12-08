@@ -784,7 +784,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.7.5";
+  return "2.7.8";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -799,7 +799,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.7.5");
+  const current = await getAppVersion().catch(() => "2.7.8");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");

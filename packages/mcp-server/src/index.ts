@@ -13,7 +13,7 @@ import {
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.7.5";
+const MCP_VERSION = "2.7.8";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -479,15 +479,16 @@ if (!readOnly) {
 
   server.tool(
     "toggle_todo",
-    "Check or uncheck a todo line on a given date by line number or keyword.",
+    "Update a daily todo line's tri-state status (todo [ ] / doing [-] / done [x]) by line number or keyword (skips attached memo lines).",
     {
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Target date YYYY-MM-DD"),
       line_number: z.number().int().min(1).optional().describe("1-based line number from get_note_by_date / get_week_notes"),
       keyword: z.string().optional().describe("Keyword substring to locate the line if line_number is omitted"),
-      done: z.boolean().optional().describe("Set true to check [x], false to uncheck [ ]; omit to toggle")
+      done: z.boolean().optional().describe("Set true to check [x], false to uncheck [ ]; omit to toggle"),
+      status: z.enum(["todo", "doing", "done"]).optional().describe("Explicit tri-state status (overrides `done` if provided)")
     },
-    async ({ date, line_number, keyword, done }) => {
-      const res = store.toggleTodo(date, { lineNumber: line_number, keyword, done });
+    async ({ date, line_number, keyword, done, status }) => {
+      const res = store.toggleTodo(date, { lineNumber: line_number, keyword, done, status });
       return {
         content: [{
           type: "text",
@@ -537,6 +538,118 @@ if (!readOnly) {
         content: [{
           type: "text",
           text: `已更新 ${date} 第 ${line_number} 行：\n\n${formatDailyText(updated.date, updated.weekday, updated.lines, updated.migratedOut)}`
+        }]
+      };
+    }
+  );
+
+  server.tool(
+    "add_project_item",
+    "Add a root or nested hierarchical outline item (up to 10 levels deep) inside a FlowNote Long-Term Task page, with optional initial status and item-level memo ('随记'). Atomically saved; desktop app hot-reloads immediately.",
+    {
+      project_id_or_title: z.string().min(1).describe("Project ID or title keyword (e.g. 'rebuild')"),
+      content: z.string().min(1).describe("Text of the new outline item"),
+      parent_id: z.string().optional().describe("Preferred: stable <!-- id:l_xxx --> of the parent item from get_project"),
+      parent_keyword: z.string().optional().describe("Keyword substring to locate the parent item if parent_id is omitted"),
+      item_type: z.enum(["todo", "numbered", "bullet", "plain"]).optional().describe("Item format (default 'todo')"),
+      status: z.enum(["todo", "doing", "done"]).optional().describe("Initial tri-state status when item_type is 'todo' (default 'todo')"),
+      memo: z.string().optional().describe("Optional Markdown memo ('随记') attached beneath the new item")
+    },
+    async ({ project_id_or_title, content, parent_id, parent_keyword, item_type, status, memo }) => {
+      const res = store.addProjectItem(project_id_or_title, {
+        content,
+        parentId: parent_id,
+        parentKeyword: parent_keyword,
+        itemType: item_type,
+        status,
+        memo
+      });
+      return {
+        content: [{
+          type: "text",
+          text: `已在长任务「${res.projectTitle}」(${res.id}) 第 ${res.indent + 1} 级插入条目 [${res.lineId}]：\n${res.lineText}`
+        }]
+      };
+    }
+  );
+
+  server.tool(
+    "update_project_item",
+    "Edit the text and/or tri-state status (todo / doing / done) of an existing hierarchical outline item in a FlowNote Long-Term Task page while preserving its indentation, stable ID, children, and attached memo.",
+    {
+      project_id_or_title: z.string().min(1).describe("Project ID or title keyword"),
+      line_id: z.string().optional().describe("Preferred: stable <!-- id:l_xxx --> of the target item from get_project"),
+      keyword: z.string().optional().describe("Keyword substring to locate the item if line_id is omitted"),
+      parent_keyword: z.string().optional().describe("Optional parent branch keyword to disambiguate duplicate item names across branches"),
+      new_text: z.string().min(1).optional().describe("Updated item text"),
+      status: z.enum(["todo", "doing", "done"]).optional().describe("Updated tri-state status (todo [ ] / doing [-] / done [x])")
+    },
+    async ({ project_id_or_title, line_id, keyword, parent_keyword, new_text, status }) => {
+      const res = store.updateProjectItem(project_id_or_title, {
+        lineId: line_id,
+        keyword,
+        parentKeyword: parent_keyword,
+        newText: new_text,
+        status
+      });
+      return {
+        content: [{
+          type: "text",
+          text: `已更新长任务「${res.projectTitle}」(${res.id}) 条目 [${res.lineId}]：\n${res.lineText}`
+        }]
+      };
+    }
+  );
+
+  server.tool(
+    "set_project_item_memo",
+    "Attach, append to, or replace the Markdown memo ('随记') of an existing outline item in a FlowNote Long-Term Task page (automatically maintains hidden created/updated timestamps).",
+    {
+      project_id_or_title: z.string().min(1).describe("Project ID or title keyword"),
+      line_id: z.string().optional().describe("Preferred: stable <!-- id:l_xxx --> of the target item"),
+      keyword: z.string().optional().describe("Keyword substring to locate the item if line_id is omitted"),
+      parent_keyword: z.string().optional().describe("Optional parent branch keyword to disambiguate duplicate item names"),
+      memo: z.string().describe("Markdown memo text (pass empty string with mode='replace' to clear)"),
+      mode: z.enum(["append", "replace"]).optional().describe("'append' (default) preserves existing memo; 'replace' overwrites it")
+    },
+    async ({ project_id_or_title, line_id, keyword, parent_keyword, memo, mode }) => {
+      const res = store.setProjectItemMemo(project_id_or_title, {
+        lineId: line_id,
+        keyword,
+        parentKeyword: parent_keyword,
+        memo,
+        mode
+      });
+      return {
+        content: [{
+          type: "text",
+          text: `已更新长任务「${res.projectTitle}」(${res.id}) 条目 [${res.lineId || "matched"}] 的随记：\n${res.memo || "（已清空）"}`
+        }]
+      };
+    }
+  );
+
+  server.tool(
+    "delete_project_item",
+    "Safely delete an outline item (and its attached memo) from a FlowNote Long-Term Task page. Refuses to delete items with nested children unless include_children=true.",
+    {
+      project_id_or_title: z.string().min(1).describe("Project ID or title keyword"),
+      line_id: z.string().optional().describe("Preferred: stable <!-- id:l_xxx --> of the target item"),
+      keyword: z.string().optional().describe("Keyword substring to locate the item if line_id is omitted"),
+      parent_keyword: z.string().optional().describe("Optional parent branch keyword to disambiguate duplicate item names"),
+      include_children: z.boolean().optional().describe("Set true to delete nested child items along with the target (default false)")
+    },
+    async ({ project_id_or_title, line_id, keyword, parent_keyword, include_children }) => {
+      const res = store.deleteProjectItem(project_id_or_title, {
+        lineId: line_id,
+        keyword,
+        parentKeyword: parent_keyword,
+        includeChildren: include_children
+      });
+      return {
+        content: [{
+          type: "text",
+          text: `已从长任务「${res.projectTitle}」(${res.id}) 删除 ${res.removedCount} 项（含「${res.removedText}」）。`
         }]
       };
     }

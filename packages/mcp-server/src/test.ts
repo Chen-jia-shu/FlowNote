@@ -105,6 +105,10 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
       ].join("\n"),
       "utf8"
     );
+    const opticsBefore = store.listProjects().find((p) => p.id === "p_optics")!;
+    assert.equal(opticsBefore.createdAt, "2026-11-25 14:20");
+    assert.equal(opticsBefore.updatedAt, "2026-11-25 16:45");
+
     store.appendProjectLog("rebuild", "结构4 G0W0 子阶段日志推进到 32%");
     store.appendProjectNote("束缚激子", "### 展宽公式\n\n- [ ] 笔记里的临时待办不应计入大纲总数\n\n$$L(\\omega) = \\frac{\\eta}{\\pi(\\omega^2 + \\eta^2)}$$");
     store.appendProjectLog("p_optics", "确认 Lorentz 展宽系数 eta=0.05 eV");
@@ -120,7 +124,8 @@ test("FlowNoteStore full read/write, archive grouping, search, and history log",
     assert.equal(rebuildProj.notesChars, 0);
     const opticsProj = projs.find((p) => p.id === "p_optics")!;
     assert.equal(opticsProj.createdAt, "2026-11-25 14:20");
-    assert.equal(opticsProj.updatedAt, "2026-11-25 16:45");
+    assert.ok(opticsProj.updatedAt && opticsProj.updatedAt !== "2026-11-25 16:45");
+    assert.match(opticsProj.updatedAt, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
     assert.equal(opticsProj.totalTodos, 1);
     assert.equal(opticsProj.doingCount, 1);
     assert.equal(opticsProj.logCount, 1);
@@ -1613,6 +1618,182 @@ test("v2.7.7: fallback line-edit updated timestamps do not trigger post-cutoff r
     const fullWithOffsetCutoff = store.getDayFull(dec5);
     assert.equal(fullWithOffsetCutoff.dailyNoteUpdatedAt, new Date(beforeMs).toISOString());
     assert.equal(fullWithOffsetCutoff.hasFootprintsAfterDailyNote, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v2.7.8: project outline CRUD (add/update/memo/delete), project-meta updated sync, and memo-aware tri-state daily toggle/subtask", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v278-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "proj_outline_v278";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 通用多级任务规划",
+        "<!-- project-meta: created=2026-12-01T09:00 updated=2026-12-01T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "1. 阶段一：需求调研 <!-- id:ln_stage1 --> <!-- created:2026-12-01 09:00 -->",
+        "  - [ ] 整理参考资料 <!-- id:ln_s1_ref --> <!-- created:2026-12-01 09:05 -->",
+        "2. 阶段二：方案落地 <!-- id:ln_stage2 --> <!-- created:2026-12-01 09:10 -->",
+        "  - [ ] 整理参考资料 <!-- id:ln_s2_ref --> <!-- created:2026-12-01 09:15 -->",
+        "",
+        "## 进展手记",
+        "- `12.01 09:20` 初始化大纲",
+        "",
+        "<!-- flownote:notes-start -->",
+        "## 任务笔记",
+        "",
+        "初始背景说明。",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // 1. addProjectItem: nested child under parentKeyword with attached memo + status=doing
+    const added = store.addProjectItem(projId, {
+      content: "完成核心接口设计",
+      parentKeyword: "阶段一",
+      itemType: "todo",
+      status: "doing",
+      memo: "先明确输入输出契约\n补充边界用例"
+    });
+    assert.equal(added.indent, 1);
+    assert.ok(added.lineId.length >= 4);
+
+    // Verify nested item placed inside stage 1 (before stage 2) and project-meta updated= refreshed
+    const afterAddRaw = fs.readFileSync(projPath, "utf8");
+    const idxAdded = afterAddRaw.indexOf("完成核心接口设计");
+    const idxStage2 = afterAddRaw.indexOf("2. 阶段二：方案落地");
+    assert.ok(idxAdded > 0 && idxAdded < idxStage2, "Child item must be inserted under stage 1 before stage 2");
+    assert.ok(afterAddRaw.includes("> <!-- memo: created="));
+    assert.ok(afterAddRaw.includes("> 先明确输入输出契约"));
+    assert.ok(!afterAddRaw.includes("updated=2026-12-01T09:00"), "project-meta updated= must be refreshed");
+
+    // Verify footprint recorded for newly added doing item
+    const fpAfterAdd = JSON.parse(fs.readFileSync(store.footprintsPath, "utf8"));
+    const todayKey = Object.keys(fpAfterAdd)[0];
+    assert.ok(todayKey && fpAfterAdd[todayKey]?.[projId]?.items?.[added.lineId]);
+    assert.equal(fpAfterAdd[todayKey][projId].items[added.lineId].state, "doing");
+
+    // 2. addProjectItem: root numbered heading auto-increments to 3.
+    const addedStage3 = store.addProjectItem(projId, {
+      content: "阶段三：验收归档",
+      itemType: "numbered"
+    });
+    assert.equal(addedStage3.indent, 0);
+    assert.ok(addedStage3.lineText.startsWith("3. 阶段三：验收归档 "));
+
+    // 3. updateProjectItem: disambiguate duplicate sibling name using parentKeyword + preserve stage 1 sibling
+    const updatedS2 = store.updateProjectItem(projId, {
+      keyword: "整理参考资料",
+      parentKeyword: "阶段二",
+      newText: "整理阶段二落地清单",
+      status: "done"
+    });
+    assert.equal(updatedS2.lineId, "ln_s2_ref");
+    const afterUpdateRaw = fs.readFileSync(projPath, "utf8");
+    assert.ok(afterUpdateRaw.includes("- [ ] 整理参考资料 <!-- id:ln_s1_ref -->"), "Stage 1 sibling must remain untouched");
+    assert.ok(afterUpdateRaw.includes("- [x] 整理阶段二落地清单 <!-- id:ln_s2_ref -->"));
+    assert.ok(afterUpdateRaw.includes("<!-- done:"));
+
+    // 4. updateProjectItem by lineId: keeps attached memo & preserves children
+    const updatedById = store.updateProjectItem(projId, {
+      lineId: added.lineId,
+      status: "done"
+    });
+    assert.equal(updatedById.lineId, added.lineId);
+    const afterDoneRaw = fs.readFileSync(projPath, "utf8");
+    assert.ok(afterDoneRaw.includes(`- [x] 完成核心接口设计 <!-- id:${added.lineId} -->`));
+    assert.ok(afterDoneRaw.includes("> 补充边界用例"), "Attached memo must survive item update");
+
+    // 5. setProjectItemMemo: append preserves created= and appends text, then replace overwrites cleanly
+    const appendedMemo = store.setProjectItemMemo(projId, {
+      lineId: added.lineId,
+      memo: "第三条补充说明",
+      mode: "append"
+    });
+    assert.ok(appendedMemo.memo.includes("先明确输入输出契约"));
+    assert.ok(appendedMemo.memo.includes("第三条补充说明"));
+
+    const replacedMemo = store.setProjectItemMemo(projId, {
+      lineId: added.lineId,
+      memo: "最终精简版随记",
+      mode: "replace"
+    });
+    assert.equal(replacedMemo.memo, "最终精简版随记");
+    const afterMemoRaw = fs.readFileSync(projPath, "utf8");
+    assert.ok(!afterMemoRaw.includes("先明确输入输出契约"));
+    assert.ok(afterMemoRaw.includes("> 最终精简版随记"));
+
+    // 6. deleteProjectItem: refuses parent with children unless includeChildren: true
+    assert.throws(
+      () => store.deleteProjectItem(projId, { lineId: "ln_stage1" }),
+      /include_children/
+    );
+    const deletedSubtree = store.deleteProjectItem(projId, {
+      lineId: "ln_stage1",
+      includeChildren: true
+    });
+    assert.equal(deletedSubtree.removedCount, 3);
+    const afterDeleteRaw = fs.readFileSync(projPath, "utf8");
+    assert.ok(!afterDeleteRaw.includes("ln_stage1"));
+    assert.ok(!afterDeleteRaw.includes("ln_s1_ref"));
+    assert.ok(afterDeleteRaw.includes("ln_stage2"), "Other top-level branches must remain intact");
+    assert.ok(afterDeleteRaw.includes("## 进展手记"), "Progress log section must remain intact");
+    assert.ok(afterDeleteRaw.includes("## 任务笔记"), "Notes section must remain intact");
+
+    // 7. appendProjectLog & appendProjectNote both refresh project-meta updated=
+    const oldMetaRaw = fs.readFileSync(projPath, "utf8").replace(/updated=[^\s>]+/, "updated=2025-01-01T00:00");
+    fs.writeFileSync(projPath, oldMetaRaw, "utf8");
+    store.appendProjectLog(projId, "新增一条进展记录");
+    assert.ok(!fs.readFileSync(projPath, "utf8").includes("updated=2025-01-01T00:00"));
+
+    const oldMetaRaw2 = fs.readFileSync(projPath, "utf8").replace(/updated=[^\s>]+/, "updated=2025-01-02T00:00");
+    fs.writeFileSync(projPath, oldMetaRaw2, "utf8");
+    store.appendProjectNote(projId, "新增一段任务笔记");
+    assert.ok(!fs.readFileSync(projPath, "utf8").includes("updated=2025-01-02T00:00"));
+
+    // 8. Daily toggleTodo tri-state & memo-skip + appendSubtask memo-skip
+    const dayDate = "2026-12-08";
+    fs.writeFileSync(
+      path.join(store.dailyDir, `${dayDate}.md`),
+      [
+        "- [-] 撰写周报 <!-- id:d_1 --> <!-- created:2026-12-08 09:00 --> <!-- doing:2026-12-08 09:30 -->",
+        "  > <!-- memo: created=2026-12-08T09:35 updated=2026-12-08T09:35 -->",
+        "  > 记得附上本周完成列表和关键词 撰写周报",
+        "- [ ] 提交报销单 <!-- id:d_2 --> <!-- created:2026-12-08 10:00 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // appendSubtask must skip the > memo line and insert AFTER the memo block
+    const subRes = store.appendSubtask(dayDate, {
+      parentKeyword: "撰写周报",
+      content: "补充数据图表",
+      asTodo: true
+    });
+    assert.ok(subRes.lineText.startsWith("  - [ ] 补充数据图表"));
+    const dayLinesAfterSub = fs.readFileSync(path.join(store.dailyDir, `${dayDate}.md`), "utf8").split("\n");
+    const memoIdx = dayLinesAfterSub.findIndex((l) => l.includes("记得附上本周完成列表"));
+    const subIdx = dayLinesAfterSub.findIndex((l) => l.includes("补充数据图表"));
+    assert.ok(memoIdx > 0 && subIdx === memoIdx + 1, "Subtask must be inserted after parent's attached memo block");
+
+    // toggleTodo with explicit status="done" on [-] task cleanly strips doing: and adds done:
+    const doneRes = store.toggleTodo(dayDate, { keyword: "撰写周报", status: "done" });
+    assert.ok(doneRes.lineText.startsWith("- [x] 撰写周报"));
+    assert.ok(!doneRes.lineText.includes("<!-- doing:"));
+    assert.ok(doneRes.lineText.includes("<!-- done:"));
+
+    // toggleTodo with explicit status="doing" transitions to [-] with doing: and no done:
+    const doingRes = store.toggleTodo(dayDate, { keyword: "提交报销单", status: "doing" });
+    assert.ok(doingRes.lineText.startsWith("- [-] 提交报销单"));
+    assert.ok(doingRes.lineText.includes("<!-- doing:"));
+    assert.ok(!doingRes.lineText.includes("<!-- done:"));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

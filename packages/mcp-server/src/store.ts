@@ -1014,6 +1014,60 @@ export class FlowNoteStore {
     this.atomicWrite(this.footprintsPath, JSON.stringify(map, null, 2));
   }
 
+  protected recordProjectLineFootprint(
+    projectId: string,
+    projectTitle: string,
+    params: {
+      lineId: string;
+      state: "todo" | "doing" | "done";
+      baselineState: "todo" | "doing" | "done" | "absent";
+      leafText: string;
+      ancestorPath?: string;
+      createdAt?: string;
+    },
+    now: Date = new Date()
+  ): void {
+    const ymd = formatYMD(now);
+    const nowMs = now.getTime();
+    const ts = `${ymd} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const label = params.ancestorPath
+      ? `${params.ancestorPath} › ${params.leafText}`
+      : params.leafText;
+
+    const map = this.loadFootprintsMap();
+    const dayBucket = { ...(map[ymd] || {}) };
+    const existing = dayBucket[projectId] || {
+      projectId,
+      projectTitle,
+      items: {}
+    };
+    const prevItem = existing.items?.[params.lineId];
+    const baselineState = prevItem?.baselineState ?? params.baselineState;
+
+    dayBucket[projectId] = {
+      ...existing,
+      projectId,
+      projectTitle,
+      items: {
+        ...(existing.items || {}),
+        [params.lineId]: {
+          lineId: params.lineId,
+          baselineState,
+          state: params.state,
+          label,
+          leafText: params.leafText,
+          ...(params.ancestorPath ? { ancestorPath: params.ancestorPath } : {}),
+          ts,
+          ...(params.createdAt ? { createdAt: params.createdAt } : {}),
+          updatedAtMs: nowMs
+        }
+      },
+      updatedAtMs: nowMs
+    };
+    map[ymd] = dayBucket;
+    this.atomicWrite(this.footprintsPath, JSON.stringify(map, null, 2));
+  }
+
   public getDayProjectFootprints(date: string): ProjectDayFootprintSummary[] {
     parseYMD(date);
     this.ensureDirs();
@@ -2207,7 +2261,27 @@ export class FlowNoteStore {
     return this.getNoteByDate(date);
   }
 
-  public toggleTodo(date: string, opts: { lineNumber?: number; keyword?: string; done?: boolean }): { note: DailyNote; updatedLine: number; lineText: string } {
+  private isMemoQuoteLine(line: string): boolean {
+    const t = line.trimStart();
+    return t === ">" || t.startsWith("> ") || t.startsWith(">\t");
+  }
+
+  private formatNowStamp(now: Date = new Date()): string {
+    return `${formatYMD(now)} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  }
+
+  private formatNowIsoMinute(now: Date = new Date()): string {
+    return `${formatYMD(now)}T${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  }
+
+  private generateLineId(): string {
+    return `l_${crypto.randomBytes(4).toString("hex")}`;
+  }
+
+  public toggleTodo(
+    date: string,
+    opts: { lineNumber?: number; keyword?: string; done?: boolean; status?: "todo" | "doing" | "done" }
+  ): { note: DailyNote; updatedLine: number; lineText: string } {
     const filePath = this.notePath(date);
     const prevRaw = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
     const { lines, dailyNote } = splitDailyRaw(prevRaw);
@@ -2218,9 +2292,14 @@ export class FlowNoteStore {
     let targetIdx = -1;
     if (opts.lineNumber !== undefined) {
       targetIdx = opts.lineNumber - 1;
+      if (targetIdx >= 0 && targetIdx < lines.length && this.isMemoQuoteLine(lines[targetIdx])) {
+        throw new Error(`Line ${opts.lineNumber} on ${date} is an attached memo blockquote line, not a todo item.`);
+      }
     } else if (opts.keyword) {
       const kw = opts.keyword.toLowerCase();
-      targetIdx = lines.findIndex(l => l.toLowerCase().includes(kw));
+      targetIdx = lines.findIndex(
+        (l) => !this.isMemoQuoteLine(l) && l.toLowerCase().includes(kw)
+      );
     }
 
     if (targetIdx < 0 || targetIdx >= lines.length) {
@@ -2231,16 +2310,21 @@ export class FlowNoteStore {
     const indentLevel = this.getLineIndent(original);
     const leadingIndent = "  ".repeat(indentLevel);
     const isChecked = /^\s*-\s*\[[xX]\]/.test(original);
-    const desiredDone = opts.done !== undefined ? opts.done : !isChecked;
+    const desiredStatus: "todo" | "doing" | "done" =
+      opts.status ?? (opts.done !== undefined ? (opts.done ? "done" : "todo") : isChecked ? "todo" : "done");
     const stripped = original
-      .replace(/^\s*-\s*(\[[ xX]\]\s*)?/, "")
-      .replace(/\s*<!--\s*done:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s*-->/g, "")
+      .replace(/^\s*-\s*(\[[ xX\-~]\]\s*)?/, "")
+      .replace(/\s*<!--\s*(?:done|doing):\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s*-->/g, "")
       .trim();
-    const now = new Date();
-    const doneStamp = desiredDone
-      ? ` <!-- done:${formatYMD(now)} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")} -->`
-      : "";
-    const updated = `${leadingIndent}- [${desiredDone ? "x" : " "}] ${stripped}${doneStamp}`;
+    const stamp = this.formatNowStamp();
+    const mark = desiredStatus === "done" ? "x" : desiredStatus === "doing" ? "-" : " ";
+    const statusComment =
+      desiredStatus === "done"
+        ? ` <!-- done:${stamp} -->`
+        : desiredStatus === "doing"
+          ? ` <!-- doing:${stamp} -->`
+          : "";
+    const updated = `${leadingIndent}- [${mark}] ${stripped}${statusComment}`;
 
     const nextLines = [...lines];
     nextLines[targetIdx] = updated;
@@ -2280,9 +2364,14 @@ export class FlowNoteStore {
     let parentIdx = -1;
     if (opts.parentLineNumber !== undefined) {
       parentIdx = opts.parentLineNumber - 1;
+      if (parentIdx >= 0 && parentIdx < lines.length && this.isMemoQuoteLine(lines[parentIdx])) {
+        throw new Error(`Line ${opts.parentLineNumber} on ${date} is an attached memo blockquote line, not a parent item.`);
+      }
     } else if (opts.parentKeyword) {
       const kw = opts.parentKeyword.toLowerCase();
-      parentIdx = lines.findIndex(l => l.toLowerCase().includes(kw));
+      parentIdx = lines.findIndex(
+        (l) => !this.isMemoQuoteLine(l) && l.toLowerCase().includes(kw)
+      );
     }
 
     if (parentIdx < 0 || parentIdx >= lines.length) {
@@ -2294,16 +2383,19 @@ export class FlowNoteStore {
       throw new Error("Maximum nesting depth (10 levels) reached.");
     }
 
-    // Insert right after the entire contiguous subtree of this parent
+    // Insert right after the parent's attached memo block AND its entire contiguous subtree
     let insertIdx = parentIdx + 1;
-    while (insertIdx < lines.length && this.getLineIndent(lines[insertIdx]) > parentIndent) {
+    while (
+      insertIdx < lines.length &&
+      (this.isMemoQuoteLine(lines[insertIdx]) || this.getLineIndent(lines[insertIdx]) > parentIndent)
+    ) {
       insertIdx += 1;
     }
 
     const childIndent = parentIndent + 1;
     const prefix = "  ".repeat(childIndent);
     const asTodo = opts.asTodo ?? true;
-    const body = cleaned.replace(/^\s*-\s*(\[[ xX]\]\s*)?/, "").trim();
+    const body = cleaned.replace(/^\s*-\s*(\[[ xX\-~]\]\s*)?/, "").trim();
     const formatted = asTodo ? `${prefix}- [ ] ${body}` : `${prefix}- ${body}`;
 
     const nextLines = [...lines];
@@ -2440,6 +2532,567 @@ export class FlowNoteStore {
     return { id: match.id, content: fs.readFileSync(this.projectPath(match.id), "utf8") };
   }
 
+  private touchProjectMetaUpdated(raw: string, now: Date = new Date()): string {
+    const updVal = this.formatNowIsoMinute(now);
+    const metaRe = /(<!--\s*project-meta:)([^>]*?)(-->)/;
+    if (!metaRe.test(raw)) return raw;
+    return raw.replace(metaRe, (_full, open, body, close) => {
+      if (/\bupdated=[^\s>]+/.test(body)) {
+        return `${open}${body.replace(/\bupdated=[^\s>]+/, `updated=${updVal}`)}${close}`;
+      }
+      return `${open}${body.trimEnd()} updated=${updVal} ${close}`;
+    });
+  }
+
+  private splitProjectOutlineSections(raw: string): {
+    prefixPart: string;
+    outlineLines: string[];
+    suffixPart: string;
+  } {
+    const norm = raw.replace(/\r\n/g, "\n");
+    const notesAnchorIdx = norm.indexOf("<!-- flownote:notes-start -->");
+    const notesHdrIdx = norm.indexOf("\n## 任务笔记\n");
+    const notesSplit =
+      notesAnchorIdx >= 0 ? notesAnchorIdx : notesHdrIdx >= 0 ? notesHdrIdx : -1;
+    const beforeNotes = notesSplit >= 0 ? norm.slice(0, notesSplit) : norm;
+    const logIdx = beforeNotes.indexOf("\n## 进展手记");
+    const outlineSectionEnd = logIdx >= 0 ? logIdx : notesSplit >= 0 ? notesSplit : norm.length;
+
+    const headAndOutline = norm.slice(0, outlineSectionEnd);
+    const suffixPart = norm.slice(outlineSectionEnd);
+
+    const outlineHdrRe = /^##\s+任务大纲\s*$/m;
+    const hdrMatch = headAndOutline.match(outlineHdrRe);
+    if (hdrMatch && hdrMatch.index !== undefined) {
+      const hdrEnd = hdrMatch.index + hdrMatch[0].length;
+      const prefixPart = headAndOutline.slice(0, hdrEnd);
+      const bodyRaw = headAndOutline.slice(hdrEnd).replace(/^\n+/, "").replace(/\n+$/, "");
+      const outlineLines = bodyRaw ? bodyRaw.split("\n") : [];
+      return { prefixPart, outlineLines, suffixPart };
+    }
+
+    // Legacy project file without explicit `## 任务大纲` header
+    const rawLines = headAndOutline.split("\n");
+    let firstItemIdx = 0;
+    while (firstItemIdx < rawLines.length) {
+      const t = rawLines[firstItemIdx].trim();
+      if (!t || t.startsWith("# ") || t.startsWith("## ") || /^<!--\s*project-meta:/.test(t)) {
+        firstItemIdx++;
+      } else {
+        break;
+      }
+    }
+    const prefixPart = `${rawLines.slice(0, firstItemIdx).join("\n").trimEnd()}\n\n## 任务大纲`;
+    const outlineLines = rawLines
+      .slice(firstItemIdx)
+      .join("\n")
+      .replace(/^\n+/, "")
+      .replace(/\n+$/, "")
+      .split("\n")
+      .filter((l) => l.trim().length > 0);
+    return { prefixPart, outlineLines, suffixPart };
+  }
+
+  private joinProjectOutlineSections(
+    prefixPart: string,
+    outlineLines: string[],
+    suffixPart: string,
+    now: Date = new Date()
+  ): string {
+    const cleanPrefix = this.touchProjectMetaUpdated(prefixPart.trimEnd(), now);
+    const body = outlineLines.join("\n").trimEnd();
+    const head = body ? `${cleanPrefix}\n${body}` : cleanPrefix;
+    const cleanSuffix = suffixPart.replace(/^\n+/, "").trimEnd();
+    return cleanSuffix ? `${head}\n\n${cleanSuffix}\n` : `${head}\n`;
+  }
+
+  private getOutlineMemoEnd(outlineLines: string[], itemIdx: number): number {
+    let i = itemIdx + 1;
+    while (i < outlineLines.length && this.isMemoQuoteLine(outlineLines[i])) {
+      i += 1;
+    }
+    return i;
+  }
+
+  private getOutlineSubtreeEnd(outlineLines: string[], itemIdx: number): number {
+    const baseIndent = this.getLineIndent(outlineLines[itemIdx]);
+    let i = this.getOutlineMemoEnd(outlineLines, itemIdx);
+    while (i < outlineLines.length) {
+      if (this.isMemoQuoteLine(outlineLines[i])) {
+        i += 1;
+        continue;
+      }
+      if (this.getLineIndent(outlineLines[i]) <= baseIndent) break;
+      i += 1;
+    }
+    return i;
+  }
+
+  private stripOutlineLineCleanText(rawLine: string): string {
+    const trimmed = rawLine.trimStart();
+    return trimmed
+      .replace(/^-\s*\[[ xX\-~]\]\s*/, "")
+      .replace(/^[-*•]\s+/, "")
+      .replace(/^\d+\.\s+/, "")
+      .replace(/\s*<!--[^>]*-->/g, "")
+      .replace(/<[^>]+>/g, "")
+      .trim();
+  }
+
+  private computeOutlineAncestorPath(outlineLines: string[], targetIdx: number): string | undefined {
+    const depth = this.getLineIndent(outlineLines[targetIdx]);
+    if (depth <= 0) return undefined;
+    const chain: string[] = [];
+    let need = depth - 1;
+    for (let i = targetIdx - 1; i >= 0 && need >= 0; i--) {
+      if (this.isMemoQuoteLine(outlineLines[i])) continue;
+      const ind = this.getLineIndent(outlineLines[i]);
+      if (ind <= need) {
+        const txt = this.stripOutlineLineCleanText(outlineLines[i]);
+        if (txt) chain.unshift(txt);
+        need = ind - 1;
+      }
+    }
+    return chain.length > 0 ? chain.join(" › ") : undefined;
+  }
+
+  private locateProjectOutlineIndex(
+    outlineLines: string[],
+    opts: { lineId?: string; keyword?: string; parentKeyword?: string }
+  ): number {
+    if (opts.lineId && opts.lineId.trim()) {
+      const targetId = opts.lineId.trim();
+      const idx = outlineLines.findIndex((ln) => {
+        if (this.isMemoQuoteLine(ln)) return false;
+        const m = ln.match(/<!--\s*id:([A-Za-z0-9_-]{2,64})\s*-->/);
+        return m ? m[1] === targetId : false;
+      });
+      if (idx < 0) {
+        throw new Error(`Outline item with id "${targetId}" not found in project.`);
+      }
+      return idx;
+    }
+
+    if (!opts.keyword || !opts.keyword.trim()) {
+      throw new Error("Must provide either line_id or keyword to locate an outline item.");
+    }
+    const kw = opts.keyword.trim().toLowerCase();
+
+    let searchStart = 0;
+    let searchEnd = outlineLines.length;
+    if (opts.parentKeyword && opts.parentKeyword.trim()) {
+      const pkw = opts.parentKeyword.trim().toLowerCase();
+      const parentIdx = outlineLines.findIndex(
+        (ln) => !this.isMemoQuoteLine(ln) && this.stripOutlineLineCleanText(ln).toLowerCase().includes(pkw)
+      );
+      if (parentIdx < 0) {
+        throw new Error(`Parent item matching "${opts.parentKeyword}" not found in project.`);
+      }
+      searchStart = this.getOutlineMemoEnd(outlineLines, parentIdx);
+      searchEnd = this.getOutlineSubtreeEnd(outlineLines, parentIdx);
+    }
+
+    for (let i = searchStart; i < searchEnd; i++) {
+      if (this.isMemoQuoteLine(outlineLines[i])) continue;
+      if (this.stripOutlineLineCleanText(outlineLines[i]).toLowerCase().includes(kw)) {
+        return i;
+      }
+    }
+    throw new Error(
+      opts.parentKeyword
+        ? `Item matching "${opts.keyword}" under "${opts.parentKeyword}" not found in project.`
+        : `Item matching "${opts.keyword}" not found in project.`
+    );
+  }
+
+  private formatMemoQuoteBlock(
+    itemIndent: number,
+    memoText: string,
+    createdIso: string,
+    updatedIso: string
+  ): string[] {
+    const clean = memoText.replace(/\r\n/g, "\n").replace(/\n+$/, "");
+    if (!clean.trim()) return [];
+    const memoPrefix = `${"  ".repeat(itemIndent)}  `;
+    const out = [`${memoPrefix}> <!-- memo: created=${createdIso} updated=${updatedIso} -->`];
+    for (const sub of clean.split("\n")) {
+      out.push(sub.length > 0 ? `${memoPrefix}> ${sub}` : `${memoPrefix}>`);
+    }
+    return out;
+  }
+
+  public addProjectItem(
+    idOrKeyword: string,
+    opts: {
+      content: string;
+      parentId?: string;
+      parentKeyword?: string;
+      itemType?: "todo" | "numbered" | "bullet" | "plain";
+      status?: "todo" | "doing" | "done";
+      memo?: string;
+    }
+  ): { id: string; projectTitle: string; lineId: string; lineText: string; indent: number } {
+    const cleaned = (opts.content || "").replace(/\r?\n/g, " ").trim();
+    if (!cleaned) {
+      throw new Error("Item content cannot be empty.");
+    }
+    const { id, content: prevRaw } = this.getProject(idOrKeyword);
+    const meta = parseProjectMetaFlags(prevRaw);
+    const projectTitle = meta.title || id;
+    const filePath = this.projectPath(id);
+    const { prefixPart, outlineLines, suffixPart } = this.splitProjectOutlineSections(prevRaw);
+
+    let insertIdx = outlineLines.length;
+    let targetIndent = 0;
+    if (opts.parentId || opts.parentKeyword) {
+      const parentIdx = this.locateProjectOutlineIndex(outlineLines, {
+        lineId: opts.parentId,
+        keyword: opts.parentKeyword
+      });
+      const parentIndent = this.getLineIndent(outlineLines[parentIdx]);
+      if (parentIndent >= 9) {
+        throw new Error("Maximum nesting depth (10 levels) reached.");
+      }
+      targetIndent = parentIndent + 1;
+      insertIdx = this.getOutlineSubtreeEnd(outlineLines, parentIdx);
+    }
+
+    const now = new Date();
+    const stamp = this.formatNowStamp(now);
+    const isoMinute = this.formatNowIsoMinute(now);
+    const lineId = this.generateLineId();
+    const itemType = opts.itemType ?? "todo";
+    const status = opts.status ?? "todo";
+    const pad = "  ".repeat(targetIndent);
+    const body = cleaned
+      .replace(/^-\s*\[[ xX\-~]\]\s*/, "")
+      .replace(/^[-*•]\s+/, "")
+      .trim();
+
+    let statusMeta = "";
+    let formattedLine: string;
+    if (itemType === "todo") {
+      const mark = status === "done" ? "x" : status === "doing" ? "-" : " ";
+      if (status === "done") statusMeta = ` <!-- done:${stamp} -->`;
+      else if (status === "doing") statusMeta = ` <!-- doing:${stamp} -->`;
+      formattedLine = `${pad}- [${mark}] ${body} <!-- id:${lineId} --> <!-- created:${stamp} -->${statusMeta}`;
+    } else if (itemType === "numbered") {
+      let seq = 1;
+      for (let i = insertIdx - 1; i >= 0; i--) {
+        if (this.isMemoQuoteLine(outlineLines[i])) continue;
+        const ind = this.getLineIndent(outlineLines[i]);
+        if (ind < targetIndent) break;
+        if (ind === targetIndent && /^\d+\.\s+/.test(outlineLines[i].trimStart())) {
+          const m = outlineLines[i].trimStart().match(/^(\d+)\.\s+/);
+          if (m) seq = Number(m[1]) + 1;
+          break;
+        }
+      }
+      formattedLine = `${pad}${seq}. ${body.replace(/^\d+\.\s+/, "")} <!-- id:${lineId} --> <!-- created:${stamp} -->`;
+    } else if (itemType === "bullet") {
+      formattedLine = `${pad}- ${body} <!-- id:${lineId} --> <!-- created:${stamp} -->`;
+    } else {
+      formattedLine = `${pad}${body} <!-- id:${lineId} --> <!-- created:${stamp} -->`;
+    }
+
+    const memoLines = opts.memo?.trim()
+      ? this.formatMemoQuoteBlock(targetIndent, opts.memo, isoMinute, isoMinute)
+      : [];
+
+    const nextOutline = [...outlineLines];
+    nextOutline.splice(insertIdx, 0, formattedLine, ...memoLines);
+    const nextRaw = this.joinProjectOutlineSections(prefixPart, nextOutline, suffixPart, now);
+
+    this.recordHistory("add_project_item", id, prevRaw, nextRaw);
+    this.atomicWrite(filePath, nextRaw);
+
+    if (itemType === "todo") {
+      const ancestorPath = this.computeOutlineAncestorPath(nextOutline, insertIdx);
+      this.recordProjectLineFootprint(
+        id,
+        projectTitle,
+        {
+          lineId,
+          state: status,
+          baselineState: "absent",
+          leafText: body,
+          ancestorPath,
+          createdAt: stamp
+        },
+        now
+      );
+    }
+
+    return { id, projectTitle, lineId, lineText: formattedLine, indent: targetIndent };
+  }
+
+  public updateProjectItem(
+    idOrKeyword: string,
+    opts: {
+      lineId?: string;
+      keyword?: string;
+      parentKeyword?: string;
+      newText?: string;
+      status?: "todo" | "doing" | "done";
+    }
+  ): { id: string; projectTitle: string; lineId: string; lineText: string } {
+    if (opts.newText === undefined && opts.status === undefined) {
+      throw new Error("Must provide new_text and/or status to update_project_item.");
+    }
+    const { id, content: prevRaw } = this.getProject(idOrKeyword);
+    const meta = parseProjectMetaFlags(prevRaw);
+    const projectTitle = meta.title || id;
+    const filePath = this.projectPath(id);
+    const { prefixPart, outlineLines, suffixPart } = this.splitProjectOutlineSections(prevRaw);
+
+    const targetIdx = this.locateProjectOutlineIndex(outlineLines, {
+      lineId: opts.lineId,
+      keyword: opts.keyword,
+      parentKeyword: opts.parentKeyword
+    });
+    const original = outlineLines[targetIdx];
+    const indent = this.getLineIndent(original);
+    const pad = "  ".repeat(indent);
+    const trimmed = original.trimStart();
+
+    // Extract & preserve existing metadata comments
+    const idMatch = trimmed.match(/<!--\s*id:([A-Za-z0-9_-]{2,64})\s*-->/);
+    const fromMatch = trimmed.match(/<!--\s*from:([A-Za-z0-9_.:-]{2,80})\s*-->/);
+    const originMatch = trimmed.match(/<!--\s*origin:([^>]+?)\s*-->/);
+    const createdMatch = trimmed.match(/<!--\s*created:([^>]+?)\s*-->/);
+    const doingMatch = trimmed.match(/<!--\s*doing:([^>]+?)\s*-->/);
+    const doneMatch = trimmed.match(/<!--\s*done:([^>]+?)\s*-->/);
+    const numMatch = trimmed.match(/<!--\s*num:(arabic|chinese|circled|paren|roman|alpha)\s*-->/);
+    const hasNomove = /<!--\s*nomove\s*-->/.test(trimmed);
+
+    const lineId = idMatch?.[1] || this.generateLineId();
+    const now = new Date();
+    const stamp = this.formatNowStamp(now);
+    const createdVal = createdMatch?.[1]?.trim() || stamp;
+
+    const todoMatch = trimmed.match(/^-\s*\[([ xX\-~])\]\s*/);
+    const numPrefixMatch = !todoMatch ? trimmed.match(/^(\d+)\.\s+/) : null;
+    const bulletMatch = !todoMatch && !numPrefixMatch ? trimmed.match(/^[-*•]\s+/) : null;
+
+    const prevTodoState: "todo" | "doing" | "done" = todoMatch
+      ? todoMatch[1].toLowerCase() === "x"
+        ? "done"
+        : todoMatch[1] === "-" || todoMatch[1] === "~"
+          ? "doing"
+          : "todo"
+      : "todo";
+
+    const currentBody = trimmed
+      .replace(/^-\s*\[[ xX\-~]\]\s*/, "")
+      .replace(/^\d+\.\s+/, "")
+      .replace(/^[-*•]\s+/, "")
+      .replace(/\s*<!--[^>]*-->/g, "")
+      .trim();
+
+    const nextBody =
+      opts.newText !== undefined
+        ? opts.newText.replace(/\r?\n/g, " ").trim()
+        : currentBody;
+    if (!nextBody) {
+      throw new Error("Updated item text cannot be empty.");
+    }
+
+    const nextStatus = opts.status ?? prevTodoState;
+    const isTodoAfter = Boolean(todoMatch) || opts.status !== undefined;
+
+    let lead: string;
+    if (isTodoAfter) {
+      const mark = nextStatus === "done" ? "x" : nextStatus === "doing" ? "-" : " ";
+      lead = `${pad}- [${mark}] `;
+    } else if (numPrefixMatch) {
+      lead = `${pad}${numPrefixMatch[1]}. `;
+    } else if (bulletMatch) {
+      lead = `${pad}- `;
+    } else {
+      lead = pad;
+    }
+
+    const metaParts: string[] = [`<!-- id:${lineId} -->`];
+    if (fromMatch?.[1]) metaParts.push(`<!-- from:${fromMatch[1]} -->`);
+    if (originMatch?.[1]) metaParts.push(`<!-- origin:${originMatch[1].trim()} -->`);
+    metaParts.push(`<!-- created:${createdVal} -->`);
+    if (stamp !== createdVal) metaParts.push(`<!-- updated:${stamp} -->`);
+
+    if (isTodoAfter) {
+      if (nextStatus === "doing") {
+        const doingTs = opts.status === "doing" && prevTodoState !== "doing"
+          ? stamp
+          : doingMatch?.[1]?.trim() || stamp;
+        metaParts.push(`<!-- doing:${doingTs} -->`);
+      } else if (nextStatus === "done") {
+        const doneTs = opts.status === "done" && prevTodoState !== "done"
+          ? stamp
+          : doneMatch?.[1]?.trim() || stamp;
+        metaParts.push(`<!-- done:${doneTs} -->`);
+      }
+    }
+    if (numMatch?.[1]) metaParts.push(`<!-- num:${numMatch[1]} -->`);
+    if (hasNomove) metaParts.push(`<!-- nomove -->`);
+
+    const updatedLine = `${lead}${nextBody} ${metaParts.join(" ")}`;
+    const nextOutline = [...outlineLines];
+    nextOutline[targetIdx] = updatedLine;
+
+    const nextRaw = this.joinProjectOutlineSections(prefixPart, nextOutline, suffixPart, now);
+    this.recordHistory("update_project_item", id, prevRaw, nextRaw);
+    this.atomicWrite(filePath, nextRaw);
+
+    if (isTodoAfter && opts.status !== undefined) {
+      const ancestorPath = this.computeOutlineAncestorPath(nextOutline, targetIdx);
+      this.recordProjectLineFootprint(
+        id,
+        projectTitle,
+        {
+          lineId,
+          state: nextStatus,
+          baselineState: todoMatch ? prevTodoState : "absent",
+          leafText: nextBody,
+          ancestorPath,
+          createdAt: createdVal
+        },
+        now
+      );
+    }
+
+    return { id, projectTitle, lineId, lineText: updatedLine };
+  }
+
+  public setProjectItemMemo(
+    idOrKeyword: string,
+    opts: {
+      lineId?: string;
+      keyword?: string;
+      parentKeyword?: string;
+      memo: string;
+      mode?: "replace" | "append";
+    }
+  ): { id: string; projectTitle: string; lineId: string; memo: string } {
+    const incoming = (opts.memo || "").replace(/\r\n/g, "\n").trim();
+    const mode = opts.mode ?? "append";
+    const { id, content: prevRaw } = this.getProject(idOrKeyword);
+    const meta = parseProjectMetaFlags(prevRaw);
+    const projectTitle = meta.title || id;
+    const filePath = this.projectPath(id);
+    const { prefixPart, outlineLines, suffixPart } = this.splitProjectOutlineSections(prevRaw);
+
+    const targetIdx = this.locateProjectOutlineIndex(outlineLines, {
+      lineId: opts.lineId,
+      keyword: opts.keyword,
+      parentKeyword: opts.parentKeyword
+    });
+    const targetLine = outlineLines[targetIdx];
+    const lineId = targetLine.match(/<!--\s*id:([A-Za-z0-9_-]{2,64})\s*-->/)?.[1] || "";
+    const indent = this.getLineIndent(targetLine);
+    const memoEnd = this.getOutlineMemoEnd(outlineLines, targetIdx);
+    const existingMemoLines = outlineLines.slice(targetIdx + 1, memoEnd);
+
+    let existingCreatedIso = "";
+    const existingBodyLines: string[] = [];
+    const preservedLogLines: string[] = [];
+    let inLogBlock = false;
+    for (const ln of existingMemoLines) {
+      const t = ln.trimStart();
+      const body = t === ">" ? "" : t.startsWith("> ") ? t.slice(2) : t.slice(1);
+      const bTrim = body.trim();
+      const mMeta = bTrim.match(/^<!--\s*memo:([^>]+?)\s*-->$/);
+      if (mMeta) {
+        const cm = mMeta[1].match(/created=([^\s]+)/);
+        if (cm) existingCreatedIso = cm[1];
+        continue;
+      }
+      if (/^<!--\s*memo-log:/.test(bTrim)) {
+        inLogBlock = true;
+      }
+      if (inLogBlock) {
+        preservedLogLines.push(ln);
+      } else {
+        existingBodyLines.push(body);
+      }
+    }
+
+    const now = new Date();
+    const nowIso = this.formatNowIsoMinute(now);
+    const createdIso = existingCreatedIso || nowIso;
+    const prevFree = existingBodyLines.join("\n").trim();
+    const finalMemo =
+      mode === "replace"
+        ? incoming
+        : prevFree && incoming
+          ? `${prevFree}\n\n${incoming}`
+          : incoming || prevFree;
+
+    const newMemoBlock = finalMemo
+      ? this.formatMemoQuoteBlock(indent, finalMemo, createdIso, nowIso)
+      : [];
+    const replacementBlock = [...newMemoBlock, ...preservedLogLines];
+
+    const nextOutline = [
+      ...outlineLines.slice(0, targetIdx + 1),
+      ...replacementBlock,
+      ...outlineLines.slice(memoEnd)
+    ];
+
+    const nextRaw = this.joinProjectOutlineSections(prefixPart, nextOutline, suffixPart, now);
+    this.recordHistory("set_project_item_memo", id, prevRaw, nextRaw);
+    this.atomicWrite(filePath, nextRaw);
+    return { id, projectTitle, lineId, memo: finalMemo };
+  }
+
+  public deleteProjectItem(
+    idOrKeyword: string,
+    opts: {
+      lineId?: string;
+      keyword?: string;
+      parentKeyword?: string;
+      includeChildren?: boolean;
+    }
+  ): { id: string; projectTitle: string; removedCount: number; removedText: string } {
+    const { id, content: prevRaw } = this.getProject(idOrKeyword);
+    const meta = parseProjectMetaFlags(prevRaw);
+    const projectTitle = meta.title || id;
+    const filePath = this.projectPath(id);
+    const { prefixPart, outlineLines, suffixPart } = this.splitProjectOutlineSections(prevRaw);
+
+    const targetIdx = this.locateProjectOutlineIndex(outlineLines, {
+      lineId: opts.lineId,
+      keyword: opts.keyword,
+      parentKeyword: opts.parentKeyword
+    });
+    const removedText = this.stripOutlineLineCleanText(outlineLines[targetIdx]);
+    const memoEnd = this.getOutlineMemoEnd(outlineLines, targetIdx);
+    const subtreeEnd = this.getOutlineSubtreeEnd(outlineLines, targetIdx);
+    const childOutlineCount = outlineLines
+      .slice(memoEnd, subtreeEnd)
+      .filter((ln) => !this.isMemoQuoteLine(ln)).length;
+
+    if (childOutlineCount > 0 && !opts.includeChildren) {
+      throw new Error(
+        `Refusing to delete "${removedText}" because it has ${childOutlineCount} nested child item(s). Pass include_children: true to delete the entire subtree.`
+      );
+    }
+
+    const deleteEnd = opts.includeChildren ? subtreeEnd : memoEnd;
+    const nextOutline = [
+      ...outlineLines.slice(0, targetIdx),
+      ...outlineLines.slice(deleteEnd)
+    ];
+    const nextRaw = this.joinProjectOutlineSections(prefixPart, nextOutline, suffixPart);
+    this.recordHistory("delete_project_item", id, prevRaw, nextRaw);
+    this.atomicWrite(filePath, nextRaw);
+
+    return {
+      id,
+      projectTitle,
+      removedCount: 1 + (opts.includeChildren ? childOutlineCount : 0),
+      removedText
+    };
+  }
+
   public appendProjectLog(idOrKeyword: string, logText: string): { id: string; entry: string } {
     const { id, content: prevRaw } = this.getProject(idOrKeyword);
     const filePath = this.projectPath(id);
@@ -2467,7 +3120,8 @@ export class FlowNoteStore {
       nextHead = `${headSection.trimEnd()}\n\n## 进展手记\n${entry}`;
     }
 
-    const nextRaw = notesSection ? `${nextHead}\n\n${notesSection.trimEnd()}\n` : `${nextHead}\n`;
+    const joined = notesSection ? `${nextHead}\n\n${notesSection.trimEnd()}\n` : `${nextHead}\n`;
+    const nextRaw = this.touchProjectMetaUpdated(joined, now);
 
     this.recordHistory("append_project_log", id, prevRaw, nextRaw);
     this.atomicWrite(filePath, nextRaw);
@@ -2481,17 +3135,19 @@ export class FlowNoteStore {
     if (!body) {
       throw new Error("Note markdown content cannot be empty.");
     }
+    const now = new Date();
     const meta = parseProjectMetaFlags(prevRaw);
     const notesAnchor = "<!-- flownote:notes-start -->";
-    let nextRaw: string;
+    let joined: string;
     if (prevRaw.includes(notesAnchor) || prevRaw.includes("\n## 任务笔记\n")) {
-      nextRaw = `${prevRaw.trimEnd()}\n\n${body}\n`;
+      joined = `${prevRaw.trimEnd()}\n\n${body}\n`;
     } else {
-      nextRaw = `${prevRaw.trimEnd()}\n\n${notesAnchor}\n## 任务笔记\n\n${body}\n`;
+      joined = `${prevRaw.trimEnd()}\n\n${notesAnchor}\n## 任务笔记\n\n${body}\n`;
     }
+    const nextRaw = this.touchProjectMetaUpdated(joined, now);
     this.recordHistory("append_project_note", id, prevRaw, nextRaw);
     this.atomicWrite(filePath, nextRaw);
-    this.recordProjectNoteFootprint(id, meta.title || id, body);
+    this.recordProjectNoteFootprint(id, meta.title || id, body, now);
     return { id, appended: body };
   }
 }

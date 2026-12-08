@@ -182,9 +182,23 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
   onClose
 }) => {
   const [draftLog, setDraftLog] = useState("");
+  const [flipUp, setFlipUp] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const logInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (variant !== "popover") {
+      setFlipUp(false);
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      const rect = cardRef.current?.getBoundingClientRect();
+      if (rect && rect.bottom > window.innerHeight - 16 && rect.top > 220) {
+        setFlipUp(true);
+      }
+    });
+  }, [variant, line.id]);
 
   useEffect(() => {
     window.requestAnimationFrame(() => {
@@ -458,7 +472,9 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
   if (variant === "popover") {
     return (
       <div
-        className={`absolute ${popoverAlign === "left" ? "left-0" : "right-1"} top-full mt-1 z-40 w-[340px] max-w-[88vw] rounded-xl shadow-2xl`}
+        className={`absolute ${popoverAlign === "left" ? "left-0" : "right-1"} ${
+          flipUp ? "bottom-full mb-1" : "top-full mt-1"
+        } z-40 w-[340px] max-w-[88vw] rounded-xl shadow-2xl`}
       >
         {innerCard}
       </div>
