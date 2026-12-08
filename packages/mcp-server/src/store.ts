@@ -1376,6 +1376,9 @@ export class FlowNoteStore {
     let maxFpMs = 0;
     for (const fp of projectFootprints) {
       for (const it of fp.items) {
+        // Pure line-edit fallback timestamps (`updated`) are not real progress events
+        // and must not falsely trigger post-cutoff reminders.
+        if (it.isFallbackTs && it.tsSource === "updated") continue;
         const ms = this.parseFootprintStampMs(it.ts, date);
         if (ms > maxFpMs) maxFpMs = ms;
       }
@@ -1430,15 +1433,22 @@ export class FlowNoteStore {
 
   private parseFootprintStampMs(stamp: string | undefined, fallbackDate: string): number {
     if (!stamp) return 0;
-    const s = stamp.trim().replace("T", " ");
-    const fullMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{1,2}):(\d{2}))?/);
+    const rawTrim = stamp.trim();
+    // Respect explicit ISO timezone suffixes (e.g. "2026-12-07T09:13:00Z" or "+08:00")
+    if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(rawTrim)) {
+      const parsedUtc = Date.parse(rawTrim);
+      if (Number.isFinite(parsedUtc)) return parsedUtc;
+    }
+    const s = rawTrim.replace("T", " ");
+    const fullMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
     if (fullMatch) {
       const y = Number(fullMatch[1]);
       const m = Number(fullMatch[2]) - 1;
       const d = Number(fullMatch[3]);
       const hh = fullMatch[4] !== undefined ? Number(fullMatch[4]) : 0;
       const mm = fullMatch[5] !== undefined ? Number(fullMatch[5]) : 0;
-      return new Date(y, m, d, hh, mm, 0, 0).getTime();
+      const ss = fullMatch[6] !== undefined ? Number(fullMatch[6]) : 0;
+      return new Date(y, m, d, hh, mm, ss, 0).getTime();
     }
     const mdMatch = s.match(/^(\d{1,2})\.(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/);
     if (mdMatch && DATE_RE.test(fallbackDate)) {

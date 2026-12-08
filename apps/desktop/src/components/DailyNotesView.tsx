@@ -149,26 +149,58 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
 
   // Codex D: Detect project footprints / logs recorded AFTER the daily note's saved snapshot cutoff
   const postCutoffProgress = useMemo(() => {
-    if (!hasSavedNote || !savedNoteCutoff) return [] as Array<{ projectTitle: string; stamp: string; timeHHMM: string; summary: string }>;
-    const yearPrefix = selectedYmd.slice(0, 4);
-    const normalizeStamp = (raw: string | undefined): string | null => {
+    if (!hasSavedNote || !savedNoteCutoff) return [] as Array<{ projectTitle: string; stampMs: number; timeHHMM: string; summary: string }>;
+    const yearPrefix = Number(selectedYmd.slice(0, 4));
+    const parseStampMs = (raw: string | undefined): number | null => {
       if (!raw) return null;
       const s = raw.trim();
-      const full = s.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
-      if (full) return `${full[1]}-${full[2]}-${full[3]} ${full[4]}`;
-      const md = s.match(/^(\d{1,2})\.(\d{1,2})\s+(\d{2}:\d{2})/);
-      if (md) return `${yearPrefix}-${md[1].padStart(2, "0")}-${md[2].padStart(2, "0")} ${md[3]}`;
+      if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+        const ms = Date.parse(s);
+        return Number.isFinite(ms) ? ms : null;
+      }
+      const norm = s.replace("T", " ");
+      const full = norm.match(/^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+      if (full) {
+        return new Date(
+          Number(full[1]),
+          Number(full[2]) - 1,
+          Number(full[3]),
+          full[4] !== undefined ? Number(full[4]) : 0,
+          full[5] !== undefined ? Number(full[5]) : 0,
+          full[6] !== undefined ? Number(full[6]) : 0,
+          0
+        ).getTime();
+      }
+      const md = norm.match(/^(\d{1,2})\.(\d{1,2})\s+(\d{1,2}):(\d{2})/);
+      if (md && Number.isFinite(yearPrefix)) {
+        return new Date(
+          yearPrefix,
+          Number(md[1]) - 1,
+          Number(md[2]),
+          Number(md[3]),
+          Number(md[4]),
+          0,
+          0
+        ).getTime();
+      }
       return null;
     };
-    const cutoffNorm = normalizeStamp(savedNoteCutoff);
-    if (!cutoffNorm) return [];
+    const formatHHMM = (ms: number): string => {
+      const dt = new Date(ms);
+      return `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+    };
+
+    const cutoffMs = parseStampMs(savedNoteCutoff);
+    if (cutoffMs === null) return [];
 
     const groups = buildDayProjectFootprintGroups(selectedYmd, projects, dayFootprints);
-    const out: Array<{ projectTitle: string; stamp: string; timeHHMM: string; summary: string }> = [];
+    const out: Array<{ projectTitle: string; stampMs: number; timeHHMM: string; summary: string }> = [];
     for (const g of groups) {
       for (const it of g.items) {
-        const norm = normalizeStamp(it.fullStamp);
-        if (norm && norm > cutoffNorm) {
+        // Pure line-edit fallback timestamps (`updated`) are not real progress events
+        if (it.isFallbackTs && it.tsSource === "updated") continue;
+        const ms = parseStampMs(it.fullStamp);
+        if (ms !== null && ms > cutoffMs) {
           const stateLabel =
             it.recordedState === "done"
               ? "完成"
@@ -180,46 +212,56 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
           const srcHint = it.isFallbackTs ? `（${it.tsSource === "updated" ? "更新" : "创建"}）` : "";
           out.push({
             projectTitle: g.projectTitle,
-            stamp: norm,
-            timeHHMM: it.timeHHMM || norm.slice(11, 16),
+            stampMs: ms,
+            timeHHMM: it.timeHHMM || formatHHMM(ms),
             summary: `[${stateLabel}${srcHint}] ${it.fullLabel}`
           });
         }
       }
       for (const lg of g.logsToday) {
-        const norm = normalizeStamp(lg.ts);
-        if (norm && norm > cutoffNorm) {
+        const ms = parseStampMs(lg.ts);
+        if (ms !== null && ms > cutoffMs) {
           out.push({
             projectTitle: g.projectTitle,
-            stamp: norm,
-            timeHHMM: lg.timeHHMM || norm.slice(11, 16),
+            stampMs: ms,
+            timeHHMM: lg.timeHHMM || formatHHMM(ms),
             summary: `[手记] ${lg.text}`
           });
         }
       }
       if (g.noteUpdate) {
-        const norm = normalizeStamp(g.noteUpdate.ts);
-        if (norm && norm > cutoffNorm) {
+        const ms = parseStampMs(g.noteUpdate.ts);
+        if (ms !== null && ms > cutoffMs) {
           out.push({
             projectTitle: g.projectTitle,
-            stamp: norm,
-            timeHHMM: g.noteUpdate.timeHHMM || norm.slice(11, 16),
+            stampMs: ms,
+            timeHHMM: g.noteUpdate.timeHHMM || formatHHMM(ms),
             summary: g.noteUpdate.heading ? `[笔记更新] ${g.noteUpdate.heading}` : "[笔记更新]"
           });
         }
       }
     }
-    out.sort((a, b) => a.stamp.localeCompare(b.stamp));
+    out.sort((a, b) => a.stampMs - b.stampMs);
     return out;
   }, [hasSavedNote, savedNoteCutoff, selectedYmd, projects, dayFootprints]);
 
   const savedCutoffLabel = useMemo(() => {
     if (!savedNoteCutoff) return "";
-    if (savedNoteCutoff.startsWith(selectedYmd + " ")) {
-      return savedNoteCutoff.slice(11, 16);
+    const s = savedNoteCutoff.trim();
+    if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+      const ms = Date.parse(s);
+      if (Number.isFinite(ms)) {
+        const dt = new Date(ms);
+        const ymd = formatYMD(dt);
+        const hhmm = `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+        return ymd === selectedYmd ? hhmm : `${shortMD(ymd)} ${hhmm}`;
+      }
     }
-    const m = savedNoteCutoff.match(/^\d{4}-(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
-    return m ? `${m[1]}.${m[2]} ${m[3]}` : savedNoteCutoff;
+    if (s.startsWith(selectedYmd + " ")) {
+      return s.slice(11, 16);
+    }
+    const m = s.match(/^\d{4}-(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
+    return m ? `${m[1]}.${m[2]} ${m[3]}` : s;
   }, [savedNoteCutoff, selectedYmd]);
 
   // Zero-disk-write auto-refinement preview:

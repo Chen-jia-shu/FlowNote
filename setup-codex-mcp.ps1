@@ -1,7 +1,8 @@
-# FlowNote Codex MCP 一键接入 / 升级脚本
+﻿# FlowNote Codex MCP 一键接入 / 升级脚本
 # 1. 自动按 FlowNote 四级规则解析实际数据目录（显式参数 > FLOWNOTE_DIR > ~/.timeflow-config.json > 已有 ~/FlowNote 否则 ~/Timeflow）
 # 2. 同时识别 [mcp_servers.flownote] 与旧版 [mcp_servers.timeflow]，修改前对照展示 args 与 FLOWNOTE_DIR，确认后再复制并双项同步更新
 # 3. 固定落盘到 <DataDir>/mcp/flownote-mcp.mjs（若移动便携包目录，桌面端启动时也会自动同步该文件，Codex 永不断连）
+# 4. 本脚本使用 UTF-8 with BOM 保存，完全兼容 Windows PowerShell 5.1 与 PowerShell 7+
 param(
     [string]$FlowNoteDir = "",
     [switch]$Force
@@ -38,6 +39,56 @@ function Resolve-FlowNoteDataDir {
         return $LegacyDefault
     }
     return $NewDefault
+}
+
+function Get-TomlSectionSpan {
+    param(
+        [string]$Content,
+        [string]$SectionHeader
+    )
+
+    $EscHeader = [regex]::Escape($SectionHeader)
+    $HdrMatch = [regex]::Match($Content, "(?m)^$EscHeader[ \t]*\r?$")
+    if (-not $HdrMatch.Success) {
+        return $null
+    }
+    $StartIdx = $HdrMatch.Index
+    $HeaderEndIdx = $HdrMatch.Index + $HdrMatch.Length
+    $NextHdrMatch = [regex]::Match($Content.Substring($HeaderEndIdx), "(?m)^\[[^\r\n]+\][ \t]*\r?$")
+    $EndIdx = if ($NextHdrMatch.Success) { $HeaderEndIdx + $NextHdrMatch.Index } else { $Content.Length }
+    return @{
+        Start      = $StartIdx
+        HeaderEnd  = $HeaderEndIdx
+        End        = $EndIdx
+        Body       = $Content.Substring($HeaderEndIdx, $EndIdx - $HeaderEndIdx)
+        Full       = $Content.Substring($StartIdx, $EndIdx - $StartIdx)
+    }
+}
+
+function Set-TomlSectionKey {
+    param(
+        [string]$Content,
+        [string]$SectionHeader,
+        [string]$KeyName,
+        [string]$KeyAssignmentLine
+    )
+
+    $Span = Get-TomlSectionSpan -Content $Content -SectionHeader $SectionHeader
+    if (-not $Span) {
+        return $Content.TrimEnd() + "`n`n$SectionHeader`n$KeyAssignmentLine`n"
+    }
+
+    $EscKey = [regex]::Escape($KeyName)
+    $Body = $Span.Body
+    $KeyMatch = [regex]::Match($Body, "(?m)^([ \t]*$EscKey[ \t]*=[ \t]*)([^\r\n]*)")
+    if ($KeyMatch.Success) {
+        $NewBody = $Body.Substring(0, $KeyMatch.Index) + $KeyAssignmentLine + $Body.Substring($KeyMatch.Index + $KeyMatch.Length)
+        return $Content.Substring(0, $Span.HeaderEnd) + $NewBody + $Content.Substring($Span.End)
+    }
+
+    # Section exists but lacks the key: insert directly after section header line (never duplicate header)
+    $Inserted = "`n$KeyAssignmentLine"
+    return $Content.Substring(0, $Span.HeaderEnd) + $Inserted + $Body + $Content.Substring($Span.End)
 }
 
 $ResolvedDataDir = Resolve-FlowNoteDataDir -ExplicitDir $FlowNoteDir
@@ -95,21 +146,25 @@ function Copy-StableMcp {
 if (Test-Path $ConfigPath) {
     $Existing = Get-Content $ConfigPath -Raw -Encoding UTF8
     $ServerName = $null
-    if ($Existing -match "\[mcp_servers\.flownote\]") {
+    if ($Existing -match "(?m)^\[mcp_servers\.flownote\][ \t]*\r?$") {
         $ServerName = "flownote"
-    } elseif ($Existing -match "\[mcp_servers\.timeflow\]") {
+    } elseif ($Existing -match "(?m)^\[mcp_servers\.timeflow\][ \t]*\r?$") {
         $ServerName = "timeflow"
     }
 
     if ($ServerName) {
-        $EscName = [regex]::Escape($ServerName)
-        $CurArgsMatch = [regex]::Match($Existing, "\[mcp_servers\.$EscName\][\s\S]*?args\s*=\s*\[([^\]]*)\]")
-        $CurArgs = if ($CurArgsMatch.Success) { $CurArgsMatch.Groups[1].Value.Trim() } else { "（未解析到 args）" }
+        $MainHeader = "[mcp_servers.$ServerName]"
+        $EnvHeader = "[mcp_servers.$ServerName.env]"
 
-        $CurDirMatch = [regex]::Match($Existing, "\[mcp_servers\.$EscName\.env\][\s\S]*?FLOWNOTE_DIR\s*=\s*`"([^`"]*)`"")
-        $CurDataDir = if ($CurDirMatch.Success) { $CurDirMatch.Groups[1].Value.Trim() } else { "（未配置 FLOWNOTE_DIR）" }
+        $MainSpan = Get-TomlSectionSpan -Content $Existing -SectionHeader $MainHeader
+        $CurArgsMatch = if ($MainSpan) { [regex]::Match($MainSpan.Body, "(?m)^[ \t]*args[ \t]*=[ \t]*\[([^\]]*)\]") } else { $null }
+        $CurArgs = if ($CurArgsMatch -and $CurArgsMatch.Success) { $CurArgsMatch.Groups[1].Value.Trim() } else { "（未解析到 args）" }
 
-        Write-Host "检测到 ~/.codex/config.toml 中已有 [mcp_servers.$ServerName] 入口:" -ForegroundColor Yellow
+        $EnvSpan = Get-TomlSectionSpan -Content $Existing -SectionHeader $EnvHeader
+        $CurDirMatch = if ($EnvSpan) { [regex]::Match($EnvSpan.Body, "(?m)^[ \t]*FLOWNOTE_DIR[ \t]*=[ \t]*[`"']([^`"']*)[`"']") } else { $null }
+        $CurDataDir = if ($CurDirMatch -and $CurDirMatch.Success) { $CurDirMatch.Groups[1].Value.Trim() } else { "（未配置 FLOWNOTE_DIR）" }
+
+        Write-Host "检测到 ~/.codex/config.toml 中已有 $MainHeader 入口:" -ForegroundColor Yellow
         Write-Host "  当前 args         = [$CurArgs]" -ForegroundColor Yellow
         Write-Host "  目标 args         = [`"$McpEntry`"]" -ForegroundColor Cyan
         Write-Host "  当前 FLOWNOTE_DIR = $CurDataDir" -ForegroundColor Yellow
@@ -133,21 +188,19 @@ if (Test-Path $ConfigPath) {
             }
         }
 
-        Copy-StableMcp
-        $Updated = [regex]::Replace(
-            $Existing,
-            "(\[mcp_servers\.$EscName\][\s\S]*?args\s*=\s*\[`")[^`"]+(`"\])",
-            "`${1}$McpEntry`${2}"
-        )
-        if ($CurDirMatch.Success) {
-            $Updated = [regex]::Replace(
-                $Updated,
-                "(\[mcp_servers\.$EscName\.env\][\s\S]*?FLOWNOTE_DIR\s*=\s*`")[^`"]*(`")",
-                "`${1}$DataDir`${2}"
-            )
-        } else {
-            $Updated = $Updated.TrimEnd() + "`n`n[mcp_servers.$ServerName.env]`nFLOWNOTE_DIR = `"$DataDir`"`n"
+        $Updated = Set-TomlSectionKey -Content $Existing -SectionHeader $MainHeader -KeyName "args" -KeyAssignmentLine "args = [`"$McpEntry`"]"
+        $Updated = Set-TomlSectionKey -Content $Updated -SectionHeader $EnvHeader -KeyName "FLOWNOTE_DIR" -KeyAssignmentLine "FLOWNOTE_DIR = `"$DataDir`""
+
+        # 自检：确保目标主表与 .env 表均只出现 1 次，杜绝生成重复表头导致 TOML 失效
+        $EscMain = [regex]::Escape($MainHeader)
+        $EscEnv = [regex]::Escape($EnvHeader)
+        $MainCount = ([regex]::Matches($Updated, "(?m)^$EscMain[ \t]*\r?$")).Count
+        $EnvCount = ([regex]::Matches($Updated, "(?m)^$EscEnv[ \t]*\r?$")).Count
+        if (($MainCount -ne 1) -or ($EnvCount -ne 1)) {
+            throw "配置自检未通过：$MainHeader 出现 $MainCount 次、$EnvHeader 出现 $EnvCount 次，已中止写入以保护 ~/.codex/config.toml。"
         }
+
+        Copy-StableMcp
         $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllText($ConfigPath, $Updated, $Utf8NoBom)
         Write-Host "已同步最新版 MCP 并更新 ~/.codex/config.toml（args + FLOWNOTE_DIR）✓" -ForegroundColor Green

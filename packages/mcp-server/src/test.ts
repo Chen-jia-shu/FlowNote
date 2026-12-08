@@ -1519,6 +1519,105 @@ test("v2.7.0: Codex D dailyNoteUpdatedAt and hasFootprintsAfterDailyNote detect 
   }
 });
 
+test("v2.7.7: fallback line-edit updated timestamps do not trigger post-cutoff reminder, and ISO Z/offset dailyNoteSavedAt preserves timezone", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v277-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const dec5 = "2026-12-05";
+    const dailyPath = path.join(store.dailyDir, `${dec5}.md`);
+    const projPath = path.join(store.projectsDir, "proj_edit_only.md");
+
+    fs.writeFileSync(
+      dailyPath,
+      [
+        "- [x] 常规检查",
+        "",
+        "<!-- flownote:day-note -->",
+        "## 当日随记",
+        "",
+        "15:18 日结快照。",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // 1. Cutoff at local 15:18; an older doing task only bumps `updated` to 20:26 (no explicit doing/done)
+    fs.writeFileSync(
+      path.join(store.metaDir, "settings.json"),
+      JSON.stringify({ dailyNoteSavedAt: { [dec5]: "2026-12-05 15:18" } }, null, 2),
+      "utf8"
+    );
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 长任务",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [-] 旧任务仅编辑行更新时间 <!-- id:ln_upd_only --> <!-- created:2026-12-01 10:00 --> <!-- updated:2026-12-05 20:26 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    const fullEditOnly = store.getDayFull(dec5);
+    assert.equal(
+      fullEditOnly.hasFootprintsAfterDailyNote,
+      false,
+      "Pure fallback `updated` edit after cutoff must NOT trigger hasFootprintsAfterDailyNote"
+    );
+
+    // 2. Adding an explicit progress event (`done:2026-12-05 18:45`) MUST trigger hasFootprintsAfterDailyNote
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 长任务",
+        "<!-- project-meta: created=2026-11-20T09:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [-] 旧任务仅编辑行更新时间 <!-- id:ln_upd_only --> <!-- created:2026-12-01 10:00 --> <!-- updated:2026-12-05 20:26 -->",
+        "- [x] 真实完成的子任务 <!-- id:ln_real_done --> <!-- created:2026-12-01 10:00 --> <!-- done:2026-12-05 18:45 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    const fullRealProgress = store.getDayFull(dec5);
+    assert.equal(fullRealProgress.hasFootprintsAfterDailyNote, true);
+
+    // 3. Explicit UTC ISO `Z` cutoff representing local 19:30 (strictly AFTER 18:45) must preserve exact UTC instant
+    const local1930IsoUtc = new Date(2026, 11, 5, 19, 30, 0, 0).toISOString();
+    assert.ok(local1930IsoUtc.endsWith("Z"));
+    fs.writeFileSync(
+      path.join(store.metaDir, "settings.json"),
+      JSON.stringify({ dailyNoteSavedAt: { [dec5]: local1930IsoUtc } }, null, 2),
+      "utf8"
+    );
+    const fullWithUtcCutoff = store.getDayFull(dec5);
+    assert.equal(fullWithUtcCutoff.dailyNoteUpdatedAt, local1930IsoUtc);
+    assert.equal(
+      fullWithUtcCutoff.hasFootprintsAfterDailyNote,
+      false,
+      "UTC ISO cutoff after 18:45 must not be shifted to local wall-clock hours"
+    );
+
+    // 4. Explicit timezone offset (+08:00) representing an instant strictly BEFORE local 18:45
+    const beforeMs = new Date(2026, 11, 5, 17, 0, 0, 0).getTime();
+    const plus8 = new Date(beforeMs + 8 * 3600 * 1000);
+    const pad2 = (n: number) => String(n).padStart(2, "0");
+    const isoPlus8 = `${plus8.getUTCFullYear()}-${pad2(plus8.getUTCMonth() + 1)}-${pad2(plus8.getUTCDate())}T${pad2(plus8.getUTCHours())}:${pad2(plus8.getUTCMinutes())}:00+08:00`;
+    fs.writeFileSync(
+      path.join(store.metaDir, "settings.json"),
+      JSON.stringify({ dailyNoteSavedAt: { [dec5]: isoPlus8 } }, null, 2),
+      "utf8"
+    );
+    const fullWithOffsetCutoff = store.getDayFull(dec5);
+    assert.equal(fullWithOffsetCutoff.dailyNoteUpdatedAt, new Date(beforeMs).toISOString());
+    assert.equal(fullWithOffsetCutoff.hasFootprintsAfterDailyNote, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 
