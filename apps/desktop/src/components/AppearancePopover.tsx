@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from "react";
-import type { AiApiConfig, AppSettings, FontProfile } from "../types";
+import React, { useEffect, useRef, useState } from "react";
+import type { AiApiConfig, AppSettings, FontProfile, FrostedGlassLevel, ThemeCategory } from "../types";
 import type { TextSelectionState } from "../inlineFormat";
 import {
   CURATED_THEMES,
+  FROSTED_GLASS_LEVELS,
+  THEME_CATEGORIES,
   THEME_PRESETS,
   buildEffectiveFontFamily,
   getCuratedThemeTokens,
@@ -75,7 +77,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.8");
+  const [appVersion, setAppVersion] = useState<string>("2.7.9");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -89,6 +91,8 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   const [updateErr, setUpdateErr] = useState<string | null>(null);
   const [aiTesting, setAiTesting] = useState(false);
   const [aiStatus, setAiStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [openThemeFolder, setOpenThemeFolder] = useState<ThemeCategory | null>(null);
+  const folderCloseTimerRef = useRef<number | null>(null);
   const [openFold, setOpenFold] = useState<Record<FoldSection, boolean>>({
     theme: false,
     font: false,
@@ -99,6 +103,25 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     reminder: false,
     ai: false
   });
+
+  const cancelFolderClose = () => {
+    if (folderCloseTimerRef.current !== null) {
+      window.clearTimeout(folderCloseTimerRef.current);
+      folderCloseTimerRef.current = null;
+    }
+  };
+
+  const scheduleFolderClose = () => {
+    cancelFolderClose();
+    folderCloseTimerRef.current = window.setTimeout(() => {
+      setOpenThemeFolder(null);
+      folderCloseTimerRef.current = null;
+    }, 150);
+  };
+
+  useEffect(() => {
+    return () => cancelFolderClose();
+  }, []);
 
   const isBusyModal = installingUpdate || dirBusy || Boolean(pendingDir);
 
@@ -130,9 +153,9 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
           ?.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 60);
     } else if (focusTabSignal.tab === "header" || focusTabSignal.tab === "bg" || focusTabSignal.tab === "text") {
-      setOpenFold((prev) => ({ ...prev, theme: true }));
+      setOpenThemeFolder(resolveCuratedTheme(settings.uiTheme).category);
     }
-  }, [focusTabSignal]);
+  }, [focusTabSignal, settings.uiTheme]);
 
   const toggleFold = (key: FoldSection) => {
     setOpenFold((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -169,7 +192,13 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   const bgIsLight = isLightColor(settings.bgColor);
   const currentMode: "light" | "dark" = settings.uiMode ?? (bgIsLight ? "light" : "dark");
   const currentTheme = resolveCuratedTheme(settings.uiTheme);
-  const tokens = getCuratedThemeTokens(currentTheme.id, bgIsLight);
+  const currentFrost: FrostedGlassLevel = settings.frostedGlass ?? "medium";
+  const tokens = getCuratedThemeTokens(
+    currentTheme.id,
+    bgIsLight,
+    settings.bgOpacity,
+    currentFrost
+  );
   const currentFont =
     allFonts.find((f) => f.id === settings.fontId) ||
     allFonts.find((f) => f.id === "std-kai") ||
@@ -201,7 +230,6 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
       headerColor: preset.headerColor,
       bgColor: preset.bgColor,
       textColor: null,
-      bgOpacity: preset.bgOpacity,
       bgImage: null
     });
   };
@@ -344,20 +372,57 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     window.addEventListener("mouseup", onUp);
   };
 
-  const renderSwatch = (shell: string, solid: string, border: string, accent: string) => (
+  const renderSwatch = (shell: string, canvas: string, border: string, accent: string) => (
     <span
-      className="w-[18px] h-[18px] rounded-[6px] inline-flex items-center justify-center shrink-0 overflow-hidden"
+      className="w-[20px] h-[16px] rounded-[6px] p-[2px] inline-flex items-center justify-center shrink-0 overflow-hidden"
       style={{
-        background: shell.startsWith("linear-gradient") ? shell : solid,
+        background: shell,
         border: `1px solid ${border}`
       }}
     >
       <span
-        className="w-[7px] h-[7px] rounded-full"
-        style={{ backgroundColor: accent }}
-      />
+        className="w-full h-full rounded-[3.5px] inline-flex items-center justify-center"
+        style={{ background: canvas }}
+      >
+        <span
+          className="w-[6px] h-[6px] rounded-full"
+          style={{ backgroundColor: accent }}
+        />
+      </span>
     </span>
   );
+
+  const renderFolderIcon2x2 = (catId: ThemeCategory) => {
+    const sampleThemes = CURATED_THEMES.filter((t) => t.category === catId).slice(0, 4);
+    return (
+      <span
+        className="w-[24px] h-[24px] rounded-[7.5px] p-[2.5px] grid grid-cols-2 grid-rows-2 gap-[2px] shrink-0"
+        style={{
+          backgroundColor: tokens.cardBg,
+          border: `1px solid ${tokens.border}`
+        }}
+      >
+        {sampleThemes.map((t) => {
+          const p = currentMode === "light" ? t.light : t.dark;
+          return (
+            <span
+              key={t.id}
+              className="rounded-[3px] flex items-center justify-center overflow-hidden"
+              style={{
+                background: p.shell,
+                border: `0.5px solid ${p.border}`
+              }}
+            >
+              <span
+                className="w-[4.5px] h-[4.5px] rounded-full"
+                style={{ backgroundColor: p.accent }}
+              />
+            </span>
+          );
+        })}
+      </span>
+    );
+  };
 
   const renderSwitch = (checked: boolean, onToggle: () => void) => (
     <button
@@ -385,10 +450,10 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     color: tokens.text,
     boxShadow:
       tokens.mode === "light"
-        ? "0 14px 36px rgba(20, 20, 30, 0.14), 0 2px 6px rgba(20, 20, 30, 0.06)"
-        : "0 18px 44px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3)",
-    backdropFilter: "blur(20px)",
-    WebkitBackdropFilter: "blur(20px)",
+        ? `0 14px 36px rgba(20, 20, 30, 0.14), 0 2px 6px rgba(20, 20, 30, 0.06), ${tokens.glassRimShadow}`
+        : `0 18px 44px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32), ${tokens.glassRimShadow}`,
+    backdropFilter: tokens.backdropBlurCss,
+    WebkitBackdropFilter: tokens.backdropBlurCss,
     ["--ap-text" as any]: tokens.text,
     ["--ap-muted" as any]: tokens.muted,
     ["--ap-border" as any]: tokens.border,
@@ -410,6 +475,13 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
       className={containerClass}
       style={panelStyle}
     >
+      {tokens.frostGrainOpacity > 0 && (
+        <div
+          className="frost-grain absolute inset-0 z-0"
+          style={{ opacity: tokens.frostGrainOpacity }}
+        />
+      )}
+
       {/* Native Resize Handles when rendered as standalone floating Tauri window */}
       {standalone && isTauriRuntime() && (
         <>
@@ -427,7 +499,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
         onMouseDown={startWebDrag}
         onDoubleClick={() => !standalone && setDragOffset({ x: 0, y: 0 })}
         title={standalone ? "拖动移动窗口" : "拖动移动 · 双击复位"}
-        className="ap-divide flex items-center justify-between px-4 py-2.5 border-b shrink-0 cursor-move select-none"
+        className="relative z-10 ap-divide flex items-center justify-between px-4 py-2.5 border-b shrink-0 cursor-move select-none"
       >
         <span data-tauri-drag-region={standalone ? true : undefined} className="font-semibold text-[13px] tracking-tight leading-tight">
           设置
@@ -438,13 +510,13 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
       </div>
 
       {/* Grouped Card Settings Body */}
-      <div className="flex-1 overflow-y-auto fine-scroll p-3.5 space-y-3.5">
+      <div className="relative z-10 flex-1 overflow-y-auto fine-scroll p-3.5 space-y-3.5">
         <DoneStampFilterDefs />
 
         {/* Group 1: 外观与排版 */}
         <div className="space-y-1.5">
           <div className="px-1 text-[10.5px] font-medium ap-muted">外观与排版</div>
-          <div className="ap-group">
+          <div className="ap-group ap-group-open">
             {/* Light / Dark Mode */}
             <div className="ap-row">
               <span>配色模式</span>
@@ -475,47 +547,163 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               </div>
             </div>
 
-            {/* Collapsible Theme Selector (Centered Dot Swatches) */}
-            <div className="ap-row-border">
-              <button
-                type="button"
-                onClick={() => toggleFold("theme")}
-                className="ap-row ap-row-btn"
-              >
+            {/* Phone-App Folder Style Hover Theme Picker (流光 / 臻彩 / 素雅) */}
+            <div
+              className="ap-row-border relative px-3 py-2.5"
+              onMouseEnter={cancelFolderClose}
+              onMouseLeave={scheduleFolderClose}
+            >
+              <div className="flex items-center justify-between mb-2">
                 <span>主题</span>
                 <span className="inline-flex items-center gap-1.5">
-                  {renderSwatch(activePal.shell, activePal.solid, activePal.border, activePal.accent)}
+                  {renderSwatch(activePal.shell, activePal.canvas, activePal.border, activePal.accent)}
                   <span className="text-[11.5px] font-medium">{currentTheme.name}</span>
-                  <span className="text-[10px] ap-muted">{openFold.theme ? "▾" : "▸"}</span>
                 </span>
-              </button>
-              {openFold.theme && (
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {THEME_CATEGORIES.map((cat) => {
+                  const hasActive = currentTheme.category === cat.id;
+                  const isOpen = openThemeFolder === cat.id;
+                  const highlight = isOpen || hasActive;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onMouseEnter={() => {
+                        cancelFolderClose();
+                        setOpenThemeFolder(cat.id);
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        cancelFolderClose();
+                        setOpenThemeFolder((prev) => (prev === cat.id ? null : cat.id));
+                      }}
+                      className="flex items-center gap-1.5 px-2 py-1.5 rounded-xl cursor-pointer transition-all text-left"
+                      style={{
+                        backgroundColor: highlight ? tokens.accentSoft : tokens.popoverBg,
+                        border: `1px solid ${highlight ? tokens.accent : tokens.border}`,
+                        color: highlight ? tokens.accent : tokens.text,
+                        fontWeight: highlight ? 600 : 500
+                      }}
+                    >
+                      {renderFolderIcon2x2(cat.id)}
+                      <span className="text-[11.5px] leading-none">{cat.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {openThemeFolder && (
                 <div
-                  className="px-2.5 pb-2.5 pt-2 border-t ap-divide"
-                  style={{ backgroundColor: tokens.popoverBg }}
+                  className="absolute left-2 right-2 top-full -mt-0.5 pt-1.5 z-50"
+                  onMouseEnter={cancelFolderClose}
+                  onMouseLeave={scheduleFolderClose}
                 >
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {CURATED_THEMES.map((t) => {
-                      const pal = currentMode === "light" ? t.light : t.dark;
-                      const active = currentTheme.id === t.id;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => applyCuratedTheme(t.id, currentMode)}
-                          className={`${btn(active)} flex items-center gap-2 py-1.5 px-2 rounded-lg cursor-pointer`}
-                        >
-                          {renderSwatch(pal.shell, pal.solid, pal.border, pal.accent)}
-                          <span className="text-[11.5px] leading-none truncate">{t.name}</span>
-                        </button>
-                      );
-                    })}
+                  <div
+                    className="tf-folder-pop rounded-2xl p-2 shadow-2xl"
+                    style={{
+                      backgroundColor:
+                        currentMode === "light"
+                          ? "rgba(255, 255, 255, 0.94)"
+                          : "rgba(22, 26, 36, 0.95)",
+                      border: `1px solid ${tokens.border}`,
+                      backdropFilter: "blur(26px) saturate(180%)",
+                      WebkitBackdropFilter: "blur(26px) saturate(180%)",
+                      boxShadow:
+                        currentMode === "light"
+                          ? "0 18px 40px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08)"
+                          : "0 22px 48px rgba(0, 0, 0, 0.62), 0 2px 8px rgba(0, 0, 0, 0.36)"
+                    }}
+                  >
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {CURATED_THEMES.filter((t) => t.category === openThemeFolder).map((t) => {
+                        const pal = currentMode === "light" ? t.light : t.dark;
+                        const active = currentTheme.id === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              applyCuratedTheme(t.id, currentMode);
+                              setOpenThemeFolder(null);
+                            }}
+                            className="flex items-center gap-1.5 py-1.5 px-2 rounded-xl cursor-pointer transition-all text-left hover:scale-[1.02]"
+                            style={{
+                              backgroundColor: active ? pal.soft : tokens.cardBg,
+                              border: `1px solid ${active ? pal.accent : tokens.border}`,
+                              color: active ? pal.accent : tokens.text,
+                              fontWeight: active ? 600 : 400
+                            }}
+                          >
+                            {renderSwatch(pal.shell, pal.canvas, pal.border, pal.accent)}
+                            <span className="text-[11.5px] leading-none truncate">{t.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Collapsible Font Selector (6 Curated Fonts + Custom Fonts) */}
+            {/* Global Opacity Slider & Adjustable Frosted Glass Level */}
+            <div className="ap-row-border px-3 py-2.5 space-y-2.5">
+              <label className="block space-y-1">
+                <div className="flex items-center justify-between text-[11.5px]">
+                  <span>全局透明度</span>
+                  <span className="tabular-nums font-semibold text-[11px]" style={{ color: tokens.accent }}>
+                    {settings.bgOpacity}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={45}
+                  max={100}
+                  step={1}
+                  value={settings.bgOpacity}
+                  onChange={(e) => onUpdate({ bgOpacity: Number(e.target.value) })}
+                  className="slim-range w-full"
+                />
+              </label>
+
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span className="text-[11.5px] shrink-0">磨砂玻璃</span>
+                <div
+                  className="grid grid-cols-4 gap-0.5 p-0.5 rounded-lg flex-1 max-w-[186px] text-[10.5px]"
+                  style={{
+                    backgroundColor: tokens.popoverBg,
+                    border: `1px solid ${tokens.border}`
+                  }}
+                >
+                  {FROSTED_GLASS_LEVELS.map((lv) => {
+                    const active = currentFrost === lv.id;
+                    return (
+                      <button
+                        key={lv.id}
+                        type="button"
+                        onClick={() => onUpdate({ frostedGlass: lv.id })}
+                        className="py-0.5 rounded-md cursor-pointer transition-colors text-center"
+                        style={
+                          active
+                            ? {
+                                backgroundColor: tokens.accentSoft,
+                                color: tokens.accent,
+                                fontWeight: 600
+                              }
+                            : { color: tokens.muted }
+                        }
+                      >
+                        {lv.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Collapsible Font Selector (3 Curated Fonts + Custom Fonts) */}
             <div className="ap-row-border">
               <button
                 type="button"
@@ -563,7 +751,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                     <span className="flex flex-col">
                       <span className="text-[11px]">英文与数字使用新罗马字体</span>
                       <span className="text-[9.5px] ap-muted" style={{ fontFamily: '"Times New Roman", serif' }}>
-                        Times New Roman · 2026.12.04
+                        Times New Roman · 2026.12.08
                       </span>
                     </span>
                     {renderSwitch(settings.latinTimesNewRoman, () =>
@@ -574,17 +762,17 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               )}
             </div>
 
-            {/* Collapsible Sliders: FontSize, LineHeight, Opacity */}
+            {/* Collapsible Sliders: FontSize, LineHeight */}
             <div className="ap-row-border">
               <button
                 type="button"
                 onClick={() => toggleFold("typo")}
                 className="ap-row ap-row-btn"
               >
-                <span>字号 · 行距 · 透明度</span>
+                <span>字号 · 行距</span>
                 <span className="inline-flex items-center gap-1.5 text-[11px] ap-muted tabular-nums">
                   <span>
-                    {settings.fontSize}px · {settings.lineHeight.toFixed(2)} · {settings.bgOpacity}%
+                    {settings.fontSize}px · {settings.lineHeight.toFixed(2)}
                   </span>
                   <span className="text-[10px]">{openFold.typo ? "▾" : "▸"}</span>
                 </span>
@@ -621,21 +809,6 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       step={0.05}
                       value={settings.lineHeight}
                       onChange={(e) => onUpdate({ lineHeight: Number(e.target.value) })}
-                      className="slim-range w-full"
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <div className="flex justify-between text-[11px] ap-muted">
-                      <span>背景不透明度</span>
-                      <span className="tabular-nums">{settings.bgOpacity}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={55}
-                      max={100}
-                      step={1}
-                      value={settings.bgOpacity}
-                      onChange={(e) => onUpdate({ bgOpacity: Number(e.target.value) })}
                       className="slim-range w-full"
                     />
                   </label>
@@ -843,7 +1016,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   </div>
 
                   <div className="space-y-1 pt-1 border-t border-current/10">
-                    <div className="text-[10.5px] ap-muted">AI 整理随记附加要求（选填）</div>
+                    <div className="text-[10.5px] ap-muted">AI 整理随记 / 课题梳理附加要求（选填）</div>
                     <textarea
                       rows={2}
                       value={settings.memoAiCustomPrompt || ""}

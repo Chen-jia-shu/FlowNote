@@ -13,7 +13,7 @@ import {
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.7.8";
+const MCP_VERSION = "2.7.9";
 
 const server = new McpServer({
   name: "flownote-mcp",

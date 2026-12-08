@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppSettings, FontProfile, ProjectFootprintsMap, ProjectTask } from "../types";
-import { BUILTIN_FONTS, buildEffectiveFontFamily } from "../themes";
+import { BUILTIN_FONTS, buildEffectiveFontFamily, getCuratedThemeTokens } from "../themes";
 import {
   DEFAULT_SETTINGS,
   closeProjectWindow,
@@ -193,8 +193,14 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   );
 
   const bgIsLight = isLightColor(settings.bgColor);
+  const tokens = getCuratedThemeTokens(
+    settings.uiTheme,
+    bgIsLight,
+    settings.bgOpacity,
+    settings.frostedGlass
+  );
   const headerIsLight = isLightColor(settings.headerColor);
-  const effectiveTextColor = settings.textColor || (bgIsLight ? "#1e2022" : "#eceef0");
+  const effectiveTextColor = settings.textColor || tokens.text;
   const stats = useMemo(
     () => computeProjectStats(project?.lines || []),
     [project?.lines]
@@ -207,24 +213,26 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
       }`}
       style={{
         color: effectiveTextColor,
-        backgroundColor: settings.bgImage
-          ? "transparent"
-          : hexToRgba(settings.bgColor, settings.bgOpacity / 100),
-        border: isMaximized
-          ? "none"
-          : bgIsLight
-            ? "1px solid rgba(0,0,0,0.14)"
-            : "1px solid rgba(255,255,255,0.15)",
+        backgroundColor: "transparent",
+        backdropFilter: tokens.backdropBlurCss,
+        WebkitBackdropFilter: tokens.backdropBlurCss,
+        border: isMaximized ? "none" : `1px solid ${tokens.border}`,
         boxShadow: isMaximized
           ? "none"
           : bgIsLight
-            ? "0 10px 24px rgba(20,20,30,0.16), 0 2px 6px rgba(20,20,30,0.08), inset 0 1px 0 rgba(255,255,255,0.12)"
-            : "0 12px 28px rgba(0,0,0,0.42), 0 2px 6px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.08)"
+            ? `0 10px 24px rgba(20,20,30,0.16), 0 2px 6px rgba(20,20,30,0.08), ${tokens.glassRimShadow}`
+            : `0 12px 28px rgba(0,0,0,0.42), 0 2px 6px rgba(0,0,0,0.24), ${tokens.glassRimShadow}`,
+        ["--tf-canvas" as any]: tokens.canvasBg,
+        ["--tf-card" as any]: tokens.cardBg,
+        ["--tf-border" as any]: tokens.border,
+        ["--tf-accent" as any]: tokens.accent,
+        ["--tf-accent-soft" as any]: tokens.accentSoft,
+        ["--tf-muted" as any]: tokens.muted
       }}
     >
       <DoneStampFilterDefs />
 
-      {settings.bgImage && (
+      {settings.bgImage ? (
         <>
           <div
             className="absolute inset-0 bg-cover bg-center pointer-events-none"
@@ -234,6 +242,25 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
             className="absolute inset-0 pointer-events-none"
             style={{ backgroundColor: hexToRgba(settings.bgColor, settings.bgOpacity / 100), zIndex: 1 }}
           />
+        </>
+      ) : (
+        <>
+          <div
+            className="absolute inset-0 z-0 pointer-events-none"
+            style={{ background: tokens.shellBg, opacity: tokens.shellOpacity }}
+          />
+          {tokens.ambientGlowCss !== "none" && (
+            <div
+              className="absolute inset-0 z-0 pointer-events-none"
+              style={{ background: tokens.ambientGlowCss, opacity: tokens.shellOpacity }}
+            />
+          )}
+          {tokens.frostGrainOpacity > 0 && (
+            <div
+              className="frost-grain absolute inset-0 z-0"
+              style={{ opacity: tokens.frostGrainOpacity }}
+            />
+          )}
         </>
       )}
 

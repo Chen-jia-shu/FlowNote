@@ -583,6 +583,28 @@ input[type="range"].slim-range::-webkit-slider-thumb {
   border-radius: 14px;
   overflow: hidden;
 }
+.ap-group-open {
+  overflow: visible;
+}
+.frost-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-size: 140px 140px;
+  pointer-events: none;
+}
+@keyframes tfFolderPop {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+.tf-folder-pop {
+  animation: tfFolderPop 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: top center;
+}
 .ap-row {
   display: flex;
   align-items: center;

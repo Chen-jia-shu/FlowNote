@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   doneTimeLayout: "subline",
   originStampStyle: "stamp-postmark",
   bgOpacity: 97,
+  frostedGlass: "medium",
   bgImage: null,
   pinned: true,
   compactEmpty: true,
@@ -79,8 +80,8 @@ function createStarterNotes(): Record<string, NoteLine[]> {
   const today = getTodayYMD();
   return {
     [today]: [
-      { id: uid(), type: "todo", done: false, html: "欢迎使用 FlowNote！点击左下角「设置」可切换 13 套主题、书法字体与云盘同步目录" },
-      { id: uid(), type: "bullet", done: false, html: "英文与数字如 2026.12.07 / v2.7 默认以 Times New Roman（新罗马字体）渲染" },
+      { id: uid(), type: "todo", done: false, html: "欢迎使用 FlowNote！点击左下角「设置」可切换 23 套主题（流光 / 臻彩 / 素雅）、书法字体与云盘同步目录" },
+      { id: uid(), type: "bullet", done: false, html: "英文与数字如 2026.12.08 / v2.7 默认以 Times New Roman（新罗马字体）渲染" },
       { id: uid(), type: "bullet", done: false, html: "拖动顶栏贴近屏幕左右边缘会自动折叠收起，鼠标移上去即可滑出" }
     ]
   };
@@ -784,7 +785,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.7.8";
+  return "2.7.9";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -799,7 +800,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.7.8");
+  const current = await getAppVersion().catch(() => "2.7.9");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");

@@ -132,9 +132,13 @@ export interface FontProfile {
   customUrl?: string;
 }
 
+export type ThemeCategory = "liuguang" | "zhencai" | "suya";
+export type FrostedGlassLevel = "off" | "soft" | "medium" | "heavy";
+
 export interface ThemePreset {
   id: string;
   num: string;
+  category?: ThemeCategory;
   mode: "light" | "dark";
   name: string;
   tag: string;
@@ -168,6 +172,8 @@ export interface AppSettings {
   doneTimeLayout: DoneTimeLayout;
   originStampStyle: OriginStampStyle;
   bgOpacity: number;
+  /** Adjustable frosted glass texture intensity ("off" | "soft" | "medium" | "heavy", default "medium") */
+  frostedGlass?: FrostedGlassLevel;
   bgImage: string | null;
   pinned: boolean;
   compactEmpty: boolean;

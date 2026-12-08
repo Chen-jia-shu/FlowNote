@@ -3787,7 +3787,12 @@ export default function App() {
   };
 
   const bgIsLight = isLightColor(settings.bgColor);
-  const tokens = getCuratedThemeTokens(settings.uiTheme, bgIsLight);
+  const tokens = getCuratedThemeTokens(
+    settings.uiTheme,
+    bgIsLight,
+    settings.bgOpacity,
+    settings.frostedGlass
+  );
   const headerIsLight = bgIsLight;
   const effectiveTextColor = tokens.text;
   const navLayoutMode = settings.navLayoutMode || "auto";
@@ -4506,20 +4511,17 @@ export default function App() {
       }`}
       style={{
         color: tokens.text,
-        backgroundColor: tokens.isGradientShell
-          ? "transparent"
-          : hexToRgba(tokens.shellBg, settings.bgOpacity / 100),
-        backgroundImage: tokens.isGradientShell ? tokens.shellBg : undefined,
+        backgroundColor: "transparent",
+        backdropFilter: tokens.backdropBlurCss,
+        WebkitBackdropFilter: tokens.backdropBlurCss,
         border: isMaximized ? "none" : `1px solid ${tokens.border}`,
         boxShadow: isMaximized
           ? "none"
           : isFloatingShell
             ? bgIsLight
-              ? "0 10px 26px rgba(20,20,30,0.16), 0 2px 6px rgba(20,20,30,0.08), inset 0 1px 0 rgba(255,255,255,0.75)"
-              : "0 12px 30px rgba(0,0,0,0.42), 0 2px 6px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.08)"
-            : bgIsLight
-              ? "inset 0 1px 0 rgba(255,255,255,0.75)"
-              : "inset 0 1px 0 rgba(255,255,255,0.08)",
+              ? `0 10px 26px rgba(20,20,30,0.16), 0 2px 6px rgba(20,20,30,0.08), ${tokens.glassRimShadow}`
+              : `0 12px 30px rgba(0,0,0,0.42), 0 2px 6px rgba(0,0,0,0.24), ${tokens.glassRimShadow}`
+            : tokens.glassRimShadow,
         ["--tf-canvas" as any]: tokens.canvasBg,
         ["--tf-card" as any]: tokens.cardBg,
         ["--tf-border" as any]: tokens.border,
@@ -4528,6 +4530,30 @@ export default function App() {
         ["--tf-muted" as any]: tokens.muted
       }}
     >
+      {/* Global-opacity shell background layer (supports multi-stop gradients & solid palettes uniformly) */}
+      <div
+        className="absolute inset-0 z-0 pointer-events-none"
+        style={{
+          background: tokens.shellBg,
+          opacity: tokens.shellOpacity
+        }}
+      />
+      {tokens.ambientGlowCss !== "none" && (
+        <div
+          className="absolute inset-0 z-0 pointer-events-none"
+          style={{
+            background: tokens.ambientGlowCss,
+            opacity: tokens.shellOpacity
+          }}
+        />
+      )}
+      {tokens.frostGrainOpacity > 0 && (
+        <div
+          className="frost-grain absolute inset-0 z-0"
+          style={{ opacity: tokens.frostGrainOpacity }}
+        />
+      )}
+
       <DoneStampFilterDefs />
 
       {/* Explicit Frameless Native Resize Handles (Windows smooth edge & corner resize) */}
@@ -5263,7 +5289,7 @@ export default function App() {
 
         {/* Floating Rounded Main Content Canvas (strictly concentric with outer window curvature) */}
         <div
-          className={`flex-1 min-w-0 flex flex-col overflow-hidden ${
+          className={`relative flex-1 min-w-0 flex flex-col overflow-hidden ${
             isFloatingShell
               ? showSidebar
                 ? "rounded-[14px]"
@@ -5276,10 +5302,16 @@ export default function App() {
             backgroundColor: tokens.canvasBg,
             border: `1px solid ${tokens.border}`,
             boxShadow: tokens.canvasShadow,
-            backdropFilter: "blur(18px)",
-            WebkitBackdropFilter: "blur(18px)"
+            backdropFilter: tokens.canvasBlurCss,
+            WebkitBackdropFilter: tokens.canvasBlurCss
           }}
         >
+          {tokens.frostGrainOpacity > 0 && (
+            <div
+              className="frost-grain absolute inset-0 z-0"
+              style={{ opacity: Number((tokens.frostGrainOpacity * 0.85).toFixed(3)) }}
+            />
+          )}
       {/* Page Mode Tab Strip (shown in topbar mode; wide sidebar collapse stays in focus mode) */}
       {showTopTabBar && (() => {
         const barSize = settings.projectBarSize || "sm";

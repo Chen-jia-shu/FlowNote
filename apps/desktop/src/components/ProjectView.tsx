@@ -32,12 +32,17 @@ import {
 import { callAiChatCompletion, isAiApiReady, resolveAssetUrl, saveImageAsset } from "../storage";
 import {
   UNIVERSAL_MEMO_AI_MODES,
+  UNIVERSAL_TOPIC_AI_MODES,
   buildDirectMemoSummaryMarkdown,
+  buildDirectTopicSummaryMarkdown,
   buildMemoAiPrompts,
   buildOutlineBreadcrumb,
+  buildTopicAiPrompts,
   hasLineMemo,
   type MemoAiModeId,
-  type MemoAiWriteMode
+  type MemoAiWriteMode,
+  type TopicAiModeId,
+  type TopicDirectSummaryKind
 } from "../lineMemoUtils";
 import {
   applySameListDrop,
@@ -174,7 +179,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [memoDirectMenuOpen, setMemoDirectMenuOpen] = useState(false);
   const [memoAiMenuOpen, setMemoAiMenuOpen] = useState(false);
   const [memoAiWriteMode, setMemoAiWriteMode] = useState<MemoAiWriteMode>("merge");
-  const [memoAiBusy, setMemoAiBusy] = useState<MemoAiModeId | null>(null);
+  const [memoAiBusy, setMemoAiBusy] = useState<MemoAiModeId | TopicAiModeId | null>(null);
   const [memoAiError, setMemoAiError] = useState<string | null>(null);
   const [memoToast, setMemoToast] = useState<string | null>(null);
   const [notesUndoStack, setNotesUndoStack] = useState<string[]>([]);
@@ -1598,6 +1603,100 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
   const progressGreen = bgIsLight ? "#2d7d53" : "#5cc982";
   const runningAmber = bgIsLight ? "#b86e0c" : "#f0ad4e";
+
+  const handleDirectSummarizeTopic = (kind: TopicDirectSummaryKind) => {
+    setMemoDirectMenuOpen(false);
+    if (topicChildTasks.length === 0) {
+      showMemoToast("该课题下暂无长任务，请先新建或归入长任务");
+      return;
+    }
+    const { markdown, taskCount, notesCount } = buildDirectTopicSummaryMarkdown(
+      project,
+      topicChildTasks,
+      kind
+    );
+    if (!markdown) {
+      showMemoToast("旗下长任务暂未填写「任务笔记」，可尝试「汇总全部（笔记 + 大纲/手记）」或「AI 梳理课题」");
+      return;
+    }
+    const existing = project.notes || "";
+    pushNotesUndo(existing);
+    const nextNotes =
+      kind === "draft-overwrite" || !existing.trim()
+        ? `${markdown}\n`
+        : `${existing.trimEnd()}\n\n---\n\n${markdown}\n`;
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: nowProjectStamp(),
+      notes: nextNotes
+    }));
+    const countMsg =
+      kind === "notes-append"
+        ? `已汇总 ${notesCount}/${taskCount} 个长任务的笔记 ✓（可一键还原）`
+        : `已汇总全部 ${taskCount} 个长任务的笔记与进展 ✓（可一键还原）`;
+    showMemoToast(countMsg);
+  };
+
+  const handleAiSummarizeTopic = async (modeId: TopicAiModeId) => {
+    const aiApi = settings.aiApi;
+    if (!isAiApiReady(aiApi)) {
+      setMemoAiMenuOpen(false);
+      setMemoAiError(
+        "尚未配置 AI 模型接口，请先在「设置 → 接入 AI 助手」配置（支持 DeepSeek / 智谱 / Ollama 等）。"
+      );
+      return;
+    }
+    if (topicChildTasks.length === 0 && project.logs.length === 0) {
+      setMemoAiMenuOpen(false);
+      setMemoAiError("该课题下还没有长任务或课题手记，请先新建/归入长任务后再进行 AI 梳理。");
+      return;
+    }
+    const existing = project.notes || "";
+    const { systemPrompt, userPrompt, sourceCount } = buildTopicAiPrompts({
+      topic: project,
+      childTasks: topicChildTasks,
+      existingNotes: existing,
+      modeId,
+      writeMode: memoAiWriteMode,
+      customPrompt: settings.memoAiCustomPrompt
+    });
+    if (sourceCount === 0) {
+      setMemoAiMenuOpen(false);
+      setMemoAiError("旗下长任务暂未记录任何笔记、大纲或进展，无法生成课题梳理。");
+      return;
+    }
+
+    const modeSpec =
+      UNIVERSAL_TOPIC_AI_MODES.find((m) => m.id === modeId) || UNIVERSAL_TOPIC_AI_MODES[0];
+    setMemoAiMenuOpen(false);
+    setMemoAiBusy(modeId);
+    setMemoAiError(null);
+    try {
+      const result = await callAiChatCompletion({
+        baseUrl: aiApi!.baseUrl || "https://open.bigmodel.cn/api/paas/v4",
+        apiKey: aiApi!.apiKey || "",
+        model: aiApi!.model || "glm-4-flash",
+        systemPrompt,
+        userPrompt
+      });
+      pushNotesUndo(existing);
+      const cleanOut = result.trim();
+      const nextNotes =
+        memoAiWriteMode === "append" && existing.trim()
+          ? `${existing.trimEnd()}\n\n---\n\n### ✦ AI ${modeSpec.label}\n\n${cleanOut}\n`
+          : `${cleanOut}\n`;
+      onUpdateProject((prev) => ({
+        ...prev,
+        updatedAt: nowProjectStamp(),
+        notes: nextNotes
+      }));
+      showMemoToast(`AI「${modeSpec.label}」已写入 ✓（可一键还原）`);
+    } catch (err) {
+      setMemoAiError(String(err));
+    } finally {
+      setMemoAiBusy(null);
+    }
+  };
 
   return (
     <div className={notesFocusMode ? "h-full flex flex-col" : "space-y-3"}>
@@ -3400,6 +3499,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         <ProjectNotesEditor
           projectId={project.id}
           projectTitle={project.title}
+          titleLabel={isTopic ? "课题笔记（课题说明 · 长任务汇总）" : undefined}
+          placeholder={
+            isTopic
+              ? "描述这个课题是做什么的、核心目标与整体思路，或点击右上角「汇总长任务 / AI 梳理课题」自动整理旗下长任务的笔记与进展…"
+              : undefined
+          }
           value={project.notes || ""}
           onChange={(nextNotes) =>
             onUpdateProject((prev) => ({
@@ -3443,161 +3548,335 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 </button>
               )}
 
-              {/* Direct Memo Aggregation Dropdown */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setMemoAiMenuOpen(false);
-                    setMemoDirectMenuOpen((v) => !v);
-                  }}
-                  title="将大纲中各条待办的「随记」按层级直接汇总写入任务笔记"
-                  className="px-1.5 py-0.5 rounded border border-current/20 text-[10.5px] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer font-medium"
-                >
-                  ↙ 汇总随记 ▾
-                </button>
-                {memoDirectMenuOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-30"
-                      onClick={() => setMemoDirectMenuOpen(false)}
-                    />
-                    <div
-                      className="absolute right-0 top-full mt-1 z-40 w-[228px] rounded-xl border p-1.5 shadow-2xl space-y-0.5 text-[11px] font-ui"
-                      style={{
-                        backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
-                        borderColor: hexToRgba(settings.headerColor, 0.3),
-                        color: bgIsLight ? "#2b2926" : "#e6e3dc"
+              {isTopic ? (
+                <>
+                  {/* Topic Direct Child-Task Notes Aggregation Dropdown */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMemoAiMenuOpen(false);
+                        setMemoDirectMenuOpen((v) => !v);
                       }}
+                      title="汇总旗下全部长任务的笔记与进展并写入课题笔记"
+                      className="px-1.5 py-0.5 rounded border border-current/20 text-[10.5px] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer font-medium"
                     >
-                      <div className="px-2 py-1 text-[10px] opacity-55">
-                        本地直汇（原样保留原文/公式/代码/图片）
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDirectSummarizeMemos("all-append")}
-                        className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
-                      >
-                        <div className="font-medium">追加全部随记到末尾</div>
-                        <div className="text-[10px] opacity-60">保留现有笔记，按大纲层级附后</div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDirectSummarizeMemos("today-append")}
-                        className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
-                      >
-                        <div className="font-medium">仅追加「今日新增/更新」随记</div>
-                        <div className="text-[10px] opacity-60">按隐藏时间戳筛选今日增量</div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDirectSummarizeMemos("all-overwrite")}
-                        className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
-                      >
-                        <div className="font-medium">按全部随记重新生成草稿</div>
-                        <div className="text-[10px] opacity-60">覆盖下方笔记（支持一键还原）</div>
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              {/* Universal AI Memo Organizer Dropdown */}
-              <div className="relative">
-                <button
-                  type="button"
-                  disabled={Boolean(memoAiBusy)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setMemoDirectMenuOpen(false);
-                    setMemoAiMenuOpen((v) => !v);
-                  }}
-                  title="调用已配置的 AI 模型将大纲中的「随记」汇总梳理并写入任务笔记"
-                  className="px-2 py-0.5 rounded text-[10.5px] font-medium text-white cursor-pointer transition-opacity hover:opacity-95 disabled:opacity-65"
-                  style={{ backgroundColor: settings.headerColor }}
-                >
-                  {memoAiBusy
-                    ? `✦ AI 正在生成${UNIVERSAL_MEMO_AI_MODES.find((m) => m.id === memoAiBusy)?.label || ""}…`
-                    : "✦ AI 整理随记 ▾"}
-                </button>
-                {memoAiMenuOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-30"
-                      onClick={() => setMemoAiMenuOpen(false)}
-                    />
-                    <div
-                      className="absolute right-0 top-full mt-1 z-40 w-[300px] rounded-2xl border p-2.5 shadow-2xl space-y-2 text-[11px] font-ui"
-                      style={{
-                        backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
-                        borderColor: hexToRgba(settings.headerColor, 0.35),
-                        color: bgIsLight ? "#2b2926" : "#e6e3dc"
-                      }}
-                    >
-                      <div className="flex items-center justify-between pb-1 border-b border-current/10">
-                        <span className="font-semibold">✦ AI 整理随记</span>
-                        <span className="text-[10px] opacity-55">自动保留原公式/图片</span>
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="text-[10px] opacity-60">写入策略：</div>
-                        <div className="grid grid-cols-3 rounded-md border border-current/15 overflow-hidden text-[10.5px]">
-                          {(
-                            [
-                              { id: "merge", label: "智能融入笔记" },
-                              { id: "append", label: "追加到末尾" },
-                              { id: "overwrite", label: "覆盖生成" }
-                            ] as const
-                          ).map((wm, idx) => (
-                            <button
-                              key={wm.id}
-                              type="button"
-                              onClick={() => setMemoAiWriteMode(wm.id)}
-                              className={`py-1 px-1 cursor-pointer transition-colors ${
-                                idx > 0 ? "border-l border-current/15" : ""
-                              } ${memoAiWriteMode === wm.id ? "font-semibold text-white" : "opacity-75 hover:opacity-100"}`}
-                              style={
-                                memoAiWriteMode === wm.id
-                                  ? { backgroundColor: settings.headerColor }
-                                  : undefined
-                              }
-                            >
-                              {wm.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="space-y-1">
-                        {UNIVERSAL_MEMO_AI_MODES.map((m) => (
+                      ↙ 汇总长任务 ▾
+                    </button>
+                    {memoDirectMenuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-30"
+                          onClick={() => setMemoDirectMenuOpen(false)}
+                        />
+                        <div
+                          className="absolute right-0 top-full mt-1 z-40 w-[252px] rounded-xl border p-1.5 shadow-2xl space-y-0.5 text-[11px] font-ui"
+                          style={{
+                            backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
+                            borderColor: hexToRgba(settings.headerColor, 0.3),
+                            color: bgIsLight ? "#2b2926" : "#e6e3dc"
+                          }}
+                        >
+                          <div className="px-2 py-1 text-[10px] opacity-55">
+                            本地直汇旗下 {topicChildTasks.length} 个长任务（原样保留公式/代码/图片）
+                          </div>
                           <button
-                            key={m.id}
                             type="button"
-                            onClick={() => void handleAiSummarizeMemos(m.id)}
-                            className="w-full text-left p-2 rounded-xl border border-current/10 hover:bg-current/8 cursor-pointer transition-colors"
+                            onClick={() => handleDirectSummarizeTopic("notes-append")}
+                            className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
                           >
-                            <div className="font-semibold flex items-center justify-between">
-                              <span>{m.label}</span>
-                              {m.recommended && (
-                                <span
-                                  className="text-[9.5px] px-1.5 py-0.5 rounded-full"
-                                  style={{
-                                    backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.25)
-                                  }}
-                                >
-                                  推荐
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[10px] opacity-65 mt-0.5 leading-snug">{m.desc}</div>
+                            <div className="font-medium">汇总各长任务「任务笔记」</div>
+                            <div className="text-[10px] opacity-60">附带进度总表，保留现有课题笔记追加</div>
                           </button>
-                        ))}
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDirectSummarizeTopic("full-append")}
+                            className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
+                          >
+                            <div className="font-medium">汇总全部（笔记 + 大纲/手记）</div>
+                            <div className="text-[10px] opacity-60">无笔记的长任务自动摘录主干大纲与进展</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDirectSummarizeTopic("draft-overwrite")}
+                            className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
+                          >
+                            <div className="font-medium">重新生成课题总览草稿</div>
+                            <div className="text-[10px] opacity-60">生成定位框+总表+各长任务汇总（可还原）</div>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Topic AI Synthesis Dropdown */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      disabled={Boolean(memoAiBusy)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMemoDirectMenuOpen(false);
+                        setMemoAiMenuOpen((v) => !v);
+                      }}
+                      title="调用已配置的 AI 模型综合旗下全部长任务的笔记与进展，梳理这个课题是做什么的以及当前整体进展"
+                      className="px-2 py-0.5 rounded text-[10.5px] font-medium text-white cursor-pointer transition-opacity hover:opacity-95 disabled:opacity-65"
+                      style={{ backgroundColor: settings.headerColor }}
+                    >
+                      {memoAiBusy
+                        ? `✦ AI 正在生成${UNIVERSAL_TOPIC_AI_MODES.find((m) => m.id === memoAiBusy)?.label || ""}…`
+                        : "✦ AI 梳理课题 ▾"}
+                    </button>
+                    {memoAiMenuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-30"
+                          onClick={() => setMemoAiMenuOpen(false)}
+                        />
+                        <div
+                          className="absolute right-0 top-full mt-1 z-40 w-[312px] rounded-2xl border p-2.5 shadow-2xl space-y-2 text-[11px] font-ui"
+                          style={{
+                            backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
+                            borderColor: hexToRgba(settings.headerColor, 0.35),
+                            color: bgIsLight ? "#2b2926" : "#e6e3dc"
+                          }}
+                        >
+                          <div className="flex items-center justify-between pb-1 border-b border-current/10">
+                            <span className="font-semibold">✦ AI 梳理课题</span>
+                            <span className="text-[10px] opacity-55">
+                              综合 {topicChildTasks.length} 个长任务笔记与进展
+                            </span>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="text-[10px] opacity-60">写入策略：</div>
+                            <div className="grid grid-cols-3 rounded-md border border-current/15 overflow-hidden text-[10.5px]">
+                              {(
+                                [
+                                  { id: "merge", label: "智能融入笔记" },
+                                  { id: "append", label: "追加到末尾" },
+                                  { id: "overwrite", label: "覆盖生成" }
+                                ] as const
+                              ).map((wm, idx) => (
+                                <button
+                                  key={wm.id}
+                                  type="button"
+                                  onClick={() => setMemoAiWriteMode(wm.id)}
+                                  className={`py-1 px-1 cursor-pointer transition-colors ${
+                                    idx > 0 ? "border-l border-current/15" : ""
+                                  } ${memoAiWriteMode === wm.id ? "font-semibold text-white" : "opacity-75 hover:opacity-100"}`}
+                                  style={
+                                    memoAiWriteMode === wm.id
+                                      ? { backgroundColor: settings.headerColor }
+                                      : undefined
+                                  }
+                                >
+                                  {wm.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            {UNIVERSAL_TOPIC_AI_MODES.map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => void handleAiSummarizeTopic(m.id)}
+                                className="w-full text-left p-2 rounded-xl border border-current/10 hover:bg-current/8 cursor-pointer transition-colors"
+                              >
+                                <div className="font-semibold flex items-center justify-between">
+                                  <span>{m.label}</span>
+                                  {m.recommended && (
+                                    <span
+                                      className="text-[9.5px] px-1.5 py-0.5 rounded-full"
+                                      style={{
+                                        backgroundColor: hexToRgba(
+                                          settings.headerColor,
+                                          bgIsLight ? 0.14 : 0.25
+                                        )
+                                      }}
+                                    >
+                                      推荐
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] opacity-65 mt-0.5 leading-snug">
+                                  {m.desc}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Direct Memo Aggregation Dropdown */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMemoAiMenuOpen(false);
+                        setMemoDirectMenuOpen((v) => !v);
+                      }}
+                      title="将大纲中各条待办的「随记」按层级直接汇总写入任务笔记"
+                      className="px-1.5 py-0.5 rounded border border-current/20 text-[10.5px] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer font-medium"
+                    >
+                      ↙ 汇总随记 ▾
+                    </button>
+                    {memoDirectMenuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-30"
+                          onClick={() => setMemoDirectMenuOpen(false)}
+                        />
+                        <div
+                          className="absolute right-0 top-full mt-1 z-40 w-[228px] rounded-xl border p-1.5 shadow-2xl space-y-0.5 text-[11px] font-ui"
+                          style={{
+                            backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
+                            borderColor: hexToRgba(settings.headerColor, 0.3),
+                            color: bgIsLight ? "#2b2926" : "#e6e3dc"
+                          }}
+                        >
+                          <div className="px-2 py-1 text-[10px] opacity-55">
+                            本地直汇（原样保留原文/公式/代码/图片）
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDirectSummarizeMemos("all-append")}
+                            className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
+                          >
+                            <div className="font-medium">追加全部随记到末尾</div>
+                            <div className="text-[10px] opacity-60">保留现有笔记，按大纲层级附后</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDirectSummarizeMemos("today-append")}
+                            className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
+                          >
+                            <div className="font-medium">仅追加「今日新增/更新」随记</div>
+                            <div className="text-[10px] opacity-60">按隐藏时间戳筛选今日增量</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDirectSummarizeMemos("all-overwrite")}
+                            className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
+                          >
+                            <div className="font-medium">按全部随记重新生成草稿</div>
+                            <div className="text-[10px] opacity-60">覆盖下方笔记（支持一键还原）</div>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Universal AI Memo Organizer Dropdown */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      disabled={Boolean(memoAiBusy)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMemoDirectMenuOpen(false);
+                        setMemoAiMenuOpen((v) => !v);
+                      }}
+                      title="调用已配置的 AI 模型将大纲中的「随记」汇总梳理并写入任务笔记"
+                      className="px-2 py-0.5 rounded text-[10.5px] font-medium text-white cursor-pointer transition-opacity hover:opacity-95 disabled:opacity-65"
+                      style={{ backgroundColor: settings.headerColor }}
+                    >
+                      {memoAiBusy
+                        ? `✦ AI 正在生成${UNIVERSAL_MEMO_AI_MODES.find((m) => m.id === memoAiBusy)?.label || ""}…`
+                        : "✦ AI 整理随记 ▾"}
+                    </button>
+                    {memoAiMenuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-30"
+                          onClick={() => setMemoAiMenuOpen(false)}
+                        />
+                        <div
+                          className="absolute right-0 top-full mt-1 z-40 w-[300px] rounded-2xl border p-2.5 shadow-2xl space-y-2 text-[11px] font-ui"
+                          style={{
+                            backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
+                            borderColor: hexToRgba(settings.headerColor, 0.35),
+                            color: bgIsLight ? "#2b2926" : "#e6e3dc"
+                          }}
+                        >
+                          <div className="flex items-center justify-between pb-1 border-b border-current/10">
+                            <span className="font-semibold">✦ AI 整理随记</span>
+                            <span className="text-[10px] opacity-55">自动保留原公式/图片</span>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="text-[10px] opacity-60">写入策略：</div>
+                            <div className="grid grid-cols-3 rounded-md border border-current/15 overflow-hidden text-[10.5px]">
+                              {(
+                                [
+                                  { id: "merge", label: "智能融入笔记" },
+                                  { id: "append", label: "追加到末尾" },
+                                  { id: "overwrite", label: "覆盖生成" }
+                                ] as const
+                              ).map((wm, idx) => (
+                                <button
+                                  key={wm.id}
+                                  type="button"
+                                  onClick={() => setMemoAiWriteMode(wm.id)}
+                                  className={`py-1 px-1 cursor-pointer transition-colors ${
+                                    idx > 0 ? "border-l border-current/15" : ""
+                                  } ${memoAiWriteMode === wm.id ? "font-semibold text-white" : "opacity-75 hover:opacity-100"}`}
+                                  style={
+                                    memoAiWriteMode === wm.id
+                                      ? { backgroundColor: settings.headerColor }
+                                      : undefined
+                                  }
+                                >
+                                  {wm.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            {UNIVERSAL_MEMO_AI_MODES.map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => void handleAiSummarizeMemos(m.id)}
+                                className="w-full text-left p-2 rounded-xl border border-current/10 hover:bg-current/8 cursor-pointer transition-colors"
+                              >
+                                <div className="font-semibold flex items-center justify-between">
+                                  <span>{m.label}</span>
+                                  {m.recommended && (
+                                    <span
+                                      className="text-[9.5px] px-1.5 py-0.5 rounded-full"
+                                      style={{
+                                        backgroundColor: hexToRgba(
+                                          settings.headerColor,
+                                          bgIsLight ? 0.14 : 0.25
+                                        )
+                                      }}
+                                    >
+                                      推荐
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] opacity-65 mt-0.5 leading-snug">
+                                  {m.desc}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
             </>
           }
         />
