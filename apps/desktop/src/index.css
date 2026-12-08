@@ -643,3 +643,51 @@ input[type="range"].slim-range::-webkit-slider-thumb {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
   transition: left 0.16s ease;
 }
+
+/* ── Topic swimlane pool (v2.7.10) ── */
+.lane-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.lane-col:hover .lane-scroll {
+  scrollbar-color: rgba(140, 140, 140, 0.38) transparent;
+}
+.lane-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.lane-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.lane-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+.lane-col:hover .lane-scroll::-webkit-scrollbar-thumb {
+  background: rgba(140, 140, 140, 0.38);
+}
+.pool-scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.pool-scroll::-webkit-scrollbar {
+  height: 5px;
+}
+.pool-scroll::-webkit-scrollbar-thumb {
+  background: rgba(140, 140, 140, 0.3);
+  border-radius: 999px;
+}
+.pool-resize-handle {
+  cursor: ns-resize;
+  touch-action: none;
+}
+.pool-resize-handle .pool-resize-grip {
+  transition: opacity 0.15s ease, width 0.15s ease;
+  opacity: 0.35;
+}
+.pool-resize-handle:hover .pool-resize-grip,
+.pool-resize-handle.is-dragging .pool-resize-grip {
+  opacity: 0.9;
+  width: 56px;
+}

@@ -96,6 +96,9 @@ import {
 } from "./LineMemoControls";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { PlusIcon } from "./Icons";
+import { TopicSwimlanePool } from "./TopicSwimlanePool";
+import { getOrderedTopicChildren } from "../topicQueueUtils";
+import type { TopicQueueLayout } from "../types";
 
 interface ProjectViewProps {
   project: ProjectTask;
@@ -118,8 +121,9 @@ interface ProjectViewProps {
   onUpdateProject: (updater: (prev: ProjectTask) => ProjectTask) => void;
   onDeleteProject: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
-  onCreateTaskInTopic?: (topicId: string) => void;
+  onCreateTaskInTopic?: (topicId: string, queueId?: string) => void;
   onAssignTaskToTopic?: (taskId: string, topicId: string | null) => void;
+  onUpdateTopicQueueLayout?: (topicId: string, next: TopicQueueLayout) => void;
   onSetTopicColor?: (topicId: string, colorHex: string) => void;
   onDetachWindow?: (id: string) => void;
   onFocusLine?: (lineId: string) => void;
@@ -146,6 +150,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onOpenProject,
   onCreateTaskInTopic,
   onAssignTaskToTopic,
+  onUpdateTopicQueueLayout,
   onSetTopicColor,
   onDetachWindow,
   onFocusLine,
@@ -1564,8 +1569,6 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       ? activeDrag.visual.placement.targetParentId
       : null;
 
-  const [topicCardsCollapsed, setTopicCardsCollapsed] = useState(false);
-  const [attachTaskMenuOpen, setAttachTaskMenuOpen] = useState(false);
 
   const isTopic = isTopicProject(project);
   const parentTopic = useMemo(() => {
@@ -1574,12 +1577,20 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     return found && isTopicProject(found) ? found : null;
   }, [isTopic, project.topicId, allProjects]);
 
-  const topicChildTasks = useMemo(() => {
+  const rawTopicChildTasks = useMemo(() => {
     if (!isTopic) return [];
     return allProjects.filter(
       (p) => p.id !== project.id && !isTopicProject(p) && p.topicId === project.id && !p.archived
     );
   }, [isTopic, project.id, allProjects]);
+
+  const topicQueueLayout = isTopic ? settings.topicQueueLayouts?.[project.id] : undefined;
+
+  /** Child tasks in swimlane queue order (lane by lane) — feeds topic summaries & AI synthesis */
+  const topicChildTasks = useMemo(
+    () => getOrderedTopicChildren(rawTopicChildTasks, topicQueueLayout),
+    [rawTopicChildTasks, topicQueueLayout]
+  );
 
   const unassignedTasks = useMemo(() => {
     if (!isTopic) return [];
@@ -1898,162 +1909,28 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           </div>
         </div>
 
-        {/* 1.5 Topic Overview Multi-Column Child Progress Cards Wall */}
+        {/* 1.5 Topic Parallel Swimlane Queues (hover-scroll lanes · circular progress · stepless height) */}
         {isTopic && (
-          <div className="pt-2 border-t border-current/10 space-y-2 pl-0.5 font-ui select-none">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setTopicCardsCollapsed((v) => !v)}
-                className="inline-flex items-center gap-1 font-medium opacity-75 hover:opacity-100 cursor-pointer"
-              >
-                <span>{topicCardsCollapsed ? "▸" : "▾"}</span>
-                <span>旗下长任务分栏进度（共 {topicChildTasks.length} 个）</span>
-              </button>
-              <div className="relative flex items-center gap-1.5">
-                {unassignedTasks.length > 0 && onAssignTaskToTopic && (
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setAttachTaskMenuOpen((v) => !v)}
-                      className="px-2 py-0.5 rounded-md border border-current/15 text-[10.5px] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                    >
-                      + 归入已有长任务 ▾
-                    </button>
-                    {attachTaskMenuOpen && (
-                      <>
-                        <div className="fixed inset-0 z-40" onClick={() => setAttachTaskMenuOpen(false)} />
-                        <div
-                          className="absolute right-0 top-full mt-1 z-50 w-[230px] max-h-56 overflow-y-auto fine-scroll rounded-lg border border-current/15 shadow-xl p-1 text-[11.5px]"
-                          style={{
-                            backgroundColor: settings.bgColor,
-                            color: settings.textColor || undefined
-                          }}
-                        >
-                          <div className="px-2 py-1 text-[10px] opacity-55">
-                            选择未归类的独立长任务归入本课题
-                          </div>
-                          {unassignedTasks.map((ut) => (
-                            <button
-                              key={ut.id}
-                              type="button"
-                              onClick={() => {
-                                onAssignTaskToTopic(ut.id, project.id);
-                                setAttachTaskMenuOpen(false);
-                              }}
-                              className="w-full text-left px-2 py-1 rounded hover:bg-current/10 truncate cursor-pointer"
-                            >
-                              {ut.title || "未命名长任务"}
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
-                {onCreateTaskInTopic && (
-                  <button
-                    type="button"
-                    onClick={() => onCreateTaskInTopic(project.id)}
-                    className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md border border-dashed border-current/25 text-[10.5px] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
-                  >
-                    <PlusIcon size={10} />
-                    <span>新建长任务</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {!topicCardsCollapsed && (
-              topicChildTasks.length === 0 ? (
-                <div className="px-3 py-3 rounded-lg border border-dashed border-current/20 text-[11.5px] opacity-65 text-center">
-                  该课题暂未收纳长任务 — 点击右上角「新建长任务」或「归入已有长任务」，也可右键顶栏任意长任务标签将其归入本课题。
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {topicChildTasks.map((ct) => {
-                    const cs = computeProjectStats(ct.lines);
-                    return (
-                      <div
-                        key={ct.id}
-                        onClick={() => onOpenProject?.(ct.id)}
-                        title={`点击进入「${ct.title}」长任务详情页`}
-                        className="group/tcard relative overflow-hidden rounded-lg border p-2.5 cursor-pointer transition-all hover:shadow-sm space-y-1.5"
-                        style={{
-                          backgroundColor: bgIsLight ? "rgba(255,255,255,0.68)" : "rgba(0,0,0,0.22)",
-                          borderColor: bgIsLight ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.1)"
-                        }}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3px]"
-                          style={{
-                            backgroundColor: stripeAccent,
-                            opacity: cs.percent > 0 || cs.doingCount > 0 ? 0.92 : 0.35
-                          }}
-                        />
-                        <div className="pl-1 flex items-start justify-between gap-2">
-                          <span className="font-medium text-[12.5px] leading-snug line-clamp-1">
-                            {ct.title || "未命名长任务"}
-                          </span>
-                          <span className="font-mono tabular-nums text-[11px] opacity-70 shrink-0">
-                            {cs.percent}%
-                          </span>
-                        </div>
-                        <div className="pl-1 h-1.5 rounded-full overflow-hidden bg-current/10 flex">
-                          <div
-                            className="h-full rounded-full transition-all"
-                            style={{
-                              width: `${cs.percent}%`,
-                              backgroundColor: cs.percent === 100 ? progressGreen : stripeAccent
-                            }}
-                          />
-                          {cs.totalTodos > 0 && cs.doingCount > 0 && (
-                            <div
-                              className="h-full opacity-80"
-                              style={{
-                                width: `${Math.round((cs.doingCount / cs.totalTodos) * 100)}%`,
-                                backgroundColor: runningAmber
-                              }}
-                            />
-                          )}
-                        </div>
-                        <div className="pl-1 flex items-center justify-between gap-1 text-[10.5px] opacity-70">
-                          <span className="font-mono tabular-nums">
-                            {cs.doneCount}/{cs.totalTodos} 项
-                          </span>
-                          <span className="inline-flex items-center gap-1.5">
-                            {cs.doingCount > 0 ? (
-                              <span style={{ color: runningAmber }} className="font-medium opacity-100">
-                                ● {cs.doingCount} ing
-                              </span>
-                            ) : cs.totalTodos > 0 && cs.doneCount === cs.totalTodos ? (
-                              <span style={{ color: progressGreen }} className="font-medium opacity-100">
-                                ✓ 已完
-                              </span>
-                            ) : null}
-                            {onAssignTaskToTopic && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onAssignTaskToTopic(ct.id, null);
-                                }}
-                                title="从本课题移出（恢复为顶栏独立长任务）"
-                                className="opacity-0 group-hover/tcard:opacity-75 hover:!opacity-100 px-1 py-0.2 rounded hover:bg-current/10 cursor-pointer"
-                              >
-                                移出
-                              </button>
-                            )}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )
-            )}
-          </div>
+          <TopicSwimlanePool
+            topic={project}
+            childTasks={rawTopicChildTasks}
+            unassignedTasks={unassignedTasks}
+            layout={topicQueueLayout}
+            bgIsLight={bgIsLight}
+            bgColor={settings.bgColor}
+            textColor={settings.textColor}
+            stripeAccent={stripeAccent}
+            progressGreen={progressGreen}
+            runningAmber={runningAmber}
+            onUpdateLayout={
+              onUpdateTopicQueueLayout
+                ? (next) => onUpdateTopicQueueLayout(project.id, next)
+                : undefined
+            }
+            onOpenProject={onOpenProject}
+            onAssignTaskToTopic={onAssignTaskToTopic}
+            onCreateTaskInTopic={onCreateTaskInTopic}
+          />
         )}
 
         {/* Automatic Interactive Matrix Projection (Toggleable!) */}

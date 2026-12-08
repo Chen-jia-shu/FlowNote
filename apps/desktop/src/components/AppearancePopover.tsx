@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { AiApiConfig, AppSettings, FontProfile, FrostedGlassLevel, ThemeCategory } from "../types";
+import type { AiApiConfig, AppSettings, FontProfile, ThemeCategory } from "../types";
 import type { TextSelectionState } from "../inlineFormat";
 import {
   CURATED_THEMES,
-  FROSTED_GLASS_LEVELS,
+  normalizeFrostedGlassPercent,
   THEME_CATEGORIES,
   THEME_PRESETS,
   buildEffectiveFontFamily,
@@ -77,7 +77,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.9");
+  const [appVersion, setAppVersion] = useState<string>("2.7.10");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -192,7 +192,8 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   const bgIsLight = isLightColor(settings.bgColor);
   const currentMode: "light" | "dark" = settings.uiMode ?? (bgIsLight ? "light" : "dark");
   const currentTheme = resolveCuratedTheme(settings.uiTheme);
-  const currentFrost: FrostedGlassLevel = settings.frostedGlass ?? "medium";
+  const frostPct = normalizeFrostedGlassPercent(settings.frostedGlass);
+  const currentFrost = frostPct;
   const tokens = getCuratedThemeTokens(
     currentTheme.id,
     bgIsLight,
@@ -668,39 +669,29 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 />
               </label>
 
-              <div className="flex items-center justify-between gap-2 pt-0.5">
-                <span className="text-[11.5px] shrink-0">磨砂玻璃</span>
-                <div
-                  className="grid grid-cols-4 gap-0.5 p-0.5 rounded-lg flex-1 max-w-[186px] text-[10.5px]"
-                  style={{
-                    backgroundColor: tokens.popoverBg,
-                    border: `1px solid ${tokens.border}`
-                  }}
-                >
-                  {FROSTED_GLASS_LEVELS.map((lv) => {
-                    const active = currentFrost === lv.id;
-                    return (
-                      <button
-                        key={lv.id}
-                        type="button"
-                        onClick={() => onUpdate({ frostedGlass: lv.id })}
-                        className="py-0.5 rounded-md cursor-pointer transition-colors text-center"
-                        style={
-                          active
-                            ? {
-                                backgroundColor: tokens.accentSoft,
-                                color: tokens.accent,
-                                fontWeight: 600
-                              }
-                            : { color: tokens.muted }
-                        }
-                      >
-                        {lv.label}
-                      </button>
-                    );
-                  })}
+              <label className="block space-y-1 pt-0.5">
+                <div className="flex items-center justify-between text-[11.5px]">
+                  <span>磨砂玻璃</span>
+                  <span className="tabular-nums font-semibold text-[11px]" style={{ color: frostPct === 0 ? tokens.muted : tokens.accent }}>
+                    {frostPct === 0 ? "关闭" : `${frostPct}%`}
+                  </span>
                 </div>
-              </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={frostPct}
+                  onChange={(e) => onUpdate({ frostedGlass: Number(e.target.value) })}
+                  onDoubleClick={() => onUpdate({ frostedGlass: 60 })}
+                  title="无极调节磨砂强度（双击复位 60%）"
+                  className="slim-range w-full"
+                />
+                <div className="flex justify-between text-[9.5px] leading-none" style={{ color: tokens.muted }}>
+                  <span>清透</span>
+                  <span>浓雾</span>
+                </div>
+              </label>
             </div>
 
             {/* Collapsible Font Selector (3 Curated Fonts + Custom Fonts) */}

@@ -5211,6 +5211,7 @@ export default function App() {
             activePageTab={activePageTab}
             todayYMD={todayYMD}
             sortedProjects={sortedProjects}
+            topicQueueLayouts={settings.topicQueueLayouts}
             navSize={settings.projectBarSize}
             sidebarWidth={settings.sidebarWidth}
             availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
@@ -5257,6 +5258,7 @@ export default function App() {
                 activePageTab={activePageTab}
                 todayYMD={todayYMD}
                 sortedProjects={sortedProjects}
+                topicQueueLayouts={settings.topicQueueLayouts}
                 navSize={settings.projectBarSize}
                 sidebarWidth={settings.sidebarWidth}
                 availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
@@ -5913,7 +5915,29 @@ export default function App() {
             onUpdateProject={(updater) => mutateProject(activePageTab, updater)}
             onDeleteProject={handleDeleteProject}
             onOpenProject={(pid) => setActivePageTab(pid)}
-            onCreateTaskInTopic={(tid) => createNewProject("新建长任务", undefined, tid)}
+            onCreateTaskInTopic={(tid, qid) => {
+              const newId = createNewProject("新建长任务", undefined, tid);
+              const layouts = settingsRef.current.topicQueueLayouts || {};
+              const lay = layouts[tid];
+              if (qid && lay?.queues?.some((q) => q.id === qid)) {
+                updateSettings({
+                  topicQueueLayouts: {
+                    ...layouts,
+                    [tid]: {
+                      ...lay,
+                      queues: lay.queues.map((q) =>
+                        q.id === qid ? { ...q, taskIds: [...q.taskIds.filter((x) => x !== newId), newId] } : q
+                      )
+                    }
+                  }
+                });
+              }
+            }}
+            onUpdateTopicQueueLayout={(tid, nextLayout) =>
+              updateSettings({
+                topicQueueLayouts: { ...(settingsRef.current.topicQueueLayouts || {}), [tid]: nextLayout }
+              })
+            }
             onAssignTaskToTopic={handleAssignTaskToTopic}
             onSetTopicColor={handleSetTopicColor}
             onDetachWindow={handleDetachProjectWindow}

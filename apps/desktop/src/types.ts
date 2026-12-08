@@ -135,6 +135,26 @@ export interface FontProfile {
 export type ThemeCategory = "liuguang" | "zhencai" | "suya";
 export type FrostedGlassLevel = "off" | "soft" | "medium" | "heavy";
 
+export type TopicQueueHorizontalMode = "fit" | "scroll";
+
+export interface TopicQueueSpec {
+  id: string;
+  /** Custom queue name; empty string = auto-named from contained tasks */
+  name: string;
+  color: string;
+  /** Ordered Long-Term Task IDs inside this queue */
+  taskIds: string[];
+}
+
+export interface TopicQueueLayout {
+  queues: TopicQueueSpec[];
+  /** Optional per-task color override (taskId -> hex) */
+  cardColors?: Record<string, string>;
+  /** Lane body height in px (stepless, 120–520) */
+  laneHeight?: number;
+  horizontalMode?: TopicQueueHorizontalMode;
+}
+
 export interface ThemePreset {
   id: string;
   num: string;
@@ -172,8 +192,10 @@ export interface AppSettings {
   doneTimeLayout: DoneTimeLayout;
   originStampStyle: OriginStampStyle;
   bgOpacity: number;
-  /** Adjustable frosted glass texture intensity ("off" | "soft" | "medium" | "heavy", default "medium") */
-  frostedGlass?: FrostedGlassLevel;
+  /** Stepless frosted glass intensity 0–100 (legacy "off" | "soft" | "medium" | "heavy" still accepted, default 60) */
+  frostedGlass?: FrostedGlassLevel | number;
+  /** Per-topic swimlane queue layouts (topicId -> layout), kept in settings so project Markdown stays clean */
+  topicQueueLayouts?: Record<string, TopicQueueLayout>;
   bgImage: string | null;
   pinned: boolean;
   compactEmpty: boolean;

@@ -408,8 +408,46 @@ export function resolveCuratedTheme(uiTheme: string | undefined): CuratedTheme {
   );
 }
 
-export function resolveFrostedGlassSpec(level: FrostedGlassLevel | undefined): FrostedGlassSpec {
-  return FROSTED_GLASS_LEVELS.find((f) => f.id === (level ?? "medium")) || FROSTED_GLASS_LEVELS[2];
+/** Map legacy discrete levels ("off"/"soft"/"medium"/"heavy") or a number to a 0–100 percentage */
+export function normalizeFrostedGlassPercent(level?: FrostedGlassLevel | number | null): number {
+  if (typeof level === "number" && Number.isFinite(level)) {
+    return Math.max(0, Math.min(100, Math.round(level)));
+  }
+  switch (level) {
+    case "off":
+      return 0;
+    case "soft":
+      return 30;
+    case "heavy":
+      return 100;
+    case "medium":
+    default:
+      return 60;
+  }
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+/** Stepless frosted glass spec, smoothly interpolated over 0–100% */
+export function resolveFrostedGlassSpec(level: FrostedGlassLevel | number | undefined): FrostedGlassSpec {
+  const pct = normalizeFrostedGlassPercent(level);
+  const t = pct / 100;
+  if (pct <= 0) {
+    return { ...FROSTED_GLASS_LEVELS[0] };
+  }
+  // ease-out curve so the low end already feels "glassy"
+  const e = Math.pow(t, 0.85);
+  return {
+    id: pct < 20 ? "off" : pct < 45 ? "soft" : pct < 80 ? "medium" : "heavy",
+    label: `${pct}%`,
+    blurPx: Math.round(lerp(2, 40, e)),
+    saturatePct: Math.round(lerp(108, 225, e)),
+    grainOpacity: Number(lerp(0.006, 0.062, e).toFixed(4)),
+    rimLightAlpha: Number(lerp(0.3, 0.98, Math.min(1, e * 1.15)).toFixed(3)),
+    rimDarkAlpha: Number(lerp(0.07, 0.27, e).toFixed(3))
+  };
 }
 
 function parseColorRgba(raw: string): { r: number; g: number; b: number; a: number } | null {
@@ -444,14 +482,14 @@ function parseColorRgba(raw: string): { r: number; g: number; b: number; a: numb
 function scaleSurfaceColor(
   raw: string,
   bgOpacityPct: number,
-  frostLevel: FrostedGlassLevel,
+  frostPct: number,
   role: "canvas" | "card" | "popover"
 ): string {
   const parsed = parseColorRgba(raw);
   if (!parsed) return raw;
   const pct = Number.isFinite(bgOpacityPct) ? bgOpacityPct : 97;
   const ratio = Math.max(0.45, Math.min(1, pct / 100));
-  const frostActive = frostLevel !== "off";
+  const frostActive = frostPct > 0;
 
   if (!frostActive && ratio >= 0.995) {
     return `rgba(${parsed.r}, ${parsed.g}, ${parsed.b}, 1)`;
@@ -459,12 +497,10 @@ function scaleSurfaceColor(
 
   let baseA = parsed.a;
   if (frostActive) {
-    const frostCap =
-      frostLevel === "heavy"
-        ? role === "canvas" ? 0.87 : role === "card" ? 0.92 : 0.94
-        : frostLevel === "medium"
-          ? role === "canvas" ? 0.90 : role === "card" ? 0.95 : 0.96
-          : role === "canvas" ? 0.94 : role === "card" ? 0.97 : 0.97;
+    const t = Math.max(0, Math.min(1, frostPct / 100));
+    const [lo, hi] =
+      role === "canvas" ? [0.97, 0.86] : role === "card" ? [0.985, 0.915] : [0.985, 0.935];
+    const frostCap = lerp(lo, hi, t);
     baseA = Math.min(baseA, frostCap);
   }
 
@@ -498,13 +534,14 @@ export function getCuratedThemeTokens(
   uiTheme: string | undefined,
   bgIsLight: boolean,
   bgOpacityPct = 97,
-  frostedGlass: FrostedGlassLevel = "medium"
+  frostedGlass: FrostedGlassLevel | number = 60
 ): CuratedThemeTokens {
   const theme = resolveCuratedTheme(uiTheme);
   const mode: "light" | "dark" = bgIsLight ? "light" : "dark";
   const p = mode === "light" ? theme.light : theme.dark;
   const isGradientShell = isGradientBackground(p.shell);
-  const frostSpec = resolveFrostedGlassSpec(frostedGlass);
+  const frostPct = normalizeFrostedGlassPercent(frostedGlass);
+  const frostSpec = resolveFrostedGlassSpec(frostPct);
   const pct = Number.isFinite(bgOpacityPct) ? bgOpacityPct : 97;
   const shellOpacity = Math.max(0.45, Math.min(1, pct / 100));
   const rimAlpha = mode === "light" ? frostSpec.rimLightAlpha : frostSpec.rimDarkAlpha;
@@ -515,19 +552,16 @@ export function getCuratedThemeTokens(
       : "none";
   const canvasBlurCss =
     frostSpec.blurPx > 0
-      ? `blur(${Math.max(6, Math.round(frostSpec.blurPx * 0.85))}px) saturate(${frostSpec.saturatePct}%)`
+      ? `blur(${Math.max(2, Math.round(frostSpec.blurPx * 0.85))}px) saturate(${frostSpec.saturatePct}%)`
       : "none";
   const glassRimShadow = `inset 0 1.5px 0 rgba(255, 255, 255, ${rimAlpha}), inset 1px 0 0 rgba(255, 255, 255, ${(rimAlpha * 0.5).toFixed(2)})`;
 
   const accentParsed = parseColorRgba(p.accent);
+  const glowT = frostPct / 100;
   const glowAlpha =
     frostSpec.blurPx === 0
       ? 0
-      : frostedGlass === "heavy"
-        ? mode === "light" ? 0.22 : 0.24
-        : frostedGlass === "medium"
-          ? mode === "light" ? 0.15 : 0.17
-          : mode === "light" ? 0.09 : 0.11;
+      : Number((mode === "light" ? lerp(0.05, 0.22, glowT) : lerp(0.07, 0.24, glowT)).toFixed(3));
   const ambientGlowCss =
     !isGradientShell && accentParsed && glowAlpha > 0
       ? `radial-gradient(at 14% 12%, rgba(${accentParsed.r}, ${accentParsed.g}, ${accentParsed.b}, ${glowAlpha}) 0px, transparent 56%), radial-gradient(at 88% 86%, rgba(${accentParsed.r}, ${accentParsed.g}, ${accentParsed.b}, ${(glowAlpha * 0.72).toFixed(3)}) 0px, transparent 58%)`
@@ -540,9 +574,9 @@ export function getCuratedThemeTokens(
     isGradientShell,
     shellBg: p.shell,
     shellOpacity,
-    canvasBg: scaleSurfaceColor(p.canvas, pct, frostedGlass, "canvas"),
-    cardBg: scaleSurfaceColor(p.card, pct, frostedGlass, "card"),
-    popoverBg: scaleSurfaceColor(p.pop, pct, frostedGlass, "popover"),
+    canvasBg: scaleSurfaceColor(p.canvas, pct, frostPct, "canvas"),
+    cardBg: scaleSurfaceColor(p.card, pct, frostPct, "card"),
+    popoverBg: scaleSurfaceColor(p.pop, pct, frostPct, "popover"),
     border: p.border,
     text: p.text,
     muted: p.muted,

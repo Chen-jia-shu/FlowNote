@@ -1,8 +1,9 @@
 import React, { useState } from "react";
-import type { ProjectBarSize, ProjectTask, SidebarWidthMode } from "../types";
+import type { ProjectBarSize, ProjectTask, SidebarWidthMode, TopicQueueLayout } from "../types";
 import type { CuratedThemeTokens } from "../themes";
 import { computeProjectStats, computeTopicAggregateStats, isTopicProject } from "../projectUtils";
 import { shortMD } from "../utils";
+import { getQueueDisplayName, resolveEffectiveTopicQueues } from "../topicQueueUtils";
 
 interface AppSidebarProps {
   tokens: CuratedThemeTokens;
@@ -21,6 +22,8 @@ interface AppSidebarProps {
   onOpenAppearance: () => void;
   onContextMenuProject: (e: React.MouseEvent, proj: ProjectTask) => void;
   onCloseDrawer?: () => void;
+  /** Per-topic swimlane queue layouts so expanded topics list children in queue order */
+  topicQueueLayouts?: Record<string, TopicQueueLayout>;
 }
 
 export const AppSidebar: React.FC<AppSidebarProps> = ({
@@ -39,7 +42,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onOpenWeeklyReport,
   onOpenAppearance,
   onContextMenuProject,
-  onCloseDrawer
+  onCloseDrawer,
+  topicQueueLayouts
 }) => {
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>(() => {
@@ -318,34 +322,62 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     )}
                   </div>
 
-                  {isTopic && !isCollapsed && children.length > 0 && (
-                    <div className="pl-4 space-y-0.5">
-                      {children.map((child) => {
-                        const cStats = computeProjectStats(child.lines);
-                        const cActive = activePageTab === child.id;
-                        return (
-                          <div
-                            key={child.id}
-                            onContextMenu={(e) => onContextMenuProject(e, child)}
-                            onClick={() => selectAndClose(child.id)}
-                            className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-md cursor-pointer text-[11.5px] transition-colors hover:bg-current/5"
-                            style={
-                              cActive
-                                ? navItemStyle(true)
-                                : { color: tokens.muted }
-                            }
-                          >
-                            <span className="truncate">{child.title || "未命名"}</span>
-                            {cStats.totalTodos > 0 && (
-                              <span className="text-[10px] tabular-nums opacity-70 shrink-0">
-                                {cStats.percent}%
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  {isTopic && !isCollapsed && children.length > 0 && (() => {
+                    const layout = topicQueueLayouts?.[proj.id];
+                    const lanes = resolveEffectiveTopicQueues(children, layout, stripeColor);
+                    const multi = lanes.length > 1;
+                    const cardColors = layout?.cardColors || {};
+                    return (
+                      <div className="pl-4 space-y-0.5">
+                        {lanes.map((lane) => {
+                          if (multi && lane.tasks.length === 0) return null;
+                          return (
+                            <div key={lane.id} className="space-y-0.5">
+                              {multi && (
+                                <div
+                                  className="flex items-center gap-1 px-2 pt-1 text-[9.5px] font-semibold tracking-wide opacity-70"
+                                  style={{ color: tokens.muted }}
+                                >
+                                  <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: lane.color }} />
+                                  <span className="truncate">{getQueueDisplayName(lane).name}</span>
+                                </div>
+                              )}
+                              {lane.tasks.map((child) => {
+                                const cStats = computeProjectStats(child.lines);
+                                const cActive = activePageTab === child.id;
+                                const dot = cardColors[child.id] || (multi ? lane.color : null);
+                                return (
+                                  <div
+                                    key={child.id}
+                                    onContextMenu={(e) => onContextMenuProject(e, child)}
+                                    onClick={() => selectAndClose(child.id)}
+                                    className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-md cursor-pointer text-[11.5px] transition-colors hover:bg-current/5"
+                                    style={
+                                      cActive
+                                        ? navItemStyle(true)
+                                        : { color: tokens.muted }
+                                    }
+                                  >
+                                    <span className="flex items-center gap-1.5 min-w-0">
+                                      {dot && (
+                                        <span className="w-[3px] h-3 rounded-full shrink-0" style={{ backgroundColor: dot, opacity: 0.85 }} />
+                                      )}
+                                      <span className="truncate">{child.title || "未命名"}</span>
+                                    </span>
+                                    {cStats.totalTodos > 0 && (
+                                      <span className="text-[10px] tabular-nums opacity-70 shrink-0">
+                                        {cStats.percent}%
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}
