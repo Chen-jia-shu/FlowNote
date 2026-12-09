@@ -185,6 +185,11 @@ fn current_base_dir(state: &State<'_, AppState>) -> PathBuf {
 }
 
 fn bootstrap_config_path() -> PathBuf {
+    if let Ok(env_cfg) = std::env::var("FLOWNOTE_CONFIG_PATH") {
+        if !env_cfg.trim().is_empty() {
+            return PathBuf::from(env_cfg.trim());
+        }
+    }
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     home.join(".timeflow-config.json")
 }
@@ -1369,6 +1374,34 @@ fn copy_dir_recursive_safe(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn migrate_data_dir_contents(old_dir: &Path, new_dir: &Path) -> Result<(), String> {
+    copy_dir_recursive_safe(&old_dir.join("daily"), &new_dir.join("daily"))?;
+    copy_dir_recursive_safe(&old_dir.join("projects"), &new_dir.join("projects"))?;
+    copy_dir_recursive_safe(&old_dir.join("assets"), &new_dir.join("assets"))?;
+    copy_dir_recursive_safe(&old_dir.join("fonts"), &new_dir.join("fonts"))?;
+    copy_dir_recursive_safe(
+        &old_dir.join(".flownote").join("trash"),
+        &new_dir.join(".flownote").join("trash"),
+    )?;
+    copy_dir_recursive_safe(
+        &old_dir.join(".flownote").join("backups"),
+        &new_dir.join(".flownote").join("backups"),
+    )?;
+    for fname in [
+        "footprints.json",
+        "settings.json",
+        "deletions.jsonl",
+        "migrations.jsonl",
+        "history.log",
+    ] {
+        let sf = old_dir.join(".flownote").join(fname);
+        if sf.exists() {
+            let _ = fs::copy(&sf, new_dir.join(".flownote").join(fname));
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn switch_data_dir(
     app: AppHandle,
@@ -1388,16 +1421,7 @@ fn switch_data_dir(
     ensure_layout(&new_dir)?;
 
     if mode == "migrate" {
-        copy_dir_recursive_safe(&old_dir.join("daily"), &new_dir.join("daily"))?;
-        copy_dir_recursive_safe(&old_dir.join("projects"), &new_dir.join("projects"))?;
-        copy_dir_recursive_safe(&old_dir.join("assets"), &new_dir.join("assets"))?;
-        copy_dir_recursive_safe(&old_dir.join("fonts"), &new_dir.join("fonts"))?;
-        for fname in ["footprints.json", "settings.json"] {
-            let sf = old_dir.join(".flownote").join(fname);
-            if sf.exists() {
-                let _ = fs::copy(&sf, new_dir.join(".flownote").join(fname));
-            }
-        }
+        migrate_data_dir_contents(&old_dir, &new_dir)?;
     }
 
     save_bootstrap_data_dir(&new_dir)?;
@@ -1921,7 +1945,189 @@ fn is_allowed_release_url(url: &str) -> bool {
         || u.starts_with("https://release-assets.githubusercontent.com/")
 }
 
-/// Downloads the latest GitHub Release asset, verifies SHA256 against SHA256SUMS.txt,
+/// Self-contained FIPS 180-4 streaming SHA-256 implementation (zero external crates,
+/// zero PowerShell module dependencies).
+struct Sha256Hasher {
+    state: [u32; 8],
+    buffer: [u8; 64],
+    buf_len: usize,
+    total_len: u64,
+}
+
+impl Sha256Hasher {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+
+    fn new() -> Self {
+        Self {
+            state: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
+                0x1f83d9ab, 0x5be0cd19,
+            ],
+            buffer: [0u8; 64],
+            buf_len: 0,
+            total_len: 0,
+        }
+    }
+
+    fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            let j = i * 4;
+            w[i] = u32::from_be_bytes([block[j], block[j + 1], block[j + 2], block[j + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(Self::K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
+        state[4] = state[4].wrapping_add(e);
+        state[5] = state[5].wrapping_add(f);
+        state[6] = state[6].wrapping_add(g);
+        state[7] = state[7].wrapping_add(h);
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_len = self.total_len.wrapping_add(data.len() as u64);
+        if self.buf_len > 0 {
+            let need = 64 - self.buf_len;
+            if data.len() < need {
+                self.buffer[self.buf_len..self.buf_len + data.len()].copy_from_slice(data);
+                self.buf_len += data.len();
+                return;
+            }
+            self.buffer[self.buf_len..64].copy_from_slice(&data[..need]);
+            let block = self.buffer;
+            Self::compress(&mut self.state, &block);
+            self.buf_len = 0;
+            data = &data[need..];
+        }
+        while data.len() >= 64 {
+            let mut block = [0u8; 64];
+            block.copy_from_slice(&data[..64]);
+            Self::compress(&mut self.state, &block);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.buffer[..data.len()].copy_from_slice(data);
+            self.buf_len = data.len();
+        }
+    }
+
+    fn finalize_hex(mut self) -> String {
+        let bit_len = self.total_len.wrapping_mul(8);
+        self.buffer[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            for b in &mut self.buffer[self.buf_len..64] {
+                *b = 0;
+            }
+            let block = self.buffer;
+            Self::compress(&mut self.state, &block);
+            self.buf_len = 0;
+        }
+        for b in &mut self.buffer[self.buf_len..56] {
+            *b = 0;
+        }
+        self.buffer[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let block = self.buffer;
+        Self::compress(&mut self.state, &block);
+
+        let mut hex = String::with_capacity(64);
+        for word in self.state {
+            hex.push_str(&format!("{:08x}", word));
+        }
+        hex
+    }
+}
+
+#[cfg(test)]
+fn sha256_bytes(data: &[u8]) -> String {
+    let mut h = Sha256Hasher::new();
+    h.update(data);
+    h.finalize_hex()
+}
+
+fn sha256_file_hex(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
+    let mut hasher = Sha256Hasher::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize_hex())
+}
+
+fn find_expected_sha256(sums_text: &str, asset_name: &str) -> Option<String> {
+    let cleaned = sums_text.trim_start_matches('\u{feff}');
+    for raw_line in cleaned.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some(ws_idx) = line.find(|c: char| c.is_ascii_whitespace()) else {
+            continue;
+        };
+        let hash_part = &line[..ws_idx];
+        if hash_part.len() != 64 || !hash_part.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let name_part = line[ws_idx..].trim().trim_start_matches('*').trim();
+        if name_part == asset_name {
+            return Some(hash_part.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+/// Downloads the latest GitHub Release asset, verifies SHA256 against SHA256SUMS.txt natively in Rust,
 /// overwrites the existing executable in-place (Portable ZIP direct swap OR NSIS silent overwrite),
 /// and relaunches the newly updated FlowNote automatically.
 #[tauri::command]
@@ -2033,6 +2239,7 @@ try {
     exit 1
   }
 }
+try { [System.IO.File]::Delete("$outFile`:Zone.Identifier") } catch {}
 Unblock-File -Path $outFile -ErrorAction SilentlyContinue
 "#;
                 let dl_script = stage_dir.join("dl.ps1");
@@ -2062,41 +2269,11 @@ Unblock-File -Path $outFile -ErrorAction SilentlyContinue
                     return Err(format!("下载失败：{}", brief.chars().take(120).collect::<String>()));
                 }
 
-                // Verify SHA256 if SHA256SUMS.txt is published with the release
+                // Verify SHA256 natively in Rust (zero PowerShell Get-FileHash module dependency)
                 if let Some(su) = sums_url_c {
                     emit_p("verifying", "正在校验 SHA256 完整性…");
                     let sums_file = stage_dir.join("SHA256SUMS.txt");
-                    let ps_verify = r#"
-param($sumsUrl, $sumsFile, $targetFile, $assetName)
-$ErrorActionPreference = 'Stop'
-try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 3072 -bor 12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
-try {
-  Invoke-WebRequest -Uri $sumsUrl -OutFile $sumsFile -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 30
-} catch {
-  & curl.exe -fsSL --max-time 30 -o $sumsFile $sumsUrl
-  if ($LASTEXITCODE -ne 0) { throw }
-}
-$lines = Get-Content -Path $sumsFile
-$expected = $null
-foreach ($line in $lines) {
-  if ($line -match '^\s*([a-fA-F0-9]{64})\s+\*?(.+?)\s*$') {
-    if ($Matches[2].Trim() -eq $assetName) {
-      $expected = $Matches[1].ToLower()
-      break
-    }
-  }
-}
-if ($expected) {
-  $actual = (Get-FileHash -Path $targetFile -Algorithm SHA256).Hash.ToLower()
-  if ($actual -ne $expected) {
-    Write-Error "SHA256 mismatch: expected $expected, got $actual"
-    exit 2
-  }
-}
-"#;
-                    let verify_script = stage_dir.join("verify.ps1");
-                    fs::write(&verify_script, ps_verify).map_err(|e| e.to_string())?;
-                    let v_out = Command::new("powershell")
+                    let sums_dl = Command::new("powershell")
                         .args([
                             "-NoProfile",
                             "-ExecutionPolicy",
@@ -2104,27 +2281,65 @@ if ($expected) {
                             "-WindowStyle",
                             "Hidden",
                             "-File",
-                            &verify_script.to_string_lossy(),
+                            &dl_script.to_string_lossy(),
                             &su,
                             &sums_file.to_string_lossy(),
-                            &downloaded_file.to_string_lossy(),
-                            &safe_name,
                         ])
                         .creation_flags(CREATE_NO_WINDOW)
                         .output()
                         .map_err(|e| e.to_string())?;
-                    if !v_out.status.success() {
-                        return Err("文件 SHA256 校验未通过，已中止更新".to_string());
+                    if !sums_dl.status.success() || !sums_file.exists() {
+                        return Err(
+                            "下载校验清单 SHA256SUMS.txt 失败，请检查网络或点击右侧打开发布页手动下载"
+                                .to_string(),
+                        );
+                    }
+                    let sums_raw = fs::read_to_string(&sums_file)
+                        .map_err(|e| format!("读取校验清单 SHA256SUMS.txt 失败：{}", e))?;
+                    let expected = find_expected_sha256(&sums_raw, &safe_name).ok_or_else(|| {
+                        format!("校验清单中未找到 {} 的 SHA256 记录，已中止更新", safe_name)
+                    })?;
+                    let actual = sha256_file_hex(&downloaded_file)
+                        .map_err(|e| format!("计算更新包 SHA256 失败：{}", e))?;
+                    if actual != expected {
+                        return Err(format!(
+                            "文件 SHA256 校验未通过（期望 {}…，实际 {}…），已中止更新",
+                            &expected[..12],
+                            &actual[..12]
+                        ));
                     }
                 }
 
                 if use_portable {
                     emit_p("installing", "正在解压新版本准备替换…");
                     let extract_dir = stage_dir.join("extracted");
+                    // 3-tier extraction: .NET ZipFile (no PSModulePath dependency) -> tar.exe -> Expand-Archive
                     let ps_unzip = r#"
 param($zipPath, $destDir)
 $ErrorActionPreference = 'Stop'
-Expand-Archive -Path $zipPath -DestinationPath $destDir -Force
+if (Test-Path $destDir) { Remove-Item -Path $destDir -Recurse -Force -ErrorAction SilentlyContinue }
+$extracted = $false
+try {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $destDir)
+  $extracted = $true
+} catch {
+  $dotnetErr = $_.Exception.Message
+}
+if (-not $extracted) {
+  New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+  & tar.exe -xf $zipPath -C $destDir
+  if ($LASTEXITCODE -eq 0) {
+    $extracted = $true
+  }
+}
+if (-not $extracted) {
+  Expand-Archive -Path $zipPath -DestinationPath $destDir -Force
+  $extracted = $true
+}
+Get-ChildItem -Path $destDir -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+  try { [System.IO.File]::Delete("$($_.FullName)`:Zone.Identifier") } catch {}
+}
 Get-ChildItem -Path $destDir -Recurse -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
 "#;
                     let unzip_script = stage_dir.join("unzip.ps1");
@@ -2145,7 +2360,16 @@ Get-ChildItem -Path $destDir -Recurse -ErrorAction SilentlyContinue | Unblock-Fi
                         .output()
                         .map_err(|e| e.to_string())?;
                     if !uz.status.success() {
-                        return Err("解压更新包失败".to_string());
+                        let raw_err = String::from_utf8_lossy(&uz.stderr);
+                        let brief = raw_err
+                            .lines()
+                            .map(|l| l.trim())
+                            .find(|l| !l.is_empty())
+                            .unwrap_or("请点击右侧打开发布页手动下载解压");
+                        return Err(format!(
+                            "解压更新包失败：{}",
+                            brief.chars().take(120).collect::<String>()
+                        ));
                     }
                 }
 
@@ -4143,5 +4367,87 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn sha256_matches_nist_vectors_and_streaming_file() {
+        assert_eq!(
+            sha256_bytes(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_bytes(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_bytes(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+
+        // Stream a 1,000,000-byte file (15+ 64KB chunks) through sha256_file_hex
+        let base = make_temp_dir("sha256_stream");
+        let big_file = base.join("million_a.bin");
+        fs::write(&big_file, vec![b'a'; 1_000_000]).unwrap();
+        assert_eq!(
+            sha256_file_hex(&big_file).unwrap(),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn find_expected_sha256_parses_official_release_manifest() {
+        let manifest = "\u{feff}657671cf4eb397b8444b8884ddf9d86b2b1f8477d98cec518ad91047665e5a7b  FlowNote_2.7.18_x64_en-US.msi\r\n\
+5F2AC9AA2038C897E771FFAD1FC2C86B25AAB1B9D39978C69D9286A112618C23 *FlowNote_2.7.18_x64-setup.exe\r\n\
+3d339f4cd89d077bff1f7b74a779d0994acedc944d18e9a8ae7b6a8cef5f6984  FlowNote-Portable-win-x64-v2.7.18.zip\r\n";
+
+        assert_eq!(
+            find_expected_sha256(manifest, "FlowNote-Portable-win-x64-v2.7.18.zip").as_deref(),
+            Some("3d339f4cd89d077bff1f7b74a779d0994acedc944d18e9a8ae7b6a8cef5f6984")
+        );
+        assert_eq!(
+            find_expected_sha256(manifest, "FlowNote_2.7.18_x64-setup.exe").as_deref(),
+            Some("5f2ac9aa2038c897e771ffad1fc2c86b25aab1b9d39978c69d9286a112618c23")
+        );
+        assert_eq!(
+            find_expected_sha256(manifest, "FlowNote_2.7.18_x64_en-US.msi").as_deref(),
+            Some("657671cf4eb397b8444b8884ddf9d86b2b1f8477d98cec518ad91047665e5a7b")
+        );
+        assert_eq!(find_expected_sha256(manifest, "missing.zip"), None);
+    }
+
+    #[test]
+    fn migrate_data_dir_contents_copies_notes_assets_trash_and_backups() {
+        let old_dir = make_temp_dir("migrate_src");
+        let new_dir = make_temp_dir("migrate_dst");
+        ensure_layout(&old_dir).unwrap();
+        ensure_layout(&new_dir).unwrap();
+
+        fs::write(old_dir.join("daily").join("2026-12-09.md"), "- [x] 测试\n").unwrap();
+        fs::write(old_dir.join("projects").join("p1.md"), "# 课题1\n").unwrap();
+        fs::write(old_dir.join("assets").join("img_1.png"), b"PNGDATA").unwrap();
+        fs::write(old_dir.join(".flownote").join("footprints.json"), r#"{"2026-12-09":{}}"#).unwrap();
+        fs::write(old_dir.join(".flownote").join("settings.json"), r#"{"fontSize":15}"#).unwrap();
+        fs::write(old_dir.join(".flownote").join("trash").join("p2__1.md"), "# 回收课题\n").unwrap();
+        fs::write(old_dir.join(".flownote").join("trash").join("p2__1.json"), r#"{"id":"p2"}"#).unwrap();
+        fs::write(old_dir.join(".flownote").join("trash").join("p2__1.footprints"), r#"{"2026-12-09":{}}"#).unwrap();
+        let snap_dir = old_dir.join(".flownote").join("backups").join("2026-12-09");
+        fs::create_dir_all(&snap_dir).unwrap();
+        fs::write(snap_dir.join("meta.json"), r#"{"ok":true}"#).unwrap();
+
+        migrate_data_dir_contents(&old_dir, &new_dir).unwrap();
+
+        assert!(new_dir.join("daily").join("2026-12-09.md").exists());
+        assert!(new_dir.join("projects").join("p1.md").exists());
+        assert!(new_dir.join("assets").join("img_1.png").exists());
+        assert!(new_dir.join(".flownote").join("footprints.json").exists());
+        assert!(new_dir.join(".flownote").join("settings.json").exists());
+        assert!(new_dir.join(".flownote").join("trash").join("p2__1.md").exists());
+        assert!(new_dir.join(".flownote").join("trash").join("p2__1.footprints").exists());
+        assert!(new_dir.join(".flownote").join("backups").join("2026-12-09").join("meta.json").exists());
+
+        let _ = fs::remove_dir_all(&old_dir);
+        let _ = fs::remove_dir_all(&new_dir);
+    }
 }
+
 

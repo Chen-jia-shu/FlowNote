@@ -36,6 +36,8 @@ import {
   isTauriRuntime,
   listBackups,
   listTrashItems,
+  listenDataDirChanged,
+  listenProjectDeleted,
   listenUpdateProgress,
   openBackupsDir,
   openExternalUrl,
@@ -85,7 +87,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.18");
+  const [appVersion, setAppVersion] = useState<string>("2.7.19");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -187,14 +189,32 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   }, [flowNoteDir]);
 
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    const cleanups: Array<() => void> = [];
     listenUpdateProgress((payload) => {
       setUpdateProgressMsg(payload.message);
     }).then((fn) => {
-      unlisten = fn;
+      if (!fn) return;
+      if (disposed) fn();
+      else cleanups.push(fn);
+    });
+    listenProjectDeleted(() => {
+      refreshSafetyCounts();
+    }).then((fn) => {
+      if (!fn) return;
+      if (disposed) fn();
+      else cleanups.push(fn);
+    });
+    listenDataDirChanged(() => {
+      refreshSafetyCounts();
+    }).then((fn) => {
+      if (!fn) return;
+      if (disposed) fn();
+      else cleanups.push(fn);
     });
     return () => {
-      unlisten?.();
+      disposed = true;
+      cleanups.forEach((fn) => fn());
     };
   }, []);
 
@@ -1468,7 +1488,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={handlePickDir}
-                title="迁移至新目录或直接挂载已有数据目录（如 OneDrive / 坚果云同步目录）；便携版升级只需覆盖程序文件，不会影响数据目录。"
+                title="迁移全部数据（含笔记、随记、图片、足迹、备份与回收站）至新目录，或直接挂载已有目录（如 OneDrive / 坚果云同步目录）；便携版升级只需覆盖程序文件，不会影响数据目录。"
                 className="ap-btn py-1.5 rounded-lg cursor-pointer text-[0.6875rem]"
               >
                 更改目录…
