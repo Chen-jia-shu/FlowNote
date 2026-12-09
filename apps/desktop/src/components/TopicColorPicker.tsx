@@ -1,4 +1,4 @@
-import React, { useId } from "react";
+import { useId } from "react";
 import { TOPIC_COLOR_PALETTE } from "../projectUtils";
 import { hexToRgba } from "../utils";
 
@@ -25,15 +25,15 @@ export function TopicColorToggle({ current, expanded, controls, onClick }: {
       aria-controls={controls}
       aria-expanded={expanded}
       aria-label={`课题配色，当前${name}`}
-      title={`更换课题标记颜色（当前：${name}）`}
+      title={`课题配色（当前：${name}）`}
       onClick={onClick}
-      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-current/25 px-2.5 font-ui text-xs font-medium cursor-pointer hover:bg-current/5 focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
+      className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-current/15 cursor-pointer transition-transform hover:scale-110 hover:bg-current/5 focus-visible:outline-2 focus-visible:outline-offset-2"
     >
-      <span aria-hidden="true" className="size-3.5 shrink-0 rounded-full ring-1 ring-current/35" style={{ backgroundColor: current }} />
-      <span>课题配色</span>
-      <svg aria-hidden="true" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ transform: expanded ? "rotate(180deg)" : undefined }}>
-        <path d="m2.5 4.5 3.5 3.5 3.5-3.5" />
-      </svg>
+      <span
+        aria-hidden="true"
+        className="size-3.5 shrink-0 rounded-full ring-1 ring-black/15"
+        style={{ backgroundColor: current }}
+      />
     </button>
   );
 }
