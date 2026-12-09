@@ -705,7 +705,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div className="flex items-center gap-2">
             {actionMsg && (
               <span
-                className="text-[11px] px-2 py-0.5 rounded-full font-medium"
+                className="text-[0.6875rem] px-2 py-0.5 rounded-full font-medium"
                 style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
               >
                 {actionMsg}
@@ -737,7 +737,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       key={eng.id}
                       type="button"
                       onClick={() => setReportEngine(eng.id)}
-                      className="px-2.5 py-1 rounded-md text-[11px] cursor-pointer transition-colors"
+                      className="px-2.5 py-1 rounded-md text-[0.6875rem] cursor-pointer transition-colors"
                       style={
                         reportEngine === eng.id
                           ? { backgroundColor: tokens.accentSoft, color: tokens.accent, fontWeight: 600 }
@@ -763,7 +763,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       key={r.id}
                       type="button"
                       onClick={() => setReportRange(r.id)}
-                      className="px-2 py-1 rounded-md border text-[11px] cursor-pointer transition-colors"
+                      className="px-2 py-1 rounded-md border text-[0.6875rem] cursor-pointer transition-colors"
                       style={pillStyle(reportRange === r.id)}
                     >
                       {r.label}
@@ -779,7 +779,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setSelectedTopicFilter("all")}
-                      className="px-2 py-0.5 rounded-full border text-[10.5px] shrink-0 cursor-pointer"
+                      className="px-2 py-0.5 rounded-full border text-[0.65625rem] shrink-0 cursor-pointer"
                       style={pillStyle(selectedTopicFilter === "all")}
                     >
                       全部课题
@@ -789,7 +789,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                         key={item.id}
                         type="button"
                         onClick={() => setSelectedTopicFilter(item.id)}
-                        className="px-2 py-0.5 rounded-full border text-[10.5px] shrink-0 max-w-[125px] truncate cursor-pointer"
+                        className="px-2 py-0.5 rounded-full border text-[0.65625rem] shrink-0 max-w-[125px] truncate cursor-pointer"
                         style={pillStyle(selectedTopicFilter === item.id)}
                       >
                         {item.title}
@@ -805,7 +805,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setFoldCodeLeaves((v) => !v)}
-                      className="px-2 py-0.5 rounded-md border text-[10.5px] cursor-pointer"
+                      className="px-2 py-0.5 rounded-md border text-[0.65625rem] cursor-pointer"
                       style={pillStyle(foldCodeLeaves)}
                       title="自动把纯数字/作业号明细向上汇总，避免流水账刷屏"
                     >
@@ -822,7 +822,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                           key={fmt.id}
                           type="button"
                           onClick={() => setReportFormat(fmt.id)}
-                          className="px-2 py-0.5 rounded-md border text-[10.5px] cursor-pointer"
+                          className="px-2 py-0.5 rounded-md border text-[0.65625rem] cursor-pointer"
                           style={pillStyle(reportFormat === fmt.id)}
                         >
                           {fmt.label}
@@ -843,7 +843,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                         key={st.id}
                         type="button"
                         onClick={() => setAiStyle(st.id)}
-                        className="px-2 py-0.5 rounded-md border text-[10.5px] cursor-pointer"
+                        className="px-2 py-0.5 rounded-md border text-[0.65625rem] cursor-pointer"
                         style={pillStyle(aiStyle === st.id)}
                       >
                         {st.label}
@@ -858,7 +858,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="flex-1 min-h-0 overflow-y-auto fine-scroll p-4 space-y-2.5">
               {reportEngine === "ai" && (
                 <div
-                  className="p-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  className="p-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-[0.6875rem]"
                   style={{
                     backgroundColor: tokens.cardBg,
                     border: `1px solid ${tokens.border}`
@@ -881,7 +881,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                         type="button"
                         disabled={aiBusy}
                         onClick={handleGenerateAiReport}
-                        className="px-3 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50"
+                        className="px-3 py-1 rounded-lg text-[0.6875rem] font-semibold text-white cursor-pointer disabled:opacity-50"
                         style={{ backgroundColor: tokens.accent }}
                       >
                         {aiBusy ? "AI 正在整理中…" : aiDraft ? "重新生成" : "✦ 生成 AI 周报"}
@@ -895,7 +895,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                               onClose();
                               onOpenSettings();
                             }}
-                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer"
+                            className="px-2.5 py-1 rounded-lg text-[0.6875rem] font-semibold text-white cursor-pointer"
                             style={{ backgroundColor: tokens.accent }}
                           >
                             去配置 API
@@ -906,7 +906,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                           onClick={() =>
                             copyText(aiPromptPayload, "已复制整理指令与素材，可直接贴进任意 AI ✓")
                           }
-                          className="px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg border text-[0.6875rem] cursor-pointer"
                           style={pillStyle(false)}
                         >
                           复制给网页版 AI
@@ -918,7 +918,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               )}
 
               {aiErr && (
-                <div className="px-3 py-2 rounded-xl text-[11px] text-amber-600 border border-amber-500/30 bg-amber-500/10">
+                <div className="px-3 py-2 rounded-xl text-[0.6875rem] text-amber-600 border border-amber-500/30 bg-amber-500/10">
                   {aiErr}
                 </div>
               )}
@@ -927,7 +927,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <textarea
                   value={aiDraft}
                   onChange={(e) => setAiDraft(e.target.value)}
-                  className="w-full min-h-[300px] rounded-xl p-3.5 text-[12px] leading-relaxed font-ui outline-none resize-y"
+                  className="w-full min-h-[300px] rounded-xl p-3.5 text-[0.75rem] leading-relaxed font-ui outline-none resize-y"
                   style={{
                     backgroundColor: tokens.cardBg,
                     border: `1px solid ${tokens.border}`,
@@ -936,7 +936,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 />
               ) : (
                 <pre
-                  className="w-full whitespace-pre-wrap break-words rounded-xl p-3.5 text-[12px] leading-relaxed font-ui select-text m-0"
+                  className="w-full whitespace-pre-wrap break-words rounded-xl p-3.5 text-[0.75rem] leading-relaxed font-ui select-text m-0"
                   style={{
                     backgroundColor: tokens.cardBg,
                     border: `1px solid ${tokens.border}`,
@@ -953,7 +953,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0"
               style={{ borderTop: `1px solid ${tokens.border}` }}
             >
-              <span className="text-[11px] tabular-nums" style={{ color: tokens.muted }}>
+              <span className="text-[0.6875rem] tabular-nums" style={{ color: tokens.muted }}>
                 涉及 {reportStats.projectCount} 项课题 · 完成 {reportStats.doneCount} · 推进中 {reportStats.doingCount}
               </span>
               <div className="flex items-center gap-1.5">
@@ -963,7 +963,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     onClick={() =>
                       copyText(aiPromptPayload, "已复制提示词与素材，可直接发给任意 AI 润色 ✓")
                     }
-                    className="px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg border text-[0.6875rem] cursor-pointer"
                     style={pillStyle(false)}
                     title="打包复制周报整理提示词与本周期素材，粘贴到网页版 DeepSeek / ChatGPT / Claude"
                   >
@@ -977,7 +977,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       onWriteToDailyNote(todayYMD, activeOutputText);
                       flashMsg("已追加写入今日每日笔记 ✓");
                     }}
-                    className="px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg border text-[0.6875rem] cursor-pointer"
                     style={pillStyle(false)}
                   >
                     写入今日笔记
@@ -986,7 +986,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <button
                   type="button"
                   onClick={() => copyText(activeOutputText, "已复制周报 ✓")}
-                  className="px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg border text-[0.6875rem] cursor-pointer"
                   style={pillStyle(false)}
                 >
                   一键复制
@@ -1001,7 +1001,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       }`
                     )
                   }
-                  className="px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer text-white"
+                  className="px-3 py-1.5 rounded-lg text-[0.6875rem] font-semibold cursor-pointer text-white"
                   style={{ backgroundColor: tokens.accent }}
                 >
                   导出文件
@@ -1029,14 +1029,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     key={p.id}
                     type="button"
                     onClick={() => selectPreset(p.id)}
-                    className="px-2 py-0.5 rounded-md border text-[11px] cursor-pointer"
+                    className="px-2 py-0.5 rounded-md border text-[0.6875rem] cursor-pointer"
                     style={pillStyle(false)}
                   >
                     {p.label}
                   </button>
                 ))}
               </div>
-              <span className="text-[11px] tabular-nums" style={{ color: tokens.muted }}>
+              <span className="text-[0.6875rem] tabular-nums" style={{ color: tokens.muted }}>
                 已选 {selectedIds.size} 条
               </span>
             </div>
@@ -1077,7 +1077,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                           style={{ accentColor: tokens.accent }}
                         />
                         <span className="font-semibold">{g.label}</span>
-                        <span className="ml-auto text-[10px] tabular-nums" style={{ color: tokens.muted }}>
+                        <span className="ml-auto text-[0.625rem] tabular-nums" style={{ color: tokens.muted }}>
                           {groupIds.filter((id) => selectedIds.has(id)).length}/{groupIds.length}
                         </span>
                       </label>
@@ -1093,7 +1093,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                           return (
                             <div key={d} className="space-y-1">
                               <label
-                                className="flex items-center gap-2 text-[11px] cursor-pointer"
+                                className="flex items-center gap-2 text-[0.6875rem] cursor-pointer"
                                 style={{ color: tokens.muted }}
                               >
                                 <input
@@ -1146,7 +1146,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               className="px-4 py-2.5 flex items-center justify-between gap-2 shrink-0"
               style={{ borderTop: `1px solid ${tokens.border}` }}
             >
-              <span className="text-[11px] font-mono-code" style={{ color: tokens.muted }}>
+              <span className="text-[0.6875rem] font-mono-code" style={{ color: tokens.muted }}>
                 FlowNote_{todayYMD}_export.md
               </span>
               <div className="flex items-center gap-1.5">
@@ -1154,7 +1154,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   type="button"
                   disabled={selectedIds.size === 0}
                   onClick={() => copyText(rawMarkdown, "已复制 Markdown ✓")}
-                  className="px-3 py-1.5 rounded-lg border text-[11px] cursor-pointer disabled:opacity-40"
+                  className="px-3 py-1.5 rounded-lg border text-[0.6875rem] cursor-pointer disabled:opacity-40"
                   style={pillStyle(false)}
                 >
                   复制 Markdown
@@ -1163,7 +1163,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   type="button"
                   disabled={selectedIds.size === 0}
                   onClick={() => downloadFile(rawMarkdown, `FlowNote_${todayYMD}_export.md`)}
-                  className="px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer text-white disabled:opacity-40"
+                  className="px-3 py-1.5 rounded-lg text-[0.6875rem] font-semibold cursor-pointer text-white disabled:opacity-40"
                   style={{ backgroundColor: tokens.accent }}
                 >
                   下载 .md

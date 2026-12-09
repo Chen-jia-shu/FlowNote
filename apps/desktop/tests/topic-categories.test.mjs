@@ -126,3 +126,15 @@ test("fit, scroll and custom widths: never crush a card; narrowing/expanding res
   assert.ok(requestedWidths(custom,650,"fit").reduce((a,b)=>a+b)+2*LANE_GAP>650);
   assert.ok(requestedWidths(custom,1100,"fit").reduce((a,b)=>a+b)+2*LANE_GAP<=1100);
 });
+test("stepless UI font scale and window-width auto-adaptation stay monotonic and clamped", async () => {
+  const { computeWindowUiScaleFactor, computeEffectiveUiScale } = await source.ssrLoadModule("/src/themes.ts");
+  assert.equal(computeWindowUiScaleFactor(420), 0.94);
+  assert.equal(computeWindowUiScaleFactor(860), 1);
+  assert.equal(computeWindowUiScaleFactor(1920), 1.2);
+  assert.ok(computeWindowUiScaleFactor(1440) > 1.05 && computeWindowUiScaleFactor(1440) < 1.18);
+  assert.equal(computeEffectiveUiScale(100, false, 1920), 1);
+  assert.equal(computeEffectiveUiScale(115, false, 480), 1.15);
+  assert.equal(computeEffectiveUiScale(100, true, 1920), 1.2);
+  assert.equal(computeEffectiveUiScale(135, true, 2560), 1.45);
+  assert.equal(computeEffectiveUiScale(80, true, 400), 0.78);
+});

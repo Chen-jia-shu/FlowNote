@@ -659,3 +659,35 @@ export function buildUnifiedUiFontFamily(font: FontProfile, latinTimesNewRoman: 
 export function buildClockFontFamily(font: FontProfile): string {
   return `"Times New Roman", Times, ${font.cjkStack}`;
 }
+
+export const DEFAULT_UI_FONT_SCALE = 100;
+export const MIN_UI_FONT_SCALE = 80;
+export const MAX_UI_FONT_SCALE = 135;
+
+/**
+ * Smooth responsive UI multiplier based on window width:
+ * - <= 520px (compact sticky window): 0.94x
+ * - 860px (standard desktop window): 1.00x
+ * - 1280px -> 1920px+ (wide / full-screen): smoothly scales up to 1.20x
+ */
+export function computeWindowUiScaleFactor(windowWidth: number): number {
+  const w = Number.isFinite(windowWidth) && windowWidth > 0 ? windowWidth : 860;
+  if (w <= 520) return 0.94;
+  if (w <= 860) return 0.94 + ((w - 520) / (860 - 520)) * 0.06;
+  if (w >= 1920) return 1.2;
+  return 1 + ((w - 860) / (1920 - 860)) * 0.2;
+}
+
+/** Combine user's stepless UI font scale (80–135%) with optional window-width adaptation */
+export function computeEffectiveUiScale(
+  basePct: number | undefined,
+  autoScale: boolean | undefined,
+  windowWidth: number
+): number {
+  const pct =
+    typeof basePct === "number" && Number.isFinite(basePct)
+      ? Math.max(MIN_UI_FONT_SCALE, Math.min(MAX_UI_FONT_SCALE, basePct))
+      : DEFAULT_UI_FONT_SCALE;
+  const factor = autoScale !== false ? computeWindowUiScaleFactor(windowWidth) : 1;
+  return Number(Math.max(0.78, Math.min(1.45, (pct / 100) * factor)).toFixed(3));
+}

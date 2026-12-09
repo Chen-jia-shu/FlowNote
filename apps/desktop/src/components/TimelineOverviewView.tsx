@@ -207,7 +207,7 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
   return (
     <div
       ref={cardRef}
-      className="fixed z-[95] w-[276px] max-w-[calc(100vw-20px)] rounded-xl p-2.5 font-ui text-[11px] pointer-events-none backdrop-blur-md space-y-2 transition-opacity duration-100"
+      className="fixed z-[95] w-[276px] max-w-[calc(100vw-20px)] rounded-xl p-2.5 font-ui text-[0.6875rem] pointer-events-none backdrop-blur-md space-y-2 transition-opacity duration-100"
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
@@ -223,12 +223,12 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
       {/* Header */}
       <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-current/10">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="font-semibold text-[11.5px] tabular-nums">
+          <span className="font-semibold text-[0.71875rem] tabular-nums">
             {shortMD(row.ymd)} {row.weekday}
           </span>
           {row.displayLabel && (
             <span
-              className="px-1.5 py-0.5 rounded-md text-[10px] font-medium truncate max-w-[110px]"
+              className="px-1.5 py-0.5 rounded-md text-[0.625rem] font-medium truncate max-w-[110px]"
               style={{
                 backgroundColor: row.isCustomLabel
                   ? hexToRgba(accentColor, bgIsLight ? 0.2 : 0.3)
@@ -239,7 +239,7 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1 text-[10px] opacity-70 tabular-nums shrink-0">
+        <div className="flex items-center gap-1 text-[0.625rem] opacity-70 tabular-nums shrink-0">
           {row.todoTotal > 0 && (
             <span>
               待办 {row.todoDone}/{row.todoTotal}
@@ -251,7 +251,7 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
 
       {/* Body */}
       {!row.hasContent ? (
-        <div className="text-[10.5px] opacity-60 leading-relaxed py-0.5">
+        <div className="text-[0.65625rem] opacity-60 leading-relaxed py-0.5">
           {row.isFutureEmpty
             ? "尚未到达该日期，点击卡片可提前规划当日随记或待办。"
             : "当天暂无待办或随记记录，点击卡片可补写随记，右键或点 ✎ 可自定义卡片内容。"}
@@ -260,7 +260,7 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
         <div className="space-y-1.5">
           {row.previewItems.length > 0 && (
             <div className="space-y-1">
-              <div className="text-[10px] font-medium opacity-55">当日事项</div>
+              <div className="text-[0.625rem] font-medium opacity-55">当日事项</div>
               <div className="space-y-0.5">
                 {row.previewItems.slice(0, 5).map((item) => (
                   <div
@@ -269,7 +269,7 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
                     style={item.indent > 0 ? { paddingLeft: `${item.indent * 10}px` } : undefined}
                   >
                     <span
-                      className="shrink-0 mt-[1px] text-[10px]"
+                      className="shrink-0 mt-[1px] text-[0.625rem]"
                       style={
                         item.done
                           ? { color: accentColor, fontWeight: 700 }
@@ -308,7 +308,7 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
                   </div>
                 ))}
                 {row.totalItems > 5 && (
-                  <div className="text-[10px] opacity-50 pl-3.5">
+                  <div className="text-[0.625rem] opacity-50 pl-3.5">
                     另有 {row.totalItems - 5} 条记录…
                   </div>
                 )}
@@ -318,9 +318,9 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
 
           {row.projectActivities.length > 0 && (
             <div className="space-y-0.5 pt-1 border-t border-current/8">
-              <div className="text-[10px] font-medium opacity-55">长任务进展</div>
+              <div className="text-[0.625rem] font-medium opacity-55">长任务进展</div>
               {row.projectActivities.slice(0, 2).map((pa) => (
-                <div key={pa.projectId} className="text-[10.5px] opacity-85 truncate">
+                <div key={pa.projectId} className="text-[0.65625rem] opacity-85 truncate">
                   <span className="font-medium">「{pa.title}」</span>
                   {pa.doneToday.length > 0
                     ? ` 完成 ${pa.doneToday.length} 项`
@@ -334,9 +334,9 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
 
           {row.noteExcerpt.length > 0 && (
             <div className="space-y-0.5 pt-1 border-t border-current/8">
-              <div className="text-[10px] font-medium opacity-55">随记摘录</div>
+              <div className="text-[0.625rem] font-medium opacity-55">随记摘录</div>
               {row.noteExcerpt.slice(0, 2).map((ln, idx) => (
-                <div key={idx} className="text-[10.5px] opacity-80 line-clamp-2 break-words">
+                <div key={idx} className="text-[0.65625rem] opacity-80 line-clamp-2 break-words">
                   {ln}
                 </div>
               ))}
@@ -346,7 +346,7 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
       )}
 
       {/* Subtle footer tip */}
-      <div className="pt-1 border-t border-current/8 flex items-center justify-between text-[9.5px] opacity-50">
+      <div className="pt-1 border-t border-current/8 flex items-center justify-between text-[0.59375rem] opacity-50">
         <span>单击打开每日笔记</span>
         <span>右键 / ✎ 自定义卡片</span>
       </div>
@@ -608,7 +608,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                 <button
                   type="button"
                   onClick={resetToCurrentMonth}
-                  className="text-[10.5px] px-1.5 py-0.5 rounded border border-current/18 opacity-75 hover:opacity-100 cursor-pointer"
+                  className="text-[0.65625rem] px-1.5 py-0.5 rounded border border-current/18 opacity-75 hover:opacity-100 cursor-pointer"
                 >
                   回本月
                 </button>
@@ -627,13 +627,13 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
 
         <div className="flex items-center gap-2 flex-wrap">
           {rangeMode === "month" && (
-            <span className="text-[10.5px] opacity-65 tabular-nums hidden min-[520px]:inline">
+            <span className="text-[0.65625rem] opacity-65 tabular-nums hidden min-[520px]:inline">
               记录 {monthStats.activeDays} 天 · 随记 {monthStats.noteDays} 篇
               {monthStats.todoTotal > 0 ? ` · 待办 ${monthStats.todoDone}/${monthStats.todoTotal}` : ""}
             </span>
           )}
           <div
-            className="inline-flex items-center rounded-md p-0.5 border border-current/15 text-[10.5px]"
+            className="inline-flex items-center rounded-md p-0.5 border border-current/15 text-[0.65625rem]"
             style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.05)" }}
           >
             {(
@@ -670,7 +670,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
       {/* Mode 1: Clean Monthly Calendar Grid (Compact ~4-char Summary + Hover Preview + Custom Label) */}
       {rangeMode === "month" && (
         <div className="space-y-1.5">
-          <div className="grid grid-cols-7 gap-1.5 text-center text-[10.5px] opacity-55 select-none">
+          <div className="grid grid-cols-7 gap-1.5 text-center text-[0.65625rem] opacity-55 select-none">
             {["周一", "周二", "周三", "周四", "周五", "周六", "周日"].map((d) => (
               <div key={d} className="py-0.5">
                 {d}
@@ -716,7 +716,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                   {/* Cell Header: day number + progress badge + hover customize button */}
                   <div className="flex items-center justify-between gap-1">
                     <span
-                      className={`text-[11px] tabular-nums leading-none ${
+                      className={`text-[0.6875rem] tabular-nums leading-none ${
                         isToday ? "font-bold" : isActiveCard ? "font-medium opacity-90" : "opacity-45"
                       }`}
                     >
@@ -726,7 +726,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                     <div className="flex items-center gap-0.5">
                       {cell.todoTotal > 0 && (
                         <span
-                          className="text-[9.5px] px-1 py-[1px] rounded tabular-nums leading-none"
+                          className="text-[0.59375rem] px-1 py-[1px] rounded tabular-nums leading-none"
                           style={{
                             backgroundColor: allDone
                               ? hexToRgba(accentColor, bgIsLight ? 0.22 : 0.3)
@@ -749,7 +749,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                           openCardEditor(cell);
                         }}
                         title="自定义卡片显示内容"
-                        className="opacity-0 group-hover/cell:opacity-75 hover:!opacity-100 w-4 h-4 rounded inline-flex items-center justify-center text-[10px] hover:bg-current/12 cursor-pointer transition-opacity"
+                        className="opacity-0 group-hover/cell:opacity-75 hover:!opacity-100 w-4 h-4 rounded inline-flex items-center justify-center text-[0.625rem] hover:bg-current/12 cursor-pointer transition-opacity"
                       >
                         ✎
                       </button>
@@ -762,10 +762,10 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                       <span
                         className={`max-w-full truncate text-center leading-tight rounded-md px-1.5 py-0.5 transition-colors ${
                           cell.isRest
-                            ? "text-[10.5px] opacity-38 font-normal"
+                            ? "text-[0.65625rem] opacity-38 font-normal"
                             : cell.isCustomLabel
-                              ? "text-[11.5px] font-semibold"
-                              : "text-[11.5px] font-medium opacity-88"
+                              ? "text-[0.71875rem] font-semibold"
+                              : "text-[0.71875rem] font-medium opacity-88"
                         }`}
                         style={
                           cell.isCustomLabel && !cell.isRest
@@ -788,7 +788,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                   </div>
 
                   {/* Bottom hover quick jump */}
-                  <div className="flex items-center justify-between text-[9.5px] opacity-0 group-hover/cell:opacity-85 transition-opacity">
+                  <div className="flex items-center justify-between text-[0.59375rem] opacity-0 group-hover/cell:opacity-85 transition-opacity">
                     <span className="opacity-65">随记</span>
                     <button
                       type="button"
@@ -842,16 +842,16 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                       <span className={`text-xs tabular-nums ${isToday ? "font-bold" : "font-medium"}`}>
                         {shortMD(row.ymd)}
                       </span>
-                      <span className="text-[10.5px] opacity-55">{row.weekday}</span>
+                      <span className="text-[0.65625rem] opacity-55">{row.weekday}</span>
                     </div>
-                    <div className="text-[9.5px] opacity-45 tabular-nums">{row.ymd.slice(0, 4)}</div>
+                    <div className="text-[0.59375rem] opacity-45 tabular-nums">{row.ymd.slice(0, 4)}</div>
                   </div>
 
                   {/* Compact ~4-char summary pill */}
                   <div className="w-[84px] shrink-0 flex items-center gap-1">
                     {row.displayLabel ? (
                       <span
-                        className={`px-2 py-0.5 rounded-md text-[11px] truncate max-w-full ${
+                        className={`px-2 py-0.5 rounded-md text-[0.6875rem] truncate max-w-full ${
                           row.isRest
                             ? "opacity-45"
                             : row.isCustomLabel
@@ -876,12 +876,12 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                         {row.displayLabel}
                       </span>
                     ) : (
-                      <span className="opacity-30 text-[11px]">—</span>
+                      <span className="opacity-30 text-[0.6875rem]">—</span>
                     )}
                   </div>
 
                   {/* Badges */}
-                  <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5 text-[0.625rem]">
                     {row.todoTotal > 0 && (
                       <span
                         className="px-1.5 py-0.5 rounded-full tabular-nums border border-current/12"
@@ -910,7 +910,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                       </span>
                     )}
                     {!row.hasContent && (
-                      <span className="opacity-40 text-[10.5px]">悬浮预览 · 点击写随记</span>
+                      <span className="opacity-40 text-[0.65625rem]">悬浮预览 · 点击写随记</span>
                     )}
                   </div>
 
@@ -923,7 +923,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                         openCardEditor(row);
                       }}
                       title="自定义卡片内容"
-                      className="opacity-0 group-hover/row:opacity-75 hover:!opacity-100 px-1.5 py-0.5 rounded text-[10.5px] hover:bg-current/10 cursor-pointer"
+                      className="opacity-0 group-hover/row:opacity-75 hover:!opacity-100 px-1.5 py-0.5 rounded text-[0.65625rem] hover:bg-current/10 cursor-pointer"
                     >
                       ✎
                     </button>
@@ -933,7 +933,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                         e.stopPropagation();
                         onJumpToTimeFlowDate(row.ymd);
                       }}
-                      className="text-[10.5px] px-2 py-0.5 rounded border border-current/15 opacity-65 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                      className="text-[0.65625rem] px-2 py-0.5 rounded border border-current/15 opacity-65 hover:opacity-100 hover:bg-current/10 cursor-pointer"
                     >
                       → 待办
                     </button>
@@ -1020,7 +1020,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
             }}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-[12px]">
+              <span className="font-semibold text-[0.75rem]">
                 自定义卡片 · {shortMD(editingCard.row.ymd)} {editingCard.row.weekday}
               </span>
               <button
@@ -1032,7 +1032,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
               </button>
             </div>
 
-            <div className="text-[10.5px] opacity-65">
+            <div className="text-[0.65625rem] opacity-65">
               自动提炼结果：<span className="font-medium opacity-90">{editingCard.row.autoLabel || "（留空）"}</span>
             </div>
 
@@ -1052,7 +1052,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                 }
               }}
               placeholder="建议 2~6 字，如：计算光谱、开会、休息"
-              className="w-full px-2.5 py-1.5 rounded-lg border border-current/22 bg-transparent text-[12px] outline-none focus:border-current/45"
+              className="w-full px-2.5 py-1.5 rounded-lg border border-current/22 bg-transparent text-[0.75rem] outline-none focus:border-current/45"
             />
 
             {/* Quick 1-click presets */}
@@ -1062,7 +1062,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                   key={preset}
                   type="button"
                   onClick={() => setEditingCard({ ...editingCard, draft: preset })}
-                  className="px-2 py-0.5 rounded-md text-[10.5px] border border-current/15 opacity-75 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-colors"
+                  className="px-2 py-0.5 rounded-md text-[0.65625rem] border border-current/15 opacity-75 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-colors"
                 >
                   {preset}
                 </button>
@@ -1077,26 +1077,26 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
                     onUpdateCustomLabel(editingCard.row.ymd, null);
                     setEditingCard(null);
                   }}
-                  className="text-[10.5px] opacity-70 hover:opacity-100 underline cursor-pointer"
+                  className="text-[0.65625rem] opacity-70 hover:opacity-100 underline cursor-pointer"
                 >
                   恢复自动总结
                 </button>
               ) : (
-                <span className="text-[10px] opacity-45">留空即恢复自动</span>
+                <span className="text-[0.625rem] opacity-45">留空即恢复自动</span>
               )}
 
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setEditingCard(null)}
-                  className="px-2.5 py-1 rounded-md text-[11px] border border-current/18 opacity-75 hover:opacity-100 cursor-pointer"
+                  className="px-2.5 py-1 rounded-md text-[0.6875rem] border border-current/18 opacity-75 hover:opacity-100 cursor-pointer"
                 >
                   取消
                 </button>
                 <button
                   type="button"
                   onClick={commitCardEdit}
-                  className="px-3 py-1 rounded-md text-[11px] font-medium cursor-pointer"
+                  className="px-3 py-1 rounded-md text-[0.6875rem] font-medium cursor-pointer"
                   style={{
                     backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.22 : 0.34),
                     border: `1px solid ${hexToRgba(accentColor, 0.5)}`

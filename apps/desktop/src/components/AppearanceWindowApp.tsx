@@ -95,7 +95,10 @@ export const AppearanceWindowApp: React.FC = () => {
       "--fn-font-content",
       buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman)
     );
-  }, [activeFont, settings.latinTimesNewRoman]);
+    const base = typeof settings.uiFontScale === "number" ? settings.uiFontScale / 100 : 1;
+    const clamped = Math.max(0.9, Math.min(1.15, base));
+    root.style.setProperty("--fn-ui-scale", clamped.toFixed(3));
+  }, [activeFont, settings.latinTimesNewRoman, settings.uiFontScale]);
 
   const handleUpdate = (patch: Partial<AppSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));

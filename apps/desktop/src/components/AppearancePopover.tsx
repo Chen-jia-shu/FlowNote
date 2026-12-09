@@ -3,6 +3,9 @@ import type { AiApiConfig, AppSettings, FontProfile, ThemeCategory } from "../ty
 import type { TextSelectionState } from "../inlineFormat";
 import {
   CURATED_THEMES,
+  DEFAULT_UI_FONT_SCALE,
+  MAX_UI_FONT_SCALE,
+  MIN_UI_FONT_SCALE,
   normalizeFrostedGlassPercent,
   THEME_CATEGORIES,
   THEME_PRESETS,
@@ -77,7 +80,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.13");
+  const [appVersion, setAppVersion] = useState<string>("2.7.14");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -502,7 +505,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
         title={standalone ? "拖动移动窗口" : "拖动移动 · 双击复位"}
         className="relative z-10 ap-divide flex items-center justify-between px-4 py-2.5 border-b shrink-0 cursor-move select-none"
       >
-        <span data-tauri-drag-region={standalone ? true : undefined} className="font-semibold text-[13px] tracking-tight leading-tight">
+        <span data-tauri-drag-region={standalone ? true : undefined} className="font-semibold text-[0.8125rem] tracking-tight leading-tight">
           设置
         </span>
         <button type="button" onClick={onClose} className="icon-btn w-6 h-6 ap-muted shrink-0">
@@ -516,13 +519,13 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
         {/* Group 1: 外观与排版 */}
         <div className="space-y-1.5">
-          <div className="px-1 text-[10.5px] font-medium ap-muted">外观与排版</div>
+          <div className="px-1 text-[0.65625rem] font-medium ap-muted">外观与排版</div>
           <div className="ap-group ap-group-open">
             {/* Light / Dark Mode */}
             <div className="ap-row">
               <span>配色模式</span>
               <div
-                className="inline-flex rounded-lg p-0.5 text-[10.5px]"
+                className="inline-flex rounded-lg p-0.5 text-[0.65625rem]"
                 style={{ backgroundColor: tokens.popoverBg, border: `1px solid ${tokens.border}` }}
               >
                 {(
@@ -558,7 +561,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 <span>主题</span>
                 <span className="inline-flex items-center gap-1.5">
                   {renderSwatch(activePal.shell, activePal.canvas, activePal.border, activePal.accent)}
-                  <span className="text-[11.5px] font-medium">{currentTheme.name}</span>
+                  <span className="text-[0.71875rem] font-medium">{currentTheme.name}</span>
                 </span>
               </div>
 
@@ -589,7 +592,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       }}
                     >
                       {renderFolderIcon2x2(cat.id)}
-                      <span className="text-[11.5px] leading-none">{cat.name}</span>
+                      <span className="text-[0.71875rem] leading-none">{cat.name}</span>
                     </button>
                   );
                 })}
@@ -639,7 +642,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                             }}
                           >
                             {renderSwatch(pal.shell, pal.canvas, pal.border, pal.accent)}
-                            <span className="text-[11.5px] leading-none truncate">{t.name}</span>
+                            <span className="text-[0.71875rem] leading-none truncate">{t.name}</span>
                           </button>
                         );
                       })}
@@ -652,9 +655,9 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
             {/* Global Opacity Slider & Adjustable Frosted Glass Level */}
             <div className="ap-row-border px-3 py-2.5 space-y-2.5">
               <label className="block space-y-1">
-                <div className="flex items-center justify-between text-[11.5px]">
+                <div className="flex items-center justify-between text-[0.71875rem]">
                   <span>全局透明度</span>
-                  <span className="tabular-nums font-semibold text-[11px]" style={{ color: tokens.accent }}>
+                  <span className="tabular-nums font-semibold text-[0.6875rem]" style={{ color: tokens.accent }}>
                     {settings.bgOpacity}%
                   </span>
                 </div>
@@ -670,9 +673,9 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               </label>
 
               <label className="block space-y-1 pt-0.5">
-                <div className="flex items-center justify-between text-[11.5px]">
+                <div className="flex items-center justify-between text-[0.71875rem]">
                   <span>磨砂玻璃</span>
-                  <span className="tabular-nums font-semibold text-[11px]" style={{ color: frostPct === 0 ? tokens.muted : tokens.accent }}>
+                  <span className="tabular-nums font-semibold text-[0.6875rem]" style={{ color: frostPct === 0 ? tokens.muted : tokens.accent }}>
                     {frostPct === 0 ? "关闭" : `${frostPct}%`}
                   </span>
                 </div>
@@ -687,7 +690,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   title="无极调节磨砂强度（双击复位 60%）"
                   className="slim-range w-full"
                 />
-                <div className="flex justify-between text-[9.5px] leading-none" style={{ color: tokens.muted }}>
+                <div className="flex justify-between text-[0.59375rem] leading-none" style={{ color: tokens.muted }}>
                   <span>清透</span>
                   <span>浓雾</span>
                 </div>
@@ -704,7 +707,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 <span>字体</span>
                 <span className="inline-flex items-center gap-1.5">
                   <span
-                    className="text-[11.5px] font-medium truncate max-w-[120px]"
+                    className="text-[0.71875rem] font-medium truncate max-w-[120px]"
                     style={{
                       fontFamily: currentFont
                         ? buildEffectiveFontFamily(currentFont, settings.latinTimesNewRoman)
@@ -713,7 +716,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   >
                     {currentFont?.label || "系统默认"}
                   </span>
-                  <span className="text-[10px] ap-muted">{openFold.font ? "▾" : "▸"}</span>
+                  <span className="text-[0.625rem] ap-muted">{openFold.font ? "▾" : "▸"}</span>
                 </span>
               </button>
               {openFold.font && (
@@ -730,7 +733,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         className={`${btn(settings.fontId === f.id)} text-center px-2 py-2 rounded-lg cursor-pointer`}
                       >
                         <div
-                          className="text-[13px] leading-snug truncate"
+                          className="text-[0.8125rem] leading-snug truncate"
                           style={{ fontFamily: buildEffectiveFontFamily(f, settings.latinTimesNewRoman) }}
                         >
                           {f.label}
@@ -740,8 +743,8 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   </div>
                   <div className="flex items-center justify-between pt-1">
                     <span className="flex flex-col">
-                      <span className="text-[11px]">英文与数字使用新罗马字体</span>
-                      <span className="text-[9.5px] ap-muted" style={{ fontFamily: '"Times New Roman", serif' }}>
+                      <span className="text-[0.6875rem]">英文与数字使用新罗马字体</span>
+                      <span className="text-[0.59375rem] ap-muted" style={{ fontFamily: '"Times New Roman", serif' }}>
                         Times New Roman · 2026.12.08
                       </span>
                     </span>
@@ -753,7 +756,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               )}
             </div>
 
-            {/* Collapsible Sliders: FontSize, LineHeight */}
+            {/* Collapsible Sliders: UI Font Scale + Auto-Adapt, Note FontSize, LineHeight */}
             <div className="ap-row-border">
               <button
                 type="button"
@@ -761,11 +764,11 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 className="ap-row ap-row-btn"
               >
                 <span>字号 · 行距</span>
-                <span className="inline-flex items-center gap-1.5 text-[11px] ap-muted tabular-nums">
+                <span className="inline-flex items-center gap-1.5 text-[0.6875rem] ap-muted tabular-nums">
                   <span>
-                    {settings.fontSize}px · {settings.lineHeight.toFixed(2)}
+                    界面 {settings.uiFontScale ?? DEFAULT_UI_FONT_SCALE}% · 笔记 {settings.fontSize}px
                   </span>
-                  <span className="text-[10px]">{openFold.typo ? "▾" : "▸"}</span>
+                  <span className="text-[0.625rem]">{openFold.typo ? "▾" : "▸"}</span>
                 </span>
               </button>
               {openFold.typo && (
@@ -774,35 +777,84 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   style={{ backgroundColor: tokens.popoverBg }}
                 >
                   <label className="block space-y-1">
-                    <div className="flex justify-between text-[11px] ap-muted">
-                      <span>字号</span>
-                      <span className="tabular-nums">{settings.fontSize}px</span>
+                    <div className="flex justify-between items-center text-[0.6875rem] ap-muted">
+                      <span>界面字号</span>
+                      <span className="inline-flex items-center gap-1 tabular-nums">
+                        <span style={{ color: tokens.accent }} className="font-semibold">
+                          {settings.uiFontScale ?? DEFAULT_UI_FONT_SCALE}%
+                        </span>
+                        {settings.uiFontAutoScale !== false && (
+                          <span className="text-[0.59375rem] opacity-75">· 自适应</span>
+                        )}
+                      </span>
                     </div>
                     <input
                       type="range"
-                      min={12}
-                      max={20}
+                      min={MIN_UI_FONT_SCALE}
+                      max={MAX_UI_FONT_SCALE}
                       step={1}
-                      value={settings.fontSize}
-                      onChange={(e) => onUpdate({ fontSize: Number(e.target.value) })}
+                      value={settings.uiFontScale ?? DEFAULT_UI_FONT_SCALE}
+                      onChange={(e) => onUpdate({ uiFontScale: Number(e.target.value) })}
+                      onDoubleClick={() => onUpdate({ uiFontScale: DEFAULT_UI_FONT_SCALE })}
+                      title="无极调节界面字号（双击复位 100%）"
                       className="slim-range w-full"
                     />
-                  </label>
-                  <label className="block space-y-1">
-                    <div className="flex justify-between text-[11px] ap-muted">
-                      <span>行距</span>
-                      <span className="tabular-nums">{settings.lineHeight.toFixed(2)}</span>
+                    <div className="flex justify-between text-[0.59375rem] leading-none ap-muted opacity-80">
+                      <span>紧凑 {MIN_UI_FONT_SCALE}%</span>
+                      <span>标准 100%</span>
+                      <span>舒展 {MAX_UI_FONT_SCALE}%</span>
                     </div>
-                    <input
-                      type="range"
-                      min={1.35}
-                      max={2.1}
-                      step={0.05}
-                      value={settings.lineHeight}
-                      onChange={(e) => onUpdate({ lineHeight: Number(e.target.value) })}
-                      className="slim-range w-full"
-                    />
                   </label>
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div className="flex flex-col">
+                      <span className="text-[0.6875rem]">界面随窗口大小自适应</span>
+                      <span className="text-[0.59375rem] ap-muted">
+                        全屏大窗自动放大，窄便签自动收紧
+                      </span>
+                    </div>
+                    {renderSwitch(
+                      settings.uiFontAutoScale !== false,
+                      () => onUpdate({ uiFontAutoScale: settings.uiFontAutoScale === false })
+                    )}
+                  </div>
+
+                  <div className="border-t ap-divide pt-2 space-y-2.5">
+                    <label className="block space-y-1">
+                      <div className="flex justify-between text-[0.6875rem] ap-muted">
+                        <span>笔记字号</span>
+                        <span className="tabular-nums">{settings.fontSize}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={12}
+                        max={22}
+                        step={1}
+                        value={settings.fontSize}
+                        onChange={(e) => onUpdate({ fontSize: Number(e.target.value) })}
+                        onDoubleClick={() => onUpdate({ fontSize: 15 })}
+                        title="调节笔记与大纲正文大小（双击复位 15px）"
+                        className="slim-range w-full"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <div className="flex justify-between text-[0.6875rem] ap-muted">
+                        <span>行距</span>
+                        <span className="tabular-nums">{settings.lineHeight.toFixed(2)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1.35}
+                        max={2.1}
+                        step={0.05}
+                        value={settings.lineHeight}
+                        onChange={(e) => onUpdate({ lineHeight: Number(e.target.value) })}
+                        onDoubleClick={() => onUpdate({ lineHeight: 1.65 })}
+                        title="调节笔记行距（双击复位 1.65）"
+                        className="slim-range w-full"
+                      />
+                    </label>
+                  </div>
                 </div>
               )}
             </div>
@@ -815,11 +867,11 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 className="ap-row ap-row-btn"
               >
                 <span>完成印章</span>
-                <span className="inline-flex items-center gap-1.5 text-[11px] ap-muted">
+                <span className="inline-flex items-center gap-1.5 text-[0.6875rem] ap-muted">
                   <span>
                     {currentStampStyle} · {currentStampColor}
                   </span>
-                  <span className="text-[10px]">{openFold.stamp ? "▾" : "▸"}</span>
+                  <span className="text-[0.625rem]">{openFold.stamp ? "▾" : "▸"}</span>
                 </span>
               </button>
               {openFold.stamp && (
@@ -828,7 +880,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   style={{ backgroundColor: tokens.popoverBg }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10.5px] ap-muted">印泥色</span>
+                    <span className="text-[0.65625rem] ap-muted">印泥色</span>
                     <div className="flex items-center gap-1">
                       {DONE_STAMP_COLORS.map((c) => {
                         const effectiveColor =
@@ -838,7 +890,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                             key={c.id}
                             type="button"
                             onClick={() => onUpdate({ doneStampColor: c.id })}
-                            className={`${btn(effectiveColor === c.id)} flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] cursor-pointer`}
+                            className={`${btn(effectiveColor === c.id)} flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.625rem] cursor-pointer`}
                           >
                             <span
                               className="w-2 h-2 rounded-full shrink-0"
@@ -867,7 +919,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                             animate={false}
                           />
                         </div>
-                        <div className="text-[10px] leading-none">{st.label}</div>
+                        <div className="text-[0.625rem] leading-none">{st.label}</div>
                       </button>
                     ))}
                   </div>
@@ -879,8 +931,8 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         onClick={() => onUpdate({ doneTimeLayout: opt.id })}
                         className={`${btn(settings.doneTimeLayout === opt.id)} flex flex-col items-start px-2 py-1.5 rounded-lg cursor-pointer`}
                       >
-                        <span className="text-[10.5px] font-medium leading-tight">{opt.label}</span>
-                        <span className="text-[9.5px] ap-muted leading-tight mt-0.5 font-normal">{opt.desc}</span>
+                        <span className="text-[0.65625rem] font-medium leading-tight">{opt.label}</span>
+                        <span className="text-[0.59375rem] ap-muted leading-tight mt-0.5 font-normal">{opt.desc}</span>
                       </button>
                     ))}
                   </div>
@@ -891,7 +943,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       border: `1px solid ${tokens.border}`
                     }}
                   >
-                    <span className="text-[10px] ap-muted shrink-0">实时效果</span>
+                    <span className="text-[0.625rem] ap-muted shrink-0">实时效果</span>
                     <div className="flex items-center gap-1.5 min-w-0">
                       <DoneStamp
                         styleType={settings.doneStampStyle}
@@ -903,7 +955,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         animate={false}
                       />
                       {settings.doneTimeLayout === "subline" && (
-                        <span className="text-[10px] ap-muted tabular-nums">18:37</span>
+                        <span className="text-[0.625rem] ap-muted tabular-nums">18:37</span>
                       )}
                     </div>
                   </div>
@@ -919,40 +971,40 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 className="ap-row ap-row-btn"
               >
                 <span>待办随记</span>
-                <span className="inline-flex items-center gap-1.5 text-[11px] ap-muted">
+                <span className="inline-flex items-center gap-1.5 text-[0.6875rem] ap-muted">
                   <span>
                     {(settings.memoOpenMode || "inline") === "inline" ? "行内折叠" : "悬浮便签"} ·{" "}
                     {(settings.memoContentStyle || "freeform") === "freeform" ? "单块" : "时间戳"}
                   </span>
-                  <span className="text-[10px]">{openFold.memo ? "▾" : "▸"}</span>
+                  <span className="text-[0.625rem]">{openFold.memo ? "▾" : "▸"}</span>
                 </span>
               </button>
               {openFold.memo && (
                 <div
-                  className="px-3 pb-3 pt-2 border-t ap-divide space-y-2.5 text-[11px]"
+                  className="px-3 pb-3 pt-2 border-t ap-divide space-y-2.5 text-[0.6875rem]"
                   style={{ backgroundColor: tokens.popoverBg }}
                 >
                   <div className="space-y-1">
-                    <div className="text-[10.5px] ap-muted">展开形态</div>
+                    <div className="text-[0.65625rem] ap-muted">展开形态</div>
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         onClick={() => onUpdate({ memoOpenMode: "inline" })}
                         className={`${btn((settings.memoOpenMode || "inline") === "inline")} py-1.5 px-2 rounded-lg text-left cursor-pointer`}
                       >
-                        <div className="font-medium text-[11px]">行内折叠</div>
-                        <div className="text-[9.5px] opacity-65">待办正下方展开</div>
+                        <div className="font-medium text-[0.6875rem]">行内折叠</div>
+                        <div className="text-[0.59375rem] opacity-65">待办正下方展开</div>
                       </button>
                       <button
                         type="button"
                         onClick={() => onUpdate({ memoOpenMode: "popover" })}
                         className={`${btn((settings.memoOpenMode || "inline") === "popover")} py-1.5 px-2 rounded-lg text-left cursor-pointer`}
                       >
-                        <div className="font-medium text-[11px]">悬浮便签</div>
-                        <div className="text-[9.5px] opacity-65">行旁浮卡，零位移</div>
+                        <div className="font-medium text-[0.6875rem]">悬浮便签</div>
+                        <div className="text-[0.59375rem] opacity-65">行旁浮卡，零位移</div>
                       </button>
                     </div>
-                    <label className="flex items-center gap-1.5 pt-1 cursor-pointer select-none text-[10.5px] opacity-85">
+                    <label className="flex items-center gap-1.5 pt-1 cursor-pointer select-none text-[0.65625rem] opacity-85">
                       <input
                         type="checkbox"
                         checked={settings.memoWeekForcePopover !== false}
@@ -964,19 +1016,19 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <div className="text-[10.5px] ap-muted">收起态展示</div>
+                    <div className="text-[0.65625rem] ap-muted">收起态展示</div>
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         onClick={() => onUpdate({ memoCollapsedStyle: "badge" })}
-                        className={`${btn((settings.memoCollapsedStyle || "badge") === "badge")} py-1 px-2 rounded-md text-[10.5px] cursor-pointer`}
+                        className={`${btn((settings.memoCollapsedStyle || "badge") === "badge")} py-1 px-2 rounded-md text-[0.65625rem] cursor-pointer`}
                       >
                         仅图标（悬停速览）
                       </button>
                       <button
                         type="button"
                         onClick={() => onUpdate({ memoCollapsedStyle: "snippet" })}
-                        className={`${btn((settings.memoCollapsedStyle || "badge") === "snippet")} py-1 px-2 rounded-md text-[10.5px] cursor-pointer`}
+                        className={`${btn((settings.memoCollapsedStyle || "badge") === "snippet")} py-1 px-2 rounded-md text-[0.65625rem] cursor-pointer`}
                       >
                         图标 + 1行摘要
                       </button>
@@ -984,36 +1036,36 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <div className="text-[10.5px] ap-muted">记录形态</div>
+                    <div className="text-[0.65625rem] ap-muted">记录形态</div>
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         onClick={() => onUpdate({ memoContentStyle: "freeform" })}
-                        className={`${btn((settings.memoContentStyle || "freeform") === "freeform")} py-1 px-2 rounded-md text-[10.5px] cursor-pointer`}
+                        className={`${btn((settings.memoContentStyle || "freeform") === "freeform")} py-1 px-2 rounded-md text-[0.65625rem] cursor-pointer`}
                       >
                         单块自由随记
                       </button>
                       <button
                         type="button"
                         onClick={() => onUpdate({ memoContentStyle: "timeline" })}
-                        className={`${btn((settings.memoContentStyle || "freeform") === "timeline")} py-1 px-2 rounded-md text-[10.5px] cursor-pointer`}
+                        className={`${btn((settings.memoContentStyle || "freeform") === "timeline")} py-1 px-2 rounded-md text-[0.65625rem] cursor-pointer`}
                       >
                         时间戳多条随记
                       </button>
                     </div>
-                    <div className="text-[9.5px] ap-muted leading-relaxed">
+                    <div className="text-[0.59375rem] ap-muted leading-relaxed">
                       单块自由随记同样会在底层写入隐藏时间戳（created / updated），方便知识库与外部 AI 精准增量归纳。
                     </div>
                   </div>
 
                   <div className="space-y-1 pt-1 border-t border-current/10">
-                    <div className="text-[10.5px] ap-muted">AI 整理随记 / 课题梳理附加要求（选填）</div>
+                    <div className="text-[0.65625rem] ap-muted">AI 整理随记 / 课题梳理附加要求（选填）</div>
                     <textarea
                       rows={2}
                       value={settings.memoAiCustomPrompt || ""}
                       onChange={(e) => onUpdate({ memoAiCustomPrompt: e.target.value })}
                       placeholder="留空即用通用高质量默认提示词；也可按需补充个人写作风格要求…"
-                      className="w-full rounded-lg border border-current/15 bg-transparent px-2 py-1.5 text-[10.5px] leading-relaxed outline-none resize-y"
+                      className="w-full rounded-lg border border-current/15 bg-transparent px-2 py-1.5 text-[0.65625rem] leading-relaxed outline-none resize-y"
                     />
                   </div>
                 </div>
@@ -1024,7 +1076,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
         {/* Group 2: 导航与窗口 */}
         <div className="space-y-1.5">
-          <div className="px-1 text-[10.5px] font-medium ap-muted">导航与窗口</div>
+          <div className="px-1 text-[0.65625rem] font-medium ap-muted">导航与窗口</div>
           <div className="ap-group">
             <div className="ap-row">
               <span>导航模式</span>
@@ -1040,7 +1092,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                     key={opt.id}
                     type="button"
                     onClick={() => onUpdate({ navLayoutMode: opt.id })}
-                    className={`${btn((settings.navLayoutMode || "auto") === opt.id)} py-1 px-1 rounded-md text-[10.5px] cursor-pointer`}
+                    className={`${btn((settings.navLayoutMode || "auto") === opt.id)} py-1 px-1 rounded-md text-[0.65625rem] cursor-pointer`}
                   >
                     {opt.label}
                   </button>
@@ -1056,7 +1108,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 className="ap-row ap-row-btn"
               >
                 <span>导航尺寸与样式</span>
-                <span className="inline-flex items-center gap-1.5 text-[11px] ap-muted">
+                <span className="inline-flex items-center gap-1.5 text-[0.6875rem] ap-muted">
                   <span>
                     {(settings.projectBarSize || "sm").toUpperCase()} ·{" "}
                     {settings.sidebarWidth === "compact"
@@ -1065,7 +1117,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         ? "宽"
                         : "标准"}
                   </span>
-                  <span className="text-[10px]">{openFold.navDetail ? "▾" : "▸"}</span>
+                  <span className="text-[0.625rem]">{openFold.navDetail ? "▾" : "▸"}</span>
                 </span>
               </button>
               {openFold.navDetail && (
@@ -1074,14 +1126,14 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   style={{ backgroundColor: tokens.popoverBg }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10.5px] ap-muted shrink-0">共用尺寸</span>
+                    <span className="text-[0.65625rem] ap-muted shrink-0">共用尺寸</span>
                     <div className="grid grid-cols-3 gap-1 w-[172px]">
                       {(["sm", "md", "lg"] as const).map((sz) => (
                         <button
                           key={sz}
                           type="button"
                           onClick={() => onUpdate({ projectBarSize: sz })}
-                          className={`${btn((settings.projectBarSize || "sm") === sz)} py-0.5 rounded text-[10.5px] cursor-pointer`}
+                          className={`${btn((settings.projectBarSize || "sm") === sz)} py-0.5 rounded text-[0.65625rem] cursor-pointer`}
                         >
                           {sz.toUpperCase()}
                         </button>
@@ -1090,7 +1142,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   </div>
                   {(settings.navLayoutMode || "auto") !== "topbar" && (
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10.5px] ap-muted shrink-0">侧栏宽度</span>
+                      <span className="text-[0.65625rem] ap-muted shrink-0">侧栏宽度</span>
                       <div className="grid grid-cols-3 gap-1 w-[172px]">
                         {(
                           [
@@ -1103,7 +1155,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                             key={opt.id}
                             type="button"
                             onClick={() => onUpdate({ sidebarWidth: opt.id })}
-                            className={`${btn((settings.sidebarWidth || "normal") === opt.id)} py-0.5 rounded text-[10.5px] cursor-pointer`}
+                            className={`${btn((settings.sidebarWidth || "normal") === opt.id)} py-0.5 rounded text-[0.65625rem] cursor-pointer`}
                           >
                             {opt.label}
                           </button>
@@ -1114,7 +1166,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   {(settings.navLayoutMode || "auto") !== "sidebar" && (
                     <>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10.5px] ap-muted shrink-0">顶栏宽度</span>
+                        <span className="text-[0.65625rem] ap-muted shrink-0">顶栏宽度</span>
                         <div className="grid grid-cols-3 gap-1 w-[172px]">
                           {(
                             [
@@ -1127,7 +1179,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                               key={opt.id}
                               type="button"
                               onClick={() => onUpdate({ projectBarTitleWidth: opt.id })}
-                              className={`${btn((settings.projectBarTitleWidth || "med") === opt.id)} py-0.5 rounded text-[10.5px] cursor-pointer`}
+                              className={`${btn((settings.projectBarTitleWidth || "med") === opt.id)} py-0.5 rounded text-[0.65625rem] cursor-pointer`}
                             >
                               {opt.label}
                             </button>
@@ -1135,7 +1187,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         </div>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10.5px] ap-muted shrink-0">顶栏排布</span>
+                        <span className="text-[0.65625rem] ap-muted shrink-0">顶栏排布</span>
                         <div className="grid grid-cols-2 gap-1 w-[172px]">
                           {(
                             [
@@ -1147,7 +1199,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                               key={opt.id}
                               type="button"
                               onClick={() => onUpdate({ projectBarLayout: opt.id })}
-                              className={`${btn((settings.projectBarLayout || "scroll") === opt.id)} py-0.5 rounded text-[10.5px] cursor-pointer`}
+                              className={`${btn((settings.projectBarLayout || "scroll") === opt.id)} py-0.5 rounded text-[0.65625rem] cursor-pointer`}
                             >
                               {opt.label}
                             </button>
@@ -1155,7 +1207,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         </div>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10.5px] ap-muted shrink-0">顶栏样式</span>
+                        <span className="text-[0.65625rem] ap-muted shrink-0">顶栏样式</span>
                         <div className="grid grid-cols-3 gap-1 w-[172px]">
                           {(
                             [
@@ -1168,7 +1220,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                               key={opt.id}
                               type="button"
                               onClick={() => onUpdate({ projectBarStyle: opt.id })}
-                              className={`${btn((settings.projectBarStyle || "pill") === opt.id)} py-0.5 rounded text-[10.5px] cursor-pointer`}
+                              className={`${btn((settings.projectBarStyle || "pill") === opt.id)} py-0.5 rounded text-[0.65625rem] cursor-pointer`}
                             >
                               {opt.label}
                             </button>
@@ -1178,7 +1230,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                     </>
                   )}
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10.5px] ap-muted shrink-0">层级导轨</span>
+                    <span className="text-[0.65625rem] ap-muted shrink-0">层级导轨</span>
                     <div className="grid grid-cols-4 gap-1 w-[172px]">
                       {(
                         [
@@ -1192,7 +1244,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                           key={opt.id}
                           type="button"
                           onClick={() => onUpdate({ treeGuideStyle: opt.id })}
-                          className={`${btn((settings.treeGuideStyle ?? "rounded") === opt.id)} py-0.5 rounded text-[10px] cursor-pointer`}
+                          className={`${btn((settings.treeGuideStyle ?? "rounded") === opt.id)} py-0.5 rounded text-[0.625rem] cursor-pointer`}
                         >
                           {opt.label}
                         </button>
@@ -1209,14 +1261,14 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 <button
                   type="button"
                   onClick={() => onUpdate({ weekMode: "rolling" })}
-                  className={`${btn(settings.weekMode === "rolling")} py-1 rounded-md text-[10.5px] cursor-pointer`}
+                  className={`${btn(settings.weekMode === "rolling")} py-1 rounded-md text-[0.65625rem] cursor-pointer`}
                 >
                   今天起 7 天
                 </button>
                 <button
                   type="button"
                   onClick={() => onUpdate({ weekMode: "natural" })}
-                  className={`${btn(settings.weekMode === "natural")} py-1 rounded-md text-[10.5px] cursor-pointer`}
+                  className={`${btn(settings.weekMode === "natural")} py-1 rounded-md text-[0.65625rem] cursor-pointer`}
                 >
                   自然周 一~日
                 </button>
@@ -1244,7 +1296,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   type="button"
                   title="点击 FlowNote 主窗空白/内容区或按 Esc 自动收起设置；切去浏览器或弹系统选框不会误关"
                   onClick={() => onUpdate({ settingsCloseOnOutsideClick: true })}
-                  className={`${btn(settings.settingsCloseOnOutsideClick !== false)} py-1 rounded-md text-[10.5px] cursor-pointer`}
+                  className={`${btn(settings.settingsCloseOnOutsideClick !== false)} py-1 rounded-md text-[0.65625rem] cursor-pointer`}
                 >
                   点主窗关闭
                 </button>
@@ -1252,7 +1304,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   type="button"
                   title="设置窗口始终保持浮于 FlowNote 主窗上方，仅手动点击右上角 × 或设置按钮关闭"
                   onClick={() => onUpdate({ settingsCloseOnOutsideClick: false })}
-                  className={`${btn(settings.settingsCloseOnOutsideClick === false)} py-1 rounded-md text-[10.5px] cursor-pointer`}
+                  className={`${btn(settings.settingsCloseOnOutsideClick === false)} py-1 rounded-md text-[0.65625rem] cursor-pointer`}
                 >
                   始终常驻
                 </button>
@@ -1267,13 +1319,13 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 className="ap-row ap-row-btn"
               >
                 <span>日程提醒</span>
-                <span className="inline-flex items-center gap-1.5 text-[11px] ap-muted">
+                <span className="inline-flex items-center gap-1.5 text-[0.6875rem] ap-muted">
                   <span>
                     {settings.reminderLeadMinutes === 0
                       ? "已关闭"
                       : `提前 ${settings.reminderLeadMinutes} 分钟`}
                   </span>
-                  <span className="text-[10px]">{openFold.reminder ? "▾" : "▸"}</span>
+                  <span className="text-[0.625rem]">{openFold.reminder ? "▾" : "▸"}</span>
                 </span>
               </button>
               {openFold.reminder && (
@@ -1292,19 +1344,19 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         key={opt.val}
                         type="button"
                         onClick={() => onUpdate({ reminderLeadMinutes: opt.val })}
-                        className={`${btn(settings.reminderLeadMinutes === opt.val)} py-1 rounded-md text-[10.5px] cursor-pointer`}
+                        className={`${btn(settings.reminderLeadMinutes === opt.val)} py-1 rounded-md text-[0.65625rem] cursor-pointer`}
                       >
                         {opt.label}
                       </button>
                     ))}
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px]">顶部显示近期日程条</span>
+                    <span className="text-[0.6875rem]">顶部显示近期日程条</span>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={onTestNotification}
-                        className="ap-btn text-[10px] px-2 py-0.5 rounded cursor-pointer"
+                        className="ap-btn text-[0.625rem] px-2 py-0.5 rounded cursor-pointer"
                       >
                         测试
                       </button>
@@ -1322,12 +1374,12 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
         {/* Group 3: 数据与安全 */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between px-1">
-            <span className="text-[10.5px] font-medium ap-muted">数据与安全</span>
-            <span className="text-[10px] ap-muted tabular-nums">近 {backupCount} 份自动快照</span>
+            <span className="text-[0.65625rem] font-medium ap-muted">数据与安全</span>
+            <span className="text-[0.625rem] ap-muted tabular-nums">近 {backupCount} 份自动快照</span>
           </div>
           <div className="ap-group p-3 space-y-2">
             <div
-              className="px-2 py-1 rounded-lg text-[10px] ap-muted font-mono-code truncate"
+              className="px-2 py-1 rounded-lg text-[0.625rem] ap-muted font-mono-code truncate"
               style={{ backgroundColor: tokens.popoverBg, border: `1px solid ${tokens.border}` }}
               title={flowNoteDir}
             >
@@ -1337,14 +1389,14 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={onOpenFolder}
-                className="ap-btn py-1.5 rounded-lg cursor-pointer text-[11px]"
+                className="ap-btn py-1.5 rounded-lg cursor-pointer text-[0.6875rem]"
               >
                 打开目录
               </button>
               <button
                 type="button"
                 onClick={handlePickDir}
-                className="ap-btn py-1.5 rounded-lg cursor-pointer text-[11px]"
+                className="ap-btn py-1.5 rounded-lg cursor-pointer text-[0.6875rem]"
               >
                 更改目录…
               </button>
@@ -1352,7 +1404,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
             {pendingDir && (
               <div
-                className="p-2.5 rounded-lg space-y-2 text-[11px]"
+                className="p-2.5 rounded-lg space-y-2 text-[0.6875rem]"
                 style={{
                   backgroundColor: tokens.accentSoft,
                   border: `1px solid ${tokens.accent}`
@@ -1360,7 +1412,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               >
                 <div className="font-medium leading-snug">
                   切换到新目录：
-                  <div className="font-mono-code text-[10px] opacity-80 break-all mt-0.5">
+                  <div className="font-mono-code text-[0.625rem] opacity-80 break-all mt-0.5">
                     {pendingDir}
                   </div>
                 </div>
@@ -1369,7 +1421,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                     type="button"
                     disabled={dirBusy}
                     onClick={() => handleSwitchDir("migrate")}
-                    className="ap-btn is-active py-1 px-1.5 rounded-md cursor-pointer text-[10.5px] disabled:opacity-50"
+                    className="ap-btn is-active py-1 px-1.5 rounded-md cursor-pointer text-[0.65625rem] disabled:opacity-50"
                   >
                     {dirBusy ? "处理中…" : "迁移数据过去"}
                   </button>
@@ -1377,7 +1429,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                     type="button"
                     disabled={dirBusy}
                     onClick={() => handleSwitchDir("mount")}
-                    className="ap-btn py-1 px-1.5 rounded-md cursor-pointer text-[10.5px] disabled:opacity-50"
+                    className="ap-btn py-1 px-1.5 rounded-md cursor-pointer text-[0.65625rem] disabled:opacity-50"
                   >
                     直接挂载已有
                   </button>
@@ -1386,7 +1438,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   type="button"
                   disabled={dirBusy}
                   onClick={() => setPendingDir(null)}
-                  className="w-full text-center text-[10px] ap-muted hover:opacity-100 cursor-pointer"
+                  className="w-full text-center text-[0.625rem] ap-muted hover:opacity-100 cursor-pointer"
                 >
                   取消
                 </button>
@@ -1397,14 +1449,14 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={handleBackupNow}
-                className="ap-btn py-1 rounded-lg text-[10.5px] cursor-pointer"
+                className="ap-btn py-1 rounded-lg text-[0.65625rem] cursor-pointer"
               >
                 立即备份
               </button>
               <button
                 type="button"
                 onClick={() => openBackupsDir()}
-                className="ap-btn py-1 rounded-lg text-[10.5px] cursor-pointer"
+                className="ap-btn py-1 rounded-lg text-[0.65625rem] cursor-pointer"
               >
                 备份目录
               </button>
@@ -1415,7 +1467,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   setTrashOpen(next);
                   if (next) refreshSafetyCounts();
                 }}
-                className={`${btn(trashOpen)} py-1 rounded-lg text-[10.5px] cursor-pointer tabular-nums`}
+                className={`${btn(trashOpen)} py-1 rounded-lg text-[0.65625rem] cursor-pointer tabular-nums`}
               >
                 回收站{trashItems.length > 0 ? ` (${trashItems.length})` : ""}
               </button>
@@ -1423,11 +1475,11 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
             {trashOpen && (
               <div
-                className="p-2 rounded-lg space-y-1.5 text-[11px]"
+                className="p-2 rounded-lg space-y-1.5 text-[0.6875rem]"
                 style={{ backgroundColor: tokens.popoverBg, border: `1px solid ${tokens.border}` }}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] ap-muted">已删除课题/长任务（保留 30 天）</span>
+                  <span className="text-[0.625rem] ap-muted">已删除课题/长任务（保留 30 天）</span>
                   {trashItems.length > 0 && (
                     <button
                       type="button"
@@ -1436,14 +1488,14 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         setTrashItems([]);
                         flashDataToast("回收站已清空 ✓");
                       }}
-                      className="text-[10px] text-red-500/80 hover:text-red-500 cursor-pointer"
+                      className="text-[0.625rem] text-red-500/80 hover:text-red-500 cursor-pointer"
                     >
                       清空
                     </button>
                   )}
                 </div>
                 {trashItems.length === 0 ? (
-                  <div className="text-[10.5px] ap-muted py-1.5 text-center">回收站为空</div>
+                  <div className="text-[0.65625rem] ap-muted py-1.5 text-center">回收站为空</div>
                 ) : (
                   <div className="max-h-36 overflow-y-auto fine-scroll space-y-1">
                     {trashItems.map((item) => (
@@ -1453,8 +1505,8 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         style={{ border: `1px solid ${tokens.border}` }}
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="font-medium truncate text-[11px]">{item.title}</div>
-                          <div className="text-[9.5px] ap-muted truncate">{item.deletedAt}</div>
+                          <div className="font-medium truncate text-[0.6875rem]">{item.title}</div>
+                          <div className="text-[0.59375rem] ap-muted truncate">{item.deletedAt}</div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                           <button
@@ -1466,7 +1518,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                               );
                               flashDataToast(`已恢复「${restored.title}」✓`);
                             }}
-                            className="ap-btn is-active px-1.5 py-0.5 rounded text-[10px] cursor-pointer"
+                            className="ap-btn is-active px-1.5 py-0.5 rounded text-[0.625rem] cursor-pointer"
                           >
                             恢复
                           </button>
@@ -1478,7 +1530,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                                 prev.filter((t) => t.trashKey !== item.trashKey)
                               );
                             }}
-                            className="ap-btn px-1.5 py-0.5 rounded text-[10px] ap-muted cursor-pointer"
+                            className="ap-btn px-1.5 py-0.5 rounded text-[0.625rem] ap-muted cursor-pointer"
                             title="彻底删除"
                           >
                             ✕
@@ -1492,19 +1544,19 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
             )}
 
             <div className="flex items-center justify-between pt-1.5 border-t ap-divide">
-              <span className="text-[10.5px] ap-muted">示范工作区</span>
+              <span className="text-[0.65625rem] ap-muted">示范工作区</span>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => triggerDemo("load")}
-                  className="ap-btn px-2 py-0.5 rounded-md text-[10px] cursor-pointer"
+                  className="ap-btn px-2 py-0.5 rounded-md text-[0.625rem] cursor-pointer"
                 >
                   加载示例
                 </button>
                 <button
                   type="button"
                   onClick={() => triggerDemo("clear")}
-                  className="ap-btn px-2 py-0.5 rounded-md text-[10px] cursor-pointer"
+                  className="ap-btn px-2 py-0.5 rounded-md text-[0.625rem] cursor-pointer"
                 >
                   清理示例
                 </button>
@@ -1515,7 +1567,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
         {/* Group 4: 扩展与关于 */}
         <div className="space-y-1.5">
-          <div className="px-1 text-[10.5px] font-medium ap-muted">扩展与关于</div>
+          <div className="px-1 text-[0.65625rem] font-medium ap-muted">扩展与关于</div>
           <div className="ap-group">
             {/* Collapsible: 接入 AI 助手 (API + MCP) */}
             <div id="ap-ai-section">
@@ -1525,21 +1577,21 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 className="ap-row ap-row-btn"
               >
                 <span>接入 AI 助手</span>
-                <span className="inline-flex items-center gap-1 text-[10.5px] ap-muted">
+                <span className="inline-flex items-center gap-1 text-[0.65625rem] ap-muted">
                   <span>{isAiApiReady(aiCfg) ? "API 已就绪" : "周报润色 / MCP"}</span>
                   <span>{openFold.ai ? "▾" : "▸"}</span>
                 </span>
               </button>
               {openFold.ai && (
                 <div
-                  className="px-3 pb-3 pt-2 border-t ap-divide space-y-2.5 text-[10.5px]"
+                  className="px-3 pb-3 pt-2 border-t ap-divide space-y-2.5 text-[0.65625rem]"
                   style={{ backgroundColor: tokens.popoverBg }}
                 >
                   {/* Part A: AI Weekly Report API */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[11px]">AI 周报整理接口（OpenAI 兼容）</span>
-                      <span className="text-[9.5px] ap-muted">免费模型即够用</span>
+                      <span className="font-medium text-[0.6875rem]">AI 周报整理接口（OpenAI 兼容）</span>
+                      <span className="text-[0.59375rem] ap-muted">免费模型即够用</span>
                     </div>
                     <div className="grid grid-cols-2 gap-1">
                       {AI_PROVIDER_PRESETS.map((pr) => (
@@ -1553,12 +1605,12 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                               model: pr.model || aiCfg.model
                             })
                           }
-                          className={`${btn(aiCfg.provider === pr.id)} py-1 px-1.5 rounded text-[10px] cursor-pointer flex items-center justify-between gap-1`}
+                          className={`${btn(aiCfg.provider === pr.id)} py-1 px-1.5 rounded text-[0.625rem] cursor-pointer flex items-center justify-between gap-1`}
                         >
                           <span className="truncate">{pr.label}</span>
                           {pr.free && (
                             <span
-                              className="px-1 py-[0.5px] rounded text-[8.5px] shrink-0 font-medium"
+                              className="px-1 py-[0.5px] rounded text-[0.53125rem] shrink-0 font-medium"
                               style={{
                                 backgroundColor: tokens.accentSoft,
                                 color: tokens.accent
@@ -1570,13 +1622,13 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         </button>
                       ))}
                     </div>
-                    <div className="text-[9.5px] ap-muted leading-snug">{activeAiPreset.hint}</div>
+                    <div className="text-[0.59375rem] ap-muted leading-snug">{activeAiPreset.hint}</div>
                     <input
                       type="text"
                       value={aiCfg.baseUrl}
                       onChange={(e) => patchAiCfg({ baseUrl: e.target.value })}
                       placeholder="Base URL（如 https://open.bigmodel.cn/api/paas/v4）"
-                      className="w-full px-2 py-1 rounded-md text-[10.5px] outline-none font-mono-code"
+                      className="w-full px-2 py-1 rounded-md text-[0.65625rem] outline-none font-mono-code"
                       style={{
                         backgroundColor: tokens.cardBg,
                         border: `1px solid ${tokens.border}`,
@@ -1593,7 +1645,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                             ? "本地模型可留空"
                             : "API Key（仅存本机）"
                         }
-                        className="w-full px-2 py-1 rounded-md text-[10.5px] outline-none font-mono-code"
+                        className="w-full px-2 py-1 rounded-md text-[0.65625rem] outline-none font-mono-code"
                         style={{
                           backgroundColor: tokens.cardBg,
                           border: `1px solid ${tokens.border}`,
@@ -1608,7 +1660,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                           setAiStatus(null);
                         }}
                         placeholder="模型名（如 glm-4-flash）"
-                        className="w-full px-2 py-1 rounded-md text-[10.5px] outline-none font-mono-code"
+                        className="w-full px-2 py-1 rounded-md text-[0.65625rem] outline-none font-mono-code"
                         style={{
                           backgroundColor: tokens.cardBg,
                           border: `1px solid ${tokens.border}`,
@@ -1651,7 +1703,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                             setAiTesting(false);
                           }
                         }}
-                        className="ap-btn flex-1 py-1 rounded-md text-[10.5px] cursor-pointer disabled:opacity-50"
+                        className="ap-btn flex-1 py-1 rounded-md text-[0.65625rem] cursor-pointer disabled:opacity-50"
                       >
                         {aiTesting ? "测试中…" : "测试连接"}
                       </button>
@@ -1674,7 +1726,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                             });
                           }
                         }}
-                        className="flex-1 py-1 rounded-md text-[10.5px] font-medium text-white cursor-pointer"
+                        className="flex-1 py-1 rounded-md text-[0.65625rem] font-medium text-white cursor-pointer"
                         style={{ backgroundColor: tokens.accent }}
                       >
                         确认并刷新
@@ -1682,7 +1734,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                     </div>
                     {aiStatus && (
                       <div
-                        className="text-[10px] leading-snug break-all"
+                        className="text-[0.625rem] leading-snug break-all"
                         style={{ color: aiStatus.ok ? "#2f855a" : "#d97706" }}
                       >
                         {aiStatus.msg}
@@ -1699,21 +1751,21 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       <button
                         type="button"
                         onClick={() => copyAiConfig("codex")}
-                        className="ap-btn py-1 rounded text-[10px] cursor-pointer"
+                        className="ap-btn py-1 rounded text-[0.625rem] cursor-pointer"
                       >
                         复制 Codex
                       </button>
                       <button
                         type="button"
                         onClick={() => copyAiConfig("claude")}
-                        className="ap-btn py-1 rounded text-[10px] cursor-pointer"
+                        className="ap-btn py-1 rounded text-[0.625rem] cursor-pointer"
                       >
                         复制 Claude
                       </button>
                       <button
                         type="button"
                         onClick={() => copyAiConfig("cursor")}
-                        className="ap-btn py-1 rounded text-[10px] cursor-pointer"
+                        className="ap-btn py-1 rounded text-[0.625rem] cursor-pointer"
                       >
                         复制 Cursor
                       </button>
@@ -1732,7 +1784,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 type="button"
                 disabled={checkingUpdate || installingUpdate}
                 onClick={handleCheckUpdate}
-                className="ap-btn px-2.5 py-1 rounded-lg text-[10.5px] cursor-pointer disabled:opacity-50"
+                className="ap-btn px-2.5 py-1 rounded-lg text-[0.65625rem] cursor-pointer disabled:opacity-50"
               >
                 {checkingUpdate ? "检查中…" : "检查更新"}
               </button>
@@ -1745,14 +1797,14 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               >
                 {updateProgressMsg && (
                   <div
-                    className="px-2 py-1 rounded-md text-[10.5px] font-medium"
+                    className="px-2 py-1 rounded-md text-[0.65625rem] font-medium"
                     style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
                   >
                     {updateProgressMsg}
                   </div>
                 )}
                 {updateErr && (
-                  <div className="flex items-center justify-between gap-2 text-[10px] text-amber-600 leading-snug">
+                  <div className="flex items-center justify-between gap-2 text-[0.625rem] text-amber-600 leading-snug">
                     <span className="min-w-0 break-all">{updateErr}</span>
                     <button
                       type="button"
@@ -1765,7 +1817,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 )}
                 {updateInfo?.hasUpdate && (
                   <div
-                    className="p-2 rounded-lg space-y-1.5 text-[10.5px]"
+                    className="p-2 rounded-lg space-y-1.5 text-[0.65625rem]"
                     style={{
                       backgroundColor: tokens.accentSoft,
                       border: `1px solid ${tokens.accent}`
@@ -1775,7 +1827,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       发现新版本 v{updateInfo.latestVersion}
                     </div>
                     {updateInfo.notes && (
-                      <div className="text-[10px] ap-muted line-clamp-3 whitespace-pre-wrap">
+                      <div className="text-[0.625rem] ap-muted line-clamp-3 whitespace-pre-wrap">
                         {updateInfo.notes.slice(0, 180)}
                       </div>
                     )}
@@ -1785,7 +1837,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                           type="button"
                           disabled={installingUpdate}
                           onClick={handleInstallUpdateNow}
-                          className="px-2.5 py-1 rounded text-[10.5px] font-semibold cursor-pointer text-white disabled:opacity-50"
+                          className="px-2.5 py-1 rounded text-[0.65625rem] font-semibold cursor-pointer text-white disabled:opacity-50"
                           style={{ backgroundColor: tokens.accent }}
                         >
                           {installingUpdate ? "更新中…" : "下载并覆盖更新"}
@@ -1794,7 +1846,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       <button
                         type="button"
                         onClick={() => openExternalUrl(updateInfo.releaseUrl)}
-                        className="ap-btn px-2 py-1 rounded text-[10px] cursor-pointer"
+                        className="ap-btn px-2 py-1 rounded text-[0.625rem] cursor-pointer"
                       >
                         发布页 ↗
                       </button>
@@ -1808,7 +1860,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
         {dataToast && (
           <div
-            className="px-3 py-1.5 rounded-xl text-[11px] font-medium text-center"
+            className="px-3 py-1.5 rounded-xl text-[0.6875rem] font-medium text-center"
             style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
           >
             {dataToast}

@@ -454,7 +454,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
               </span>
               {selectedYmd === todayYMD ? (
                 <span
-                  className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold leading-none"
+                  className="text-[0.625rem] px-1.5 py-0.5 rounded-full font-semibold leading-none"
                   style={{
                     backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
                     color: bgIsLight ? "#1c4f21" : "#9cf3a4"
@@ -466,14 +466,14 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectDate(todayYMD)}
-                  className="text-[10.5px] px-1.5 py-0.5 rounded-md border border-current/20 opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                  className="text-[0.65625rem] px-1.5 py-0.5 rounded-md border border-current/20 opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
                 >
                   回今天
                 </button>
               )}
             </div>
 
-            <div className="flex items-center gap-1 text-[11px]">
+            <div className="flex items-center gap-1 text-[0.6875rem]">
               <input
                 type="date"
                 value={selectedYmd}
@@ -481,13 +481,13 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                   if (e.target.value) onSelectDate(e.target.value);
                 }}
                 title="快速跳转到任意日期"
-                className="px-1.5 py-0.5 rounded-md border border-current/18 bg-transparent text-[10.5px] outline-none cursor-pointer tabular-nums opacity-80 hover:opacity-100"
+                className="px-1.5 py-0.5 rounded-md border border-current/18 bg-transparent text-[0.65625rem] outline-none cursor-pointer tabular-nums opacity-80 hover:opacity-100"
               />
               <button
                 type="button"
                 onClick={() => onJumpToTimeFlowDate(selectedYmd)}
                 title="切换到 Time Flow 编辑当天待办明细"
-                className="px-2 py-0.5 rounded-md border border-current/18 opacity-75 hover:opacity-100 hover:bg-current/10 cursor-pointer text-[10.5px]"
+                className="px-2 py-0.5 rounded-md border border-current/18 opacity-75 hover:opacity-100 hover:bg-current/10 cursor-pointer text-[0.65625rem]"
               >
                 → Time Flow
               </button>
@@ -519,7 +519,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                     type="button"
                     onClick={() => onSelectDate(d)}
                     title={`${d} 周${wd}${hasTodos ? " · 有待办" : ""}${hasDailyNote ? " · 有随记" : ""}`}
-                    className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg text-[10.5px] leading-tight cursor-pointer transition-colors ${
+                    className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg text-[0.65625rem] leading-tight cursor-pointer transition-colors ${
                       isSel ? "font-semibold" : "opacity-65 hover:opacity-100 hover:bg-current/8"
                     }`}
                     style={
@@ -531,7 +531,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                         : { border: "1px solid transparent" }
                     }
                   >
-                    <span className="text-[9.5px] opacity-70">{isTod ? "今" : wd}</span>
+                    <span className="text-[0.59375rem] opacity-70">{isTod ? "今" : wd}</span>
                     <span className="tabular-nums mt-0.5">{shortMD(d)}</span>
                     <span className="flex items-center gap-0.5 mt-0.5 h-1.5">
                       {hasTodos && (
@@ -578,18 +578,18 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
             <button
               type="button"
               onClick={() => setDigestCollapsed((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-[11px] font-semibold opacity-85 hover:opacity-100 cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-[0.6875rem] font-semibold opacity-85 hover:opacity-100 cursor-pointer"
             >
               <span>{digestCollapsed ? "▸" : "▾"}</span>
               <span>当日脉络提炼 & 待办摘要</span>
               {digest.todoTotal > 0 && (
-                <span className="text-[10px] font-normal px-1.5 py-0.5 rounded-full border border-current/15 opacity-75 tabular-nums">
+                <span className="text-[0.625rem] font-normal px-1.5 py-0.5 rounded-full border border-current/15 opacity-75 tabular-nums">
                   完成 {digest.todoDone}/{digest.todoTotal}
                   {digest.todoDoing > 0 ? ` · 推进中 ${digest.todoDoing}` : ""}
                 </span>
               )}
               {digest.projectActivities.length > 0 && (
-                <span className="text-[10px] font-normal opacity-60 tabular-nums">
+                <span className="text-[0.625rem] font-normal opacity-60 tabular-nums">
                   · 联动 {digest.projectActivities.length} 个长任务
                 </span>
               )}
@@ -599,14 +599,14 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
               {hasSavedNote && savedCutoffLabel && (
                 <span
                   title={`当前每日随记最后保存于 ${savedNoteCutoff}（日结保留为当时的快照，不会自动覆写）`}
-                  className="text-[10px] px-1.5 py-0.5 rounded-md border border-current/15 opacity-68 tabular-nums"
+                  className="text-[0.625rem] px-1.5 py-0.5 rounded-md border border-current/15 opacity-68 tabular-nums"
                 >
                   快照截止 {savedCutoffLabel}
                 </span>
               )}
 
               {actionToast && (
-                <span className="text-[10px] opacity-75 px-1.5 py-0.5 rounded bg-current/8">
+                <span className="text-[0.625rem] opacity-75 px-1.5 py-0.5 rounded bg-current/8">
                   {actionToast}
                 </span>
               )}
@@ -615,7 +615,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                 <>
                   <span
                     title="当前为自动提炼预览草稿，尚未写入磁盘；直接编辑或点「保存草稿」后落盘，浏览历史日期不会改动文件时间"
-                    className="text-[10px] px-1.5 py-0.5 rounded-md border border-dashed border-current/25 opacity-75"
+                    className="text-[0.625rem] px-1.5 py-0.5 rounded-md border border-dashed border-current/25 opacity-75"
                   >
                     自动草稿 · 未写盘
                   </span>
@@ -623,7 +623,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                     type="button"
                     onClick={handleSaveAutoDraft}
                     title="将当前自动提炼草稿正式保存到当日随记文件"
-                    className="px-2 py-0.5 rounded-md text-[10.5px] font-medium border border-current/22 opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-colors"
+                    className="px-2 py-0.5 rounded-md text-[0.65625rem] font-medium border border-current/22 opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-colors"
                   >
                     ✓ 保存草稿
                   </button>
@@ -631,7 +631,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                     type="button"
                     onClick={handleDismissAutoDraft}
                     title="隐藏草稿恢复空白（不写入磁盘）"
-                    className="px-1.5 py-0.5 rounded-md text-[10.5px] opacity-65 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-colors"
+                    className="px-1.5 py-0.5 rounded-md text-[0.65625rem] opacity-65 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-colors"
                   >
                     恢复空白
                   </button>
@@ -643,7 +643,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                   type="button"
                   onClick={handleRestorePrevious}
                   title="一键还原到提炼/覆盖之前的笔记内容"
-                  className="px-2 py-0.5 rounded-md text-[10.5px] font-medium border border-current/22 opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-colors"
+                  className="px-2 py-0.5 rounded-md text-[0.65625rem] font-medium border border-current/22 opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-colors"
                 >
                   ↶ 一键还原{restoreStack.length > 1 ? ` (${restoreStack.length})` : ""}
                 </button>
@@ -659,7 +659,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                       setAiMenuOpen((v) => !v);
                     }}
                     title="调用已配置的 AI 模型，按「精简摘要 / 详细总结 / 复盘计划」自动整理当日内容"
-                    className="px-2 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer transition-colors disabled:opacity-60"
+                    className="px-2 py-0.5 rounded-md text-[0.65625rem] font-semibold cursor-pointer transition-colors disabled:opacity-60"
                     style={{
                       backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.22 : 0.32),
                       border: `1px solid ${hexToRgba(settings.headerColor, 0.5)}`
@@ -678,13 +678,13 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                       />
                       <div
                         onClick={(e) => e.stopPropagation()}
-                        className="absolute right-0 top-full mt-1 z-40 w-64 rounded-xl border border-current/15 shadow-2xl p-2 space-y-1.5 text-[11px]"
+                        className="absolute right-0 top-full mt-1 z-40 w-64 rounded-xl border border-current/15 shadow-2xl p-2 space-y-1.5 text-[0.6875rem]"
                         style={{
                           backgroundColor: settings.bgColor,
                           color: settings.textColor || undefined
                         }}
                       >
-                        <div className="flex items-center justify-between px-1 text-[10px] opacity-65">
+                        <div className="flex items-center justify-between px-1 text-[0.625rem] opacity-65">
                           <span>选择 AI 提炼方式</span>
                           <span className="font-mono-code truncate max-w-[115px]">
                             {isAiApiReady(settings.aiApi)
@@ -701,18 +701,18 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                               onClick={() => handleAiSummarize(m.id)}
                               className="w-full text-left px-2 py-1.5 rounded-lg border border-current/12 hover:bg-current/8 cursor-pointer transition-colors"
                             >
-                              <div className="font-semibold text-[11px] flex items-center justify-between">
+                              <div className="font-semibold text-[0.6875rem] flex items-center justify-between">
                                 <span>✦ {m.label}</span>
-                                <span className="text-[9.5px] opacity-55">生成</span>
+                                <span className="text-[0.59375rem] opacity-55">生成</span>
                               </div>
-                              <div className="text-[10px] opacity-65 leading-snug mt-0.5">
+                              <div className="text-[0.625rem] opacity-65 leading-snug mt-0.5">
                                 {m.desc}
                               </div>
                             </button>
                           ))}
                         </div>
 
-                        <div className="pt-1.5 border-t border-current/10 flex items-center justify-between gap-1 text-[10px]">
+                        <div className="pt-1.5 border-t border-current/10 flex items-center justify-between gap-1 text-[0.625rem]">
                           <div className="inline-flex rounded-md border border-current/15 overflow-hidden">
                             <button
                               type="button"
@@ -762,7 +762,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                     type="button"
                     onClick={handleRerefineOverwrite}
                     title={`切换不同本地非机械表达视角重新提炼并写入下方笔记（当前：${DIGEST_STYLE_NAMES[activeVariant]}；可随时点「一键还原」）`}
-                    className="px-2 py-0.5 rounded-md text-[10.5px] border border-current/18 opacity-80 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-colors"
+                    className="px-2 py-0.5 rounded-md text-[0.65625rem] border border-current/18 opacity-80 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-colors"
                   >
                     ↻ 本地提炼
                   </button>
@@ -770,7 +770,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                     type="button"
                     onClick={handleMergeDigestIntoNote}
                     title="不覆盖原内容，将当前脉络追加到下方随记末尾"
-                    className="px-2 py-0.5 rounded-md text-[10.5px] border border-current/18 opacity-75 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-colors"
+                    className="px-2 py-0.5 rounded-md text-[0.65625rem] border border-current/18 opacity-75 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-colors"
                   >
                     ↙ 追加融入
                   </button>
@@ -781,7 +781,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
 
           {postCutoffProgress.length > 0 && (
             <div
-              className="px-3 py-1.5 text-[10.5px] flex flex-wrap items-center justify-between gap-2 border-b border-current/10"
+              className="px-3 py-1.5 text-[0.65625rem] flex flex-wrap items-center justify-between gap-2 border-b border-current/10"
               style={{
                 backgroundColor: bgIsLight
                   ? "rgba(217, 138, 28, 0.08)"
@@ -804,7 +804,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
           )}
 
           {aiErr && (
-            <div className="px-3 py-1.5 text-[10.5px] flex items-center justify-between gap-2 border-b border-current/10 text-amber-600 dark:text-amber-400">
+            <div className="px-3 py-1.5 text-[0.65625rem] flex items-center justify-between gap-2 border-b border-current/10 text-amber-600 dark:text-amber-400">
               <span className="break-all">{aiErr}</span>
               <div className="flex items-center gap-2 shrink-0">
                 {onOpenSettings && !isAiApiReady(settings.aiApi) && (
@@ -839,7 +839,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
               {(digest.completedHighlights.length > 0 ||
                 digest.runningHighlights.length > 0 ||
                 digest.pausedHighlights.length > 0) && (
-                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                <div className="flex flex-wrap gap-1.5 text-[0.6875rem]">
                   {digest.completedHighlights.slice(0, 4).map((h, i) => (
                     <span
                       key={`done-${i}`}
@@ -881,7 +881,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
               {/* Touched Long-Term Task Activity chips */}
               {digest.projectActivities.length > 0 && (
                 <div className="pt-1 border-t border-current/8 space-y-1">
-                  <div className="text-[10.5px] opacity-60">当日联动长任务（点击直达）</div>
+                  <div className="text-[0.65625rem] opacity-60">当日联动长任务（点击直达）</div>
                   <div className="space-y-1">
                     {digest.projectActivities.map((pa) => {
                       const bits: string[] = [];
@@ -895,7 +895,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                           key={pa.projectId}
                           type="button"
                           onClick={() => onOpenProjectTab(pa.projectId)}
-                          className="w-full text-left px-2 py-1 rounded-lg border border-current/10 hover:border-current/28 hover:bg-current/6 transition-colors flex items-center justify-between gap-2 text-[11px] cursor-pointer"
+                          className="w-full text-left px-2 py-1 rounded-lg border border-current/10 hover:border-current/28 hover:bg-current/6 transition-colors flex items-center justify-between gap-2 text-[0.6875rem] cursor-pointer"
                         >
                           <span className="font-medium truncate">↗ {pa.title}</span>
                           <span className="opacity-65 truncate max-w-[62%] text-right">
@@ -915,7 +915,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowTodoSummary((v) => !v)}
-                      className="inline-flex items-center gap-1 text-[10.5px] opacity-70 hover:opacity-100 cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[0.65625rem] opacity-70 hover:opacity-100 cursor-pointer"
                     >
                       <span>{showTodoSummary ? "▾" : "▸"}</span>
                       <span>
@@ -926,7 +926,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onJumpToTimeFlowDate(selectedYmd)}
-                      className="text-[10.5px] opacity-60 hover:opacity-100 underline cursor-pointer"
+                      className="text-[0.65625rem] opacity-60 hover:opacity-100 underline cursor-pointer"
                     >
                       去 Time Flow 编辑
                     </button>
@@ -938,7 +938,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                         <div
                           key={it.id}
                           style={{ paddingLeft: `${Math.min(4, it.indent) * 12}px` }}
-                          className="flex items-start gap-1.5 text-[11.5px] leading-snug"
+                          className="flex items-start gap-1.5 text-[0.71875rem] leading-snug"
                         >
                           <span className="shrink-0 mt-[1px] opacity-75">
                             {it.type === "todo"

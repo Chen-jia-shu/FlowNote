@@ -5,6 +5,7 @@ import {
   BUILTIN_FONTS,
   buildEffectiveFontFamily,
   buildUnifiedUiFontFamily,
+  computeEffectiveUiScale,
   getCuratedThemeTokens
 } from "../themes";
 import {
@@ -201,11 +202,26 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
     [activeFont, settings.latinTimesNewRoman]
   );
 
+  const [windowWidth, setWindowWidth] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth : 720
+  );
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const effectiveUiScale = useMemo(
+    () => computeEffectiveUiScale(settings.uiFontScale, settings.uiFontAutoScale, windowWidth),
+    [settings.uiFontScale, settings.uiFontAutoScale, windowWidth]
+  );
+
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--fn-font-ui", unifiedUiFontFamily);
     root.style.setProperty("--fn-font-content", effectiveFontFamily);
-  }, [unifiedUiFontFamily, effectiveFontFamily]);
+    root.style.setProperty("--fn-ui-scale", String(effectiveUiScale));
+  }, [unifiedUiFontFamily, effectiveFontFamily, effectiveUiScale]);
 
   const bgIsLight = isLightColor(settings.bgColor);
   const tokens = getCuratedThemeTokens(
@@ -303,14 +319,14 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
         <div data-tauri-drag-region className="flex items-center gap-1.5 min-w-0">
           <span
             data-tauri-drag-region
-            className="text-[10px] px-1.5 py-0.5 rounded bg-black/15 font-semibold shrink-0"
+            className="text-[0.625rem] px-1.5 py-0.5 rounded bg-black/15 font-semibold shrink-0"
           >
             长任务
           </span>
           <span data-tauri-drag-region className="text-xs font-semibold truncate">
             {project?.title || "加载中…"}
           </span>
-          <span data-tauri-drag-region className="text-[10.5px] opacity-80 tabular-nums shrink-0">
+          <span data-tauri-drag-region className="text-[0.65625rem] opacity-80 tabular-nums shrink-0">
             {stats.percent}%
           </span>
         </div>
@@ -320,7 +336,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
             type="button"
             onClick={() => closeProjectWindow(projectId, true)}
             title="收回至主便签窗口的顶部标签页"
-            className="icon-btn px-1.5 h-6 text-[10.5px] font-medium"
+            className="icon-btn px-1.5 h-6 text-[0.65625rem] font-medium"
           >
             ↙ 收回标签
           </button>
@@ -371,6 +387,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
             settings={settings}
             bgIsLight={bgIsLight}
             headerIsLight={headerIsLight}
+            uiScale={effectiveUiScale}
             onUpdateProject={handleUpdateProject}
             onToggleNotesFirstLineIndent={() => {
               const nextVal = !settings.notesFirstLineIndent;
@@ -389,7 +406,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
 
       {/* Minimal Status Footer */}
       <footer
-        className="relative z-10 h-7 px-3 flex items-center justify-between text-[10.5px] font-ui opacity-70 border-t border-current/10 shrink-0 select-none"
+        className="relative z-10 h-7 px-3 flex items-center justify-between text-[0.65625rem] font-ui opacity-70 border-t border-current/10 shrink-0 select-none"
         style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.03)" : "rgba(0,0,0,0.20)" }}
       >
         <span>独立长任务便签 · 不随周归档</span>

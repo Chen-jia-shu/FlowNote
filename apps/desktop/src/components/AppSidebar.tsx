@@ -122,11 +122,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         ? "w-[248px]"
         : "w-[214px]";
   const coreTextClass =
-    navSize === "lg" ? "text-[14px]" : navSize === "md" ? "text-[13px]" : "text-[12.5px]";
+    navSize === "lg" ? "text-[0.875rem]" : navSize === "md" ? "text-[0.8125rem]" : "text-[0.78125rem]";
   const itemPadClass =
     navSize === "lg" ? "px-2.5 py-2" : navSize === "md" ? "px-2.5 py-1.5" : "px-2.5 py-1.5";
   const topicTextClass =
-    navSize === "lg" ? "text-[13.5px]" : navSize === "md" ? "text-[12.5px]" : "text-[12px]";
+    navSize === "lg" ? "text-[0.84375rem]" : navSize === "md" ? "text-[0.78125rem]" : "text-[0.75rem]";
 
   return (
     <aside
@@ -146,7 +146,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <span className="opacity-80">◎</span>
               <span>Time Flow</span>
             </span>
-            <span className="text-[10.5px] tabular-nums opacity-70">今天</span>
+            <span className="text-[0.65625rem] tabular-nums opacity-70">今天</span>
           </button>
 
           <button
@@ -159,7 +159,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <span className="opacity-80">✎</span>
               <span>每日笔记</span>
             </span>
-            <span className="text-[10.5px] tabular-nums opacity-60">{shortMD(todayYMD)}</span>
+            <span className="text-[0.65625rem] tabular-nums opacity-60">{shortMD(todayYMD)}</span>
           </button>
 
           <button
@@ -189,7 +189,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 <span className="opacity-80">✦</span>
                 <span>周期周报</span>
               </span>
-              <span className="text-[10px] opacity-60">整理</span>
+              <span className="text-[0.625rem] opacity-60">整理</span>
             </button>
           )}
         </div>
@@ -197,7 +197,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         {/* Topics & Long-Term Tasks */}
         <div className="pt-2.5 space-y-1.5" style={{ borderTop: `1px solid ${tokens.border}` }}>
           <div className="relative flex items-center justify-between px-2 gap-1">
-            <span className="text-[11px] font-medium truncate" style={{ color: tokens.muted }}>
+            <span className="text-[0.6875rem] font-medium truncate" style={{ color: tokens.muted }}>
               课题
             </span>
             <div className="flex items-center gap-0.5 shrink-0">
@@ -206,7 +206,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   type="button"
                   onClick={toggleAllTopics}
                   title={allTopicsCollapsed ? "一键展开全部课题" : "一键折叠全部课题"}
-                  className="px-1.5 h-5 rounded-md inline-flex items-center gap-0.5 text-[10px] leading-none cursor-pointer hover:bg-current/10 transition-colors"
+                  className="px-1.5 h-5 rounded-md inline-flex items-center gap-0.5 text-[0.625rem] leading-none cursor-pointer hover:bg-current/10 transition-colors"
                   style={{ color: tokens.muted }}
                 >
                   <span>{allTopicsCollapsed ? "▾" : "▸"}</span>
@@ -301,7 +301,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                           e.stopPropagation();
                           updateCollapsedTopics((prev) => ({ ...prev, [proj.id]: !prev[proj.id] }));
                         }}
-                        className="w-4 h-4 -ml-0.5 rounded inline-flex items-center justify-center text-[10px] opacity-70 hover:opacity-100 hover:bg-current/10 shrink-0 cursor-pointer"
+                        className="w-4 h-4 -ml-0.5 rounded inline-flex items-center justify-center text-[0.625rem] opacity-70 hover:opacity-100 hover:bg-current/10 shrink-0 cursor-pointer"
                       >
                         {isCollapsed ? "▸" : "▾"}
                       </button>
@@ -319,7 +319,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     )}
                     <span className="truncate flex-1">{proj.title || "未命名"}</span>
                     {stats.totalTodos > 0 && (
-                      <span className="text-[10px] tabular-nums opacity-65 shrink-0">
+                      <span className="text-[0.625rem] tabular-nums opacity-65 shrink-0">
                         {stats.doneCount}/{stats.totalTodos}
                       </span>
                     )}
@@ -338,7 +338,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                             <div key={lane.id} className="space-y-0.5">
                               {multi && (
                                 <div
-                                  className="flex items-center gap-1 px-2 pt-1 text-[9.5px] font-semibold tracking-wide opacity-70"
+                                  className="flex items-center gap-1 px-2 pt-1 text-[0.59375rem] font-semibold tracking-wide opacity-70"
                                   style={{ color: tokens.muted }}
                                 >
                                   <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: lane.color }} />
@@ -354,7 +354,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                     key={child.id}
                                     onContextMenu={(e) => onContextMenuProject(e, child)}
                                     onClick={() => selectAndClose(child.id)}
-                                    className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-md cursor-pointer text-[11.5px] transition-colors hover:bg-current/5"
+                                    className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-md cursor-pointer text-[0.71875rem] transition-colors hover:bg-current/5"
                                     style={
                                       cActive
                                         ? navItemStyle(true)
@@ -368,7 +368,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                       <span className="truncate">{child.title || "未命名"}</span>
                                     </span>
                                     {cStats.totalTodos > 0 && (
-                                      <span className="text-[10px] tabular-nums opacity-70 shrink-0">
+                                      <span className="text-[0.625rem] tabular-nums opacity-70 shrink-0">
                                         {cStats.percent}%
                                       </span>
                                     )}
@@ -390,7 +390,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 <button
                   type="button"
                   onClick={() => setArchivedOpen((v) => !v)}
-                  className="w-full flex items-center justify-between px-2 py-1 text-[11px] cursor-pointer hover:opacity-100 opacity-65"
+                  className="w-full flex items-center justify-between px-2 py-1 text-[0.6875rem] cursor-pointer hover:opacity-100 opacity-65"
                   style={{ color: tokens.muted }}
                 >
                   <span>{archivedOpen ? "▾" : "▸"} 已归档</span>
@@ -403,7 +403,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         key={p.id}
                         onContextMenu={(e) => onContextMenuProject(e, p)}
                         onClick={() => selectAndClose(p.id)}
-                        className="px-2 py-1 rounded-md text-[11px] truncate cursor-pointer hover:bg-current/5 opacity-65"
+                        className="px-2 py-1 rounded-md text-[0.6875rem] truncate cursor-pointer hover:bg-current/5 opacity-65"
                         style={activePageTab === p.id ? navItemStyle(true) : { color: tokens.muted }}
                       >
                         {p.title}
@@ -419,7 +419,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
       {/* Footer: MCP Status + Appearance */}
       <div
-        className="pt-2.5 mt-2 flex items-center justify-between px-1.5 text-[11px] shrink-0"
+        className="pt-2.5 mt-2 flex items-center justify-between px-1.5 text-[0.6875rem] shrink-0"
         style={{ borderTop: `1px solid ${tokens.border}`, color: tokens.muted }}
       >
         {availableUpdateVersion && onOpenUpdateModal ? (
@@ -429,7 +429,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               onOpenUpdateModal();
               onCloseDrawer?.();
             }}
-            className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md cursor-pointer text-[10.5px] font-medium"
+            className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md cursor-pointer text-[0.65625rem] font-medium"
             style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
             title={`发现新版本 v${availableUpdateVersion}，点击查看更新`}
           >
@@ -449,7 +449,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             onOpenAppearance();
             onCloseDrawer?.();
           }}
-          className="px-2 py-0.5 rounded-md cursor-pointer transition-colors hover:bg-current/8 text-[11px]"
+          className="px-2 py-0.5 rounded-md cursor-pointer transition-colors hover:bg-current/8 text-[0.6875rem]"
           style={{
             border: `1px solid ${tokens.border}`,
             color: tokens.text

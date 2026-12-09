@@ -88,7 +88,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-[120] min-w-[168px] max-w-[260px] rounded-xl py-1.5 px-1 font-ui text-[11.5px] select-none backdrop-blur-md"
+      className="fixed z-[120] min-w-[168px] max-w-[260px] rounded-xl py-1.5 px-1 font-ui text-[0.71875rem] select-none backdrop-blur-md"
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
@@ -102,7 +102,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     >
       {header && (
         <div
-          className="px-2.5 py-1 text-[10.5px] font-medium opacity-55 truncate border-b mb-1"
+          className="px-2.5 py-1 text-[0.65625rem] font-medium opacity-55 truncate border-b mb-1"
           style={{ borderColor: bgIsLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.08)" }}
         >
           {header}
@@ -132,14 +132,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 border: "1px solid rgba(239,68,68,0.3)"
               }}
             >
-              <div className="text-[11px] font-medium text-red-500 leading-snug">
+              <div className="text-[0.6875rem] font-medium text-red-500 leading-snug">
                 {item.confirmLabel}
               </div>
               <div className="flex items-center justify-end gap-1.5">
                 <button
                   type="button"
                   onClick={() => setConfirmingId(null)}
-                  className="px-2 py-0.5 rounded text-[10.5px] border border-current/20 opacity-75 hover:opacity-100 cursor-pointer"
+                  className="px-2 py-0.5 rounded text-[0.65625rem] border border-current/20 opacity-75 hover:opacity-100 cursor-pointer"
                 >
                   取消
                 </button>
@@ -149,7 +149,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                     item.onClick?.();
                     onClose();
                   }}
-                  className="px-2 py-0.5 rounded text-[10.5px] bg-red-500 text-white font-medium hover:bg-red-600 cursor-pointer"
+                  className="px-2 py-0.5 rounded text-[0.65625rem] bg-red-500 text-white font-medium hover:bg-red-600 cursor-pointer"
                 >
                   确定删除
                 </button>
@@ -194,7 +194,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             }}
           >
             <span className="truncate">{item.label}</span>
-            {item.hint && <span className="text-[10px] opacity-55 shrink-0">{item.hint}</span>}
+            {item.hint && <span className="text-[0.625rem] opacity-55 shrink-0">{item.hint}</span>}
           </button>
         );
       })}

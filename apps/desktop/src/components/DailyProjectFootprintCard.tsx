@@ -169,20 +169,20 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                     title={isGroupFolded ? "展开该课题当日条目" : "折叠该课题当日条目"}
                     className="flex items-center gap-1.5 min-w-0 cursor-pointer hover:opacity-85 text-left"
                   >
-                    <span className="w-3 text-center opacity-60 text-[10.5px] shrink-0">
+                    <span className="w-3 text-center opacity-60 text-[0.65625rem] shrink-0">
                       {isGroupFolded ? "▸" : "▾"}
                     </span>
                     <span className="font-semibold truncate">{g.projectTitle}</span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-current/10 opacity-70 tabular-nums shrink-0">
+                    <span className="text-[0.625rem] px-1.5 py-0.2 rounded bg-current/10 opacity-70 tabular-nums shrink-0">
                       {g.percent}%
                     </span>
                     {g.archived && (
-                      <span className="text-[9.5px] px-1 rounded border border-current/20 opacity-55 shrink-0">
+                      <span className="text-[0.59375rem] px-1 rounded border border-current/20 opacity-55 shrink-0">
                         已归档
                       </span>
                     )}
                     {isGroupFolded && groupMiniStats.length > 0 && (
-                      <span className="text-[10px] opacity-55 tabular-nums shrink-0">
+                      <span className="text-[0.625rem] opacity-55 tabular-nums shrink-0">
                         ({groupMiniStats.join(" · ")})
                       </span>
                     )}
@@ -192,7 +192,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                     type="button"
                     onClick={() => onJumpToProject(g.projectId)}
                     title={`切换到长任务「${g.projectTitle}」`}
-                    className="text-[10.5px] opacity-55 hover:opacity-100 cursor-pointer shrink-0"
+                    className="text-[0.65625rem] opacity-55 hover:opacity-100 cursor-pointer shrink-0"
                   >
                     跳转课题 ↗
                   </button>
@@ -362,7 +362,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                     e.stopPropagation();
                                     toggleNodeFold(g.projectId, row.rowId);
                                   }}
-                                  className="text-[10px] px-1.5 py-[0.5px] rounded-full border border-current/20 opacity-75 hover:opacity-100 cursor-pointer font-ui tabular-nums"
+                                  className="text-[0.625rem] px-1.5 py-[0.5px] rounded-full border border-current/20 opacity-75 hover:opacity-100 cursor-pointer font-ui tabular-nums"
                                 >
                                   ▸ {childStats.total} 子项
                                 </button>
@@ -392,7 +392,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                     animate={false}
                                   />
                                   {fp.isFallbackTs && (
-                                    <span className="text-[9.5px] px-1 py-[0.5px] rounded border border-current/20 opacity-65">
+                                    <span className="text-[0.59375rem] px-1 py-[0.5px] rounded border border-current/20 opacity-65">
                                       更新推算
                                     </span>
                                   )}
@@ -406,7 +406,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                         }（${fp.fullStamp}），并非作业实际启动时间`
                                       : `推进记录时间：${fp.fullStamp}`
                                   }
-                                  className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[10px] font-medium tabular-nums"
+                                  className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[0.625rem] font-medium tabular-nums"
                                   style={{ color: amberText, backgroundColor: amberBg }}
                                 >
                                   <span>
@@ -428,7 +428,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                       ? `原创建于 ${fp.originalCreatedAt}，当日重新纳入`
                                       : `记录时间：${fp.fullStamp}`
                                   }
-                                  className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[10px] border border-current/15 opacity-70 tabular-nums"
+                                  className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded text-[0.625rem] border border-current/15 opacity-70 tabular-nums"
                                 >
                                   <span>
                                     {fp.isReentered ? "↺ 重纳" : "＋ 新增"}
@@ -464,7 +464,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                             className="flex items-start justify-between gap-2 pl-[15px] pr-1 py-[2px] rounded-md hover:bg-current/[0.045] cursor-pointer text-[0.88em]"
                           >
                             <div className="min-w-0 flex-1 break-words">
-                              <span className="font-ui text-[10.5px] opacity-70 mr-1 tabular-nums">
+                              <span className="font-ui text-[0.65625rem] opacity-70 mr-1 tabular-nums">
                                 📝 手记{lg.timeHHMM ? ` ${lg.timeHHMM}` : ""}：
                               </span>
                               <span>{lg.text}</span>
@@ -476,13 +476,13 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                           <div
                             onClick={() => onJumpToProject(g.projectId, undefined, true)}
                             title="点击直达该长任务的「任务笔记」区域"
-                            className="flex items-center justify-between gap-2 pl-[15px] pr-1 py-[2px] rounded-md hover:bg-current/[0.045] cursor-pointer text-[11px] font-ui opacity-90 hover:opacity-100"
+                            className="flex items-center justify-between gap-2 pl-[15px] pr-1 py-[2px] rounded-md hover:bg-current/[0.045] cursor-pointer text-[0.6875rem] font-ui opacity-90 hover:opacity-100"
                           >
                             <span className="truncate">
                               📄 任务笔记已更新
                               {g.noteUpdate.heading ? `：${g.noteUpdate.heading}` : ""}
                             </span>
-                            <span className="text-[10px] opacity-65 shrink-0 tabular-nums">
+                            <span className="text-[0.625rem] opacity-65 shrink-0 tabular-nums">
                               {g.noteUpdate.timeHHMM ? `${g.noteUpdate.timeHHMM} · ` : ""}看笔记 ↗
                             </span>
                           </div>
@@ -521,14 +521,14 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
   return (
     <div className="space-y-2 py-0.5">
       {/* Top Module Header (clean flat section header without heavy colored outer box) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-ui select-none">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[0.6875rem] font-ui select-none">
         <button
           type="button"
           onClick={onToggleCardCollapse}
           title={cardCollapsed ? "展开长任务推进明细" : "收起长任务推进明细"}
           className="flex items-center gap-1.5 min-w-0 cursor-pointer hover:opacity-85 text-left"
         >
-          <span className="opacity-65 text-[10.5px]">{cardCollapsed ? "▸" : "▾"}</span>
+          <span className="opacity-65 text-[0.65625rem]">{cardCollapsed ? "▸" : "▾"}</span>
           <span className="font-semibold shrink-0" style={{ color: accentText }}>
             ◈ {isToday ? "长任务今日推进" : "长任务当日推进"}
           </span>
@@ -553,7 +553,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                 });
               }}
               title={allTopicsCollapsed ? "一键展开当天所有课题分组" : "一键折叠当天所有课题分组"}
-              className="text-[10px] px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-opacity"
+              className="text-[0.625rem] px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-opacity"
             >
               {allTopicsCollapsed ? "▾ 展开课题" : "▸ 折叠课题"}
             </button>
@@ -577,7 +577,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                   ? "一键展开当天所有课题内的长任务明细"
                   : "一键折叠当天所有课题内的长任务明细"
               }
-              className="text-[10px] px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-opacity"
+              className="text-[0.625rem] px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-opacity"
             >
               {allProjectsCollapsed ? "▾ 展开全部长任务" : "▸ 折叠全部长任务"}
             </button>
@@ -585,7 +585,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
           <button
             type="button"
             onClick={onToggleCardCollapse}
-            className="text-[10px] opacity-50 hover:opacity-90 cursor-pointer shrink-0"
+            className="text-[0.625rem] opacity-50 hover:opacity-90 cursor-pointer shrink-0"
           >
             {cardCollapsed ? "展开" : "收起"}
           </button>
@@ -644,7 +644,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                   className="pointer-events-none absolute left-0 top-1 bottom-1 w-[2.5px] rounded-full"
                   style={{ backgroundColor: stripeColor }}
                 />
-                <div className="pl-1 flex items-center justify-between gap-2 font-ui text-[11px] select-none">
+                <div className="pl-1 flex items-center justify-between gap-2 font-ui text-[0.6875rem] select-none">
                   <button
                     type="button"
                     onClick={() =>
@@ -656,15 +656,15 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                     title={isTopicFolded ? `展开课题「${tp.title}」` : `折叠课题「${tp.title}」`}
                     className="inline-flex items-center gap-1.5 min-w-0 font-semibold hover:opacity-85 cursor-pointer text-left"
                   >
-                    <span className="w-3 text-center opacity-60 text-[10.5px] shrink-0">
+                    <span className="w-3 text-center opacity-60 text-[0.65625rem] shrink-0">
                       {isTopicFolded ? "▸" : "▾"}
                     </span>
                     <span className="truncate">{tp.title || "未命名课题"}</span>
-                    <span className="text-[10px] font-normal opacity-60 shrink-0">
+                    <span className="text-[0.625rem] font-normal opacity-60 shrink-0">
                       · 推进 {bucket.items.length} 个长任务
                     </span>
                     {isTopicFolded && tpMiniStats.length > 0 && (
-                      <span className="text-[10px] font-normal opacity-55 tabular-nums shrink-0">
+                      <span className="text-[0.625rem] font-normal opacity-55 tabular-nums shrink-0">
                         ({tpMiniStats.join(" · ")})
                       </span>
                     )}
@@ -679,7 +679,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                             ? `一键展开「${tp.title}」内全部 ${bucket.items.length} 个长任务`
                             : `一键折叠「${tp.title}」内全部 ${bucket.items.length} 个长任务`
                         }
-                        className="text-[10px] px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-opacity"
+                        className="text-[0.625rem] px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-opacity"
                       >
                         {bucketTasksAllFolded ? "▾ 展开长任务" : "▸ 折叠长任务"}
                       </button>
@@ -688,7 +688,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                       type="button"
                       onClick={() => onJumpToProject(tp.id)}
                       title={`点击进入「${tp.title}」课题总览页`}
-                      className="text-[10px] opacity-55 hover:opacity-100 cursor-pointer shrink-0"
+                      className="text-[0.625rem] opacity-55 hover:opacity-100 cursor-pointer shrink-0"
                     >
                       课题总览 ↗
                     </button>

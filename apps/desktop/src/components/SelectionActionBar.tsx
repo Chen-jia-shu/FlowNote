@@ -117,7 +117,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
               : "0 10px 28px rgba(0,0,0,0.5)"
           }}
         >
-          <div className="flex items-center justify-between text-[10.5px] opacity-65 px-1">
+          <div className="flex items-center justify-between text-[0.65625rem] opacity-65 px-1">
             <span>
               将已选 {selectedCount} 条{keepOriginal ? "复制并保留原处" : "迁移"}至长任务
             </span>
@@ -137,14 +137,14 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
                 onSendToProject("__new__", keepOriginal);
                 setOpenMenu(null);
               }}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium flex items-center justify-between cursor-pointer border border-dashed transition-colors"
+              className="w-full text-left px-2.5 py-1.5 rounded-lg text-[0.71875rem] font-medium flex items-center justify-between cursor-pointer border border-dashed transition-colors"
               style={{
                 borderColor: hexToRgba(accentColor, 0.45),
                 backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.1 : 0.16)
               }}
             >
               <span>＋ 独立为新的「长任务页」</span>
-              <span className="text-[10px] opacity-70">{keepOriginal ? "保留原处" : "移出原处"}</span>
+              <span className="text-[0.625rem] opacity-70">{keepOriginal ? "保留原处" : "移出原处"}</span>
             </button>
 
             {targetProjects.map((proj) => {
@@ -157,10 +157,10 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
                     onSendToProject(proj.id, keepOriginal);
                     setOpenMenu(null);
                   }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[11.5px] flex items-center justify-between gap-2 hover:bg-current/8 cursor-pointer transition-colors"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[0.71875rem] flex items-center justify-between gap-2 hover:bg-current/8 cursor-pointer transition-colors"
                 >
                   <span className="truncate font-medium">→ 并入「{proj.title || "未命名长任务"}」</span>
-                  <span className="text-[10px] opacity-60 tabular-nums shrink-0">
+                  <span className="text-[0.625rem] opacity-60 tabular-nums shrink-0">
                     {pStats.totalTodos > 0 ? `${pStats.doneCount}/${pStats.totalTodos}` : "空"}
                   </span>
                 </button>
@@ -182,7 +182,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
               : "0 10px 28px rgba(0,0,0,0.5)"
           }}
         >
-          <div className="flex items-center justify-between text-[10.5px] opacity-65 px-0.5">
+          <div className="flex items-center justify-between text-[0.65625rem] opacity-65 px-0.5">
             <span>
               将已选 {selectedCount} 条{keepOriginal ? "复制并保留原处" : "转移"}至指定日期
             </span>
@@ -203,14 +203,14 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
                   onSendToDate(suggestedDate, keepOriginal);
                   setOpenMenu(null);
                 }}
-                className="flex-1 text-left px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium flex items-center justify-between cursor-pointer border transition-colors"
+                className="flex-1 text-left px-2.5 py-1.5 rounded-lg text-[0.71875rem] font-medium flex items-center justify-between cursor-pointer border transition-colors"
                 style={{
                   borderColor: hexToRgba(accentColor, 0.45),
                   backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.13 : 0.2)
                 }}
               >
                 <span>↪ {verb}至建议日期：{formatMoveBadgeLabel(suggestedDate)}</span>
-                <span className="text-[10px] opacity-70 tabular-nums">{suggestedDate.slice(5)}</span>
+                <span className="text-[0.625rem] opacity-70 tabular-nums">{suggestedDate.slice(5)}</span>
               </button>
               {hasDismissedSuggestedDate && onRestoreMoveBadge && (
                 <button
@@ -220,7 +220,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
                     setOpenMenu(null);
                   }}
                   title="重新在行下显示「↪ 移至」小标签"
-                  className="px-2 py-1.5 rounded-lg text-[10.5px] border border-current/15 opacity-75 hover:opacity-100 hover:bg-current/8 cursor-pointer shrink-0"
+                  className="px-2 py-1.5 rounded-lg text-[0.65625rem] border border-current/15 opacity-75 hover:opacity-100 hover:bg-current/8 cursor-pointer shrink-0"
                 >
                   恢复标签
                 </button>
@@ -242,7 +242,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
                     onSendToDate(d, keepOriginal);
                     setOpenMenu(null);
                   }}
-                  className={`px-1.5 py-1 rounded-md text-[10.5px] tabular-nums border transition-colors ${
+                  className={`px-1.5 py-1 rounded-md text-[0.65625rem] tabular-nums border transition-colors ${
                     isCur
                       ? "opacity-35 cursor-not-allowed border-current/10"
                       : "cursor-pointer border-current/12 hover:bg-current/10"
@@ -263,12 +263,12 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 pt-1 border-t border-current/10">
-            <span className="text-[10.5px] opacity-65 shrink-0">任意日期：</span>
+            <span className="text-[0.65625rem] opacity-65 shrink-0">任意日期：</span>
             <input
               type="date"
               value={customDate}
               onChange={(e) => setCustomDate(e.target.value)}
-              className="flex-1 min-w-0 text-[11px] px-1.5 py-0.5 rounded border border-current/20 bg-transparent outline-none"
+              className="flex-1 min-w-0 text-[0.6875rem] px-1.5 py-0.5 rounded border border-current/20 bg-transparent outline-none"
             />
             <button
               type="button"
@@ -278,7 +278,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
                   setOpenMenu(null);
                 }
               }}
-              className="px-2.5 py-0.5 rounded-md text-[11px] font-medium cursor-pointer shrink-0"
+              className="px-2.5 py-0.5 rounded-md text-[0.6875rem] font-medium cursor-pointer shrink-0"
               style={{
                 backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.2 : 0.3),
                 border: `1px solid ${hexToRgba(accentColor, 0.45)}`
@@ -294,7 +294,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0">
           <span
-            className="text-[11px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums shrink-0"
+            className="text-[0.6875rem] font-semibold px-1.5 py-0.5 rounded-md tabular-nums shrink-0"
             style={{
               backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.25)
             }}
@@ -307,7 +307,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
               type="button"
               onClick={onExpandSubtrees}
               title="将已选父项下面的所有子项一并纳入选中范围"
-              className="text-[10.5px] px-1.5 py-0.5 rounded-md border border-current/18 opacity-80 hover:opacity-100 hover:bg-current/8 cursor-pointer shrink-0"
+              className="text-[0.65625rem] px-1.5 py-0.5 rounded-md border border-current/18 opacity-80 hover:opacity-100 hover:bg-current/8 cursor-pointer shrink-0"
             >
               +含子项({expandedSubtreeCount})
             </button>
@@ -322,7 +322,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
                   ? "当前：复制过去并保留原区域内容（点击切换为移出原区域）"
                   : "当前：转移并移除原区域内容（点击切换为保留原区域）"
               }
-              className="inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded-md border cursor-pointer transition-colors shrink-0"
+              className="inline-flex items-center gap-1 text-[0.65625rem] px-1.5 py-0.5 rounded-md border cursor-pointer transition-colors shrink-0"
               style={
                 keepOriginal
                   ? {
@@ -346,7 +346,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
             <button
               type="button"
               onClick={() => setOpenMenu((m) => (m === "project" ? null : "project"))}
-              className="px-2 py-0.5 rounded-md text-[11px] font-medium border cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded-md text-[0.6875rem] font-medium border cursor-pointer transition-colors"
               style={{
                 borderColor: hexToRgba(accentColor, openMenu === "project" ? 0.65 : 0.35),
                 backgroundColor: hexToRgba(
@@ -363,7 +363,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
             <button
               type="button"
               onClick={() => setOpenMenu((m) => (m === "date" ? null : "date"))}
-              className="px-2 py-0.5 rounded-md text-[11px] font-medium border cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded-md text-[0.6875rem] font-medium border cursor-pointer transition-colors"
               style={{
                 borderColor: hexToRgba(accentColor, openMenu === "date" ? 0.65 : 0.35),
                 backgroundColor: hexToRgba(
@@ -381,7 +381,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
               type="button"
               onClick={onCopyMarkdown}
               title="将已选条目复制为缩进 Markdown"
-              className="px-1.5 py-0.5 rounded-md text-[10.5px] border border-current/15 opacity-75 hover:opacity-100 hover:bg-current/8 cursor-pointer"
+              className="px-1.5 py-0.5 rounded-md text-[0.65625rem] border border-current/15 opacity-75 hover:opacity-100 hover:bg-current/8 cursor-pointer"
             >
               复制
             </button>
@@ -392,7 +392,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
               type="button"
               onClick={onDeleteSelected}
               title={`删除已选 ${selectedCount} 条`}
-              className="px-1.5 py-0.5 rounded-md text-[10.5px] font-medium border border-red-500/35 text-red-500 hover:bg-red-500/12 cursor-pointer transition-colors"
+              className="px-1.5 py-0.5 rounded-md text-[0.65625rem] font-medium border border-red-500/35 text-red-500 hover:bg-red-500/12 cursor-pointer transition-colors"
             >
               删除
             </button>
@@ -402,7 +402,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
             type="button"
             onClick={onClear}
             title="取消选中 (Esc)"
-            className="w-5 h-5 rounded-md inline-flex items-center justify-center text-[11px] opacity-60 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+            className="w-5 h-5 rounded-md inline-flex items-center justify-center text-[0.6875rem] opacity-60 hover:opacity-100 hover:bg-current/10 cursor-pointer"
           >
             ✕
           </button>

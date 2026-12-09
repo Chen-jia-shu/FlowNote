@@ -59,7 +59,7 @@ export const CalendarPopover: React.FC<CalendarPopoverProps> = ({
         </button>
       </div>
 
-      <div className="grid grid-cols-7 gap-1 text-center text-[11px] text-white/45 mb-1">
+      <div className="grid grid-cols-7 gap-1 text-center text-[0.6875rem] text-white/45 mb-1">
         {["一", "二", "三", "四", "五", "六", "日"].map((d) => (
           <span key={d}>{d}</span>
         ))}
@@ -90,7 +90,7 @@ export const CalendarPopover: React.FC<CalendarPopoverProps> = ({
         })}
       </div>
 
-      <div className="flex items-center justify-between mt-3 pt-2 border-t border-white/10 text-[11px] text-white/60">
+      <div className="flex items-center justify-between mt-3 pt-2 border-t border-white/10 text-[0.6875rem] text-white/60">
         <span className="flex items-center gap-1.5">
           <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: accentColor }} />
           有便签记录

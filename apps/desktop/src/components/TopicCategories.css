@@ -1,12 +1,12 @@
-/* FlowNote v2.7.13 Topic Categories Board — insulated typography, unified font, refined proportions */
+/* FlowNote v2.7.14 Topic Categories Board — fully proportional em-scaling via --fn-ui-scale */
 .tf-category-board {
   position: relative;
   color: var(--tf-board-ink, inherit);
   font-family: var(--fn-font-ui, inherit);
-  font-size: 12px;
+  font-size: calc(12px * var(--fn-ui-scale, 1));
   line-height: 1.4;
   border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent);
-  padding-top: 10px;
+  padding-top: 0.85em;
   min-width: 0;
   width: 100%;
   container-type: inline-size;
@@ -18,7 +18,7 @@
   --tf-muted: color-mix(in srgb, currentColor 60%, transparent);
 }
 
-/* IMPORTANT: never use `font: inherit` here — it overrides button font-size with the parent document fontSize (up to 20px)! */
+/* IMPORTANT: never use `font: inherit` here — keep UI scale isolated from note body fontSize */
 .tf-category-board button,
 .tf-category-pop button {
   font-family: inherit;
@@ -41,24 +41,24 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 7px 10px;
-  margin-bottom: 10px;
+  gap: 0.58em 0.85em;
+  margin-bottom: 0.85em;
 }
 .tf-toolbar-left,
 .tf-toolbar-right {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 0.5em;
   min-width: 0;
 }
 .tf-board-title {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 28px;
-  padding: 2px 4px 2px 0;
-  font-size: 13px;
+  gap: 0.4em;
+  min-height: 2.35em;
+  padding: 0.15em 0.35em 0.15em 0;
+  font-size: 1.083em;
   font-weight: 650;
   line-height: 1.25;
   border: 0;
@@ -67,26 +67,26 @@
 }
 .tf-board-title > span:first-child {
   opacity: 0.58;
-  font-size: 11px;
+  font-size: 0.85em;
 }
 .tf-board-title small {
-  font-size: 11.5px;
+  font-size: 0.88em;
   font-weight: 500;
   color: var(--tf-muted);
   font-variant-numeric: tabular-nums;
-  padding: 1px 6px;
+  padding: 0.1em 0.5em;
   border-radius: 999px;
   background: var(--tf-soft);
 }
 .tf-info-btn {
-  width: 22px;
-  height: 22px;
+  width: 1.85em;
+  height: 1.85em;
   padding: 0;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: 1em;
   line-height: 1;
   color: var(--tf-muted);
   border: 0;
@@ -98,13 +98,13 @@
   color: inherit;
 }
 
-/* ── Roomy, well-proportioned segmented pills & action buttons ── */
+/* ── Roomy, proportionally scaling segmented pills & action buttons ── */
 .tf-seg-group {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 9px;
+  gap: 0.17em;
+  padding: 0.25em;
+  border-radius: 0.75em;
   background: var(--tf-soft);
   border: 1px solid var(--tf-line);
 }
@@ -112,14 +112,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  min-height: 24px;
-  padding: 3px 9px;
-  border-radius: 6.5px;
+  gap: 0.25em;
+  min-height: 2em;
+  padding: 0.25em 0.75em;
+  border-radius: 0.54em;
   border: 0;
   background: transparent;
   color: var(--tf-muted);
-  font-size: 12px;
+  font-size: 1em;
   font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
@@ -135,19 +135,19 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0 0 0.5px var(--tf-line);
 }
 .tf-mini-btn {
-  min-height: 30px;
-  padding: 4px 10px;
-  border-radius: 8px;
+  min-height: 2.5em;
+  padding: 0.33em 0.85em;
+  border-radius: 0.67em;
   border: 1px solid var(--tf-line);
   background: transparent;
   color: inherit;
-  font-size: 12px;
+  font-size: 1em;
   font-weight: 500;
   line-height: 1.2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 0.33em;
   white-space: nowrap;
   transition: background 0.14s ease, border-color 0.14s ease;
 }
@@ -172,24 +172,24 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
-  padding: 8px 11px;
-  margin-bottom: 10px;
-  border-radius: 10px;
+  gap: 0.67em 0.85em;
+  padding: 0.67em 0.92em;
+  margin-bottom: 0.85em;
+  border-radius: 0.85em;
   background: var(--tf-lane-bg);
   border: 1px solid var(--tf-line);
-  font-size: 12.5px;
+  font-size: 1.04em;
 }
 .tf-category-editor input {
-  flex: 1 1 170px;
-  min-width: 120px;
+  flex: 1 1 14em;
+  min-width: 10em;
   background: transparent;
   border: 0;
   border-bottom: 1.5px solid var(--tf-line);
-  padding: 3px 4px;
+  padding: 0.25em 0.35em;
   color: inherit;
   font-family: var(--fn-font-content, inherit);
-  font-size: 12.5px;
+  font-size: 1em;
   line-height: 1.35;
   outline: none;
 }
@@ -199,11 +199,11 @@
 .tf-color-options {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 0.42em;
 }
 .tf-color-options button {
-  width: 22px;
-  height: 22px;
+  width: 1.85em;
+  height: 1.85em;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -213,8 +213,8 @@
 }
 .tf-color-options i {
   display: block;
-  width: 14px;
-  height: 14px;
+  width: 1.15em;
+  height: 1.15em;
   border-radius: 999px;
   box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.25);
   transition: transform 0.14s ease;
@@ -226,12 +226,12 @@
   box-shadow: 0 0 0 2px var(--tf-lane-bg), 0 0 0 3.5px currentColor;
 }
 .tf-primary-btn {
-  min-height: 28px;
-  padding: 4px 12px;
-  border-radius: 7px;
+  min-height: 2.35em;
+  padding: 0.33em 1em;
+  border-radius: 0.58em;
   border: 0;
   color: #fff;
-  font-size: 12px;
+  font-size: 1em;
   font-weight: 600;
   line-height: 1.2;
 }
@@ -276,7 +276,7 @@
   display: flex;
   flex-direction: column;
   background: var(--tf-lane-bg);
-  border-radius: 12px;
+  border-radius: 1em;
   border: 1px solid var(--tf-line);
   box-sizing: border-box;
   transition: box-shadow 0.16s ease, border-color 0.16s ease;
@@ -284,8 +284,8 @@
 .tf-category-lane::before {
   content: "";
   position: absolute;
-  left: 12px;
-  right: 12px;
+  left: 1em;
+  right: 1em;
   top: 0;
   height: 2.5px;
   border-radius: 0 0 99px 99px;
@@ -298,19 +298,19 @@
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--tf-lane-accent) 42%, transparent);
 }
 
-/* ── Refined 1-line 38px lane header ── */
+/* ── Refined 1-line lane header ── */
 .tf-lane-header {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 38px;
-  padding: 6px 10px 6px 11px;
+  gap: 0.58em;
+  min-height: 3.16em;
+  padding: 0.5em 0.85em 0.5em 0.92em;
   flex: none;
   min-width: 0;
 }
 .tf-lane-dot-btn {
-  width: 10px;
-  height: 10px;
+  width: 0.84em;
+  height: 0.84em;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -327,11 +327,11 @@
   min-width: 0;
   border: 0;
   background: transparent;
-  padding: 1px 0;
+  padding: 0.08em 0;
   color: inherit;
   text-align: left;
   font-family: var(--fn-font-content, inherit);
-  font-size: 13.5px;
+  font-size: 1.125em;
   font-weight: 650;
   line-height: 1.25;
   white-space: nowrap;
@@ -347,27 +347,27 @@
   border-bottom: 1.5px solid var(--tf-lane-accent);
   color: inherit;
   font-family: var(--fn-font-content, inherit);
-  font-size: 13.5px;
+  font-size: 1.125em;
   font-weight: 650;
   line-height: 1.25;
-  padding: 1px 2px;
+  padding: 0.08em 0.16em;
   outline: none;
 }
 .tf-auto-pill {
   flex: none;
-  padding: 1px 5px;
-  border-radius: 5px;
-  font-size: 10.5px;
+  padding: 0.1em 0.42em;
+  border-radius: 0.42em;
+  font-size: 0.875em;
   line-height: 1.3;
   background: var(--tf-soft);
   color: var(--tf-muted);
 }
 .tf-count {
   flex: none;
-  padding: 1px 6px;
+  padding: 0.1em 0.5em;
   border-radius: 999px;
   background: var(--tf-soft);
-  font-size: 11px;
+  font-size: 0.916em;
   font-weight: 600;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
@@ -380,7 +380,7 @@
 .tf-lane-actions {
   display: none;
   align-items: center;
-  gap: 2px;
+  gap: 0.17em;
   flex: none;
 }
 .tf-category-lane:hover .tf-lane-ring,
@@ -394,17 +394,17 @@
   display: inline-flex;
 }
 .tf-icon-btn {
-  width: 24px;
-  height: 24px;
+  width: 2em;
+  height: 2em;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 0.5em;
   background: transparent;
   color: inherit;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: 1.083em;
   line-height: 1;
   transition: background 0.12s ease;
 }
@@ -414,7 +414,7 @@
 
 /* ── Hover-to-scroll lane body ── */
 .tf-category-body {
-  padding: 2px 8px 8px;
+  padding: 0.17em 0.67em 0.67em;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -444,10 +444,10 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 10px 9px 13px;
-  margin-bottom: 6px;
-  border-radius: 9px;
+  gap: 0.85em;
+  padding: 0.75em 0.85em 0.75em 1.08em;
+  margin-bottom: 0.5em;
+  border-radius: 0.75em;
   border: 1px solid var(--tf-line);
   background: var(--tf-card-bg);
   cursor: grab;
@@ -468,8 +468,8 @@
 .tf-card-stripe {
   position: absolute;
   left: 0;
-  top: 7px;
-  bottom: 7px;
+  top: 0.58em;
+  bottom: 0.58em;
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--tf-card-accent);
@@ -502,11 +502,11 @@
   color: inherit;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.34em;
 }
 .tf-card-content strong {
   font-family: var(--fn-font-content, inherit);
-  font-size: 13px;
+  font-size: 1.083em;
   font-weight: 600;
   line-height: 1.42;
   display: -webkit-box;
@@ -518,23 +518,23 @@
 .tf-card-stats {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 11.5px;
+  gap: 0.58em;
+  font-size: 0.958em;
   font-variant-numeric: tabular-nums;
   color: var(--tf-muted);
   line-height: 1.25;
 }
 .tf-manual-badge {
-  padding: 0 5px;
-  border-radius: 4px;
-  font-size: 10px;
-  line-height: 16px;
+  padding: 0 0.42em;
+  border-radius: 0.34em;
+  font-size: 0.87em;
+  line-height: 1.45;
   background: var(--tf-soft);
   color: var(--tf-muted);
 }
 .tf-last-day {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 0.95em;
   opacity: 0.78;
   white-space: nowrap;
 }
@@ -542,14 +542,14 @@
 /* ── Floating hover/focus quick actions on top-right of card ── */
 .tf-card-hover-actions {
   position: absolute;
-  top: 5px;
-  right: 6px;
+  top: 0.42em;
+  right: 0.5em;
   z-index: 4;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px 4px;
-  border-radius: 7px;
+  gap: 0.17em;
+  padding: 0.17em 0.34em;
+  border-radius: 0.58em;
   background: var(--tf-pop-bg);
   border: 1px solid var(--tf-line);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
@@ -566,11 +566,11 @@
   transform: translateY(0);
 }
 .tf-card-dot-btn {
-  width: 22px;
-  height: 22px;
+  width: 1.85em;
+  height: 1.85em;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: 0.42em;
   background: transparent;
   display: inline-flex;
   align-items: center;
@@ -580,20 +580,20 @@
   background: var(--tf-soft-hover);
 }
 .tf-card-dot-btn > span {
-  width: 11px;
-  height: 11px;
+  width: 0.92em;
+  height: 0.92em;
   border-radius: 999px;
   box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.35);
 }
 
 .tf-board-empty {
-  margin-top: 4px;
+  margin-top: 0.34em;
   border: 1px dashed var(--tf-line);
-  border-radius: 9px;
-  padding: 18px 8px;
+  border-radius: 0.75em;
+  padding: 1.5em 0.67em;
   text-align: center;
   line-height: 1.5;
-  font-size: 12px;
+  font-size: 1em;
   color: var(--tf-muted);
 }
 
@@ -633,7 +633,7 @@
 /* ── Slim stepless bottom height handle ── */
 .tf-bottom-handle {
   position: relative;
-  height: 16px;
+  height: 1.35em;
   width: 100%;
   padding: 0;
   border: 0;
@@ -647,7 +647,7 @@
 .tf-bottom-handle i {
   display: block;
   height: 3px;
-  width: 40px;
+  width: 3.35em;
   border-radius: 99px;
   background: var(--tf-board-accent);
   opacity: 0.28;
@@ -657,17 +657,17 @@
 .tf-bottom-handle:focus-visible i,
 .tf-bottom-handle.is-active i {
   opacity: 0.9;
-  width: 64px;
+  width: 5.35em;
 }
 
 /* ── Transient floating readout pill ── */
 .tf-live-pill {
   position: absolute;
   right: 2px;
-  top: -3px;
-  padding: 2px 9px;
+  top: -0.25em;
+  padding: 0.17em 0.75em;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 0.916em;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1.3;
@@ -684,17 +684,17 @@
   z-index: 10020;
   display: flex;
   flex-direction: column;
-  width: min(260px, calc(100vw - 12px));
-  max-height: min(420px, calc(100vh - 12px));
+  width: min(21em, calc(100vw - 12px));
+  max-height: min(34em, calc(100vh - 12px));
   overflow: auto;
-  padding: 7px;
+  padding: 0.56em;
   border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
-  border-radius: 11px;
+  border-radius: 0.88em;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   font-family: var(--fn-font-ui, inherit);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--fn-ui-scale, 1));
   line-height: 1.4;
   text-align: left;
 }
@@ -702,44 +702,44 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 2px 5px 7px;
-  font-size: 13px;
+  padding: 0.16em 0.16em 0.4em 0.56em;
+  font-size: 1.04em;
 }
 .tf-pop-heading button {
-  height: 24px;
-  width: 24px;
+  height: 1.92em;
+  width: 1.92em;
   border: 0;
-  border-radius: 6px;
+  border-radius: 0.48em;
   background: transparent;
   color: inherit;
-  font-size: 16px;
+  font-size: 1.28em;
   line-height: 1;
 }
 .tf-pop-heading button:hover {
   background: rgba(127, 127, 127, 0.14);
 }
 .tf-pop-note {
-  padding: 4px 7px;
+  padding: 0.32em 0.56em;
   margin: 0;
   opacity: 0.72;
-  font-size: 11.5px;
+  font-size: 0.92em;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .tf-menu-action,
 .tf-menu-pair button {
   width: 100%;
-  padding: 6px 8px;
-  min-height: 31px;
+  padding: 0.48em 0.64em;
+  min-height: 2.48em;
   border: 0;
-  border-radius: 7px;
+  border-radius: 0.56em;
   background: transparent;
   color: inherit;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.64em;
   text-align: left;
-  font-size: 12.5px;
+  font-size: 1em;
   line-height: 1.3;
 }
 .tf-menu-action:hover:not(:disabled),
@@ -749,13 +749,13 @@
 .tf-menu-action small {
   margin-left: auto;
   opacity: 0.6;
-  font-size: 11px;
+  font-size: 0.88em;
 }
 .tf-menu-action > i,
 .tf-rule > i {
   flex: none;
-  width: 8px;
-  height: 8px;
+  width: 0.64em;
+  height: 0.64em;
   border-radius: 999px;
 }
 .tf-menu-action.is-danger {
@@ -766,26 +766,26 @@
 }
 .tf-menu-pair {
   display: flex;
-  gap: 3px;
+  gap: 0.24em;
 }
 .tf-menu-pair button {
   flex: 1;
   justify-content: center;
 }
 .tf-menu-break {
-  margin-top: 4px;
-  padding-top: 7px;
+  margin-top: 0.32em;
+  padding-top: 0.56em;
   border-top: 1px solid color-mix(in srgb, currentColor 13%, transparent);
 }
 .tf-pop-swatches {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
+  gap: 0.48em;
+  padding: 0.48em 0.64em;
 }
 .tf-pop-swatches button {
-  width: 17px;
-  height: 17px;
+  width: 1.36em;
+  height: 1.36em;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -797,14 +797,14 @@
 .tf-rule {
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  margin: 4px 7px;
-  font-size: 12px;
+  gap: 0.64em;
+  margin: 0.32em 0.56em;
+  font-size: 0.96em;
   line-height: 1.48;
 }
 .tf-rule strong {
   display: block;
-  font-size: 12.5px;
+  font-size: 1em;
 }
 .tf-drag-ghost {
   position: fixed;
@@ -812,17 +812,17 @@
   left: -1000px;
   pointer-events: none;
   z-index: 10100;
-  max-width: min(240px, 75vw);
+  max-width: min(19em, 75vw);
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
-  padding: 7px 11px;
+  padding: 0.54em 0.85em;
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   border-left: 3px solid var(--tf-board-accent, #3f8f63);
-  border-radius: 9px;
+  border-radius: 0.7em;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.2);
   font-family: var(--fn-font-content, var(--fn-font-ui, inherit));
-  font-size: 13px;
+  font-size: calc(13px * var(--fn-ui-scale, 1));
   font-weight: 600;
 }
 
@@ -831,9 +831,9 @@
     justify-content: flex-start;
   }
   .tf-seg-btn {
-    padding: 3px 7px;
+    padding: 0.25em 0.58em;
   }
   .tf-mini-btn {
-    padding: 4px 8px;
+    padding: 0.33em 0.67em;
   }
 }

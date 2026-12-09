@@ -203,7 +203,7 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
                     setExpandedNodes((prev) => ({ ...prev, [nodeKey]: !prev[nodeKey] }));
                   }}
                   title={isOpen ? "收起下一级" : "展开下一级"}
-                  className="w-4 h-4 shrink-0 flex items-center justify-center rounded hover:bg-current/12 opacity-65 hover:opacity-100 cursor-pointer text-[10px]"
+                  className="w-4 h-4 shrink-0 flex items-center justify-center rounded hover:bg-current/12 opacity-65 hover:opacity-100 cursor-pointer text-[0.625rem]"
                 >
                   {isOpen ? "▾" : "▸"}
                 </button>
@@ -222,14 +222,14 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
               >
                 {node.orderedMarker ? (
                   <span
-                    className="font-semibold tabular-nums shrink-0 text-[11px]"
+                    className="font-semibold tabular-nums shrink-0 text-[0.6875rem]"
                     style={{ color: stripeColor }}
                   >
                     {node.orderedMarker}
                   </span>
                 ) : node.line.type === "todo" ? (
                   <span
-                    className="shrink-0 text-[11px] leading-none"
+                    className="shrink-0 text-[0.6875rem] leading-none"
                     style={{
                       color: isDone ? doneGreen : isDoing ? runningAmber : undefined,
                       opacity: !isDone && !isDoing ? 0.55 : 1
@@ -241,7 +241,7 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
                   <span className="opacity-45 shrink-0">•</span>
                 )}
                 <span
-                  className={`truncate text-[11.5px] ${
+                  className={`truncate text-[0.71875rem] ${
                     isDone ? "opacity-60" : node.orderedMarker ? "font-medium" : "opacity-88"
                   }`}
                 >
@@ -268,7 +268,7 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
         color: surfaceText,
         borderColor
       }}
-      className="absolute top-full z-[70] w-[356px] max-w-[calc(100vw-16px)] rounded-b-xl rounded-tr-xl border shadow-2xl backdrop-blur-md p-2 font-ui text-[12px] select-none"
+      className="absolute top-full z-[70] w-[356px] max-w-[calc(100vw-16px)] rounded-b-xl rounded-tr-xl border shadow-2xl backdrop-blur-md p-2 font-ui text-[0.75rem] select-none"
     >
       {/* Drawer Header */}
       <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-current/10">
@@ -278,12 +278,12 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
             style={{ backgroundColor: stripeColor }}
           />
           <span className="font-semibold truncate">{topic.title || "未命名课题"}</span>
-          <span className="text-[10.5px] opacity-55 shrink-0">({childTasks.length} 个长任务)</span>
+          <span className="text-[0.65625rem] opacity-55 shrink-0">({childTasks.length} 个长任务)</span>
         </div>
         <button
           type="button"
           onClick={() => onSelectTopicOverview(topic.id)}
-          className="px-2 py-0.5 rounded-md border border-current/15 text-[11px] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0"
+          className="px-2 py-0.5 rounded-md border border-current/15 text-[0.6875rem] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0"
         >
           ◈ 课题总览
         </button>
@@ -297,14 +297,14 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
           onChange={(e) => setQuery(e.target.value)}
           placeholder="筛选长任务或内部待办…"
           style={{ backgroundColor: subtleBg, borderColor }}
-          className="flex-1 min-w-0 px-2 py-1 rounded-md border text-[11.5px] outline-none focus:border-current/40"
+          className="flex-1 min-w-0 px-2 py-1 rounded-md border text-[0.71875rem] outline-none focus:border-current/40"
         />
         {hasAnyExpandable && (
           <button
             type="button"
             onClick={handleToggleAll}
             title={allExpanded ? "再次点击收回所有展开的长任务树" : "点击展开所有长任务及其 10 级待办大纲"}
-            className="px-2 py-1 rounded-md border border-current/15 text-[11px] cursor-pointer shrink-0 transition-colors hover:bg-current/10"
+            className="px-2 py-1 rounded-md border border-current/15 text-[0.6875rem] cursor-pointer shrink-0 transition-colors hover:bg-current/10"
             style={
               allExpanded
                 ? {
@@ -323,7 +323,7 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
       {/* First-Layer Long-Term Tasks Tree */}
       <div className="max-h-[320px] overflow-y-auto fine-scroll pr-0.5 space-y-0.5">
         {filteredTasks.length === 0 ? (
-          <div className="py-4 text-center text-[11.5px] opacity-55">
+          <div className="py-4 text-center text-[0.71875rem] opacity-55">
             {childTasks.length === 0 ? "该课题下暂无长任务，可点击下方新建或右键已有长任务归入" : "未找到匹配内容"}
           </div>
         ) : (
@@ -380,7 +380,7 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
                           });
                         }}
                         title={isExpanded ? "收起此长任务的待办大纲" : "展开查看此长任务的待办大纲"}
-                        className="w-4 h-4 shrink-0 flex items-center justify-center rounded hover:bg-current/15 opacity-70 hover:opacity-100 cursor-pointer text-[10.5px]"
+                        className="w-4 h-4 shrink-0 flex items-center justify-center rounded hover:bg-current/15 opacity-70 hover:opacity-100 cursor-pointer text-[0.65625rem]"
                       >
                         {isExpanded ? "▾" : "▸"}
                       </button>
@@ -420,7 +420,7 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
                                 }}
                               />
                             </span>
-                            <span className="font-mono tabular-nums text-[10.5px] opacity-65 w-7 text-right">
+                            <span className="font-mono tabular-nums text-[0.65625rem] opacity-65 w-7 text-right">
                               {stats.percent}%
                             </span>
                           </>
@@ -442,7 +442,7 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
       </div>
 
       {/* Footer Quick Action */}
-      <div className="mt-1.5 pt-1.5 border-t border-current/10 flex items-center justify-between text-[11px]">
+      <div className="mt-1.5 pt-1.5 border-t border-current/10 flex items-center justify-between text-[0.6875rem]">
         <button
           type="button"
           onClick={() => onCreateTaskInTopic(topic.id)}
@@ -450,7 +450,7 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
         >
           + 在本课题下新建长任务
         </button>
-        <span className="text-[10px] opacity-45">右键长任务可移出/改归属</span>
+        <span className="text-[0.625rem] opacity-45">右键长任务可移出/改归属</span>
       </div>
     </div>
   );

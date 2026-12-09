@@ -357,7 +357,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
               ? `${coords.label ? `${coords.label} · ` : ""}${formatCoordPair(coords)} · ${timeStr} · 点击重新定位或自定义经纬度`
               : `${timeStr} · 点击获取或手动设置当地经纬度`
           }
-          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] leading-none tabular-nums cursor-pointer transition-colors max-w-full whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[0.6875rem] leading-none tabular-nums cursor-pointer transition-colors max-w-full whitespace-nowrap shrink-0"
           style={{
             backgroundColor: headerIsLight ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)",
             color: "inherit",
@@ -382,17 +382,17 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
                   <circle cx="12" cy="10" r="3" />
                 </svg>
                 {coords?.label && (
-                  <span className={`font-semibold leading-none ${isCalligraphyFont ? "text-[15.5px]" : "text-[13.5px]"}`}>
+                  <span className={`font-semibold leading-none ${isCalligraphyFont ? "text-[0.96875rem]" : "text-[0.84375rem]"}`}>
                     {coords.label}
                   </span>
                 )}
-                <span className="font-semibold text-[12.5px]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>{coordStr}</span>
+                <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>{coordStr}</span>
               </span>
               <span className="opacity-45">·</span>
-              <span className="font-semibold text-[12.5px]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>{timeStr}</span>
+              <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>{timeStr}</span>
             </>
           ) : (
-            <span className="font-semibold text-[12.5px]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>
+            <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>
               {compactHmStr}
             </span>
           )}
@@ -410,7 +410,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
           }}
         >
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-[11.5px]">当地经纬度 & 实时时钟</span>
+            <span className="font-semibold text-[0.71875rem]">当地经纬度 & 实时时钟</span>
             <button
               type="button"
               onClick={() => setOpen(false)}
@@ -420,7 +420,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[11px] opacity-85">
+          <div className="flex items-center justify-between gap-2 text-[0.6875rem] opacity-85">
             <span className="truncate">
               {coords ? `${coords.label ? `${coords.label} · ` : ""}${formatCoordPair(coords)}` : "尚未获取经纬度"}
             </span>
@@ -435,12 +435,12 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
           </div>
 
           {statusHint && (
-            <div className="text-[10.5px] opacity-70 leading-snug">{statusHint}</div>
+            <div className="text-[0.65625rem] opacity-70 leading-snug">{statusHint}</div>
           )}
 
           <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-current/10">
             <label className="space-y-0.5">
-              <span className="text-[10px] opacity-60">纬度 (Lat)</span>
+              <span className="text-[0.625rem] opacity-60">纬度 (Lat)</span>
               <input
                 type="text"
                 value={latDraft}
@@ -449,11 +449,11 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
                   if (e.key === "Enter") handleSaveManual();
                 }}
                 placeholder="如 27.83"
-                className="w-full px-1.5 py-1 rounded border border-current/20 bg-transparent text-[11px] outline-none"
+                className="w-full px-1.5 py-1 rounded border border-current/20 bg-transparent text-[0.6875rem] outline-none"
               />
             </label>
             <label className="space-y-0.5">
-              <span className="text-[10px] opacity-60">经度 (Lon)</span>
+              <span className="text-[0.625rem] opacity-60">经度 (Lon)</span>
               <input
                 type="text"
                 value={lonDraft}
@@ -462,7 +462,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
                   if (e.key === "Enter") handleSaveManual();
                 }}
                 placeholder="如 112.93"
-                className="w-full px-1.5 py-1 rounded border border-current/20 bg-transparent text-[11px] outline-none"
+                className="w-full px-1.5 py-1 rounded border border-current/20 bg-transparent text-[0.6875rem] outline-none"
               />
             </label>
           </div>
@@ -476,12 +476,12 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
                 if (e.key === "Enter") handleSaveManual();
               }}
               placeholder="地点备注（可选，如 北京 / 上海）"
-              className="flex-1 px-1.5 py-1 rounded border border-current/20 bg-transparent text-[11px] outline-none"
+              className="flex-1 px-1.5 py-1 rounded border border-current/20 bg-transparent text-[0.6875rem] outline-none"
             />
             <button
               type="button"
               onClick={handleSaveManual}
-              className="px-2.5 py-1 rounded-md text-[11px] font-medium border border-current/25 hover:bg-current/10 cursor-pointer shrink-0"
+              className="px-2.5 py-1 rounded-md text-[0.6875rem] font-medium border border-current/25 hover:bg-current/10 cursor-pointer shrink-0"
             >
               保存
             </button>

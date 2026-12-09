@@ -120,6 +120,7 @@ interface TopicSwimlanePoolProps {
   stripeAccent: string;
   progressGreen: string;
   runningAmber: string;
+  uiScale?: number;
   onUpdateLayout?: (next: TopicQueueLayout) => void;
   onOpenProject?: (projectId: string) => void;
   onAssignTaskToTopic?: (taskId: string, topicId: string | null) => void;
@@ -181,6 +182,7 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
   stripeAccent,
   progressGreen,
   runningAmber,
+  uiScale = 1,
   onUpdateLayout,
   onOpenProject,
   onCreateTaskInTopic,
@@ -760,8 +762,8 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
                         title={`本分类汇总完成率 ${Math.round(lanePct)}%`}
                       >
                         <CircularProgressRing
-                          size={22}
-                          stroke={2.4}
+                          size={Math.round(22 * uiScale)}
+                          stroke={Number((2.4 * Math.min(1.2, Math.max(0.9, uiScale))).toFixed(1))}
                           donePct={lanePct}
                           doingPct={laneDoingPct}
                           color={lanePct >= 100 ? progressGreen : q.color}
@@ -880,8 +882,8 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
                               title={`完成比例 ${s.percent}%${a?.lastDay ? ` · 最近推进 ${a.lastDay}` : ""}`}
                             >
                               <CircularProgressRing
-                                size={36}
-                                stroke={3}
+                                size={Math.round(36 * uiScale)}
+                                stroke={Number((3 * Math.min(1.2, Math.max(0.9, uiScale))).toFixed(1))}
                                 donePct={s.percent}
                                 doingPct={s.totalTodos ? (s.doingCount / s.totalTodos) * 100 : 0}
                                 color={isDone ? progressGreen : cardColor}

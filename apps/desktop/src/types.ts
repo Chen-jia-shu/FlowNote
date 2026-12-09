@@ -190,6 +190,10 @@ export interface AppSettings {
   latinTimesNewRoman: boolean;
   fontSize: number;
   lineHeight: number;
+  /** Stepless UI chrome font scale percentage (80–135, default 100), independent from note editor fontSize */
+  uiFontScale?: number;
+  /** Automatically adapt UI font scale to window width (compact on narrow windows, generous on fullscreen; default true) */
+  uiFontAutoScale?: boolean;
   uiTheme?: string;
   uiMode?: "light" | "dark";
   headerColor: string;

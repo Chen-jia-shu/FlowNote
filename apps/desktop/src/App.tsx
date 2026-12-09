@@ -19,6 +19,7 @@ import {
   buildClockFontFamily,
   buildEffectiveFontFamily,
   buildUnifiedUiFontFamily,
+  computeEffectiveUiScale,
   getCuratedThemeTokens
 } from "./themes";
 import { AppSidebar } from "./components/AppSidebar";
@@ -419,11 +420,17 @@ export default function App() {
     [activeFont, settings.latinTimesNewRoman]
   );
 
+  const effectiveUiScale = useMemo(
+    () => computeEffectiveUiScale(settings.uiFontScale, settings.uiFontAutoScale, windowWidth),
+    [settings.uiFontScale, settings.uiFontAutoScale, windowWidth]
+  );
+
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--fn-font-ui", unifiedUiFontFamily);
     root.style.setProperty("--fn-font-content", effectiveFontFamily);
-  }, [unifiedUiFontFamily, effectiveFontFamily]);
+    root.style.setProperty("--fn-ui-scale", String(effectiveUiScale));
+  }, [unifiedUiFontFamily, effectiveFontFamily, effectiveUiScale]);
 
   // Initial load & Tauri listeners
   useEffect(() => {
@@ -3906,7 +3913,7 @@ export default function App() {
           className={isTop ? "h-1.5 w-8 rounded-full" : "w-1.5 h-8 rounded-full"}
           style={{ backgroundColor: settings.headerColor }}
         />
-        <span className={`${isTop ? "tracking-wider" : "vertical-label"} text-[11px] font-semibold font-ui`}>
+        <span className={`${isTop ? "tracking-wider" : "vertical-label"} text-[0.6875rem] font-semibold font-ui`}>
           FlowNote
         </span>
       </div>
@@ -3980,7 +3987,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => mutateDay(ymd, (prev) => prev.filter((l) => l.id !== line.id))}
-                className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 bg-black/75 text-white text-[11px] w-5 h-5 rounded-full cursor-pointer"
+                className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 bg-black/75 text-white text-[0.6875rem] w-5 h-5 rounded-full cursor-pointer"
               >
                 ✕
               </button>
@@ -4210,7 +4217,7 @@ export default function App() {
                     type="button"
                     onClick={() => toggleParentCollapse(ymd, line)}
                     title={isCollapsed ? "展开子待办" : "折叠子待办"}
-                    className={`inline-flex items-center gap-1 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border font-ui tabular-nums cursor-pointer select-none transition-all hover:bg-current/10 ${
+                    className={`inline-flex items-center gap-1 text-[0.65625rem] leading-none px-1.5 py-0.5 rounded-full border font-ui tabular-nums cursor-pointer select-none transition-all hover:bg-current/10 ${
                       isCollapsed
                         ? "font-semibold opacity-95"
                         : "border-current/15 opacity-70 hover:opacity-100"
@@ -4286,7 +4293,7 @@ export default function App() {
                             triggerCopyWeeklyPlain(line.id, plainText);
                           }}
                           title="一键复制本行纯文本内容（免拖动选择）"
-                          className={`text-[10px] leading-none px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+                          className={`text-[0.625rem] leading-none px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
                             isJustCopied
                               ? "font-semibold"
                               : "border-current/20 opacity-75 hover:opacity-100 hover:bg-current/10"
@@ -4312,7 +4319,7 @@ export default function App() {
                             focusLineEl(line.id, "end");
                           }}
                           title="向左升级一级（Shift+Tab）"
-                          className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                          className="text-[0.625rem] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
                         >
                           ←升级
                         </button>
@@ -4338,7 +4345,7 @@ export default function App() {
                               focusLineEl(line.id, "end");
                             }}
                             title={canIndent ? "向右降为上一行子项（Tab）" : indentDisabledReason}
-                            className={`text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 ${
+                            className={`text-[0.625rem] leading-none px-1.5 py-0.5 rounded border border-current/15 ${
                               canIndent
                                 ? "opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
                                 : "opacity-30 cursor-not-allowed"
@@ -4353,7 +4360,7 @@ export default function App() {
                           type="button"
                           onClick={() => addSubtaskUnder(ymd, line.id)}
                           title={`添加第 ${depth + 2} 级子待办（最高支持 10 级，也可用 Tab 缩进）`}
-                          className="text-[10.5px] leading-none px-1.5 py-0.5 rounded-md opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                          className="text-[0.65625rem] leading-none px-1.5 py-0.5 rounded-md opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
                         >
                           +子项
                         </button>
@@ -4363,7 +4370,7 @@ export default function App() {
                           type="button"
                           onClick={() => promoteSubtreeToProject(ymd, line.id)}
                           title="将此条目（连同全部子项）独立拆分为专属「长任务页」"
-                          className="text-[10px] leading-none px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                          className="text-[0.625rem] leading-none px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-current/10 cursor-pointer"
                         >
                           ↗长任务
                         </button>
@@ -4377,7 +4384,7 @@ export default function App() {
                 <div className="shrink-0 flex items-center gap-1 pt-[1.5px] font-ui select-none cursor-default">
                   {line.type === "todo" && line.doing && !line.done && (
                     <span
-                      className="inline-flex items-center gap-1 px-1.5 h-[18px] rounded-full text-[10px] font-medium leading-none"
+                      className="inline-flex items-center gap-1 px-1.5 min-h-[1.125rem] py-0.5 rounded-full text-[0.625rem] font-medium leading-none"
                       style={{
                         color: bgIsLight ? "#b86e0c" : "#f0ad4e",
                         backgroundColor: bgIsLight
@@ -4431,7 +4438,7 @@ export default function App() {
                 )}
                 {canMoveDate && parsed?.explicitDate && (
                   <span
-                    className="inline-flex items-center rounded-full text-[11px] leading-tight font-ui transition-opacity opacity-78 hover:opacity-100 border overflow-hidden"
+                    className="inline-flex items-center rounded-full text-[0.6875rem] leading-tight font-ui transition-opacity opacity-78 hover:opacity-100 border overflow-hidden"
                     style={{
                       backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.2),
                       borderColor: hexToRgba(settings.headerColor, bgIsLight ? 0.35 : 0.4),
@@ -4460,7 +4467,7 @@ export default function App() {
                         );
                       }}
                       title="关闭此移动建议（之后选中该行仍可重新移动）"
-                      className="pl-1 pr-1.5 py-0.5 border-l border-current/20 opacity-55 hover:opacity-100 hover:bg-black/10 cursor-pointer leading-none text-[10px]"
+                      className="pl-1 pr-1.5 py-0.5 border-l border-current/20 opacity-55 hover:opacity-100 hover:bg-black/10 cursor-pointer leading-none text-[0.625rem]"
                     >
                       ✕
                     </button>
@@ -4652,7 +4659,7 @@ export default function App() {
                 className="w-2.5 h-2.5 rounded-full shrink-0"
                 style={{ backgroundColor: tokens.accent }}
               />
-              <span data-tauri-drag-region className="text-[13px] font-semibold tracking-tight">
+              <span data-tauri-drag-region className="text-[0.8125rem] font-semibold tracking-tight">
                 FlowNote
               </span>
             </div>
@@ -4729,7 +4736,7 @@ export default function App() {
                   scrollDayFlushTop(todayYMD, true);
                 }}
                 title="回到今天（平滑定位到本周今日）"
-                className="icon-btn px-2 h-7 text-[11px] font-semibold"
+                className="icon-btn px-2 h-7 text-[0.6875rem] font-semibold"
               >
                 今
               </button>
@@ -4748,7 +4755,7 @@ export default function App() {
                 type="button"
                 onClick={cycleNavLayoutMode}
                 title={navModeBadgeTitle}
-                className="icon-btn px-1.5 h-7 gap-1 text-[11px] font-medium"
+                className="icon-btn px-1.5 h-7 gap-1 text-[0.6875rem] font-medium"
                 style={{
                   backgroundColor: navLayoutMode === "auto" ? "transparent" : tokens.accentSoft,
                   color: navLayoutMode === "auto" ? "inherit" : tokens.accent
@@ -4816,7 +4823,7 @@ export default function App() {
                   type="button"
                   onClick={cycleNavLayoutMode}
                   title={navModeBadgeTitle}
-                  className="icon-btn px-1.5 h-7 gap-0.5 text-[10.5px] font-medium"
+                  className="icon-btn px-1.5 h-7 gap-0.5 text-[0.65625rem] font-medium"
                   style={{
                     backgroundColor: navLayoutMode === "auto" ? "transparent" : tokens.accentSoft,
                     color: navLayoutMode === "auto" ? "inherit" : tokens.accent
@@ -4891,7 +4898,7 @@ export default function App() {
               placeholder="搜索时间流、每日笔记、长任务与归档内容…"
               className="flex-1 bg-transparent text-xs outline-none placeholder:opacity-50"
             />
-            {searchQuery && <span className="text-[11px] opacity-60 tabular-nums">{searchHits.length} 条</span>}
+            {searchQuery && <span className="text-[0.6875rem] opacity-60 tabular-nums">{searchHits.length} 条</span>}
             <button
               type="button"
               onClick={() => {
@@ -4927,7 +4934,7 @@ export default function App() {
                     }}
                     className="w-full text-left px-2 py-1 rounded-md icon-btn text-xs block"
                   >
-                    <div className="opacity-55 font-mono-code text-[11px]">{h.ymd}</div>
+                    <div className="opacity-55 font-mono-code text-[0.6875rem]">{h.ymd}</div>
                     <div className="truncate">{h.txt}</div>
                   </button>
                 ))
@@ -5010,7 +5017,7 @@ export default function App() {
           />
           <div
             onClick={(e) => e.stopPropagation()}
-            className="fixed top-10 right-2.5 z-[100] w-56 max-w-[calc(100vw-16px)] rounded-xl p-1.5 font-ui text-[11.5px] select-none backdrop-blur-md space-y-0.5"
+            className="fixed top-10 right-2.5 z-[100] w-56 max-w-[calc(100vw-16px)] rounded-xl p-1.5 font-ui text-[0.71875rem] select-none backdrop-blur-md space-y-0.5"
             style={{
               backgroundColor: bgIsLight ? "rgba(252, 250, 245, 0.98)" : "rgba(28, 31, 37, 0.98)",
               color: bgIsLight ? "#1e2022" : "#eceef0",
@@ -5030,14 +5037,14 @@ export default function App() {
                   }}
                   className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
                 >
-                  <span className="truncate text-[11px] opacity-85">
+                  <span className="truncate text-[0.6875rem] opacity-85">
                     📍{" "}
                     {settings.locationCoords
                       ? `${settings.locationCoords.label ? `${settings.locationCoords.label} · ` : ""}${formatCoordPair(settings.locationCoords)}`
                       : "经纬度与时钟"}
                   </span>
                   <span
-                    className="text-[12px] font-semibold tabular-nums shrink-0"
+                    className="text-[0.75rem] font-semibold tabular-nums shrink-0"
                     style={{ fontFamily: buildClockFontFamily(activeFont) }}
                   >
                     {formatCompactHM(new Date(clockTick))}
@@ -5048,7 +5055,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setWeekOffset((w) => w - 1)}
-                    className="flex-1 py-1 rounded-md border border-current/15 hover:bg-current/8 cursor-pointer text-[10.5px]"
+                    className="flex-1 py-1 rounded-md border border-current/15 hover:bg-current/8 cursor-pointer text-[0.65625rem]"
                   >
                     ‹ 上周
                   </button>
@@ -5062,14 +5069,14 @@ export default function App() {
                       setPopover(null);
                       scrollDayFlushTop(todayYMD, true);
                     }}
-                    className="px-2.5 py-1 rounded-md border border-current/18 font-semibold hover:bg-current/8 cursor-pointer text-[10.5px]"
+                    className="px-2.5 py-1 rounded-md border border-current/18 font-semibold hover:bg-current/8 cursor-pointer text-[0.65625rem]"
                   >
                     今天
                   </button>
                   <button
                     type="button"
                     onClick={() => setWeekOffset((w) => w + 1)}
-                    className="flex-1 py-1 rounded-md border border-current/15 hover:bg-current/8 cursor-pointer text-[10.5px]"
+                    className="flex-1 py-1 rounded-md border border-current/15 hover:bg-current/8 cursor-pointer text-[0.65625rem]"
                   >
                     下周 ›
                   </button>
@@ -5098,10 +5105,10 @@ export default function App() {
                 className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
               >
                 <span className="inline-flex items-center gap-2">
-                  <span className="w-3.5 text-center font-semibold text-[11px]">今</span>
+                  <span className="w-3.5 text-center font-semibold text-[0.6875rem]">今</span>
                   <span>回到今天</span>
                 </span>
-                <span className="text-[10px] opacity-55 tabular-nums">{shortMD(todayYMD)}</span>
+                <span className="text-[0.625rem] opacity-55 tabular-nums">{shortMD(todayYMD)}</span>
               </button>
             )}
 
@@ -5118,7 +5125,7 @@ export default function App() {
                 <SearchIcon size={13} className="opacity-75" />
                 <span>搜索记录</span>
               </span>
-              <span className="text-[10px] opacity-50">Ctrl+F</span>
+              <span className="text-[0.625rem] opacity-50">Ctrl+F</span>
             </button>
 
             <button
@@ -5128,10 +5135,10 @@ export default function App() {
               className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
             >
               <span className="inline-flex items-center gap-2">
-                <span className="w-3.5 text-center text-[11px] opacity-80">{navModeBadgeIcon}</span>
+                <span className="w-3.5 text-center text-[0.6875rem] opacity-80">{navModeBadgeIcon}</span>
                 <span>导航模式</span>
               </span>
-              <span className="text-[10px] opacity-65">{navModeBadgeLabel}</span>
+              <span className="text-[0.625rem] opacity-65">{navModeBadgeLabel}</span>
             </button>
 
             <button
@@ -5166,7 +5173,7 @@ export default function App() {
                 <PinIcon size={13} className="opacity-75" />
                 <span>始终置顶</span>
               </span>
-              <span className="text-[10px] opacity-65">{settings.pinned ? "已开启" : "已关闭"}</span>
+              <span className="text-[0.625rem] opacity-65">{settings.pinned ? "已开启" : "已关闭"}</span>
             </button>
 
             {headerTier === "narrow" && isTauriRuntime() && !isMaximized && (
@@ -5358,10 +5365,10 @@ export default function App() {
 
         const stripTextCls =
           barSize === "lg"
-            ? "text-[13.5px] py-2 gap-1.5"
+            ? "text-[0.84375rem] py-2 gap-1.5"
             : barSize === "md"
-              ? "text-[12.5px] py-1.5 gap-1.5"
-              : "text-[11px] py-1.5 gap-1";
+              ? "text-[0.78125rem] py-1.5 gap-1.5"
+              : "text-[0.6875rem] py-1.5 gap-1";
         const stripLayoutCls =
           barLayout === "wrap" ? "flex-wrap overflow-x-hidden" : "flex-nowrap overflow-x-auto";
         const tabPadCls =
@@ -5383,7 +5390,7 @@ export default function App() {
               ? "max-w-[105px] truncate"
               : "max-w-[175px] truncate";
         const pctCls =
-          barSize === "lg" ? "text-[11.5px]" : barSize === "md" ? "text-[11px]" : "text-[10px]";
+          barSize === "lg" ? "text-[0.71875rem]" : barSize === "md" ? "text-[0.6875rem]" : "text-[0.625rem]";
         const iconSz = barSize === "lg" ? 13 : barSize === "md" ? 12 : 11;
 
         const getTabSurfaceStyle = (active: boolean): React.CSSProperties => {
@@ -5642,7 +5649,7 @@ export default function App() {
                   <span className={`${pctCls} opacity-70 tabular-nums`}>{pStats.percent}%</span>
                 )}
                 {isTopic && (
-                  <span className="text-[10px] opacity-60 leading-none">
+                  <span className="text-[0.625rem] opacity-60 leading-none">
                     {isDrawerOpenHere ? "▴" : "▾"}
                   </span>
                 )}
@@ -5654,7 +5661,7 @@ export default function App() {
                       handleDetachProjectWindow(proj.id);
                     }}
                     title="弹出为独立置顶长任务窗口"
-                    className="opacity-0 group-hover/ptab:opacity-75 hover:!opacity-100 px-0.5 text-[10px] cursor-pointer"
+                    className="opacity-0 group-hover/ptab:opacity-75 hover:!opacity-100 px-0.5 text-[0.625rem] cursor-pointer"
                   >
                     ↗
                   </button>
@@ -5705,7 +5712,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShowArchivedProjects((v) => !v)}
-            className="px-1.5 py-0.5 rounded text-[10px] opacity-50 hover:opacity-90 cursor-pointer shrink-0 ml-auto"
+            className="px-1.5 py-0.5 rounded text-[0.625rem] opacity-50 hover:opacity-90 cursor-pointer shrink-0 ml-auto"
           >
             {showArchivedProjects ? "隐藏已结项" : "已结项"}
           </button>
@@ -5717,7 +5724,7 @@ export default function App() {
         <>
           <div className="fixed inset-0 z-[65]" onClick={() => setNewCreateMenuOpen(false)} />
           <div
-            className="absolute right-3 top-full mt-1 z-[75] w-[224px] rounded-xl border shadow-2xl backdrop-blur-md p-1.5 font-ui text-[12px] select-none"
+            className="absolute right-3 top-full mt-1 z-[75] w-[224px] rounded-xl border shadow-2xl backdrop-blur-md p-1.5 font-ui text-[0.75rem] select-none"
             style={{
               backgroundColor: bgIsLight ? "rgba(252,251,247,0.98)" : "rgba(24,27,31,0.98)",
               color: bgIsLight ? "#1f2328" : "#f0f2f5",
@@ -5739,7 +5746,7 @@ export default function App() {
                 />
                 <span>新建课题</span>
               </div>
-              <div className="text-[10.5px] opacity-55 pl-2.5">
+              <div className="text-[0.65625rem] opacity-55 pl-2.5">
                 收纳多个长任务 · 悬停树状抽屉 + 分栏进度总览
               </div>
             </button>
@@ -5752,7 +5759,7 @@ export default function App() {
               className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-current/10 cursor-pointer transition-colors space-y-0.5"
             >
               <div className="font-semibold">📄 新建长任务</div>
-              <div className="text-[10.5px] opacity-55 pl-4">
+              <div className="text-[0.65625rem] opacity-55 pl-4">
                 独立长任务页（10 级待办大纲 + 笔记，可随时归入课题）
               </div>
             </button>
@@ -5817,7 +5824,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setUpcomingCollapsed((c) => !c)}
-              className="flex items-center gap-1.5 text-[11px] opacity-70 hover:opacity-100 cursor-pointer"
+              className="flex items-center gap-1.5 text-[0.6875rem] opacity-70 hover:opacity-100 cursor-pointer"
             >
               <svg
                 width="11"
@@ -5836,7 +5843,7 @@ export default function App() {
               <span className="opacity-65">{upcomingCollapsed ? "▸" : "▾"}</span>
             </button>
             {settings.reminderLeadMinutes > 0 && (
-              <span className="text-[10px] opacity-50 tabular-nums">
+              <span className="text-[0.625rem] opacity-50 tabular-nums">
                 会前 {settings.reminderLeadMinutes} 分钟提醒
               </span>
             )}
@@ -5850,7 +5857,7 @@ export default function App() {
                   type="button"
                   onClick={() => jumpToDate(ev.sourceDate)}
                   title={`点击定位到 ${ev.sourceDate} 原记录`}
-                  className="inline-flex items-center gap-1.5 max-w-full px-2 py-0.5 rounded-md text-[11px] border border-current/12 hover:border-current/30 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 max-w-full px-2 py-0.5 rounded-md text-[0.6875rem] border border-current/12 hover:border-current/30 transition-colors cursor-pointer"
                   style={{
                     backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.12 : 0.16)
                   }}
@@ -5936,6 +5943,7 @@ export default function App() {
             settings={settings}
             bgIsLight={bgIsLight}
             headerIsLight={headerIsLight}
+            uiScale={effectiveUiScale}
             flowNoteDir={flowNoteDir}
             allProjects={sortedProjects}
             weekDates={currentWeekDates}
@@ -6019,7 +6027,7 @@ export default function App() {
                       scrollToTodayNow();
                     }}
                     title="一键平滑定位并高亮今天"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[0.6875rem] font-semibold border cursor-pointer transition-colors"
                     style={{
                       backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.22),
                       borderColor: hexToRgba(settings.headerColor, bgIsLight ? 0.36 : 0.45),
@@ -6038,11 +6046,11 @@ export default function App() {
                       setTfDateJumpOpen((v) => !v);
                     }}
                     title="选择任意日期或前后周快速定位"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border border-current/15 hover:bg-current/8 cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[0.6875rem] font-medium border border-current/15 hover:bg-current/8 cursor-pointer transition-colors"
                   >
                     <span>📅</span>
                     <span>跳转日期</span>
-                    <span className="opacity-55 text-[10px]">▾</span>
+                    <span className="opacity-55 text-[0.625rem]">▾</span>
                   </button>
 
                   {tfDateJumpOpen && (
@@ -6059,7 +6067,7 @@ export default function App() {
                           borderColor: tokens.border
                         }}
                       >
-                        <div className="flex items-center justify-between text-[11px] font-semibold">
+                        <div className="flex items-center justify-between text-[0.6875rem] font-semibold">
                           <span>快速跳转日期</span>
                           <button
                             type="button"
@@ -6080,7 +6088,7 @@ export default function App() {
                                 jumpToDate(tfJumpDateValue);
                               }
                             }}
-                            className="flex-1 min-w-0 text-[11px] px-2 py-1 rounded-lg border border-current/20 bg-transparent outline-none tabular-nums"
+                            className="flex-1 min-w-0 text-[0.6875rem] px-2 py-1 rounded-lg border border-current/20 bg-transparent outline-none tabular-nums"
                           />
                           <button
                             type="button"
@@ -6090,7 +6098,7 @@ export default function App() {
                                 jumpToDate(tfJumpDateValue);
                               }
                             }}
-                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
+                            className="px-2.5 py-1 rounded-lg text-[0.6875rem] font-semibold cursor-pointer shrink-0"
                             style={{
                               backgroundColor: settings.headerColor,
                               color: headerIsLight ? "#1b241c" : "#ffffff"
@@ -6099,7 +6107,7 @@ export default function App() {
                             前往
                           </button>
                         </div>
-                        <div className="grid grid-cols-3 gap-1 pt-1 border-t border-current/10 text-[10.5px]">
+                        <div className="grid grid-cols-3 gap-1 pt-1 border-t border-current/10 text-[0.65625rem]">
                           <button
                             type="button"
                             onClick={() => {
@@ -6140,7 +6148,7 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="hidden sm:flex items-center gap-2 text-[10.5px] opacity-60">
+                <div className="hidden sm:flex items-center gap-2 text-[0.65625rem] opacity-60">
                   <span className="inline-flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: bgIsLight ? "#78889e" : "#8ba0bc" }} />
                     往周
@@ -6171,8 +6179,8 @@ export default function App() {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="font-semibold text-[13.5px]">欢迎使用 FlowNote</div>
-                        <div className="text-[11.5px] mt-0.5 leading-relaxed" style={{ color: tokens.muted }}>
+                        <div className="font-semibold text-[0.84375rem]">欢迎使用 FlowNote</div>
+                        <div className="text-[0.71875rem] mt-0.5 leading-relaxed" style={{ color: tokens.muted }}>
                           按时间记录每天事项，按课题推进长期项目；每一条进展都会自动沉淀为当日足迹，并支持一键生成周期周报。
                         </div>
                       </div>
@@ -6181,7 +6189,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleLoadDemoWorkspace}
-                        className="px-3 py-1.5 rounded-lg text-[11.5px] font-semibold text-white cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg text-[0.71875rem] font-semibold text-white cursor-pointer"
                         style={{ backgroundColor: tokens.accent }}
                       >
                         加载 30 秒示范工作区
@@ -6196,7 +6204,7 @@ export default function App() {
                             // ignore
                           }
                         }}
-                        className="px-3 py-1.5 rounded-lg text-[11.5px] cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg text-[0.71875rem] cursor-pointer"
                         style={{
                           border: `1px solid ${tokens.border}`,
                           color: tokens.muted
@@ -6211,7 +6219,7 @@ export default function App() {
               {/* Subtle Demo Cleanup Banner */}
               {hasDemoWorkspace(projects) && (
                 <div
-                  className="rounded-xl px-3 py-1.5 flex items-center justify-between gap-2 font-ui text-[11px]"
+                  className="rounded-xl px-3 py-1.5 flex items-center justify-between gap-2 font-ui text-[0.6875rem]"
                   style={{
                     backgroundColor: tokens.accentSoft,
                     border: `1px solid ${tokens.border}`,
@@ -6243,7 +6251,7 @@ export default function App() {
                     });
                   }}
                   title="向上延展更早一周，可无限展开查看与补录"
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-ui border border-dashed transition-all cursor-pointer opacity-65 hover:opacity-100"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[0.6875rem] font-ui border border-dashed transition-all cursor-pointer opacity-65 hover:opacity-100"
                   style={{
                     borderColor: bgIsLight ? "rgba(120,136,158,0.42)" : "rgba(139,160,188,0.38)",
                     backgroundColor: bgIsLight ? "rgba(120,136,158,0.06)" : "rgba(139,160,188,0.09)"
@@ -6334,11 +6342,11 @@ export default function App() {
                         title={isWeekCollapsed ? "展开这一周" : "折叠收起这一周"}
                         className="flex items-center gap-1.5 min-w-0 cursor-pointer group/wk text-left"
                       >
-                        <span className="w-4 h-4 -ml-1 rounded inline-flex items-center justify-center text-[11px] opacity-55 group-hover/wk:opacity-100 group-hover/wk:bg-current/10 shrink-0">
+                        <span className="w-4 h-4 -ml-1 rounded inline-flex items-center justify-center text-[0.6875rem] opacity-55 group-hover/wk:opacity-100 group-hover/wk:bg-current/10 shrink-0">
                           {isWeekCollapsed ? "▸" : "▾"}
                         </span>
                         <span
-                          className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-md leading-none shrink-0"
+                          className="text-[0.65625rem] font-semibold px-1.5 py-0.5 rounded-md leading-none shrink-0"
                           style={{
                             backgroundColor: weekTheme.badgeBg,
                             color: weekTheme.badgeColor
@@ -6346,11 +6354,11 @@ export default function App() {
                         >
                           {blk.kind === "current" ? `● ${blk.label}` : blk.label}
                         </span>
-                        <span className="text-[11px] font-medium tabular-nums opacity-72 truncate">
+                        <span className="text-[0.6875rem] font-medium tabular-nums opacity-72 truncate">
                           {blk.rangeLabel}
                         </span>
                         {isWeekCollapsed && weekActiveDays > 0 && (
-                          <span className="text-[10px] opacity-52 tabular-nums shrink-0">
+                          <span className="text-[0.625rem] opacity-52 tabular-nums shrink-0">
                             · {weekActiveDays} 天有记录
                           </span>
                         )}
@@ -6362,12 +6370,12 @@ export default function App() {
                             type="button"
                             onClick={() => carryOverDaysToToday(blk.dates)}
                             title="将这一周未完成的日常待办一键搬运至今天"
-                            className="text-[10px] px-1.5 py-0.5 rounded-md border border-current/18 hover:bg-current/10 cursor-pointer opacity-80 hover:opacity-100 transition-opacity tabular-nums"
+                            className="text-[0.625rem] px-1.5 py-0.5 rounded-md border border-current/18 hover:bg-current/10 cursor-pointer opacity-80 hover:opacity-100 transition-opacity tabular-nums"
                           >
                             {weekOpenPastTodos} 未完 · 搬至今日
                           </button>
                         )}
-                        <span className="hidden sm:inline text-[10px] opacity-48">
+                        <span className="hidden sm:inline text-[0.625rem] opacity-48">
                           {weekTheme.hint}
                         </span>
                         {blk.kind !== "current" && (
@@ -6375,7 +6383,7 @@ export default function App() {
                             type="button"
                             onClick={scrollToTodayNow}
                             title="平滑滚动定位回本周今日"
-                            className="text-[10px] px-1.5 py-0.5 rounded-md border border-current/12 opacity-55 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-opacity"
+                            className="text-[0.625rem] px-1.5 py-0.5 rounded-md border border-current/12 opacity-55 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-opacity"
                           >
                             回本周
                           </button>
@@ -6446,7 +6454,7 @@ export default function App() {
                                         toggleDayCollapse(ymd);
                                       }}
                                       title={isDayCollapsed ? "展开当天全部内容" : "折叠收起当天内容"}
-                                      className="w-4 h-4 -ml-1 rounded inline-flex items-center justify-center text-[11px] opacity-45 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 select-none"
+                                      className="w-4 h-4 -ml-1 rounded inline-flex items-center justify-center text-[0.6875rem] opacity-45 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 select-none"
                                     >
                                       {isDayCollapsed ? "▸" : "▾"}
                                     </button>
@@ -6467,7 +6475,7 @@ export default function App() {
                                   </span>
                                   {isToday && (
                                     <span
-                                      className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold leading-none font-ui"
+                                      className="text-[0.625rem] px-1.5 py-0.5 rounded-full font-semibold leading-none font-ui"
                                       style={{
                                         backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.18 : 0.25),
                                         color: bgIsLight ? "#1c4f21" : "#8ef096"
@@ -6478,7 +6486,7 @@ export default function App() {
                                   )}
                                   {isDayCollapsed && hasFpGroups && (
                                     <span
-                                      className="text-[10.5px] px-1.5 py-0.5 rounded-full font-medium font-ui tabular-nums"
+                                      className="text-[0.65625rem] px-1.5 py-0.5 rounded-full font-medium font-ui tabular-nums"
                                       style={{
                                         backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.13 : 0.2),
                                         color: resolveTreeThreadColor(settings.headerColor, bgIsLight),
@@ -6489,18 +6497,18 @@ export default function App() {
                                     </span>
                                   )}
                                   {isDayCollapsed && hasShortContent && (
-                                    <span className="text-[10.5px] px-1.5 py-0.5 rounded-full border border-current/15 opacity-65 font-ui tabular-nums">
+                                    <span className="text-[0.65625rem] px-1.5 py-0.5 rounded-full border border-current/15 opacity-65 font-ui tabular-nums">
                                       日常 {todoCount > 0 ? `${doneTodoCount}/${todoCount} 已完成` : `${nonEmptyCount} 条`}
                                     </span>
                                   )}
                                 </div>
                                 {!showEditor && !isDayCollapsed && (
-                                  <span className="text-[11px] opacity-0 group-hover:opacity-55 transition-opacity font-ui shrink-0">
+                                  <span className="text-[0.6875rem] opacity-0 group-hover:opacity-55 transition-opacity font-ui shrink-0">
                                     ＋ 记录
                                   </span>
                                 )}
                                 {isDayCollapsed && (
-                                  <span className="text-[10.5px] opacity-45 group-hover:opacity-85 transition-opacity font-ui shrink-0">
+                                  <span className="text-[0.65625rem] opacity-45 group-hover:opacity-85 transition-opacity font-ui shrink-0">
                                     点击展开
                                   </span>
                                 )}
@@ -6545,12 +6553,12 @@ export default function App() {
                                   >
                                     {hasFpGroups && (
                                       <div className="flex items-center justify-between gap-2 mb-1 px-0.5 select-none font-ui">
-                                        <span className="inline-flex items-center gap-1 text-[10.5px] font-medium opacity-55 tracking-wide">
+                                        <span className="inline-flex items-center gap-1 text-[0.65625rem] font-medium opacity-55 tracking-wide">
                                           <span>✎</span>
                                           <span>日常短事务（会议 · 党务教务 · 临时备忘）</span>
                                         </span>
                                         {hasShortContent && (
-                                          <span className="text-[10px] opacity-45 tabular-nums">
+                                          <span className="text-[0.625rem] opacity-45 tabular-nums">
                                             {todoCount > 0 ? `${doneTodoCount}/${todoCount} 已完成` : `${nonEmptyCount} 条`}
                                           </span>
                                         )}
@@ -6593,7 +6601,7 @@ export default function App() {
                     });
                   }}
                   title="向下延展更晚一周，可无限展开提前排期"
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-ui border border-dashed transition-all cursor-pointer opacity-65 hover:opacity-100"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[0.6875rem] font-ui border border-dashed transition-all cursor-pointer opacity-65 hover:opacity-100"
                   style={{
                     borderColor: bgIsLight ? "rgba(201,138,46,0.45)" : "rgba(232,173,79,0.40)",
                     backgroundColor: bgIsLight ? "rgba(201,138,46,0.06)" : "rgba(232,173,79,0.09)"
@@ -6618,7 +6626,7 @@ export default function App() {
               onClick={() =>
                 updateSettings({ archivesSectionCollapsed: !settings.archivesSectionCollapsed })
               }
-              className="w-full flex items-center justify-between text-[11px] opacity-60 hover:opacity-100 cursor-pointer transition-opacity"
+              className="w-full flex items-center justify-between text-[0.6875rem] opacity-60 hover:opacity-100 cursor-pointer transition-opacity"
             >
               <span className="flex items-center gap-1.5 font-medium">
                 <ChevronRightIcon
@@ -6658,12 +6666,12 @@ export default function App() {
                           type="button"
                           onClick={() => carryOverArchiveTodos(g.key)}
                           title="将这周未完成的待办搬运到今天"
-                          className="text-[10px] px-1.5 py-0.5 rounded-md border border-current/15 hover:bg-black/10 cursor-pointer opacity-80 hover:opacity-100"
+                          className="text-[0.625rem] px-1.5 py-0.5 rounded-md border border-current/15 hover:bg-black/10 cursor-pointer opacity-80 hover:opacity-100"
                         >
                           {g.openTodos} 未完 · 搬至今日
                         </button>
                       )}
-                      <span className="text-[11px] opacity-50 tabular-nums">{g.itemCount} 条</span>
+                      <span className="text-[0.6875rem] opacity-50 tabular-nums">{g.itemCount} 条</span>
                     </div>
                   </div>
 
@@ -6682,7 +6690,7 @@ export default function App() {
                         const dFpGroups = buildDayProjectFootprintGroups(d, sortedProjects, footprints[d]);
                         return (
                           <div key={d} data-day-section={d} className="space-y-1.5">
-                            <div className="text-[11px] opacity-55 font-medium tabular-nums">
+                            <div className="text-[0.6875rem] opacity-55 font-medium tabular-nums">
                               {d.replace(/-/g, ".")} {wd}
                             </div>
                             {dFpGroups.length > 0 && (
@@ -6797,7 +6805,7 @@ export default function App() {
               }
               className="icon-btn w-7 h-7 flex flex-col items-center justify-center leading-none"
             >
-              <span className="text-[11px] font-semibold">A</span>
+              <span className="text-[0.6875rem] font-semibold">A</span>
               <span
                 className="w-3.5 h-[2.5px] rounded-full mt-[1px]"
                 style={{ backgroundColor: savedSelection?.currentColor || lastInlineColor }}
@@ -6843,7 +6851,7 @@ export default function App() {
                     }
                   }}
                   title="还原为默认字色"
-                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] text-white/85 cursor-pointer"
+                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[0.625rem] text-white/85 cursor-pointer"
                 >
                   还原
                 </button>
@@ -6917,7 +6925,7 @@ export default function App() {
         </div>
 
         <div
-          className="flex items-center gap-1.5 text-[11px] opacity-65 pr-1 shrink-0 whitespace-nowrap"
+          className="flex items-center gap-1.5 text-[0.6875rem] opacity-65 pr-1 shrink-0 whitespace-nowrap"
           title={statusText}
         >
           <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: tokens.accent }} />
@@ -7183,12 +7191,12 @@ export default function App() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span
-                  className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                  className="px-2 py-0.5 rounded-full text-[0.65625rem] font-semibold"
                   style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
                 >
                   v{availableUpdate.latestVersion}
                 </span>
-                <span className="font-semibold text-[13px]">发现新版本</span>
+                <span className="font-semibold text-[0.8125rem]">发现新版本</span>
               </div>
               <button
                 type="button"
@@ -7198,12 +7206,12 @@ export default function App() {
                 <CloseIcon size={12} />
               </button>
             </div>
-            <div className="text-[11px]" style={{ color: tokens.muted }}>
+            <div className="text-[0.6875rem]" style={{ color: tokens.muted }}>
               当前版本 v{availableUpdate.currentVersion} → 最新版本 v{availableUpdate.latestVersion}
             </div>
             {availableUpdate.notes && (
               <div
-                className="max-h-40 overflow-y-auto fine-scroll p-2.5 rounded-xl text-[11px] whitespace-pre-wrap leading-relaxed"
+                className="max-h-40 overflow-y-auto fine-scroll p-2.5 rounded-xl text-[0.6875rem] whitespace-pre-wrap leading-relaxed"
                 style={{
                   backgroundColor: tokens.cardBg,
                   border: `1px solid ${tokens.border}`,
@@ -7215,14 +7223,14 @@ export default function App() {
             )}
             {updateProgressMsg && (
               <div
-                className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium"
+                className="px-2.5 py-1.5 rounded-lg text-[0.6875rem] font-medium"
                 style={{ backgroundColor: tokens.accentSoft, color: tokens.accent }}
               >
                 {updateProgressMsg}
               </div>
             )}
             {updateInstallErr && (
-              <div className="text-[11px] text-amber-600 leading-snug">{updateInstallErr}</div>
+              <div className="text-[0.6875rem] text-amber-600 leading-snug">{updateInstallErr}</div>
             )}
             <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
               {isTauriRuntime() && (
@@ -7230,7 +7238,7 @@ export default function App() {
                   type="button"
                   disabled={installingUpdate}
                   onClick={handleInstallUpdateFromModal}
-                  className="px-3 py-1.5 rounded-lg text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-lg text-[0.6875rem] font-semibold text-white cursor-pointer disabled:opacity-50"
                   style={{ backgroundColor: tokens.accent }}
                 >
                   {installingUpdate ? "正在下载覆盖…" : "下载并覆盖更新"}
@@ -7239,7 +7247,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => openExternalUrl(availableUpdate.releaseUrl)}
-                className="px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer"
+                className="px-2.5 py-1.5 rounded-lg text-[0.6875rem] cursor-pointer"
                 style={{
                   backgroundColor: tokens.cardBg,
                   color: tokens.text,
@@ -7294,7 +7302,7 @@ ${md}` : md;
       {projectTabDragGhost && (
         <div
           aria-hidden="true"
-          className="fixed top-0 left-0 z-[120] pointer-events-none font-ui text-[11px] font-medium px-2.5 py-1 rounded-md shadow-lg flex items-center gap-1.5 whitespace-nowrap"
+          className="fixed top-0 left-0 z-[120] pointer-events-none font-ui text-[0.6875rem] font-medium px-2.5 py-1 rounded-md shadow-lg flex items-center gap-1.5 whitespace-nowrap"
           style={{
             transform: `translate3d(${Math.max(8, Math.min(window.innerWidth - 180, projectTabDragGhost.x + 12))}px, ${Math.max(8, Math.min(window.innerHeight - 36, projectTabDragGhost.y + 12))}px, 0)`,
             backgroundColor: bgIsLight ? "rgba(255,255,255,0.96)" : "rgba(28,31,38,0.96)",

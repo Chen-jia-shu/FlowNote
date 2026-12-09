@@ -59,7 +59,7 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
           onToggle();
         }}
         title="为本条待办添加「随记」（阶段小结、备注、公式或图片）"
-        className="opacity-0 group-hover/line:opacity-75 hover:!opacity-100 inline-flex items-center gap-0.5 text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/20 hover:bg-current/10 font-ui select-none cursor-pointer transition-opacity"
+        className="opacity-0 group-hover/line:opacity-75 hover:!opacity-100 inline-flex items-center gap-0.5 text-[0.625rem] leading-none px-1.5 py-0.5 rounded border border-current/20 hover:bg-current/10 font-ui select-none cursor-pointer transition-opacity"
       >
         +随记
       </button>
@@ -83,7 +83,7 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
           onToggle();
         }}
         title="点击展开/收起本条随记"
-        className="inline-flex items-center gap-1 text-[10.5px] leading-none px-1.5 py-0.5 rounded-md border cursor-pointer transition-colors"
+        className="inline-flex items-center gap-1 text-[0.65625rem] leading-none px-1.5 py-0.5 rounded-md border cursor-pointer transition-colors"
         style={{
           borderColor: hexToRgba(accentColor, isOpen ? 0.58 : 0.36),
           backgroundColor: hexToRgba(accentColor, isOpen ? (bgIsLight ? 0.2 : 0.28) : bgIsLight ? 0.1 : 0.16),
@@ -98,7 +98,7 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
         <div
           className={`pointer-events-none absolute ${
             peekAlign === "right" ? "right-0" : "left-0"
-          } top-full mt-1.5 z-40 w-[280px] max-w-[78vw] rounded-xl border p-2.5 shadow-xl text-[11.5px] leading-relaxed`}
+          } top-full mt-1.5 z-40 w-[280px] max-w-[78vw] rounded-xl border p-2.5 shadow-xl text-[0.71875rem] leading-relaxed`}
           style={{
             backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
             borderColor: hexToRgba(accentColor, 0.35),
@@ -106,7 +106,7 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
           }}
         >
           <div
-            className="text-[10px] font-medium mb-1 opacity-75"
+            className="text-[0.625rem] font-medium mb-1 opacity-75"
             style={{ color: bgIsLight ? accentColor : undefined }}
           >
             ✎ 随记速览（点击展开 · 右上角可 ⤢ 专注编辑）
@@ -147,7 +147,7 @@ export const LineMemoSnippet: React.FC<LineMemoSnippetProps> = ({
         onOpen();
       }}
       title="点击展开完整随记"
-      className="mt-0.5 max-w-full text-left flex items-center gap-1.5 text-[11.5px] font-ui opacity-60 hover:opacity-95 cursor-pointer transition-opacity truncate"
+      className="mt-0.5 max-w-full text-left flex items-center gap-1.5 text-[0.71875rem] font-ui opacity-60 hover:opacity-95 cursor-pointer transition-opacity truncate"
     >
       <span
         className="w-0.5 h-3 rounded-full shrink-0"
@@ -299,7 +299,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
         color: bgIsLight ? "#2b2926" : "#e6e3dc"
       }}
     >
-      <div className="flex items-center justify-between gap-2 text-[11px] select-none">
+      <div className="flex items-center justify-between gap-2 text-[0.6875rem] select-none">
         <span className="font-medium inline-flex items-center gap-1" style={{ color: bgIsLight ? accentColor : undefined }}>
           <span>✎</span>
           <span>{contentStyle === "timeline" ? `随记（${logs.length} 条）` : "随记"}</span>
@@ -337,7 +337,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
             <button
               type="button"
               onClick={() => handleFreeChange("")}
-              className="opacity-55 hover:opacity-100 cursor-pointer px-1 text-[10.5px]"
+              className="opacity-55 hover:opacity-100 cursor-pointer px-1 text-[0.65625rem]"
             >
               清空
             </button>
@@ -345,7 +345,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="opacity-70 hover:opacity-100 cursor-pointer px-1 text-[10.5px] font-medium"
+            className="opacity-70 hover:opacity-100 cursor-pointer px-1 text-[0.65625rem] font-medium"
           >
             收起
           </button>
@@ -366,10 +366,10 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
             }}
             rows={3}
             placeholder="随手记一两句进展、备注或小结… 点右上角「⤢ 专注」开启完整笔记模式"
-            className="w-full bg-transparent resize-y outline-none text-[12px] leading-relaxed placeholder:opacity-45 fine-scroll"
+            className="w-full bg-transparent resize-y outline-none text-[0.75rem] leading-relaxed placeholder:opacity-45 fine-scroll"
           />
           {logs.length > 0 && (
-            <div className="text-[10.5px] opacity-60 flex items-center justify-between pt-1 border-t border-current/10">
+            <div className="text-[0.65625rem] opacity-60 flex items-center justify-between pt-1 border-t border-current/10">
               <span>另含 {logs.length} 条历史时间戳随记</span>
               <button
                 type="button"
@@ -380,7 +380,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
               </button>
             </div>
           )}
-          <div className="flex items-center justify-between text-[10px] opacity-45 select-none">
+          <div className="flex items-center justify-between text-[0.625rem] opacity-45 select-none">
             <span>支持 Markdown · 点「⤢ 专注」可分屏/公式/贴图</span>
             {line.memoUpdatedAt && (
               <span title={`隐藏时间戳：创建 ${line.memoCreatedAt || line.memoUpdatedAt} · 更新 ${line.memoUpdatedAt}`}>
@@ -392,13 +392,13 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
       ) : (
         <>
           {freeText.trim().length > 0 && (
-            <div className="rounded-lg bg-current/5 px-2 py-1 text-[11px] opacity-80 flex items-start justify-between gap-2">
+            <div className="rounded-lg bg-current/5 px-2 py-1 text-[0.6875rem] opacity-80 flex items-start justify-between gap-2">
               <span className="line-clamp-2 whitespace-pre-wrap">{freeText.trim()}</span>
               <button
                 type="button"
                 onClick={() => onOpenFocus()}
                 title="在专注编辑器中编辑此自由随记块"
-                className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer text-[10.5px]"
+                className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer text-[0.65625rem]"
               >
                 ⤢
               </button>
@@ -406,12 +406,12 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
           )}
           <div className="space-y-1 max-h-40 overflow-y-auto fine-scroll">
             {logs.length === 0 ? (
-              <div className="text-[11px] opacity-45 py-1">还没有随记，在下方输入内容按回车即可带时间戳追加…</div>
+              <div className="text-[0.6875rem] opacity-45 py-1">还没有随记，在下方输入内容按回车即可带时间戳追加…</div>
             ) : (
               logs.map((lg) => (
-                <div key={lg.id} className="group/mlog flex items-start gap-1.5 text-[11.5px] leading-relaxed py-0.5">
+                <div key={lg.id} className="group/mlog flex items-start gap-1.5 text-[0.71875rem] leading-relaxed py-0.5">
                   <span
-                    className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded shrink-0 mt-0.5"
+                    className="text-[0.625rem] font-mono tabular-nums px-1.5 py-0.5 rounded shrink-0 mt-0.5"
                     style={{ backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.13 : 0.22) }}
                   >
                     {formatShortMemoStamp(lg.ts)}
@@ -421,7 +421,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
                     type="button"
                     onClick={() => onOpenFocus(lg.id)}
                     title="在专注完整编辑器中展开编辑此条"
-                    className="opacity-0 group-hover/mlog:opacity-75 hover:!opacity-100 text-[10.5px] cursor-pointer px-1"
+                    className="opacity-0 group-hover/mlog:opacity-75 hover:!opacity-100 text-[0.65625rem] cursor-pointer px-1"
                   >
                     ⤢
                   </button>
@@ -429,7 +429,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
                     type="button"
                     onClick={() => handleDeleteLog(lg.id)}
                     title="删除此条随记"
-                    className="opacity-0 group-hover/mlog:opacity-65 hover:!opacity-100 text-[10px] cursor-pointer px-0.5"
+                    className="opacity-0 group-hover/mlog:opacity-65 hover:!opacity-100 text-[0.625rem] cursor-pointer px-0.5"
                   >
                     ✕
                   </button>
@@ -453,12 +453,12 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
                 }
               }}
               placeholder="记一句进展或备注，回车带时间戳追加…"
-              className="flex-1 min-w-0 bg-transparent outline-none text-[11.5px] py-0.5 placeholder:opacity-45"
+              className="flex-1 min-w-0 bg-transparent outline-none text-[0.71875rem] py-0.5 placeholder:opacity-45"
             />
             <button
               type="button"
               onClick={handleAddLog}
-              className="px-2 py-0.5 rounded-md text-[10.5px] font-medium text-white cursor-pointer shrink-0"
+              className="px-2 py-0.5 rounded-md text-[0.65625rem] font-medium text-white cursor-pointer shrink-0"
               style={{ backgroundColor: accentColor }}
             >
               记一条
@@ -658,7 +658,7 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
           }}
         >
           <div className="min-w-0 space-y-0.5">
-            <div className="text-[11px] opacity-70 flex items-center gap-1.5 flex-wrap">
+            <div className="text-[0.6875rem] opacity-70 flex items-center gap-1.5 flex-wrap">
               <span className="font-semibold" style={{ color: bgIsLight ? accentColor : undefined }}>
                 ✎ 专注随记
               </span>
@@ -671,7 +671,7 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
                 </React.Fragment>
               ))}
             </div>
-            <div className="text-[15px] font-semibold leading-snug break-words">{lineTitle}</div>
+            <div className="text-[0.9375rem] font-semibold leading-snug break-words">{lineTitle}</div>
           </div>
 
           <button
@@ -686,7 +686,7 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
         {/* Optional Timeline Strip when in timeline mode */}
         {isTimeline && (
           <div
-            className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0"
+            className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-[0.6875rem] shrink-0"
             style={{
               borderColor: bgIsLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.09)",
               backgroundColor: bgIsLight ? "rgba(0,0,0,0.02)" : "rgba(255,255,255,0.025)"
@@ -725,7 +725,7 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
               )}
             </div>
 
-            <div className="inline-flex rounded-md border border-current/15 overflow-hidden text-[10.5px]">
+            <div className="inline-flex rounded-md border border-current/15 overflow-hidden text-[0.65625rem]">
               <button
                 type="button"
                 onClick={() => setTimelineFocusMode("tab")}
@@ -781,7 +781,7 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
 
         {/* Footer showing hidden timestamps */}
         <div
-          className="px-4 py-2 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] opacity-65 shrink-0"
+          className="px-4 py-2 border-t flex flex-wrap items-center justify-between gap-2 text-[0.6875rem] opacity-65 shrink-0"
           style={{ borderColor: bgIsLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.08)" }}
         >
           <span>{hiddenMetaText}</span>

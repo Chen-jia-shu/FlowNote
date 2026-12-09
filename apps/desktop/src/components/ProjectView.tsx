@@ -106,6 +106,7 @@ interface ProjectViewProps {
   settings: AppSettings;
   bgIsLight: boolean;
   headerIsLight: boolean;
+  uiScale?: number;
   standalone?: boolean;
   flowNoteDir?: string;
   allProjects?: ProjectTask[];
@@ -138,6 +139,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   settings,
   bgIsLight,
   headerIsLight,
+  uiScale = 1,
   standalone = false,
   flowNoteDir,
   allProjects = [],
@@ -1729,7 +1731,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       {/* 0. Parent Topic Breadcrumb when viewing a Long-Term Task inside a 课题 */}
       {parentTopic && (
         <div
-          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border font-ui text-[11.5px] select-none"
+          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border font-ui text-[0.71875rem] select-none"
           style={{
             backgroundColor: hexToRgba(stripeAccent, bgIsLight ? 0.055 : 0.09),
             borderColor: hexToRgba(stripeAccent, bgIsLight ? 0.22 : 0.3)
@@ -1755,7 +1757,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             <button
               type="button"
               onClick={() => onOpenProject(parentTopic.id)}
-              className="px-2 py-0.5 rounded-md border border-current/15 text-[10.5px] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0"
+              className="px-2 py-0.5 rounded-md border border-current/15 text-[0.65625rem] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0"
             >
               ← 课题总览
             </button>
@@ -1782,7 +1784,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           <div className="flex-1 min-w-0 flex items-center gap-2">
             {isTopic && (
               <span
-                className="px-1.5 py-0.5 rounded text-[10px] font-ui font-semibold shrink-0 select-none"
+                className="px-1.5 py-0.5 rounded text-[0.625rem] font-ui font-semibold shrink-0 select-none"
                 style={{
                   backgroundColor: hexToRgba(stripeAccent, bgIsLight ? 0.16 : 0.26),
                   color: stripeAccent
@@ -1810,10 +1812,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 });
               }}
               placeholder={isTopic ? "输入课题名称…" : "输入长期任务名称…"}
-              className="w-full bg-transparent font-semibold text-[16.5px] leading-snug outline-none border-b border-transparent focus:border-current/25 pb-0.5"
+              className="w-full bg-transparent font-semibold text-[1.03125rem] leading-snug outline-none border-b border-transparent focus:border-current/25 pb-0.5"
             />
           </div>
-          <div className="flex items-center gap-1 shrink-0 font-ui text-[11px] leading-normal select-none">
+          <div className="flex items-center gap-1 shrink-0 font-ui text-[0.6875rem] leading-normal select-none">
             {isTopic && onSetTopicColor && (
               <TopicColorToggle
                 current={stripeAccent} controls={topicColorsId} expanded={showTopicColors}
@@ -1862,7 +1864,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         )}
 
         {/* Overall Progress Strip + Title Start / Last Update Timestamps */}
-        <div className="space-y-1 font-ui text-[11px] select-none pl-0.5">
+        <div className="space-y-1 font-ui text-[0.6875rem] select-none pl-0.5">
           <div
             className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 opacity-80 tabular-nums"
             title={headerTimeline.tooltip}
@@ -1925,6 +1927,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             stripeAccent={stripeAccent}
             progressGreen={progressGreen}
             runningAmber={runningAmber}
+            uiScale={uiScale}
             onUpdateLayout={
               onUpdateTopicQueueLayout
                 ? (next) => onUpdateTopicQueueLayout(project.id, next)
@@ -1941,7 +1944,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           <div className="pt-1.5 font-ui select-none">
             {matrix ? (
               <div className="rounded-lg border border-current/15 overflow-x-auto fine-scroll bg-black/[0.03]">
-                <table className="w-full text-[11px] border-collapse tabular-nums">
+                <table className="w-full text-[0.6875rem] border-collapse tabular-nums">
                   <thead>
                     <tr className="border-b border-current/12 bg-current/[0.05]">
                       <th className="text-left px-2 py-1 font-semibold">分组 / 阶段</th>
@@ -1985,7 +1988,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                 }}
                               >
                                 <span>{isDone ? "●" : isDoing ? "◐" : "○"}</span>
-                                <span className="text-[10px]">
+                                <span className="text-[0.625rem]">
                                   {isDone ? "完" : isDoing ? cell.hint || "ing" : "待"}
                                 </span>
                               </button>
@@ -1998,7 +2001,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 </table>
               </div>
             ) : (
-              <div className="text-[11px] opacity-60 py-1.5 px-2 rounded bg-current/5">
+              <div className="text-[0.6875rem] opacity-60 py-1.5 px-2 rounded bg-current/5">
                 按「一级分组（如 阶段一 / 模块 A）→ Tab 或拖拽缩进二级子项（如 调研：... / 执行：... / 复盘：...）」书写后，此处会自动生成交互式状态矩阵表。
               </div>
             )}
@@ -2010,7 +2013,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       {!isTopic && (
       <div className="space-y-1">
         <div
-          className="sticky top-0 z-20 -mx-1 px-2.5 py-1.5 border-b backdrop-blur-md flex flex-wrap items-center justify-between gap-2 font-ui text-[11px] select-none"
+          className="sticky top-0 z-20 -mx-1 px-2.5 py-1.5 border-b backdrop-blur-md flex flex-wrap items-center justify-between gap-2 font-ui text-[0.6875rem] select-none"
           style={{
             backgroundColor: `var(--tf-canvas, ${bgIsLight ? "rgba(252, 250, 245, 0.94)" : "rgba(24, 27, 33, 0.94)"})`,
             borderColor: `var(--tf-border, ${bgIsLight ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.11)"})`
@@ -2050,7 +2053,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   </span>
                   {undoToast && (
                     <span
-                      className="px-1.5 py-0.5 rounded-full text-[10px] font-medium shrink-0 border border-current/20"
+                      className="px-1.5 py-0.5 rounded-full text-[0.625rem] font-medium shrink-0 border border-current/20"
                       style={{
                         backgroundColor: bgIsLight ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.10)"
                       }}
@@ -2071,7 +2074,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     const allCollapsed = collapsedCount === collapsibleIds.length;
                     const allExpanded = collapsedCount === 0;
                     return (
-                      <div className="inline-flex items-stretch rounded-md border border-current/15 overflow-hidden text-[10.5px] leading-none">
+                      <div className="inline-flex items-stretch rounded-md border border-current/15 overflow-hidden text-[0.65625rem] leading-none">
                         <button
                           type="button"
                           aria-disabled={allCollapsed}
@@ -2112,7 +2115,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     );
                   })()}
 
-                  <div className="inline-flex items-stretch rounded-md border border-current/15 overflow-hidden text-[10.5px] leading-none">
+                  <div className="inline-flex items-stretch rounded-md border border-current/15 overflow-hidden text-[0.65625rem] leading-none">
                     <button
                       type="button"
                       onMouseDown={(e) => e.preventDefault()}
@@ -2209,7 +2212,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         }
                       }}
                       title={`将当前 L${(focusedLine.indent ?? 0) + 1} 行的样式一键同步到同一父级下的全部同级兄弟项`}
-                      className="px-1.5 py-1 rounded-md border border-current/15 text-[10.5px] leading-none opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-colors"
+                      className="px-1.5 py-1 rounded-md border border-current/15 text-[0.65625rem] leading-none opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-colors"
                     >
                       ⇢ 同步同级
                     </button>
@@ -2266,13 +2269,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         <>
                           <div className="fixed inset-0 z-40" onClick={() => setRootStyleMenuOpen(false)} />
                           <div
-                            className="absolute right-0 top-full mt-1 z-50 w-[276px] rounded-lg border border-current/15 shadow-xl p-1.5 text-[11.5px]"
+                            className="absolute right-0 top-full mt-1 z-50 w-[276px] rounded-lg border border-current/15 shadow-xl p-1.5 text-[0.71875rem]"
                             style={{
                               backgroundColor: settings.bgColor,
                               color: settings.textColor || undefined
                             }}
                           >
-                            <div className="px-1.5 pt-0.5 pb-1 text-[10.5px] opacity-55">
+                            <div className="px-1.5 pt-0.5 pb-1 text-[0.65625rem] opacity-55">
                               {focusedLine
                                 ? `选择 ${levelTag} 序号风格（同步更新同级已编号项）`
                                 : "选择默认序号风格（增删/拖动后自动重排）"}
@@ -2352,7 +2355,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                   <span className="tabular-nums font-semibold" style={{ color: settings.headerColor }}>
                                     {opt.sequenceSample}
                                   </span>
-                                  <span className="opacity-60 text-[10.5px]">
+                                  <span className="opacity-60 text-[0.65625rem]">
                                     {opt.label}
                                     {active ? " ✓" : ""}
                                   </span>
@@ -2362,7 +2365,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             <div className="my-1 border-t border-current/10" />
                             {canToggleScope && (
                               <div className="px-1 pt-0.5 pb-1.5">
-                                <div className="grid grid-cols-2 rounded-md border border-current/15 overflow-hidden text-[10.5px] leading-none">
+                                <div className="grid grid-cols-2 rounded-md border border-current/15 overflow-hidden text-[0.65625rem] leading-none">
                                   <button
                                     type="button"
                                     onMouseDown={(e) => e.preventDefault()}
@@ -2481,7 +2484,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               }
                             }}
                             title={allOpen ? "收起本页全部随记卡片" : `展开本页全部 ${memoRows.length} 条随记`}
-                            className="px-1.5 py-0.5 rounded border border-current/15 opacity-75 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 text-[10.5px]"
+                            className="px-1.5 py-0.5 rounded border border-current/15 opacity-75 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0 text-[0.65625rem]"
                           >
                             {allOpen ? `随记全收 (${memoRows.length})` : `随记全展 (${memoRows.length})`}
                           </button>
@@ -2490,7 +2493,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           type="button"
                           onClick={() => handleDirectSummarizeMemos("all-append")}
                           title="将大纲里所有待办的随记一键追加汇入下方「任务笔记」"
-                          className="px-1.5 py-0.5 rounded border cursor-pointer shrink-0 text-[10.5px] font-medium transition-colors"
+                          className="px-1.5 py-0.5 rounded border cursor-pointer shrink-0 text-[0.65625rem] font-medium transition-colors"
                           style={{
                             borderColor: hexToRgba(settings.headerColor, 0.35),
                             backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.08 : 0.14)
@@ -2569,7 +2572,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       <button
                         type="button"
                         onClick={() => mutateLines((prev) => prev.filter((l) => l.id !== line.id))}
-                        className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 bg-black/75 text-white text-[11px] w-5 h-5 rounded-full cursor-pointer"
+                        className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 bg-black/75 text-white text-[0.6875rem] w-5 h-5 rounded-full cursor-pointer"
                       >
                         ✕
                       </button>
@@ -2839,7 +2842,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               setCollapsedParents((prev) => ({ ...prev, [line.id]: !prev[line.id] }))
                             }
                             title={isCollapsed ? "展开子任务" : "折叠子任务"}
-                            className={`inline-flex items-center gap-1 text-[10.5px] leading-none px-1.5 py-0.5 rounded-full border font-ui tabular-nums cursor-pointer select-none transition-all hover:bg-current/10 ${
+                            className={`inline-flex items-center gap-1 text-[0.65625rem] leading-none px-1.5 py-0.5 rounded-full border font-ui tabular-nums cursor-pointer select-none transition-all hover:bg-current/10 ${
                               isCollapsed
                                 ? "font-semibold opacity-95"
                                 : "border-current/15 opacity-70 hover:opacity-100"
@@ -2921,7 +2924,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                     triggerCopyPlain(line.id, plainText);
                                   }}
                                   title="一键复制本行纯文本内容（免拖动选择）"
-                                  className={`text-[10px] leading-none px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+                                  className={`text-[0.625rem] leading-none px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
                                     isJustCopied
                                       ? "font-semibold"
                                       : "border-current/20 opacity-75 hover:opacity-100 hover:bg-current/10"
@@ -2947,7 +2950,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                     focusLineEl(line.id, true);
                                   }}
                                   title="向左升级一级（Shift+Tab）"
-                                  className="text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                                  className="text-[0.625rem] leading-none px-1.5 py-0.5 rounded border border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
                                 >
                                   ←升级
                                 </button>
@@ -2973,7 +2976,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                       focusLineEl(line.id, true);
                                     }}
                                     title={canIndent ? "向右降为上一行子项（Tab）" : indentDisabledReason}
-                                    className={`text-[10px] leading-none px-1.5 py-0.5 rounded border border-current/15 ${
+                                    className={`text-[0.625rem] leading-none px-1.5 py-0.5 rounded border border-current/15 ${
                                       canIndent
                                         ? "opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
                                         : "opacity-30 cursor-not-allowed"
@@ -2988,7 +2991,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                   type="button"
                                   onClick={() => addSubtaskUnder(line.id)}
                                   title={`在此项下新增第 ${depth + 2} 级子步骤`}
-                                  className="text-[10.5px] leading-none px-1.5 py-0.5 rounded-md opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                                  className="text-[0.65625rem] leading-none px-1.5 py-0.5 rounded-md opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer"
                                 >
                                   +子项
                                 </button>
@@ -3020,7 +3023,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                         setInlineStyleRowId(isOpen ? null : line.id);
                                       }}
                                       title="就近切换本行样式（纯待办 / 纯有序 / 序号+待办组合，或一键同步同级）"
-                                      className={`text-[10px] leading-none px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+                                      className={`text-[0.625rem] leading-none px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
                                         isOpen
                                           ? "font-semibold opacity-100"
                                           : "border-current/15 opacity-70 hover:opacity-100 hover:bg-current/10"
@@ -3051,13 +3054,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                         />
                                         <div
                                           onClick={(e) => e.stopPropagation()}
-                                          className="absolute right-0 top-full mt-1 z-50 w-60 rounded-xl border border-current/15 shadow-xl p-2 space-y-1.5 text-[11px] font-ui"
+                                          className="absolute right-0 top-full mt-1 z-50 w-60 rounded-xl border border-current/15 shadow-xl p-2 space-y-1.5 text-[0.6875rem] font-ui"
                                           style={{
                                             backgroundColor: settings.bgColor,
                                             color: settings.textColor || undefined
                                           }}
                                         >
-                                          <div className="flex items-center justify-between text-[10.5px] opacity-60 px-0.5">
+                                          <div className="flex items-center justify-between text-[0.65625rem] opacity-60 px-0.5">
                                             <span>本行样式（L{depth + 1}）</span>
                                             <button
                                               type="button"
@@ -3067,7 +3070,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                               ✕
                                             </button>
                                           </div>
-                                          <div className="grid grid-cols-3 gap-1 text-[10.5px]">
+                                          <div className="grid grid-cols-3 gap-1 text-[0.65625rem]">
                                             {(
                                               [
                                                 { id: "todo", label: "☐ 纯待办" },
@@ -3108,7 +3111,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                             ))}
                                           </div>
                                           {rowMode !== "todo" && (
-                                            <div className="grid grid-cols-3 gap-1 pt-1 border-t border-current/10 text-[10.5px]">
+                                            <div className="grid grid-cols-3 gap-1 pt-1 border-t border-current/10 text-[0.65625rem]">
                                               {NUMBER_STYLE_OPTIONS.map((opt) => (
                                                 <button
                                                   key={opt.id}
@@ -3153,7 +3156,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                               }
                                               setInlineStyleRowId(null);
                                             }}
-                                            className="w-full py-1 rounded-md border border-dashed border-current/25 hover:bg-current/10 cursor-pointer text-[10.5px] font-medium"
+                                            className="w-full py-1 rounded-md border border-dashed border-current/25 hover:bg-current/10 cursor-pointer text-[0.65625rem] font-medium"
                                           >
                                             ⇢ 同步此样式到全部 L{depth + 1} 同级项
                                           </button>
@@ -3180,7 +3183,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           )}
                           {line.type === "todo" && line.doing && !line.done && (
                             <span
-                              className="inline-flex items-center gap-1 px-1.5 h-[18px] rounded-full text-[10px] font-medium leading-none"
+                              className="inline-flex items-center gap-1 px-1.5 min-h-[1.125rem] py-0.5 rounded-full text-[0.625rem] font-medium leading-none"
                               style={{
                                 color: runningAmber,
                                 backgroundColor: bgIsLight
@@ -3289,17 +3292,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         <button
           type="button"
           onClick={() => setLogsExpanded((v) => !v)}
-          className="w-full flex items-center justify-between text-[11.5px] font-semibold opacity-75 hover:opacity-100 cursor-pointer select-none"
+          className="w-full flex items-center justify-between text-[0.71875rem] font-semibold opacity-75 hover:opacity-100 cursor-pointer select-none"
         >
           <span>
             {logsExpanded ? "▾" : "▸"} {isTopic ? "课题手记" : "进展手记"}
             {project.logs.length > 0 && (
-              <span className="ml-1.5 text-[10.5px] font-normal opacity-55 tabular-nums">
+              <span className="ml-1.5 text-[0.65625rem] font-normal opacity-55 tabular-nums">
                 {project.logs.length}
               </span>
             )}
           </span>
-          <span className="text-[10px] font-normal opacity-65">{logsExpanded ? "收起" : "展开"}</span>
+          <span className="text-[0.625rem] font-normal opacity-65">{logsExpanded ? "收起" : "展开"}</span>
         </button>
 
         {logsExpanded && (
@@ -3321,7 +3324,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               <button
                 type="button"
                 onClick={handleAddLog}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-medium border border-current/20 hover:bg-current/10 cursor-pointer shrink-0"
+                className="px-2.5 py-1 rounded-lg text-[0.6875rem] font-medium border border-current/20 hover:bg-current/10 cursor-pointer shrink-0"
               >
                 记一笔
               </button>
@@ -3334,7 +3337,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     key={entry.id}
                     className="group/log flex items-start gap-2 text-xs py-0.5 leading-snug"
                   >
-                    <span className="font-mono-code text-[10.5px] opacity-55 shrink-0 pt-[1px]">
+                    <span className="font-mono-code text-[0.65625rem] opacity-55 shrink-0 pt-[1px]">
                       {entry.ts}
                     </span>
                     <span className="flex-1 min-w-0 break-words">{entry.text}</span>
@@ -3348,7 +3351,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         }))
                       }
                       title="删除此条手记"
-                      className="opacity-0 group-hover/log:opacity-60 hover:!opacity-100 text-[10px] px-1 cursor-pointer"
+                      className="opacity-0 group-hover/log:opacity-60 hover:!opacity-100 text-[0.625rem] px-1 cursor-pointer"
                     >
                       ✕
                     </button>
@@ -3365,7 +3368,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       {/* 4. Notion-Style Markdown Research Notes (A1: Edit / Split / Preview + Slash Menu + KaTeX + Code Copy + Paste Image) */}
       <div data-project-notes-section="true" className={notesFocusMode ? "flex-1 flex flex-col min-h-0" : ""}>
         {memoAiError && (
-          <div className="mb-2 px-3 py-2 rounded-lg border border-red-500/35 bg-red-500/10 text-[11px] font-ui flex items-start justify-between gap-2">
+          <div className="mb-2 px-3 py-2 rounded-lg border border-red-500/35 bg-red-500/10 text-[0.6875rem] font-ui flex items-start justify-between gap-2">
             <span className="break-words">{memoAiError}</span>
             <button
               type="button"
@@ -3408,7 +3411,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             <>
               {memoToast && (
                 <span
-                  className="text-[10.5px] px-2 py-0.5 rounded-full font-medium"
+                  className="text-[0.65625rem] px-2 py-0.5 rounded-full font-medium"
                   style={{
                     backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.24)
                   }}
@@ -3422,7 +3425,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   type="button"
                   onClick={handleUndoNotes}
                   title="还原至上一次汇总/AI整理前的笔记内容"
-                  className="px-1.5 py-0.5 rounded border border-current/20 text-[10.5px] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                  className="px-1.5 py-0.5 rounded border border-current/20 text-[0.65625rem] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer"
                 >
                   ↩ 一键还原
                 </button>
@@ -3440,7 +3443,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         setMemoDirectMenuOpen((v) => !v);
                       }}
                       title="汇总旗下全部长任务的笔记与进展并写入课题笔记"
-                      className="px-1.5 py-0.5 rounded border border-current/20 text-[10.5px] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer font-medium"
+                      className="px-1.5 py-0.5 rounded border border-current/20 text-[0.65625rem] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer font-medium"
                     >
                       ↙ 汇总长任务 ▾
                     </button>
@@ -3451,14 +3454,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           onClick={() => setMemoDirectMenuOpen(false)}
                         />
                         <div
-                          className="absolute right-0 top-full mt-1 z-40 w-[252px] rounded-xl border p-1.5 shadow-2xl space-y-0.5 text-[11px] font-ui"
+                          className="absolute right-0 top-full mt-1 z-40 w-[252px] rounded-xl border p-1.5 shadow-2xl space-y-0.5 text-[0.6875rem] font-ui"
                           style={{
                             backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
                             borderColor: hexToRgba(settings.headerColor, 0.3),
                             color: bgIsLight ? "#2b2926" : "#e6e3dc"
                           }}
                         >
-                          <div className="px-2 py-1 text-[10px] opacity-55">
+                          <div className="px-2 py-1 text-[0.625rem] opacity-55">
                             本地直汇旗下 {topicChildTasks.length} 个长任务（原样保留公式/代码/图片）
                           </div>
                           <button
@@ -3467,7 +3470,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
                           >
                             <div className="font-medium">汇总各长任务「任务笔记」</div>
-                            <div className="text-[10px] opacity-60">附带进度总表，保留现有课题笔记追加</div>
+                            <div className="text-[0.625rem] opacity-60">附带进度总表，保留现有课题笔记追加</div>
                           </button>
                           <button
                             type="button"
@@ -3475,7 +3478,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
                           >
                             <div className="font-medium">汇总全部（笔记 + 大纲/手记）</div>
-                            <div className="text-[10px] opacity-60">无笔记的长任务自动摘录主干大纲与进展</div>
+                            <div className="text-[0.625rem] opacity-60">无笔记的长任务自动摘录主干大纲与进展</div>
                           </button>
                           <button
                             type="button"
@@ -3483,7 +3486,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
                           >
                             <div className="font-medium">重新生成课题总览草稿</div>
-                            <div className="text-[10px] opacity-60">生成定位框+总表+各长任务汇总（可还原）</div>
+                            <div className="text-[0.625rem] opacity-60">生成定位框+总表+各长任务汇总（可还原）</div>
                           </button>
                         </div>
                       </>
@@ -3501,7 +3504,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         setMemoAiMenuOpen((v) => !v);
                       }}
                       title="调用已配置的 AI 模型综合旗下全部长任务的笔记与进展，梳理这个课题是做什么的以及当前整体进展"
-                      className="px-2 py-0.5 rounded text-[10.5px] font-medium text-white cursor-pointer transition-opacity hover:opacity-95 disabled:opacity-65"
+                      className="px-2 py-0.5 rounded text-[0.65625rem] font-medium text-white cursor-pointer transition-opacity hover:opacity-95 disabled:opacity-65"
                       style={{ backgroundColor: settings.headerColor }}
                     >
                       {memoAiBusy
@@ -3515,7 +3518,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           onClick={() => setMemoAiMenuOpen(false)}
                         />
                         <div
-                          className="absolute right-0 top-full mt-1 z-40 w-[312px] rounded-2xl border p-2.5 shadow-2xl space-y-2 text-[11px] font-ui"
+                          className="absolute right-0 top-full mt-1 z-40 w-[312px] rounded-2xl border p-2.5 shadow-2xl space-y-2 text-[0.6875rem] font-ui"
                           style={{
                             backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
                             borderColor: hexToRgba(settings.headerColor, 0.35),
@@ -3524,14 +3527,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         >
                           <div className="flex items-center justify-between pb-1 border-b border-current/10">
                             <span className="font-semibold">✦ AI 梳理课题</span>
-                            <span className="text-[10px] opacity-55">
+                            <span className="text-[0.625rem] opacity-55">
                               综合 {topicChildTasks.length} 个长任务笔记与进展
                             </span>
                           </div>
 
                           <div className="space-y-1">
-                            <div className="text-[10px] opacity-60">写入策略：</div>
-                            <div className="grid grid-cols-3 rounded-md border border-current/15 overflow-hidden text-[10.5px]">
+                            <div className="text-[0.625rem] opacity-60">写入策略：</div>
+                            <div className="grid grid-cols-3 rounded-md border border-current/15 overflow-hidden text-[0.65625rem]">
                               {(
                                 [
                                   { id: "merge", label: "智能融入笔记" },
@@ -3570,7 +3573,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                   <span>{m.label}</span>
                                   {m.recommended && (
                                     <span
-                                      className="text-[9.5px] px-1.5 py-0.5 rounded-full"
+                                      className="text-[0.59375rem] px-1.5 py-0.5 rounded-full"
                                       style={{
                                         backgroundColor: hexToRgba(
                                           settings.headerColor,
@@ -3582,7 +3585,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[10px] opacity-65 mt-0.5 leading-snug">
+                                <div className="text-[0.625rem] opacity-65 mt-0.5 leading-snug">
                                   {m.desc}
                                 </div>
                               </button>
@@ -3605,7 +3608,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         setMemoDirectMenuOpen((v) => !v);
                       }}
                       title="将大纲中各条待办的「随记」按层级直接汇总写入任务笔记"
-                      className="px-1.5 py-0.5 rounded border border-current/20 text-[10.5px] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer font-medium"
+                      className="px-1.5 py-0.5 rounded border border-current/20 text-[0.65625rem] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer font-medium"
                     >
                       ↙ 汇总随记 ▾
                     </button>
@@ -3616,14 +3619,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           onClick={() => setMemoDirectMenuOpen(false)}
                         />
                         <div
-                          className="absolute right-0 top-full mt-1 z-40 w-[228px] rounded-xl border p-1.5 shadow-2xl space-y-0.5 text-[11px] font-ui"
+                          className="absolute right-0 top-full mt-1 z-40 w-[228px] rounded-xl border p-1.5 shadow-2xl space-y-0.5 text-[0.6875rem] font-ui"
                           style={{
                             backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
                             borderColor: hexToRgba(settings.headerColor, 0.3),
                             color: bgIsLight ? "#2b2926" : "#e6e3dc"
                           }}
                         >
-                          <div className="px-2 py-1 text-[10px] opacity-55">
+                          <div className="px-2 py-1 text-[0.625rem] opacity-55">
                             本地直汇（原样保留原文/公式/代码/图片）
                           </div>
                           <button
@@ -3632,7 +3635,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
                           >
                             <div className="font-medium">追加全部随记到末尾</div>
-                            <div className="text-[10px] opacity-60">保留现有笔记，按大纲层级附后</div>
+                            <div className="text-[0.625rem] opacity-60">保留现有笔记，按大纲层级附后</div>
                           </button>
                           <button
                             type="button"
@@ -3640,7 +3643,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
                           >
                             <div className="font-medium">仅追加「今日新增/更新」随记</div>
-                            <div className="text-[10px] opacity-60">按隐藏时间戳筛选今日增量</div>
+                            <div className="text-[0.625rem] opacity-60">按隐藏时间戳筛选今日增量</div>
                           </button>
                           <button
                             type="button"
@@ -3648,7 +3651,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
                           >
                             <div className="font-medium">按全部随记重新生成草稿</div>
-                            <div className="text-[10px] opacity-60">覆盖下方笔记（支持一键还原）</div>
+                            <div className="text-[0.625rem] opacity-60">覆盖下方笔记（支持一键还原）</div>
                           </button>
                         </div>
                       </>
@@ -3666,7 +3669,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         setMemoAiMenuOpen((v) => !v);
                       }}
                       title="调用已配置的 AI 模型将大纲中的「随记」汇总梳理并写入任务笔记"
-                      className="px-2 py-0.5 rounded text-[10.5px] font-medium text-white cursor-pointer transition-opacity hover:opacity-95 disabled:opacity-65"
+                      className="px-2 py-0.5 rounded text-[0.65625rem] font-medium text-white cursor-pointer transition-opacity hover:opacity-95 disabled:opacity-65"
                       style={{ backgroundColor: settings.headerColor }}
                     >
                       {memoAiBusy
@@ -3680,7 +3683,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           onClick={() => setMemoAiMenuOpen(false)}
                         />
                         <div
-                          className="absolute right-0 top-full mt-1 z-40 w-[300px] rounded-2xl border p-2.5 shadow-2xl space-y-2 text-[11px] font-ui"
+                          className="absolute right-0 top-full mt-1 z-40 w-[300px] rounded-2xl border p-2.5 shadow-2xl space-y-2 text-[0.6875rem] font-ui"
                           style={{
                             backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
                             borderColor: hexToRgba(settings.headerColor, 0.35),
@@ -3689,12 +3692,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         >
                           <div className="flex items-center justify-between pb-1 border-b border-current/10">
                             <span className="font-semibold">✦ AI 整理随记</span>
-                            <span className="text-[10px] opacity-55">自动保留原公式/图片</span>
+                            <span className="text-[0.625rem] opacity-55">自动保留原公式/图片</span>
                           </div>
 
                           <div className="space-y-1">
-                            <div className="text-[10px] opacity-60">写入策略：</div>
-                            <div className="grid grid-cols-3 rounded-md border border-current/15 overflow-hidden text-[10.5px]">
+                            <div className="text-[0.625rem] opacity-60">写入策略：</div>
+                            <div className="grid grid-cols-3 rounded-md border border-current/15 overflow-hidden text-[0.65625rem]">
                               {(
                                 [
                                   { id: "merge", label: "智能融入笔记" },
@@ -3733,7 +3736,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                   <span>{m.label}</span>
                                   {m.recommended && (
                                     <span
-                                      className="text-[9.5px] px-1.5 py-0.5 rounded-full"
+                                      className="text-[0.59375rem] px-1.5 py-0.5 rounded-full"
                                       style={{
                                         backgroundColor: hexToRgba(
                                           settings.headerColor,
@@ -3745,7 +3748,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[10px] opacity-65 mt-0.5 leading-snug">
+                                <div className="text-[0.625rem] opacity-65 mt-0.5 leading-snug">
                                   {m.desc}
                                 </div>
                               </button>
@@ -3786,7 +3789,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
       {/* 5. Quiet Project Lifecycle Footer (Archive / Delete) */}
       {!notesFocusMode && (
-      <div className="pt-2 border-t border-current/10 flex items-center justify-between text-[10.5px] font-ui opacity-65 select-none">
+      <div className="pt-2 border-t border-current/10 flex items-center justify-between text-[0.65625rem] font-ui opacity-65 select-none">
         <button
           type="button"
           onClick={() =>

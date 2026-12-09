@@ -137,11 +137,11 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
         color: surfaceText,
         borderColor
       }}
-      className="fixed z-[95] w-[274px] max-h-[84vh] overflow-y-auto fine-scroll rounded-xl border shadow-2xl backdrop-blur-md p-1.5 font-ui text-[12px] select-none"
+      className="fixed z-[95] w-[274px] max-h-[84vh] overflow-y-auto fine-scroll rounded-xl border shadow-2xl backdrop-blur-md p-1.5 font-ui text-[0.75rem] select-none"
     >
       {project && (
         <>
-          <div className="px-2 pt-1 pb-1.5 flex items-center gap-1.5 text-[10.5px] opacity-65 border-b border-current/10 mb-1">
+          <div className="px-2 pt-1 pb-1.5 flex items-center gap-1.5 text-[0.65625rem] opacity-65 border-b border-current/10 mb-1">
             {isTopic && activeTopicColor && (
               <span
                 className="w-[3px] h-3.5 rounded-full shrink-0"
@@ -195,7 +195,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
                     className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer transition-colors"
                   >
                     <span>📁 {project.topicId ? "更改所属课题" : "归入课题"}</span>
-                    <span className="opacity-55 text-[10.5px]">{assignPickerOpen ? "▴" : "▾"}</span>
+                    <span className="opacity-55 text-[0.65625rem]">{assignPickerOpen ? "▴" : "▾"}</span>
                   </button>
                   {assignPickerOpen && (
                     <div className="mx-1.5 my-1 p-1 rounded-lg border border-current/10 space-y-0.5">
@@ -210,7 +210,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
                               onAssignToTopic(project.id, tp.id);
                               onClose();
                             }}
-                            className="w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded-md hover:bg-current/10 cursor-pointer text-left text-[11.5px]"
+                            className="w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded-md hover:bg-current/10 cursor-pointer text-left text-[0.71875rem]"
                             style={isCur ? { backgroundColor: activeBg, fontWeight: 600 } : undefined}
                           >
                             <span className="inline-flex items-center gap-1.5 min-w-0">
@@ -220,7 +220,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
                               />
                               <span className="truncate">{tp.title || "未命名课题"}</span>
                             </span>
-                            {isCur && <span className="text-[10px] shrink-0">✓</span>}
+                            {isCur && <span className="text-[0.625rem] shrink-0">✓</span>}
                           </button>
                         );
                       })}
@@ -231,7 +231,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
                             onCreateTopicAndAssign(project.id);
                             onClose();
                           }}
-                          className="w-full text-left px-2 py-1 rounded-md hover:bg-current/10 cursor-pointer text-[11px] opacity-80"
+                          className="w-full text-left px-2 py-1 rounded-md hover:bg-current/10 cursor-pointer text-[0.6875rem] opacity-80"
                         >
                           + 新建课题并归入
                         </button>
@@ -324,12 +324,12 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
       {/* Live Long-Term Task Bar Size & Style Controls (stays open while tweaking!) */}
       <div className="px-1.5 pt-0.5 pb-1 space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-[10.5px] font-semibold opacity-65">顶栏尺寸与样式</span>
-          <span className="text-[9.5px] opacity-45">实时生效 · 同步外观</span>
+          <span className="text-[0.65625rem] font-semibold opacity-65">顶栏尺寸与样式</span>
+          <span className="text-[0.59375rem] opacity-45">实时生效 · 同步外观</span>
         </div>
 
         <div className="space-y-1">
-          <div className="text-[10px] opacity-55">标签尺寸</div>
+          <div className="text-[0.625rem] opacity-55">标签尺寸</div>
           <div className="grid grid-cols-3 gap-1">
             {SIZE_OPTS.map((opt) => {
               const active = curSize === opt.id;
@@ -338,7 +338,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onUpdateSettings({ projectBarSize: opt.id })}
-                  className="py-1 px-1.5 rounded-md border text-[10.5px] cursor-pointer transition-colors"
+                  className="py-1 px-1.5 rounded-md border text-[0.65625rem] cursor-pointer transition-colors"
                   style={{
                     backgroundColor: active ? activeBg : "transparent",
                     borderColor: active ? activeBorder : mutedBorder,
@@ -353,7 +353,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
         </div>
 
         <div className="space-y-1">
-          <div className="text-[10px] opacity-55">标题宽度</div>
+          <div className="text-[0.625rem] opacity-55">标题宽度</div>
           <div className="grid grid-cols-3 gap-1">
             {WIDTH_OPTS.map((opt) => {
               const active = curWidth === opt.id;
@@ -362,7 +362,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onUpdateSettings({ projectBarTitleWidth: opt.id })}
-                  className="py-1 px-1 rounded-md border text-[10.5px] cursor-pointer transition-colors"
+                  className="py-1 px-1 rounded-md border text-[0.65625rem] cursor-pointer transition-colors"
                   style={{
                     backgroundColor: active ? activeBg : "transparent",
                     borderColor: active ? activeBorder : mutedBorder,
@@ -377,7 +377,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
         </div>
 
         <div className="space-y-1">
-          <div className="text-[10px] opacity-55">排布方式</div>
+          <div className="text-[0.625rem] opacity-55">排布方式</div>
           <div className="grid grid-cols-2 gap-1">
             {LAYOUT_OPTS.map((opt) => {
               const active = curLayout === opt.id;
@@ -386,7 +386,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onUpdateSettings({ projectBarLayout: opt.id })}
-                  className="py-1 px-1.5 rounded-md border text-[10.5px] cursor-pointer transition-colors"
+                  className="py-1 px-1.5 rounded-md border text-[0.65625rem] cursor-pointer transition-colors"
                   style={{
                     backgroundColor: active ? activeBg : "transparent",
                     borderColor: active ? activeBorder : mutedBorder,
@@ -401,7 +401,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
         </div>
 
         <div className="space-y-1">
-          <div className="text-[10px] opacity-55">视觉样式</div>
+          <div className="text-[0.625rem] opacity-55">视觉样式</div>
           <div className="grid grid-cols-3 gap-1">
             {STYLE_OPTS.map((opt) => {
               const active = curStyle === opt.id;
@@ -410,7 +410,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onUpdateSettings({ projectBarStyle: opt.id })}
-                  className="py-1 px-1 rounded-md border text-[10.5px] cursor-pointer transition-colors"
+                  className="py-1 px-1 rounded-md border text-[0.65625rem] cursor-pointer transition-colors"
                   style={{
                     backgroundColor: active ? activeBg : "transparent",
                     borderColor: active ? activeBorder : mutedBorder,

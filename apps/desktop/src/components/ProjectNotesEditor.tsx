@@ -502,7 +502,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
       }`}
     >
       {/* Header row: Title + Mode switcher + First-line indent toggle + Focus & Export */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-ui select-none">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[0.6875rem] font-ui select-none">
         <button
           type="button"
           onClick={() => {
@@ -519,7 +519,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
               : titleLabel || "任务笔记（Markdown · 公式 · 代码 · 贴图）"}
           </span>
           {charCount > 0 && (
-            <span className="text-[10px] opacity-55 tabular-nums">{charCount} 字</span>
+            <span className="text-[0.625rem] opacity-55 tabular-nums">{charCount} 字</span>
           )}
         </button>
 
@@ -528,7 +528,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
 
           {!isCollapsed && (
             <div
-              className="inline-flex items-center rounded-md p-0.5 border border-current/15 text-[10.5px]"
+              className="inline-flex items-center rounded-md p-0.5 border border-current/15 text-[0.65625rem]"
               style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.04)" : "rgba(255,255,255,0.05)" }}
             >
               {(
@@ -569,7 +569,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                   ? "当前已开启：预览区所有普通正文段落自动首行缩进两字符（点击关闭）"
                   : "点击开启：预览区普通正文段落自动首行缩进两字符（默认关闭；也可在行首按 Tab 手动缩进单段）"
               }
-              className="px-1.5 py-0.5 rounded border text-[10.5px] cursor-pointer transition-colors"
+              className="px-1.5 py-0.5 rounded border text-[0.65625rem] cursor-pointer transition-colors"
               style={
                 firstLineIndent
                   ? {
@@ -593,7 +593,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                 window.setTimeout(() => setCopiedAll(false), 1400);
               }}
               title="复制完整 Markdown"
-              className="px-1.5 py-0.5 rounded border border-current/15 text-[10.5px] opacity-75 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+              className="px-1.5 py-0.5 rounded border border-current/15 text-[0.65625rem] opacity-75 hover:opacity-100 hover:bg-current/10 cursor-pointer"
             >
               {copiedAll ? "已复制 ✓" : "复制MD"}
             </button>
@@ -607,7 +607,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                 onToggleFocusMode();
               }}
               title={focusMode ? "退出专注模式，恢复显示上方内容" : "收起上方区块，进入专注写作视野"}
-              className="px-2 py-0.5 rounded border text-[10.5px] cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded border text-[0.65625rem] cursor-pointer transition-colors"
               style={
                 focusMode
                   ? {
@@ -636,7 +636,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
           {/* Compact Notion-Friendly Quick Insert Toolbar (shown in edit & split modes) */}
           {mode !== "preview" && (
             <div
-              className="px-2 py-1 border-b border-current/10 flex flex-wrap items-center gap-0.5 text-[11px] font-ui select-none"
+              className="px-2 py-1 border-b border-current/10 flex flex-wrap items-center gap-0.5 text-[0.6875rem] font-ui select-none"
               style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.03)" : "rgba(255,255,255,0.035)" }}
             >
               {[
@@ -758,7 +758,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                 }}
               />
 
-              <span className="ml-auto text-[10px] opacity-45 hidden min-[560px]:inline">
+              <span className="ml-auto text-[0.625rem] opacity-45 hidden min-[560px]:inline">
                 / 菜单 · Tab 缩进2格 · Ctrl+V 贴图
               </span>
             </div>
@@ -797,7 +797,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                       border: `1px solid ${hexToRgba(accentColor, 0.45)}`
                     }}
                   >
-                    <div className="px-2 py-0.5 text-[10px] opacity-55 flex items-center justify-between">
+                    <div className="px-2 py-0.5 text-[0.625rem] opacity-55 flex items-center justify-between">
                       <span>快捷插入（↑↓ 选择 · Enter 确认）</span>
                       <span>/{slashState.query}</span>
                     </div>
@@ -816,12 +816,12 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                             : undefined
                         }
                       >
-                        <span className="w-6 h-6 rounded-md bg-current/10 inline-flex items-center justify-center text-[10.5px] font-mono-code shrink-0">
+                        <span className="w-6 h-6 rounded-md bg-current/10 inline-flex items-center justify-center text-[0.65625rem] font-mono-code shrink-0">
                           {cmd.icon}
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="font-medium leading-tight truncate">{cmd.label}</div>
-                          <div className="text-[10px] opacity-55 truncate">{cmd.desc}</div>
+                          <div className="text-[0.625rem] opacity-55 truncate">{cmd.desc}</div>
                         </div>
                       </button>
                     ))}
