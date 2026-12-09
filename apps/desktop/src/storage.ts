@@ -514,12 +514,21 @@ export async function saveProject(project: ProjectTask): Promise<void> {
 
 const WEB_MIGRATIONS_KEY = "flownote_desktop_web_migrations_v1";
 
-export async function deleteProject(id: string, title?: string): Promise<void> {
+export async function deleteProject(
+  id: string,
+  title?: string,
+  footprintsSnapshot?: Record<string, ProjectFootprintsMap[string][string]>
+): Promise<void> {
   if (isTauriRuntime()) {
+    const serializedSlice =
+      footprintsSnapshot && Object.keys(footprintsSnapshot).length > 0
+        ? JSON.stringify(footprintsSnapshot)
+        : null;
     await invoke("delete_project_file", {
       id,
       title: title ?? null,
-      deletedAt: new Date().toISOString()
+      deletedAt: new Date().toISOString(),
+      footprintsSnapshot: serializedSlice
     });
     return;
   }
@@ -596,14 +605,14 @@ export async function saveFootprints(map: ProjectFootprintsMap): Promise<void> {
 }
 
 export async function listenFootprintsChanges(
-  handler: (nextMap: ProjectFootprintsMap) => void
+  handler: (nextMap: ProjectFootprintsMap, rawPayload: string) => void
 ): Promise<UnlistenFn | null> {
   if (!isTauriRuntime()) return null;
   return listen<string>("flownote://footprints-changed", (ev) => {
     try {
       const parsed = JSON.parse(ev.payload);
       if (parsed && typeof parsed === "object") {
-        handler(parsed as ProjectFootprintsMap);
+        handler(parsed as ProjectFootprintsMap, ev.payload);
       }
     } catch {
       // ignore
@@ -791,7 +800,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.7.17";
+  return "2.7.18";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -806,7 +815,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.7.17");
+  const current = await getAppVersion().catch(() => "2.7.18");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");

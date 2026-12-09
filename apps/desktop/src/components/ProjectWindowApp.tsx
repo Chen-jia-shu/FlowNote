@@ -33,7 +33,7 @@ import {
 } from "../storage";
 import { getTodayYMD, hexToRgba, isLightColor } from "../utils";
 import { computeProjectStats, markdownToProject, nowProjectStamp, projectToMarkdown } from "../projectUtils";
-import { recordProjectDiffFootprints } from "../projectFootprints";
+import { extractProjectFootprintSlice, recordProjectDiffFootprints } from "../projectFootprints";
 import { DoneStampFilterDefs } from "./DoneStamp";
 import { ProjectView } from "./ProjectView";
 import { CloseIcon, MaximizeIcon, PinIcon, RestoreIcon } from "./Icons";
@@ -413,7 +413,8 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
               emitSettingsPatch({ notesFirstLineIndent: nextVal });
             }}
             onDeleteProject={async (id) => {
-              await deleteProject(id, project.title);
+              const fpSlice = extractProjectFootprintSlice(footprintsRef.current, id);
+              await deleteProject(id, project.title, fpSlice);
               await closeProjectWindow(id, false);
             }}
           />

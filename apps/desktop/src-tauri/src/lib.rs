@@ -601,6 +601,116 @@ fn save_project_file(
     Ok(())
 }
 
+fn extract_and_remove_project_footprints(
+    base_dir: &Path,
+    project_id: &str,
+    fallback_snapshot: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let fp_path = base_dir.join(".flownote").join("footprints.json");
+    let mut disk_map: serde_json::Map<String, serde_json::Value> = fs::read_to_string(&fp_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+
+    let mut saved_slice = serde_json::Map::new();
+    let mut disk_changed = false;
+    let mut empty_dates = Vec::new();
+
+    for (date_key, day_val) in disk_map.iter_mut() {
+        if let Some(day_obj) = day_val.as_object_mut() {
+            if let Some(entry) = day_obj.remove(project_id) {
+                saved_slice.insert(date_key.clone(), entry);
+                disk_changed = true;
+                if day_obj.is_empty() {
+                    empty_dates.push(date_key.clone());
+                }
+            }
+        }
+    }
+    for d in empty_dates {
+        disk_map.remove(&d);
+    }
+
+    // Merge optional frontend in-memory snapshot (covers edits still inside the 220ms debounce window)
+    if let Some(raw_snap) = fallback_snapshot {
+        if let Ok(serde_json::Value::Object(snap_map)) = serde_json::from_str::<serde_json::Value>(raw_snap) {
+            for (date_key, entry) in snap_map {
+                if entry.is_object() {
+                    saved_slice.insert(date_key, entry);
+                }
+            }
+        }
+    }
+
+    let updated_disk_json = if disk_changed {
+        serde_json::to_string_pretty(&serde_json::Value::Object(disk_map))
+            .ok()
+            .and_then(|serialized| {
+                if atomic_write_file(&fp_path, &serialized).is_ok() {
+                    Some(serialized)
+                } else {
+                    None
+                }
+            })
+    } else {
+        None
+    };
+
+    let saved_slice_json = if !saved_slice.is_empty() {
+        serde_json::to_string_pretty(&serde_json::Value::Object(saved_slice)).ok()
+    } else {
+        None
+    };
+
+    (saved_slice_json, updated_disk_json)
+}
+
+fn merge_restored_project_footprints(
+    base_dir: &Path,
+    target_id: &str,
+    saved_slice_json: &str,
+) -> Result<Option<String>, String> {
+    let Ok(serde_json::Value::Object(slice_map)) = serde_json::from_str::<serde_json::Value>(saved_slice_json) else {
+        return Ok(None);
+    };
+    if slice_map.is_empty() {
+        return Ok(None);
+    }
+
+    let fp_path = base_dir.join(".flownote").join("footprints.json");
+    let mut disk_map: serde_json::Map<String, serde_json::Value> = fs::read_to_string(&fp_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+
+    for (date_key, mut fp_entry) in slice_map {
+        if let Some(obj) = fp_entry.as_object_mut() {
+            obj.insert(
+                "projectId".to_string(),
+                serde_json::Value::String(target_id.to_string()),
+            );
+        } else {
+            continue;
+        }
+        let day_val = disk_map
+            .entry(date_key)
+            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+        if !day_val.is_object() {
+            *day_val = serde_json::Value::Object(serde_json::Map::new());
+        }
+        if let Some(day_obj) = day_val.as_object_mut() {
+            day_obj.insert(target_id.to_string(), fp_entry);
+        }
+    }
+
+    let serialized = serde_json::to_string_pretty(&serde_json::Value::Object(disk_map))
+        .map_err(|e| e.to_string())?;
+    atomic_write_file(&fp_path, &serialized)?;
+    Ok(Some(serialized))
+}
+
 #[tauri::command]
 fn delete_project_file(
     app: AppHandle,
@@ -608,6 +718,7 @@ fn delete_project_file(
     id: String,
     title: Option<String>,
     deleted_at: Option<String>,
+    footprints_snapshot: Option<String>,
 ) -> Result<(), String> {
     if !is_valid_project_id(&id) {
         return Err(format!("Invalid project id: {}", id));
@@ -615,6 +726,7 @@ fn delete_project_file(
     let base_dir = current_base_dir(&state);
     let _ = ensure_layout(&base_dir);
     let target = base_dir.join("projects").join(format!("{}.md", id));
+    let mut emitted_fp: Option<String> = None;
     if target.exists() {
         let raw_content = fs::read_to_string(&target).unwrap_or_default();
         let mut resolved_title = title.unwrap_or_default();
@@ -645,11 +757,21 @@ fn delete_project_file(
             .take(120)
             .collect();
 
-        // Soft-delete into .flownote/trash/ (retained 30 days)
+        // Soft-delete into .flownote/trash/ (retained 30 days), including this project's footprints slice
         let trash_key = format!("{}__{}", id, epoch_ms);
         let trash_dir = base_dir.join(".flownote").join("trash");
         let _ = fs::create_dir_all(&trash_dir);
         let _ = fs::write(trash_dir.join(format!("{}.md", trash_key)), &raw_content);
+        let (saved_fp_slice, updated_fp_disk) = extract_and_remove_project_footprints(
+            &base_dir,
+            &id,
+            footprints_snapshot.as_deref(),
+        );
+        if let Some(fp_slice) = saved_fp_slice {
+            let _ = fs::write(trash_dir.join(format!("{}.footprints", trash_key)), fp_slice);
+        }
+        emitted_fp = updated_fp_disk;
+
         let meta = TrashItem {
             trash_key: trash_key.clone(),
             id: id.clone(),
@@ -680,6 +802,9 @@ fn delete_project_file(
     let label = format!("proj-{}", id);
     if let Some(win) = app.get_webview_window(&label) {
         let _ = win.hide();
+    }
+    if let Some(updated_fp) = emitted_fp {
+        let _ = app.emit("flownote://footprints-changed", updated_fp);
     }
     let _ = app.emit("flownote://project-deleted", id);
     Ok(())
@@ -852,6 +977,9 @@ fn prune_old_trash(base_dir: &Path) {
                     if item.epoch_ms > 0 && item.epoch_ms < cutoff {
                         let _ = fs::remove_file(&path);
                         let _ = fs::remove_file(trash_dir.join(format!("{}.md", item.trash_key)));
+                        let _ = fs::remove_file(
+                            trash_dir.join(format!("{}.footprints", item.trash_key)),
+                        );
                     }
                 }
             }
@@ -898,6 +1026,7 @@ fn restore_trash_item(
     let trash_dir = base_dir.join(".flownote").join("trash");
     let md_path = trash_dir.join(format!("{}.md", trash_key));
     let json_path = trash_dir.join(format!("{}.json", trash_key));
+    let fp_path = trash_dir.join(format!("{}.footprints", trash_key));
     if !md_path.exists() {
         return Err("回收站中未找到该文件".to_string());
     }
@@ -929,9 +1058,25 @@ fn restore_trash_item(
     }
     let normalized = format!("{}\n", content.trim_end());
     atomic_write_file(&proj_dir.join(format!("{}.md", target_id)), &normalized)?;
+
+    // Merge saved footprints back into .flownote/footprints.json without overwriting other projects
+    let mut restored_fp_json: Option<String> = None;
+    if fp_path.exists() {
+        if let Ok(fp_raw) = fs::read_to_string(&fp_path) {
+            if let Some(merged) = merge_restored_project_footprints(&base_dir, &target_id, &fp_raw)?
+            {
+                restored_fp_json = Some(merged);
+            }
+        }
+        let _ = fs::remove_file(&fp_path);
+    }
+
     let _ = fs::remove_file(&md_path);
     let _ = fs::remove_file(&json_path);
 
+    if let Some(merged_fp) = restored_fp_json {
+        let _ = app.emit("flownote://footprints-changed", merged_fp);
+    }
     let _ = app.emit(
         "flownote://project-changed",
         ProjectChangedPayload {
@@ -954,6 +1099,7 @@ fn purge_trash_item(state: State<'_, AppState>, trash_key: String) -> Result<(),
     let trash_dir = base_dir.join(".flownote").join("trash");
     let _ = fs::remove_file(trash_dir.join(format!("{}.md", trash_key)));
     let _ = fs::remove_file(trash_dir.join(format!("{}.json", trash_key)));
+    let _ = fs::remove_file(trash_dir.join(format!("{}.footprints", trash_key)));
     Ok(())
 }
 
@@ -3804,3 +3950,198 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running FlowNote");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "flownote_rust_test_{}_{}_{}",
+            label,
+            std::process::id(),
+            now_epoch_ms()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".flownote").join("trash")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn trash_footprints_single_topic_delete_and_restore_roundtrip() {
+        let base = make_temp_dir("single_topic");
+        let fp_path = base.join(".flownote").join("footprints.json");
+        let initial = serde_json::json!({
+            "2026-12-09": {
+                "topic_a": {
+                    "projectId": "topic_a",
+                    "projectTitle": "新建课题",
+                    "items": {},
+                    "noteUpdate": { "ts": "2026-12-09 10:15", "updatedAtMs": 1765246500000i64 }
+                }
+            }
+        });
+        fs::write(&fp_path, serde_json::to_string_pretty(&initial).unwrap()).unwrap();
+
+        let (slice_opt, updated_opt) =
+            extract_and_remove_project_footprints(&base, "topic_a", None);
+        let slice = slice_opt.expect("topic_a slice must be captured");
+        assert!(updated_opt.is_some());
+        let after_del: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&fp_path).unwrap()).unwrap();
+        assert_eq!(after_del, serde_json::json!({}));
+
+        let merged_opt = merge_restored_project_footprints(&base, "topic_a", &slice)
+            .expect("merge must succeed");
+        assert!(merged_opt.is_some());
+        let after_restore: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&fp_path).unwrap()).unwrap();
+        assert_eq!(
+            after_restore["2026-12-09"]["topic_a"]["noteUpdate"]["ts"],
+            serde_json::json!("2026-12-09 10:15")
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn trash_footprints_multi_topic_restore_never_overwrites_other_topics() {
+        let base = make_temp_dir("multi_topic");
+        let fp_path = base.join(".flownote").join("footprints.json");
+        let initial = serde_json::json!({
+            "2026-12-09": {
+                "topic_a": {
+                    "projectId": "topic_a",
+                    "projectTitle": "课题A",
+                    "items": {},
+                    "noteUpdate": { "ts": "2026-12-09 10:15", "updatedAtMs": 1765246500000i64 }
+                },
+                "topic_b": {
+                    "projectId": "topic_b",
+                    "projectTitle": "课题B",
+                    "items": {},
+                    "noteUpdate": { "ts": "2026-12-09 10:30", "updatedAtMs": 1765247400000i64 }
+                }
+            },
+            "2026-12-07": {
+                "topic_a": {
+                    "projectId": "topic_a",
+                    "projectTitle": "课题A",
+                    "items": {
+                        "ln_1": { "lineId": "ln_1", "state": "done", "ts": "2026-12-07 16:00" }
+                    }
+                }
+            },
+            "2026-12-08": {
+                "topic_b": {
+                    "projectId": "topic_b",
+                    "projectTitle": "课题B",
+                    "items": {},
+                    "noteUpdate": { "ts": "2026-12-08 18:00", "updatedAtMs": 1765188000000i64 }
+                }
+            }
+        });
+        fs::write(&fp_path, serde_json::to_string_pretty(&initial).unwrap()).unwrap();
+
+        // Delete topic_a -> topic_b must stay intact
+        let (slice_opt, _) = extract_and_remove_project_footprints(&base, "topic_a", None);
+        let slice = slice_opt.expect("topic_a slice must be captured");
+        let after_del: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&fp_path).unwrap()).unwrap();
+        assert!(after_del.get("2026-12-07").is_none());
+        assert!(after_del["2026-12-09"].get("topic_a").is_none());
+        assert_eq!(
+            after_del["2026-12-09"]["topic_b"]["noteUpdate"]["ts"],
+            serde_json::json!("2026-12-09 10:30")
+        );
+
+        // Concurrent edits while topic_a is in trash: topic_b updated + topic_c added
+        let concurrent = serde_json::json!({
+            "2026-12-09": {
+                "topic_b": {
+                    "projectId": "topic_b",
+                    "projectTitle": "课题B",
+                    "items": {},
+                    "noteUpdate": { "ts": "2026-12-09 14:45", "updatedAtMs": 1765262700000i64 }
+                },
+                "topic_c": {
+                    "projectId": "topic_c",
+                    "projectTitle": "课题C",
+                    "items": {},
+                    "noteUpdate": { "ts": "2026-12-09 15:00", "updatedAtMs": 1765263600000i64 }
+                }
+            },
+            "2026-12-08": {
+                "topic_b": {
+                    "projectId": "topic_b",
+                    "projectTitle": "课题B",
+                    "items": {},
+                    "noteUpdate": { "ts": "2026-12-08 18:00", "updatedAtMs": 1765188000000i64 }
+                }
+            }
+        });
+        fs::write(&fp_path, serde_json::to_string_pretty(&concurrent).unwrap()).unwrap();
+
+        // Restore topic_a -> merges without touching topic_b or topic_c
+        merge_restored_project_footprints(&base, "topic_a", &slice).unwrap();
+        let final_fp: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&fp_path).unwrap()).unwrap();
+        assert_eq!(
+            final_fp["2026-12-09"]["topic_a"]["noteUpdate"]["ts"],
+            serde_json::json!("2026-12-09 10:15")
+        );
+        assert_eq!(
+            final_fp["2026-12-07"]["topic_a"]["items"]["ln_1"]["state"],
+            serde_json::json!("done")
+        );
+        assert_eq!(
+            final_fp["2026-12-09"]["topic_b"]["noteUpdate"]["ts"],
+            serde_json::json!("2026-12-09 14:45")
+        );
+        assert_eq!(
+            final_fp["2026-12-09"]["topic_c"]["noteUpdate"]["ts"],
+            serde_json::json!("2026-12-09 15:00")
+        );
+        assert_eq!(
+            final_fp["2026-12-08"]["topic_b"]["noteUpdate"]["ts"],
+            serde_json::json!("2026-12-08 18:00")
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn trash_footprints_collision_rename_and_unflushed_snapshot_fallback() {
+        let base = make_temp_dir("rename_and_fallback");
+        let fp_path = base.join(".flownote").join("footprints.json");
+        // Disk footprints.json is still empty (e.g. inside 220ms debounce window),
+        // while frontend supplies the live in-memory snapshot.
+        fs::write(&fp_path, "{}").unwrap();
+        let fallback = serde_json::json!({
+            "2026-12-09": {
+                "projectId": "topic_a",
+                "projectTitle": "刚编辑的课题",
+                "items": {},
+                "noteUpdate": { "ts": "2026-12-09 16:20", "updatedAtMs": 1765268400000i64 }
+            }
+        })
+        .to_string();
+
+        let (slice_opt, _) =
+            extract_and_remove_project_footprints(&base, "topic_a", Some(&fallback));
+        let slice = slice_opt.expect("fallback snapshot must be saved into trash slice");
+
+        // Restore under collision-renamed ID -> projectId inside entry must update cleanly
+        merge_restored_project_footprints(&base, "proj_restored_999", &slice).unwrap();
+        let final_fp: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&fp_path).unwrap()).unwrap();
+        assert_eq!(
+            final_fp["2026-12-09"]["proj_restored_999"]["projectId"],
+            serde_json::json!("proj_restored_999")
+        );
+        assert_eq!(
+            final_fp["2026-12-09"]["proj_restored_999"]["noteUpdate"]["ts"],
+            serde_json::json!("2026-12-09 16:20")
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+}
+

@@ -101,7 +101,9 @@ import {
 } from "./projectUtils";
 import {
   buildDayProjectFootprintGroups,
-  recordProjectDiffFootprints
+  extractProjectFootprintSlice,
+  recordProjectDiffFootprints,
+  removeProjectFromFootprints
 } from "./projectFootprints";
 import { getTopicActivity } from "./topicActivity";
 import { pinNewCategoryTask } from "./topicQueueUtils";
@@ -384,6 +386,7 @@ export default function App() {
   const projLastSelfContentRef = useRef<Record<string, string>>({});
   const footprintSaveTimerRef = useRef<number | null>(null);
   const selfFootprintAtRef = useRef<number>(0);
+  const lastSelfFootprintsRawRef = useRef<string>("");
   const unpeekTimerRef = useRef<number | null>(null);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -602,8 +605,17 @@ export default function App() {
       }, 4000);
       cleanups.push(() => window.clearTimeout(updateTimer));
 
-      const uFp = await listenFootprintsChanges((incoming) => {
-        if (Date.now() - selfFootprintAtRef.current < 800) return;
+      const uFp = await listenFootprintsChanges((incoming, rawPayload) => {
+        if (
+          Date.now() - selfFootprintAtRef.current < 1000 &&
+          rawPayload === lastSelfFootprintsRawRef.current
+        ) {
+          return;
+        }
+        if (footprintSaveTimerRef.current) {
+          window.clearTimeout(footprintSaveTimerRef.current);
+          footprintSaveTimerRef.current = null;
+        }
         footprintsRef.current = incoming;
         setFootprints(incoming);
       });
@@ -629,6 +641,7 @@ export default function App() {
             footprintsRef.current = nextFp;
             setFootprints(nextFp);
             selfFootprintAtRef.current = Date.now();
+            lastSelfFootprintsRawRef.current = JSON.stringify(nextFp, null, 2);
             void saveFootprints(nextFp);
           }
         }
@@ -638,6 +651,8 @@ export default function App() {
       if (uProj) cleanups.push(uProj);
 
       const uProjDel = await listenProjectDeleted((id) => {
+        delete projLastSelfContentRef.current[id];
+        delete projSelfSavedAtRef.current[id];
         setProjects((prev) => {
           const next = { ...prev };
           delete next[id];
@@ -959,7 +974,9 @@ export default function App() {
       window.clearTimeout(footprintSaveTimerRef.current);
     }
     footprintSaveTimerRef.current = window.setTimeout(() => {
+      footprintSaveTimerRef.current = null;
       selfFootprintAtRef.current = Date.now();
+      lastSelfFootprintsRawRef.current = JSON.stringify(nextFp, null, 2);
       void saveFootprints(nextFp);
     }, 220);
   }, []);
@@ -1336,29 +1353,27 @@ export default function App() {
         projLastSelfContentRef.current[child.id] = projectToMarkdown(child).trim();
         void saveProject(child);
       }
-      const curFp = footprintsRef.current;
-      let fpChanged = false;
-      const nextFp: ProjectFootprintsMap = {};
-      for (const [dKey, bucket] of Object.entries(curFp)) {
-        if (bucket && id in bucket) {
-          fpChanged = true;
-          const nextBucket = { ...bucket };
-          delete nextBucket[id];
-          if (Object.keys(nextBucket).length > 0) {
-            nextFp[dKey] = nextBucket;
-          }
-        } else if (bucket) {
-          nextFp[dKey] = bucket;
-        }
+      if (footprintSaveTimerRef.current) {
+        window.clearTimeout(footprintSaveTimerRef.current);
+        footprintSaveTimerRef.current = null;
       }
+      const deletedFpSlice = extractProjectFootprintSlice(footprintsRef.current, id);
+      const { next: nextFp, changed: fpChanged } = removeProjectFromFootprints(
+        footprintsRef.current,
+        id
+      );
       if (fpChanged) {
         footprintsRef.current = nextFp;
         setFootprints(nextFp);
-        scheduleFootprintsSave(nextFp);
+        if (!isTauriRuntime()) {
+          scheduleFootprintsSave(nextFp);
+        }
       }
+      delete projLastSelfContentRef.current[id];
+      delete projSelfSavedAtRef.current[id];
       setHoveredTopicDrawer((cur) => (cur?.topicId === id ? null : cur));
       setActivePageTab((cur) => (cur === id ? "weekly" : cur));
-      await deleteProject(id, deletedTitle);
+      await deleteProject(id, deletedTitle, deletedFpSlice);
     },
     [scheduleFootprintsSave]
   );
@@ -3736,6 +3751,7 @@ export default function App() {
     };
     footprintsRef.current = nextFp;
     selfFootprintAtRef.current = Date.now();
+    lastSelfFootprintsRawRef.current = JSON.stringify(nextFp, null, 2);
     setFootprints(nextFp);
     await saveFootprints(nextFp);
 
@@ -3793,6 +3809,7 @@ export default function App() {
     }
     footprintsRef.current = nextFp;
     selfFootprintAtRef.current = Date.now();
+    lastSelfFootprintsRawRef.current = JSON.stringify(nextFp, null, 2);
     setFootprints(nextFp);
     await saveFootprints(nextFp);
     setStatusText("已清理示范数据 ✓");

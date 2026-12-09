@@ -203,4 +203,109 @@ test("portable data roundtrip preserves item memos, timeline memoLogs, and relat
   assert.equal(restored.lines[0].memoLogs?.[0].ts, "2026-12-08 11:20");
   assert.equal(restored.lines[0].memoLogs?.[1].text, original.lines[0].memoLogs[1].text);
 });
+test("trash delete & restore preserves topic noteUpdate and item footprints without overwriting another topic", async () => {
+  const {
+    buildDayProjectFootprintGroups,
+    extractProjectFootprintSlice,
+    removeProjectFromFootprints,
+    mergeProjectFootprintSlice
+  } = await source.ssrLoadModule("/src/projectFootprints.ts");
+
+  const topicA = make("topic_a", {
+    title: "新建课题A",
+    kind: "topic",
+    notes: "![截图](assets/img_a.png)\n补充课题说明",
+    logs: logs("2026-12-09 10:15")
+  });
+  const topicB = make("topic_b", {
+    title: "另一个课题B",
+    kind: "topic",
+    notes: "课题B原有笔记",
+    logs: logs("2026-12-09 11:00")
+  });
+
+  const initialFp = {
+    "2026-12-09": {
+      topic_a: {
+        projectId: "topic_a",
+        projectTitle: "新建课题A",
+        items: {},
+        noteUpdate: { ts: "2026-12-09 10:18", updatedAtMs: 1765246680000 }
+      },
+      topic_b: {
+        projectId: "topic_b",
+        projectTitle: "另一个课题B",
+        items: {},
+        noteUpdate: { ts: "2026-12-09 11:02", updatedAtMs: 1765249320000 }
+      }
+    },
+    "2026-12-07": {
+      topic_a: {
+        projectId: "topic_a",
+        projectTitle: "新建课题A",
+        items: {
+          ln1: {
+            lineId: "ln1",
+            baselineState: "todo",
+            state: "done",
+            label: "完成基线配置",
+            ts: "2026-12-07 16:00",
+            updatedAtMs: 1765094400000
+          }
+        }
+      }
+    }
+  };
+
+  // 1. Delete topicA: extract its slice and strip only topicA
+  const savedSlice = extractProjectFootprintSlice(initialFp, "topic_a");
+  assert.deepEqual(Object.keys(savedSlice).sort(), ["2026-12-07", "2026-12-09"]);
+  const { next: afterDeleteFp, changed } = removeProjectFromFootprints(initialFp, "topic_a");
+  assert.equal(changed, true);
+  assert.equal(afterDeleteFp["2026-12-07"], undefined, "Empty date bucket is pruned");
+  assert.equal(afterDeleteFp["2026-12-09"]?.topic_a, undefined);
+  assert.ok(afterDeleteFp["2026-12-09"]?.topic_b, "Topic B footprints remain untouched after deleting Topic A");
+
+  // 2. While topicA is in trash, topicB records a newer noteUpdate on 2026-12-09 and a new date 2026-12-10
+  const afterConcurrentEdit = {
+    ...afterDeleteFp,
+    "2026-12-09": {
+      ...afterDeleteFp["2026-12-09"],
+      topic_b: {
+        ...afterDeleteFp["2026-12-09"].topic_b,
+        noteUpdate: { ts: "2026-12-09 14:30", updatedAtMs: 1765261800000 }
+      }
+    },
+    "2026-12-10": {
+      topic_b: {
+        projectId: "topic_b",
+        projectTitle: "另一个课题B",
+        items: {},
+        noteUpdate: { ts: "2026-12-10 09:00", updatedAtMs: 1765328400000 }
+      }
+    }
+  };
+
+  // 3. Restore topicA: merge saved slice back WITHOUT overwriting topicB
+  const afterRestoreFp = mergeProjectFootprintSlice(afterConcurrentEdit, "topic_a", savedSlice);
+  assert.equal(afterRestoreFp["2026-12-09"].topic_a.noteUpdate?.ts, "2026-12-09 10:18");
+  assert.equal(afterRestoreFp["2026-12-07"].topic_a.items.ln1.state, "done");
+  assert.equal(
+    afterRestoreFp["2026-12-09"].topic_b.noteUpdate?.ts,
+    "2026-12-09 14:30",
+    "Topic B's newer concurrent footprint MUST NOT be overwritten when restoring Topic A"
+  );
+  assert.equal(afterRestoreFp["2026-12-10"].topic_b.noteUpdate?.ts, "2026-12-10 09:00");
+
+  // 4. Time Flow group builder sees restored noteUpdate ("笔记更新1" + jump link) for BOTH topics
+  const groupsDec9 = buildDayProjectFootprintGroups("2026-12-09", [topicA, topicB], afterRestoreFp["2026-12-09"]);
+  const groupA = groupsDec9.find((g) => g.projectId === "topic_a");
+  const groupB = groupsDec9.find((g) => g.projectId === "topic_b");
+  assert.ok(groupA?.noteUpdate, "Restored Topic A must surface noteUpdate in Time Flow");
+  assert.equal(groupA.noteUpdate.ts, "2026-12-09 10:18");
+  assert.equal(groupA.logsToday.length, 1);
+  assert.ok(groupB?.noteUpdate, "Topic B must continue surfacing its newer noteUpdate");
+  assert.equal(groupB.noteUpdate.ts, "2026-12-09 14:30");
+});
+
 

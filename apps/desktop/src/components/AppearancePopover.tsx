@@ -85,7 +85,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.17");
+  const [appVersion, setAppVersion] = useState<string>("2.7.18");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -1542,7 +1542,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   setTrashOpen(next);
                   if (next) refreshSafetyCounts();
                 }}
-                title="误删的课题/长任务会保留 30 天并支持一键恢复；软删除仅移入任务 Markdown，原图片附件保持完整不丢失。"
+                title="误删的课题/长任务会保留 30 天并支持一键恢复；软删除同步保存该项的时间流足迹，且原图片附件保持完整不丢失。"
                 className={`${btn(trashOpen)} py-1 rounded-lg text-[0.65625rem] cursor-pointer tabular-nums`}
               >
                 回收站{trashItems.length > 0 ? ` (${trashItems.length})` : ""}

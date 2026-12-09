@@ -820,3 +820,59 @@ export function buildDayProjectFootprintGroups(
 
   return groups;
 }
+
+/** Extract all date buckets belonging to a single project/topic for safe trash backup */
+export function extractProjectFootprintSlice(
+  footprints: ProjectFootprintsMap,
+  projectId: string
+): Record<string, ProjectDayFootprintEntry> {
+  const slice: Record<string, ProjectDayFootprintEntry> = {};
+  for (const [dKey, bucket] of Object.entries(footprints || {})) {
+    if (bucket && projectId in bucket && bucket[projectId]) {
+      slice[dKey] = bucket[projectId];
+    }
+  }
+  return slice;
+}
+
+/** Remove one project/topic from all date buckets without touching any other project */
+export function removeProjectFromFootprints(
+  footprints: ProjectFootprintsMap,
+  projectId: string
+): { next: ProjectFootprintsMap; changed: boolean } {
+  let changed = false;
+  const next: ProjectFootprintsMap = {};
+  for (const [dKey, bucket] of Object.entries(footprints || {})) {
+    if (bucket && projectId in bucket) {
+      changed = true;
+      const nextBucket = { ...bucket };
+      delete nextBucket[projectId];
+      if (Object.keys(nextBucket).length > 0) {
+        next[dKey] = nextBucket;
+      }
+    } else if (bucket) {
+      next[dKey] = bucket;
+    }
+  }
+  return { next: changed ? next : footprints, changed };
+}
+
+/** Merge a restored project/topic's saved footprint slice back into the map without overwriting other projects */
+export function mergeProjectFootprintSlice(
+  footprints: ProjectFootprintsMap,
+  targetId: string,
+  slice: Record<string, ProjectDayFootprintEntry>
+): ProjectFootprintsMap {
+  const entries = Object.entries(slice || {});
+  if (entries.length === 0) return footprints;
+  const next: ProjectFootprintsMap = { ...(footprints || {}) };
+  for (const [dKey, fp] of entries) {
+    if (!fp) continue;
+    next[dKey] = {
+      ...(next[dKey] || {}),
+      [targetId]: { ...fp, projectId: targetId }
+    };
+  }
+  return next;
+}
+
