@@ -1,18 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
-  <title>FlowNote · 潮迹</title>
-  <!-- A rounded tile, three tide marks above, three level record lines below. -->
-  <rect width="256" height="256" rx="56" fill="#1e3b46"/>
+  <title>FlowNote · 潮迹（流金版）</title>
+  <!-- A burnished gold rounded tile, three luminous tide marks above, three deep ink record lines below. -->
   <defs>
+    <linearGradient id="gold-bg" x1="12%" y1="6%" x2="88%" y2="94%">
+      <stop offset="0%" stop-color="#f2cf78"/>
+      <stop offset="48%" stop-color="#d49d39"/>
+      <stop offset="100%" stop-color="#a8701a"/>
+    </linearGradient>
+    <linearGradient id="gold-rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fff6d6" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#f5d582" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#6b430a" stop-opacity="0.35"/>
+    </linearGradient>
     <path id="broken-tide" d="M48 59 C68 59 80 50 99 50 C103 50 107 50.6 110 51.5
                               M146 64.1 C150 65.4 154 66 158 66 C178 66 190 59 208 59"/>
   </defs>
+  <rect width="256" height="256" rx="56" fill="url(#gold-bg)"/>
+  <rect x="2" y="2" width="252" height="252" rx="54" fill="none" stroke="url(#gold-rim)" stroke-width="3"/>
   <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <g stroke="#80ddd0" stroke-width="15">
+    <g stroke="#fffaf0" stroke-width="15">
       <use xlink:href="#broken-tide"/>
       <path d="M48 86 C68 86 80 77 99 77 C120 77 138 93 158 93 C178 93 190 86 208 86"/>
       <use xlink:href="#broken-tide" transform="translate(0 54)"/>
     </g>
-    <g stroke="#f3f5eb" stroke-width="14">
+    <g stroke="#1b303a" stroke-width="14">
       <path d="M48 148 H208 M48 176 H208 M48 204 H110 M146 204 H208"/>
     </g>
   </g>

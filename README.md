@@ -11,10 +11,10 @@
 
 <p align="center">
   <a href="https://github.com/Chen-jia-shu/FlowNote/releases/latest"><strong>立即下载 Windows 最新版 ↗</strong></a> ·
+  <a href="docs/USER_GUIDE.md"><strong>简明使用说明（含 AI 接管模板）</strong></a> ·
   <a href="#30-秒上手该记在哪儿">30 秒上手</a> ·
   <a href="#数据保管便携版升级与换机恢复">数据与换机</a> ·
-  <a href="#ai-汇总与数据隐私边界">隐私边界</a> ·
-  <a href="#开发者指南本地编译与-mcp-接入">开发者指南</a>
+  <a href="#ai-汇总与数据隐私边界">隐私边界</a>
 </p>
 
 ---
@@ -27,8 +27,8 @@
 
 | 版本类型 | 文件名示例 | 适合人群 |
 | :--- | :--- | :--- |
-| **绿色便携版（推荐）** | `FlowNote-Portable-win-x64-v2.7.19.zip` | 解压后双击 `FlowNote.exe` 直接运行，免安装、方便放 U 盘或工作目录，内置应用内自动覆盖更新 |
-| **标准安装包** | `FlowNote_2.7.19_x64-setup.exe` / `.msi` | 希望创建开始菜单与桌面快捷方式的用户，按向导一键安装 |
+| **绿色便携版（推荐）** | `FlowNote-Portable-win-x64-v2.7.20.zip` | 解压后双击 `FlowNote.exe` 直接运行，免安装、方便放 U 盘或工作目录，内置应用内自动覆盖更新 |
+| **标准安装包** | `FlowNote_2.7.20_x64-setup.exe` / `.msi` | 希望创建开始菜单与桌面快捷方式的用户，按向导一键安装 |
 
 > 安装包目录同时附带 `SHA256SUMS.txt` 校验文件；首次运行若弹出 Windows SmartScreen 提示，点击「更多信息 → 仍要运行」即可。
 
@@ -90,7 +90,8 @@ FlowNote 坚持**离线优先**，绝不私自上传你的笔记，所有功能�
 
 ## 版本更新记录
 
-- **v2.7.19（当前版本）**：根治应用内「下载并覆盖更新」在 Windows PowerShell 5.1 缺少 `Get-FileHash` / `Expand-Archive` 模块时误报 SHA256 失败的问题——改用 **Rust 原生流式 SHA-256 校验**、分阶段明确报错（清单下载失败 / 清单缺项 / 计算异常 / 哈希不一致）以及 **`.NET ZipFile` → `tar.exe` → `Expand-Archive` 三级免模块解压兜底**；「更改目录 → 迁移数据过去」补全 `.flownote/trash/` 与 `.flownote/backups/` 完整迁移并支持 `FLOWNOTE_CONFIG_PATH` 隔离测试入口；设置子窗监听主窗删除事件实时刷新「回收站 (N)」计数。
+- **v2.7.20（当前版本）**：全新升级 **「流金潮迹」金色打底应用图标**（全套 SVG / 多分辨率 PNG / Windows `.ico` / 网页 `favicon.ico`），并新增面向普通用户与 AI Agent 协作的 [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) 简明使用说明。
+- **v2.7.19**：根治应用内「下载并覆盖更新」在 Windows PowerShell 5.1 缺少 `Get-FileHash` / `Expand-Archive` 模块时误报 SHA256 失败的问题——改用 **Rust 原生流式 SHA-256 校验**、分阶段明确报错（清单下载失败 / 清单缺项 / 计算异常 / 哈希不一致）以及 **`.NET ZipFile` → `tar.exe` → `Expand-Archive` 三级免模块解压兜底**；「更改目录 → 迁移数据过去」补全 `.flownote/trash/` 与 `.flownote/backups/` 完整迁移并支持 `FLOWNOTE_CONFIG_PATH` 隔离测试入口；设置子窗监听主窗删除事件实时刷新「回收站 (N)」计数。
 - **v2.7.18**：修复误删课题/长任务后从回收站恢复时时间流足迹（如「笔记更新」与「看笔记」回跳）丢失的问题——软删除时在 `.flownote/trash/` 同步保存该项对应的足迹快照，恢复时按日期与项目 ID 精准合并回 `footprints.json`（绝不覆盖其他课题记录），并在 Windows CI 新增 Rust 单元测试与多课题并发非覆盖回归验证。
 - **v2.7.17**：重构面向公开发布的 README 首页（直达下载、便携版 vs 安装包说明、4 步上手、便携升级与换机恢复、AI 三档隐私边界）；在「设置 → 数据与安全 / 接入 AI 助手 / 新手快速上手」关键按钮补充悬停提示（不增加界面冗余文案）；新增便携数据恢复与 MCP 只读冷启动历史补记回归测试。
 - **v2.7.16**：界面字号与笔记字号双端独立自适应（小窗/全屏各自可设且平滑插值）；全面升级 30 秒示范工作区与设置内「新手快速上手」指南；修复窄窗下时间流足迹折叠按钮重叠。
