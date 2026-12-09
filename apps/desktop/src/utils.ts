@@ -60,6 +60,14 @@ export function hexToRgba(hex: string, alpha01: number): string {
 }
 
 export function stripHtml(html: string): string {
+  if (typeof document === "undefined") {
+    return (html || "")
+      .replace(/<[^>]*>/g, "")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&")
+      .trim();
+  }
   const div = document.createElement("div");
   div.innerHTML = html || "";
   return (div.textContent || div.innerText || "").trim();

@@ -1799,10 +1799,70 @@ test("v2.7.8: project outline CRUD (add/update/memo/delete), project-meta update
   }
 });
 
+test("v2.7.17: FLOWNOTE_READONLY cold-start surfaces manually backfilled historical dates via datedFootprintDates and getDayFull without writing indexes", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v2717-ro-"));
+  const prevReadOnly = process.env.FLOWNOTE_READONLY;
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "proj_ro_backfill";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    const backfilledDate = "2026-11-18";
+    const recentEditTime = new Date("2026-12-09T10:30:00+08:00");
+    const sinceCursor = new Date("2026-12-09T09:00:00+08:00").toISOString();
 
+    // Manually edited project file containing a backfilled historical done stamp, with NO pre-existing digest index
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 只读冷启动历史补记验证",
+        "<!-- project-meta: created=2026-11-10T09:00 updated=2026-12-09T10:30 archived=false -->",
+        "",
+        "## 任务大纲",
+        `- [x] 补记历史实验批次核验 <!-- id:ln_hist_1 --> <!-- created:2026-11-15 09:00 --> <!-- done:${backfilledDate} 16:45 -->`,
+        "  > <!-- memo: created=2026-11-18T16:50 updated=2026-11-18T16:50 -->",
+        "  > 补记说明：结果已核对无误",
+        "",
+        "## 任务笔记",
+        "普通说明正文。",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, recentEditTime, recentEditTime);
 
+    // Enable strict read-only mode before cold-start scan
+    process.env.FLOWNOTE_READONLY = "true";
+    const roStore = new FlowNoteStore(tmpDir);
+    const report = roStore.getChangesReportSince(sinceCursor);
 
+    // Must not write footprint-digest-index.json in read-only mode
+    assert.equal(
+      fs.existsSync(path.join(roStore.metaDir, "footprint-digest-index.json")),
+      false,
+      "FLOWNOTE_READONLY=true must not persist digest index files on disk"
+    );
 
+    const changedProj = report.items.find((x) => x.kind === "project" && x.id === projId);
+    assert.ok(changedProj, "Modified project must be reported in cold-start read-only scan");
+    assert.ok(
+      changedProj.datedFootprintDates?.includes(backfilledDate),
+      "Changed project entry MUST expose manually backfilled historical date via datedFootprintDates"
+    );
 
-
-
+    // Following up with getDayFull(backfilledDate) returns the complete historical footprint
+    const dayFull = roStore.getDayFull(backfilledDate);
+    const group = dayFull.projectFootprints?.find((g) => g.projectId === projId);
+    assert.ok(group, "getDayFull must reconstruct backfilled project group for the historical date");
+    const item = group.items.find((i) => i.lineId === "ln_hist_1");
+    assert.ok(item, "getDayFull must contain the backfilled historical item");
+    assert.equal(item.state, "done");
+    assert.equal(item.ts, `${backfilledDate} 16:45`);
+  } finally {
+    if (prevReadOnly === undefined) {
+      delete process.env.FLOWNOTE_READONLY;
+    } else {
+      process.env.FLOWNOTE_READONLY = prevReadOnly;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

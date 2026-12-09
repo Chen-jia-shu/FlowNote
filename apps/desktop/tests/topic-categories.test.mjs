@@ -165,3 +165,42 @@ test("demo workspace populates all three activity tiers cleanly", async () => {
   assert.deepEqual(bucket(qs, recent), [DEMO_TASK_B_ID]);
   assert.deepEqual(bucket(qs, quiet), [DEMO_TASK_C_ID]);
 });
+test("portable data roundtrip preserves item memos, timeline memoLogs, and relative assets/ image paths", () => {
+  const original = make("portable_roundtrip", {
+    title: "便携迁移与恢复验证",
+    topicId: "study",
+    notes: "主笔记插图：\n![架构草图](assets/img_20261209_arch.png)\n",
+    logs: logs("2026-12-08 18:30"),
+    lines: [
+      row({
+        id: "ln_memo_asset",
+        html: "完成首轮压测与截图归档",
+        done: true,
+        createdAt: "2026-12-07 09:00",
+        doneAt: "2026-12-08 18:20",
+        memo: "关键参数：batch=32\n![对比图](assets/img_20261208_bench.png)",
+        memoCreatedAt: "2026-12-08 10:00",
+        memoUpdatedAt: "2026-12-08 18:15",
+        memoLogs: [
+          { id: "ml1", ts: "2026-12-08 11:20", text: "首次运行耗时 14.2s" },
+          { id: "ml2", ts: "2026-12-08 18:15", text: "开启缓存后降至 3.8s，见 assets/img_20261208_bench.png" }
+        ]
+      })
+    ]
+  });
+  const md = projectToMarkdown(original);
+  assert.ok(md.includes("assets/img_20261209_arch.png"), "Notes relative image path must persist in Markdown");
+  assert.ok(md.includes("assets/img_20261208_bench.png"), "Item memo relative image path must persist in Markdown");
+  const restored = markdownToProject("portable_roundtrip", md);
+  assert.equal(restored.title, original.title);
+  assert.equal(restored.topicId, original.topicId);
+  assert.ok((restored.notes || "").includes("![架构草图](assets/img_20261209_arch.png)"));
+  assert.equal(restored.lines.length, 1);
+  assert.equal(restored.lines[0].id, "ln_memo_asset");
+  assert.equal(restored.lines[0].done, true);
+  assert.equal(restored.lines[0].memo, original.lines[0].memo);
+  assert.equal(restored.lines[0].memoLogs?.length, 2);
+  assert.equal(restored.lines[0].memoLogs?.[0].ts, "2026-12-08 11:20");
+  assert.equal(restored.lines[0].memoLogs?.[1].text, original.lines[0].memoLogs[1].text);
+});
+

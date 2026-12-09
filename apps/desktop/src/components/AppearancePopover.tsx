@@ -85,7 +85,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.16");
+  const [appVersion, setAppVersion] = useState<string>("2.7.17");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -1452,7 +1452,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
             <div
               className="px-2 py-1 rounded-lg text-[0.625rem] ap-muted font-mono-code truncate"
               style={{ backgroundColor: tokens.popoverBg, border: `1px solid ${tokens.border}` }}
-              title={flowNoteDir}
+              title={`${flowNoteDir}\n数据独立存于该目录，便携版覆盖更新不会清空笔记；换电脑时整文件夹拷贝过去即可完整恢复。`}
             >
               {flowNoteDir}
             </div>
@@ -1460,6 +1460,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={onOpenFolder}
+                title="打开本地数据目录。所有笔记、行级随记、足迹与图片均明文存于此；换机或重装时整文件夹复制过去即可完整恢复。"
                 className="ap-btn py-1.5 rounded-lg cursor-pointer text-[0.6875rem]"
               >
                 打开目录
@@ -1467,6 +1468,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={handlePickDir}
+                title="迁移至新目录或直接挂载已有数据目录（如 OneDrive / 坚果云同步目录）；便携版升级只需覆盖程序文件，不会影响数据目录。"
                 className="ap-btn py-1.5 rounded-lg cursor-pointer text-[0.6875rem]"
               >
                 更改目录…
@@ -1520,6 +1522,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={handleBackupNow}
+                title="立即生成一份完整数据快照到 .flownote/backups/（每日首次启动也会静默自动备份，保留近 14 份）。"
                 className="ap-btn py-1 rounded-lg text-[0.65625rem] cursor-pointer"
               >
                 立即备份
@@ -1527,6 +1530,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={() => openBackupsDir()}
+                title="打开自动与手动快照目录，可随时取回历史版本数据。"
                 className="ap-btn py-1 rounded-lg text-[0.65625rem] cursor-pointer"
               >
                 备份目录
@@ -1538,6 +1542,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   setTrashOpen(next);
                   if (next) refreshSafetyCounts();
                 }}
+                title="误删的课题/长任务会保留 30 天并支持一键恢复；软删除仅移入任务 Markdown，原图片附件保持完整不丢失。"
                 className={`${btn(trashOpen)} py-1 rounded-lg text-[0.65625rem] cursor-pointer tabular-nums`}
               >
                 回收站{trashItems.length > 0 ? ` (${trashItems.length})` : ""}
@@ -1645,6 +1650,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={() => toggleFold("ai")}
+                title="隐私边界：① 本地汇总与本地周报 100% 离线运行；② 点击「AI 梳理 / AI 周报 / AI 总结」时，仅把当前选定内容发往你自配的 API（用本地 Ollama 亦可全程离线）；③ MCP 仅在本机连接 AI 客户端，并支持 FLOWNOTE_READONLY=true 严格只读模式。"
                 className="ap-row ap-row-btn"
               >
                 <span>接入 AI 助手</span>
@@ -1851,6 +1857,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={() => toggleFold("guide")}
+                title="该记在哪儿？临时琐事记 Time Flow · 跨天项目建课题/长任务 · 过程参数记行级随记（点此展开速览与 30 秒示范工作区）"
                 className="ap-row ap-row-btn"
               >
                 <span>新手快速上手</span>
@@ -1865,6 +1872,9 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   style={{ backgroundColor: tokens.popoverBg }}
                 >
                   <div className="space-y-1.5">
+                    <div>
+                      <b style={{ color: tokens.accent }}>该记在哪儿？</b>临时琐事记 Time Flow · 跨天项目建课题/长任务 · 过程参数记行级随记。
+                    </div>
                     <div>
                       <b style={{ color: tokens.accent }}>1. 时间流 & 每日足迹</b>：日常事项按天记录，复选框点击循环「未开始 → 推进中 → 已完成」；在长任务里推进任意一条，都会自动沉淀到当天的 Time Flow 足迹中。
                     </div>

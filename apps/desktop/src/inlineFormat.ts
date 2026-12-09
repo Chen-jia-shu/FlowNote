@@ -224,6 +224,14 @@ export function applyColorToElementRange(
  */
 export function htmlToInlineMarkdown(html: string): string {
   if (!html) return "";
+  if (typeof document === "undefined") {
+    return html
+      .replace(/<[^>]*>/g, "")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&")
+      .trim();
+  }
   const div = document.createElement("div");
   div.innerHTML = html;
   const runs = parseRunsFromElement(div);
