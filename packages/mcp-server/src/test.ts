@@ -1866,3 +1866,107 @@ test("v2.7.17: FLOWNOTE_READONLY cold-start surfaces manually backfilled histori
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("v2.7.21: dated headings in project notes surface in read-only cold-start datedFootprintDates and warm incremental scans without code-fence or prose false alarms", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v2721-notehead-"));
+  const prevReadOnly = process.env.FLOWNOTE_READONLY;
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "proj_note_heading";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    const oldNoteDate = "2026-11-14";
+    const secondOldDate = "2026-11-12";
+    const edit1 = new Date("2026-12-09T10:30:00+08:00");
+    const cursorBeforeEdit1 = new Date("2026-12-09T09:00:00+08:00").toISOString();
+
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 任务笔记旧日期标题测试",
+        "<!-- project-meta: created=2026-11-01T09:00 updated=2026-12-09T10:30 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [ ] 持续推进实验 <!-- id:ln_base --> <!-- created:2026-11-01 09:00 -->",
+        "",
+        "## 任务笔记",
+        `### ${oldNoteDate} 15:20 补记旧日参数`,
+        "收敛阈值改为 1e-6，并参考 2026-11-05 的历史讨论（普通正文日期不应误报）。",
+        "```markdown",
+        "### 2026-11-03 代码块里的日期标题不应误报",
+        "```",
+        "~~~text",
+        "### 2026-11-04 波浪号代码块里的日期标题不应误报",
+        "~~~",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, edit1, edit1);
+
+    // 1. Strict read-only cold start: MUST surface 2026-11-14 via datedFootprintDates, and ignore prose/code-fence dates
+    process.env.FLOWNOTE_READONLY = "true";
+    const roStore = new FlowNoteStore(tmpDir);
+    const roReport = roStore.getChangesReportSince(cursorBeforeEdit1);
+    const roProj = roReport.items.find((x) => x.kind === "project" && x.id === projId);
+    assert.ok(roProj, "Changed project must be reported in read-only cold start");
+    assert.ok(
+      roProj.datedFootprintDates?.includes(oldNoteDate),
+      "Read-only cold-start datedFootprintDates MUST include manually backfilled old dated heading in ## 任务笔记"
+    );
+    assert.ok(!roProj.datedFootprintDates?.includes("2026-11-05"), "Ordinary prose date must not be included");
+    assert.ok(!roProj.datedFootprintDates?.includes("2026-11-03"), "Backtick code-fence heading must not be included");
+    assert.ok(!roProj.datedFootprintDates?.includes("2026-11-04"), "Tilde code-fence heading must not be included");
+
+    const dayFull = roStore.getDayFull(oldNoteDate);
+    const fpGroup = dayFull.projectFootprints?.find((g) => g.projectId === projId);
+    assert.equal(fpGroup?.noteUpdate?.source, "dated_heading");
+    assert.equal(fpGroup?.noteUpdate?.ts, `${oldNoteDate} 15:20`);
+
+    // 2. Writable mode: seed baseline index, then manually backfill a second old dated heading -> must emit daily project_footprint
+    delete process.env.FLOWNOTE_READONLY;
+    const rwStore = new FlowNoteStore(tmpDir);
+    rwStore.getChangesReportSince(cursorBeforeEdit1);
+
+    const cursor2 = new Date(Date.now() + 20).toISOString();
+    while (Date.now() < new Date(cursor2).getTime() + 15) {
+      // advance clock
+    }
+    const afterBackfill = fs
+      .readFileSync(projPath, "utf8")
+      .concat(`\n### ${secondOldDate} 补记更早一天的结论\n核对曲线无误。\n`);
+    fs.writeFileSync(projPath, afterBackfill, "utf8");
+
+    const inc1 = rwStore.getChangesReportSince(cursor2);
+    const emittedOldDay = inc1.items.find((x) => x.kind === "daily" && x.id === secondOldDate);
+    assert.ok(
+      emittedOldDay,
+      "Manually backfilling a new old dated heading into ## 任务笔记 MUST emit that date in incremental get_changes_since"
+    );
+    assert.equal(
+      inc1.items.find((x) => x.kind === "daily" && x.id === oldNoteDate),
+      undefined,
+      "Unchanged previous dated heading MUST NOT be re-emitted"
+    );
+
+    // 3. Subsequent unrelated prose edit in ## 任务笔记 MUST NOT re-emit either old date
+    const cursor3 = new Date(Date.now() + 20).toISOString();
+    while (Date.now() < new Date(cursor3).getTime() + 15) {
+      // advance clock
+    }
+    fs.writeFileSync(projPath, afterBackfill.concat("\n补充一段普通说明文字，不含新标题。\n"), "utf8");
+    const inc2 = rwStore.getChangesReportSince(cursor3);
+    assert.equal(
+      inc2.items.find((x) => x.kind === "daily" && (x.id === oldNoteDate || x.id === secondOldDate)),
+      undefined,
+      "Unrelated prose edit in ## 任务笔记 MUST NOT false-alarm previously indexed old dated headings"
+    );
+  } finally {
+    if (prevReadOnly === undefined) {
+      delete process.env.FLOWNOTE_READONLY;
+    } else {
+      process.env.FLOWNOTE_READONLY = prevReadOnly;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

@@ -1107,7 +1107,8 @@ export class FlowNoteStore {
       const parentTopic = meta.topicId ? topicMetaMap.get(meta.topicId) : undefined;
 
       const notesAnchorIdx = raw.indexOf("<!-- flownote:notes-start -->");
-      const notesHdrIdx = raw.indexOf("\n## 任务笔记\n");
+      const notesHdrMatch = raw.match(/\r?\n##\s+任务笔记(?:\r?\n|$)/);
+      const notesHdrIdx = notesHdrMatch?.index ?? -1;
       const notesSplit =
         notesAnchorIdx >= 0 ? notesAnchorIdx : notesHdrIdx >= 0 ? notesHdrIdx : -1;
       const beforeNotes = notesSplit >= 0 ? raw.slice(0, notesSplit) : raw;
@@ -1116,7 +1117,7 @@ export class FlowNoteStore {
           ? raw
               .slice(notesSplit)
               .replace(/^<!--\s*flownote:notes-start\s*-->\s*/i, "")
-              .replace(/^##\s*任务笔记\s*/m, "")
+              .replace(/^\r?\n?##\s+任务笔记\s*/m, "")
               .trim()
           : "";
 
@@ -1743,14 +1744,24 @@ export class FlowNoteStore {
       const assetChanged = assetEval.modifiedChanged || assetEval.missingChanged;
       const migrationChanged = projMigrations.some((m) => m.epochMs >= sinceMs);
 
-      // Parse dated outline status lines & progress log lines using the EXACT same visible-footprint
-      // semantics as `getDayProjectFootprints`, so edits to non-displayed comments (e.g. `updated`
-      // on an already-done task) NEVER cause false old-date footprint alarms.
+      // Parse dated outline status lines, progress log lines, AND explicit dated headings in
+      // `## 任务笔记` using the EXACT same visible-footprint semantics as `getDayProjectFootprints`,
+      // so edits to non-displayed comments or ordinary prose NEVER cause false old-date alarms,
+      // while manually backfilled historical note headings always surface in incremental & read-only scans.
       const notesAnchorIdx = raw.indexOf("<!-- flownote:notes-start -->");
-      const notesHdrIdx = raw.indexOf("\n## 任务笔记\n");
+      const notesHdrMatch = raw.match(/\r?\n##\s+任务笔记(?:\r?\n|$)/);
+      const notesHdrIdx = notesHdrMatch?.index ?? -1;
       const notesSplit =
         notesAnchorIdx >= 0 ? notesAnchorIdx : notesHdrIdx >= 0 ? notesHdrIdx : -1;
       const beforeNotes = notesSplit >= 0 ? raw.slice(0, notesSplit) : raw;
+      const notesBody =
+        notesSplit >= 0
+          ? raw
+              .slice(notesSplit)
+              .replace(/^<!--\s*flownote:notes-start\s*-->\s*/i, "")
+              .replace(/^\r?\n?##\s+任务笔记\s*/m, "")
+              .trim()
+          : "";
       const logSplit = beforeNotes.indexOf("\n## 进展手记");
       const mainBody = logSplit >= 0 ? beforeNotes.slice(0, logSplit) : beforeNotes;
       const logBody = logSplit >= 0 ? beforeNotes.slice(logSplit) : "";
@@ -1889,6 +1900,100 @@ export class FlowNoteStore {
               `log|${lm[1].trim()}|${lm[2].trim()}`
             );
           }
+        }
+      }
+
+      // Scan explicit dated headings in `## 任务笔记` (skipping ``` and ~~~ code fences),
+      // mirroring `getDayProjectFootprints` so backfilled dated note headings never slip past
+      // `get_changes_since` or read-only `datedFootprintDates`.
+      if (notesBody) {
+        const refDate = new Date(stat.mtimeMs);
+        const refYear = Number(projectCreatedYmd.slice(0, 4)) || refDate.getFullYear();
+        const refYmd = formatYMD(refDate);
+        const isValidCalendarDate = (y: number, m: number, d: number): string | null => {
+          if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+          const dt = new Date(y, m - 1, d);
+          if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+          return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        };
+        const resolveYearlessHeadingDate = (m: number, d: number): string | null => {
+          const curY = refDate.getFullYear();
+          const curCand = isValidCalendarDate(curY, m, d);
+          if (curCand && curCand <= refYmd) return curCand;
+          const prevCand = isValidCalendarDate(curY - 1, m, d);
+          if (prevCand) return prevCand;
+          return isValidCalendarDate(refYear, m, d);
+        };
+
+        const mdHeadingDateRe =
+          /^#{1,4}\s+(?:\*\*)?(?:(20\d{2})[-./](\d{1,2})[-./](\d{1,2})|(\d{1,2})\.(\d{1,2})|(\d{1,2})月(\d{1,2})日)(?![0-9.])/;
+        const boldHeaderDateRe =
+          /^\*\*(?:(20\d{2})[-./](\d{1,2})[-./](\d{1,2})|(\d{1,2})\.(\d{1,2})|(\d{1,2})月(\d{1,2})日)(?![0-9.]).*\*\*$/;
+        const structuredTsDateRe =
+          /^(20\d{2})[-./](\d{1,2})[-./](\d{1,2})\s+\d{1,2}:\d{2}\s*[|｜·\-—:：]/;
+
+        let fenceChar: "`" | "~" | null = null;
+        let fenceLen = 0;
+        const latestHeadingByDate = new Map<string, { hhmm: string; heading: string }>();
+
+        for (const rawLn of notesBody.split(/\r?\n/)) {
+          const ln = rawLn.trim();
+          if (!fenceChar) {
+            const openFence = ln.match(/^(`{3,}|~{3,})/);
+            if (openFence) {
+              fenceChar = openFence[1][0] as "`" | "~";
+              fenceLen = openFence[1].length;
+              continue;
+            }
+          } else {
+            const closeFence = ln.match(/^(`{3,}|~{3,})\s*$/);
+            if (closeFence && closeFence[1][0] === fenceChar && closeFence[1].length >= fenceLen) {
+              fenceChar = null;
+              fenceLen = 0;
+            }
+            continue;
+          }
+          if (!ln) continue;
+
+          const m =
+            ln.match(mdHeadingDateRe) ||
+            ln.match(boldHeaderDateRe) ||
+            ln.match(structuredTsDateRe);
+          if (!m) continue;
+
+          let ymd: string | null = null;
+          if (m[1] && m[2] && m[3]) {
+            ymd = isValidCalendarDate(Number(m[1]), Number(m[2]), Number(m[3]));
+          } else if (m[4] && m[5]) {
+            ymd = resolveYearlessHeadingDate(Number(m[4]), Number(m[5]));
+          } else if (m[6] && m[7]) {
+            ymd = resolveYearlessHeadingDate(Number(m[6]), Number(m[7]));
+          }
+          if (!ymd) continue;
+
+          const cleaned = ln
+            .replace(/^#{1,4}\s*/, "")
+            .replace(/\*+/g, "")
+            .trim();
+          const timeMatch = cleaned.match(/(\d{2}:\d{2})/);
+          const titlePart = cleaned
+            .replace(
+              /^(?:20\d{2}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}\.\d{1,2}|\d{1,2}月\d{1,2}日)(?:\s+\d{1,2}:\d{2})?(?:\s*[（(][^）)]*[）)])?\s*[|｜·\-—:：]?\s*/,
+              ""
+            )
+            .trim();
+          latestHeadingByDate.set(ymd, {
+            hhmm: timeMatch ? timeMatch[1] : "",
+            heading: (titlePart || cleaned).slice(0, 48)
+          });
+        }
+
+        for (const [hYmd, info] of latestHeadingByDate.entries()) {
+          recordCanonicalEntry(
+            hYmd,
+            info.hhmm,
+            `note_heading|${info.hhmm ? `${hYmd} ${info.hhmm}` : hYmd}|${info.heading}`
+          );
         }
       }
 
