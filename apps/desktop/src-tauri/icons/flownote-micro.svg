@@ -1,20 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-  <title>FlowNote · 潮迹流金版（16 像素光学校正版）</title>
-  <!-- A one-pixel baseline with half-pixel centers keeps all six rows separate. -->
+  <title>FlowNote · 水泽节（16 像素透明光学校正版）</title>
   <defs>
-    <linearGradient id="gold-bg-m" x1="10%" y1="5%" x2="90%" y2="95%">
-      <stop offset="0%" stop-color="#f2cf78"/>
-      <stop offset="50%" stop-color="#d49d39"/>
-      <stop offset="100%" stop-color="#a8701a"/>
+    <linearGradient id="kan-blue-m" gradientUnits="userSpaceOnUse" x1="1.8" y1="1.6" x2="14.2" y2="9.5">
+      <stop offset="0%" stop-color="#4CC9FF"/>
+      <stop offset="52%" stop-color="#1E7BE8"/>
+      <stop offset="100%" stop-color="#0E4FA8"/>
+    </linearGradient>
+    <linearGradient id="dui-gold-m" gradientUnits="userSpaceOnUse" x1="1.6" y1="11.1" x2="14.4" y2="14.4">
+      <stop offset="0%" stop-color="#FCE496"/>
+      <stop offset="50%" stop-color="#DFA22E"/>
+      <stop offset="100%" stop-color="#A66A12"/>
     </linearGradient>
   </defs>
-  <rect width="16" height="16" rx="3.5" fill="url(#gold-bg-m)"/>
-  <g fill="none" stroke-linecap="round">
-    <g stroke="#fffaf0" stroke-width="1">
-      <path d="M3 2.5 C4.3 2.5 5.3 2.22 6.55 2.30 M9.45 2.68 C10.9 2.78 11.8 2.5 13 2.5"/>
-      <path d="M3 4.5 C4.4 4.5 5.0 4.25 6.15 4.25 C7.55 4.25 8.7 4.75 10 4.75 C11.2 4.75 11.9 4.5 13 4.5"/>
-      <path d="M3 6.5 C4.3 6.5 5.3 6.22 6.55 6.30 M9.45 6.68 C10.9 6.78 11.8 6.5 13 6.5"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="url(#kan-blue-m)" stroke-width="1.45">
+      <path d="M1.9 3.2 C3.4 1.5 5.0 1.5 6.5 3.1 M9.5 3.1 C11.0 4.6 12.6 4.4 14.1 2.4"/>
+      <path d="M1.9 5.8 C3.9 4.0 6.4 4.1 8.0 5.6 C9.6 7.1 12.1 6.9 14.1 5.1"/>
+      <path d="M1.9 8.4 C3.4 6.7 5.0 6.7 6.5 8.3 M9.5 8.3 C11.0 9.8 12.6 9.6 14.1 7.6"/>
     </g>
-    <path stroke="#1b303a" stroke-width="1" d="M3 9.5 H13 M3 11.5 H13 M3 13.5 H6.55 M9.45 13.5 H13"/>
+    <path d="M1.62 11.25 L2.42 12.08 L3.22 12.73 L4.02 13.24 L4.81 13.63 L5.61 13.91 L6.41 14.10 L7.20 14.21 L8.00 14.25 L8.80 14.21 L9.59 14.10 L10.39 13.91 L11.19 13.63 L11.98 13.24 L12.78 12.73 L13.58 12.08 L14.38 11.25" stroke="url(#dui-gold-m)" stroke-width="1.55"/>
   </g>
 </svg>

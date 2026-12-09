@@ -1,30 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
-  <title>FlowNote · 潮迹（流金版）</title>
-  <!-- A burnished gold rounded tile, three luminous tide marks above, three deep ink record lines below. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>FlowNote · 水泽节（悬链金泽）</title>
+  <!-- Transparent background: upper Kan (☵) flowing azure water waves over lower Dui (☱) single gold catenary basin. -->
   <defs>
-    <linearGradient id="gold-bg" x1="12%" y1="6%" x2="88%" y2="94%">
-      <stop offset="0%" stop-color="#f2cf78"/>
-      <stop offset="48%" stop-color="#d49d39"/>
-      <stop offset="100%" stop-color="#a8701a"/>
+    <linearGradient id="kan-blue" gradientUnits="userSpaceOnUse" x1="30" y1="26" x2="226" y2="152">
+      <stop offset="0%" stop-color="#4CC9FF"/>
+      <stop offset="52%" stop-color="#1E7BE8"/>
+      <stop offset="100%" stop-color="#0E4FA8"/>
     </linearGradient>
-    <linearGradient id="gold-rim" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#fff6d6" stop-opacity="0.72"/>
-      <stop offset="50%" stop-color="#f5d582" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#6b430a" stop-opacity="0.35"/>
+    <linearGradient id="dui-gold" gradientUnits="userSpaceOnUse" x1="26" y1="178" x2="230" y2="230">
+      <stop offset="0%" stop-color="#FCE496"/>
+      <stop offset="50%" stop-color="#DFA22E"/>
+      <stop offset="100%" stop-color="#A66A12"/>
     </linearGradient>
-    <path id="broken-tide" d="M48 59 C68 59 80 50 99 50 C103 50 107 50.6 110 51.5
-                              M146 64.1 C150 65.4 154 66 158 66 C178 66 190 59 208 59"/>
+    <filter id="soft-shadow" x="-12%" y="-12%" width="124%" height="128%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3.2" flood-color="#0a1624" flood-opacity="0.25"/>
+    </filter>
   </defs>
-  <rect width="256" height="256" rx="56" fill="url(#gold-bg)"/>
-  <rect x="2" y="2" width="252" height="252" rx="54" fill="none" stroke="url(#gold-rim)" stroke-width="3"/>
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <g stroke="#fffaf0" stroke-width="15">
-      <use xlink:href="#broken-tide"/>
-      <path d="M48 86 C68 86 80 77 99 77 C120 77 138 93 158 93 C178 93 190 86 208 86"/>
-      <use xlink:href="#broken-tide" transform="translate(0 54)"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#soft-shadow)">
+    <g stroke="url(#kan-blue)" stroke-width="20">
+      <path d="M30.0 51.25 C54.0 23.32, 80.0 23.32, 104.0 48.94 M152.0 48.94 C176.0 70.15, 202.0 65.95, 226.0 38.86"/>
+      <path d="M30.0 92.62 C62.0 63.64, 102 65.95, 128 89.68 C154 112.78, 194.0 110.05, 226.0 81.28"/>
+      <path d="M30.0 135.25 C54.0 107.32, 80.0 107.32, 104.0 132.94 M152.0 132.94 C176.0 154.15, 202.0 149.95, 226.0 122.86"/>
     </g>
-    <g stroke="#1b303a" stroke-width="14">
-      <path d="M48 148 H208 M48 176 H208 M48 204 H110 M146 204 H208"/>
-    </g>
+    <path d="M26.00 180.00 L32.38 187.04 L38.75 193.30 L45.12 198.84 L51.50 203.75 L57.88 208.07 L64.25 211.87 L70.62 215.17 L77.00 218.03 L83.38 220.48 L89.75 222.55 L96.12 224.25 L102.50 225.62 L108.88 226.67 L115.25 227.41 L121.62 227.85 L128.00 228.00 L134.38 227.85 L140.75 227.41 L147.12 226.67 L153.50 225.62 L159.88 224.25 L166.25 222.55 L172.62 220.48 L179.00 218.03 L185.38 215.17 L191.75 211.87 L198.12 208.07 L204.50 203.75 L210.88 198.84 L217.25 193.30 L223.62 187.04 L230.00 180.00" stroke="url(#dui-gold)" stroke-width="21"/>
   </g>
 </svg>
