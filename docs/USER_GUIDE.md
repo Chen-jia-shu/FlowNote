@@ -59,17 +59,19 @@ FlowNote 提供 **两种 AI 玩法**，彼此独立、按需选用：
 
 ```text
 你已通过 flownote MCP 接入我的本地 FlowNote 笔记系统。请遵守以下协作规范：
-1. 先调用 get_server_info 确认当前数据目录与版本；需要了解近期动态时调用 get_week_notes 或 get_changes_since，不要猜路径。
-2. 临时日常事务用 append_note / append_subtask 记到指定日期的 Time Flow；当天复盘或总结用 append_daily_note 写入当日随记，不要混进待办列表。
-3. 跨天项目操作先调用 list_projects 和 get_project 确认目标 projectId 与 lineId，再用 add_project_item / update_project_item / set_project_item_memo / append_project_log / append_project_note 精准更新，不要覆盖我原有的笔记内容。
-4. 勾选任务状态时使用三态语义：todo（未开始）、doing（推进中）、done（已完成）；删除大纲条目（delete_project_item）前先向我确认。
-5. 每次批量整理或写入后，向我汇报改了哪个日期/哪个长任务以及具体条目。
+1. 先调用 get_server_info 确认当前数据目录与版本；了解近期进度优先用 get_week_notes、get_day_full 或 get_changes_since。
+2. 临时日常事务用 append_note / append_subtask 记到对应日期的 Time Flow；当天复盘用 append_daily_note 写入当日随记，不要混进待办列表。
+3. 课题与长任务管理：
+   - 建课题/长任务、归档、移入课题或调整课题看板泳道，使用 create_topic / create_project / archive_project / move_task_to_topic / manage_topic_queues；
+   - 更新已有长任务前先调用 list_projects 和 get_project 获取准确 projectId 与 lineId，再用 add_project_item / update_project_item / set_project_item_memo / append_project_log / append_project_note 精准更新，不要覆写原有笔记。
+4. 任务状态使用三态语义：todo（未开始）、doing（推进中）、done（已完成）；调用 delete_project 或 delete_project_item 删除前先向我确认。
+5. 每次批量整理或写入后，向我汇报改了哪个日期/哪个课题/哪个长任务以及具体条目。
 ```
 
 **常用一句话召唤 AI 操控示例**：
-- *「帮我把今天 Time Flow 和各长任务的推进整理成一份本周周报草稿，并追加到今天的每日笔记里。」*
+- *「帮我新建一个名为『热输运论文投稿』的靛蓝色课题，下面建两条长任务『补算图 3』和『回复审稿意见』，再加一个『待审稿人复核』的泳道。」*
+- *「把今天的 Time Flow 和各长任务推进整理成一份本周周报草稿，并追加到今天的每日笔记里。」*
 - *「查一下我所有关于 XX 项目的未完成待办，把第 2 条标为推进中，并给它补一条行级随记记录今天的测试参数。」*
-- *「按 `get_changes_since` 拉取我昨天 18:00 之后的全部变动，检查图片附件是否完整（`verify_assets`），给我出一份增量清单。」*
 
 ---
 
@@ -78,7 +80,7 @@ FlowNote 提供 **两种 AI 玩法**，彼此独立、按需选用：
 | 类别 | 当前支持情况 | 说明 |
 | :--- | :--- | :--- |
 | **日常 Time Flow 全读写** | **完全支持** | 读周/日、全文搜索、追加主项/最高 10 级子项、三态勾选（`todo/doing/done`）、改字、追加每日随记 |
+| **课题与长任务全生命周期管理** | **完全支持** | `create_topic`、`create_project`、`archive_project`、`delete_project`（软删入 30 天回收站且保留足迹）、`move_task_to_topic`、`manage_topic_queues`（增改删泳道、固定任务、调高度与横滚、重置自动分类），桌面端自动热刷新 |
 | **长任务内容全读写** | **完全支持** | 列出课题与长任务、读取详情、增/改/删大纲条目、读写行级随记、追加进展手记与任务笔记 |
-| **知识库增量同步与验收** | **完全支持** | `get_day_full`、`get_changes_since`（含删除/迁移/历史补记日期）、`verify_assets` 附件哈希校验、严格只读模式 |
-| **新建 / 归档 / 删除课题或长任务** | **尚未封装为 MCP 工具** | 目前需在软件界面点击操作（或由具备本地文件权限的 Agent 直接按规范读写 `projects/*.md`） |
-| **看板泳道拖拽 / 界面外观与窗口控制** | **不支持通过 MCP 操控** | 主题切换、磨砂度、字号调节、贴边折叠/置顶、弹出独立窗口、看板拖拽排布等纯 UI 操作目前由用户自己在桌面端控制 |
+| **知识库增量同步与验收** | **完全支持** | `get_day_full`、`get_changes_since`（含删除/迁移/历史任务与笔记日期标题补记）、`verify_assets` 附件哈希校验、严格只读模式 |
+| **纯 UI 与窗口外观操控** | **暂不支持通过 MCP 操控** | 切换主题、调磨砂度、改字号、贴边折叠/置顶、弹独立长任务窗等桌面交互由用户自己在界面控制 |

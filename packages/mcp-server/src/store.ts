@@ -3255,4 +3255,653 @@ export class FlowNoteStore {
     this.recordProjectNoteFootprint(id, meta.title || id, body, now);
     return { id, appended: body };
   }
+
+  private resolveTopicColorInput(rawColor?: string): string | undefined {
+    if (!rawColor || !rawColor.trim()) return undefined;
+    const c = rawColor.trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(c)) return c.toLowerCase();
+    const presets: Record<string, string> = {
+      jade: "#3f8f63",
+      indigo: "#4f78c4",
+      amber: "#c98a2e",
+      plum: "#8d5bb8",
+      cinnabar: "#c45a5a",
+      teal: "#2f9499",
+      cobalt: "#3865e5",
+      tangerine: "#df5708",
+      berry: "#d81b60",
+      sprout: "#75871e",
+      linen: "#8c6244",
+      mica: "#6e7885"
+    };
+    return presets[c.toLowerCase()];
+  }
+
+  private patchProjectMetaFlags(
+    raw: string,
+    patch: {
+      archived?: boolean;
+      topicId?: string | null;
+      color?: string | null;
+      kind?: "topic" | "task";
+    },
+    now: Date = new Date()
+  ): string {
+    const updVal = this.formatNowIsoMinute(now);
+    const metaRe = /(<!--\s*project-meta:)([^>]*?)(-->)/;
+    const buildBody = (origBody: string): string => {
+      let body = origBody.trim();
+      const setOrRemove = (key: string, val: string | null | undefined) => {
+        if (val === undefined) return;
+        const re = new RegExp(`(?:^|\\s)${key}=[^\\s>]+`, "g");
+        body = body.replace(re, "").trim();
+        if (val !== null && val !== "") {
+          body = `${body} ${key}=${val}`.trim();
+        }
+      };
+      setOrRemove("updated", updVal);
+      if (patch.archived !== undefined) {
+        setOrRemove("archived", patch.archived ? "true" : "false");
+      }
+      if (patch.kind !== undefined) {
+        setOrRemove("kind", patch.kind === "topic" ? "topic" : null);
+      }
+      if (patch.topicId !== undefined) {
+        setOrRemove("topic", patch.topicId);
+      }
+      if (patch.color !== undefined) {
+        setOrRemove("color", patch.color);
+      }
+      return body;
+    };
+    if (metaRe.test(raw)) {
+      return raw.replace(metaRe, (_full, open, body, close) => `${open} ${buildBody(body)} ${close}`);
+    }
+    const createdVal = this.formatNowIsoMinute(now);
+    const base = `created=${createdVal} archived=${patch.archived ? "true" : "false"}`;
+    const metaLine = `<!-- project-meta: ${buildBody(base)} -->`;
+    const lines = raw.replace(/\r\n/g, "\n").split("\n");
+    if (lines.length > 0 && lines[0].startsWith("# ")) {
+      lines.splice(1, 0, metaLine);
+      return lines.join("\n");
+    }
+    return `${metaLine}\n${raw}`;
+  }
+
+  private readSettingsJson(): Record<string, any> {
+    const settingsPath = path.join(this.metaDir, "settings.json");
+    if (!fs.existsSync(settingsPath)) return {};
+    try {
+      const parsed = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private writeSettingsJson(settings: Record<string, any>): void {
+    this.ensureDirs();
+    const settingsPath = path.join(this.metaDir, "settings.json");
+    this.atomicWrite(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+  }
+
+  private cleanupTaskFromTopicQueues(taskId: string, topicId?: string): void {
+    const settings = this.readSettingsJson();
+    const layouts = settings.topicQueueLayouts;
+    if (!layouts || typeof layouts !== "object") return;
+    let changed = false;
+    const targetTopics = topicId ? [topicId] : Object.keys(layouts);
+    for (const tid of targetTopics) {
+      const layout = layouts[tid];
+      if (!layout || typeof layout !== "object") continue;
+      if (layout.manualAssignments && taskId in layout.manualAssignments) {
+        delete layout.manualAssignments[taskId];
+        changed = true;
+      }
+      if (layout.cardColors && taskId in layout.cardColors) {
+        delete layout.cardColors[taskId];
+        changed = true;
+      }
+      if (Array.isArray(layout.queues)) {
+        for (const q of layout.queues) {
+          if (Array.isArray(q.taskIds) && q.taskIds.includes(taskId)) {
+            q.taskIds = q.taskIds.filter((x: string) => x !== taskId);
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) {
+      this.writeSettingsJson(settings);
+    }
+  }
+
+  public createTopic(opts: {
+    title: string;
+    color?: string;
+    notes?: string;
+    id?: string;
+  }): { id: string; title: string; color: string; filePath: string } {
+    this.ensureDirs();
+    const title = opts.title.replace(/\r?\n/g, " ").trim();
+    if (!title) throw new Error("Topic title cannot be empty.");
+    const id =
+      opts.id && opts.id.trim()
+        ? opts.id.trim()
+        : `topic_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    if (!/^[a-zA-Z0-9_-]{2,64}$/.test(id)) {
+      throw new Error(`Invalid topic id: ${id}`);
+    }
+    const filePath = this.projectPath(id);
+    if (fs.existsSync(filePath)) {
+      throw new Error(`Topic or project already exists with id: ${id}`);
+    }
+    const color = this.resolveTopicColorInput(opts.color) || "#3f8f63";
+    const now = new Date();
+    const createdToken = this.formatNowIsoMinute(now);
+    const parts: string[] = [
+      `# ${title}`,
+      `<!-- project-meta: created=${createdToken} archived=false kind=topic color=${color} -->`,
+      "",
+      "## 任务大纲"
+    ];
+    if (opts.notes && opts.notes.trim()) {
+      parts.push("", "<!-- flownote:notes-start -->", "## 任务笔记", "", opts.notes.replace(/\r\n/g, "\n").trimEnd());
+    }
+    const raw = `${parts.join("\n")}\n`;
+    this.recordHistory("create_topic", id, "", raw);
+    this.atomicWrite(filePath, raw);
+    return { id, title, color, filePath };
+  }
+
+  public createProject(opts: {
+    title: string;
+    topicIdOrTitle?: string;
+    items?: Array<string | { text: string; status?: "todo" | "doing" | "done"; indent?: number }>;
+    notes?: string;
+    color?: string;
+    rootLineMode?: "todo" | "numbered";
+    id?: string;
+  }): { id: string; title: string; topicId?: string; itemCount: number; filePath: string } {
+    this.ensureDirs();
+    const title = opts.title.replace(/\r?\n/g, " ").trim();
+    if (!title) throw new Error("Project title cannot be empty.");
+    const id =
+      opts.id && opts.id.trim()
+        ? opts.id.trim()
+        : `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    if (!/^[a-zA-Z0-9_-]{2,64}$/.test(id)) {
+      throw new Error(`Invalid project id: ${id}`);
+    }
+    const filePath = this.projectPath(id);
+    if (fs.existsSync(filePath)) {
+      throw new Error(`Project already exists with id: ${id}`);
+    }
+
+    let resolvedTopicId: string | undefined;
+    if (opts.topicIdOrTitle && opts.topicIdOrTitle.trim()) {
+      const parent = this.getProject(opts.topicIdOrTitle.trim());
+      const pMeta = parseProjectMetaFlags(parent.content);
+      if (pMeta.kind !== "topic") {
+        throw new Error(`Target "${parent.id}" is not a topic (kind=topic).`);
+      }
+      resolvedTopicId = parent.id;
+    }
+
+    const color = this.resolveTopicColorInput(opts.color);
+    const now = new Date();
+    const createdToken = this.formatNowIsoMinute(now);
+    const stampSpace = createdToken.replace("T", " ");
+    const topicToken = resolvedTopicId ? ` topic=${resolvedTopicId}` : "";
+    const colorToken = color ? ` color=${color}` : "";
+    const rootModeToken = opts.rootLineMode === "numbered" ? " rootMode=numbered" : "";
+
+    const parts: string[] = [
+      `# ${title}`,
+      `<!-- project-meta: created=${createdToken} archived=false${topicToken}${colorToken}${rootModeToken} -->`,
+      "",
+      "## 任务大纲"
+    ];
+
+    const outlineItems = opts.items || [];
+    let itemCount = 0;
+    for (const rawItem of outlineItems) {
+      const text = (typeof rawItem === "string" ? rawItem : rawItem.text).replace(/\r?\n/g, " ").trim();
+      if (!text) continue;
+      const status = typeof rawItem === "string" ? "todo" : rawItem.status || "todo";
+      const indent =
+        typeof rawItem === "string" ? 0 : Math.max(0, Math.min(9, Math.floor(rawItem.indent ?? 0)));
+      const box = status === "done" ? "x" : status === "doing" ? "-" : " ";
+      const lineId = `l_${Math.random().toString(36).slice(2, 10)}`;
+      const statusMeta =
+        status === "done"
+          ? ` <!-- done:${stampSpace} -->`
+          : status === "doing"
+            ? ` <!-- doing:${stampSpace} -->`
+            : "";
+      parts.push(
+        `${"  ".repeat(indent)}- [${box}] ${text} <!-- id:${lineId} --> <!-- created:${stampSpace} -->${statusMeta}`
+      );
+      itemCount += 1;
+    }
+
+    if (opts.notes && opts.notes.trim()) {
+      parts.push("", "<!-- flownote:notes-start -->", "## 任务笔记", "", opts.notes.replace(/\r\n/g, "\n").trimEnd());
+    }
+    const raw = `${parts.join("\n")}\n`;
+    this.recordHistory("create_project", id, "", raw);
+    this.atomicWrite(filePath, raw);
+    return { id, title, ...(resolvedTopicId ? { topicId: resolvedTopicId } : {}), itemCount, filePath };
+  }
+
+  public archiveProject(
+    idOrTitle: string,
+    archived = true
+  ): { id: string; title: string; archived: boolean } {
+    const { id, content: prevRaw } = this.getProject(idOrTitle);
+    const meta = parseProjectMetaFlags(prevRaw);
+    const now = new Date();
+    const nextRaw = this.patchProjectMetaFlags(prevRaw, { archived }, now);
+    this.recordHistory("archive_project", id, prevRaw, nextRaw);
+    this.atomicWrite(this.projectPath(id), nextRaw);
+    return { id, title: meta.title || id, archived };
+  }
+
+  public moveTaskToTopic(
+    projectIdOrTitle: string,
+    topicIdOrTitle: string | null
+  ): { id: string; title: string; prevTopicId?: string; topicId?: string; topicTitle?: string } {
+    const { id, content: prevRaw } = this.getProject(projectIdOrTitle);
+    const meta = parseProjectMetaFlags(prevRaw);
+    if (meta.kind === "topic") {
+      throw new Error(`Cannot move topic "${meta.title || id}" (${id}) inside another topic.`);
+    }
+
+    let nextTopicId: string | null = null;
+    let nextTopicTitle: string | undefined;
+    if (topicIdOrTitle && topicIdOrTitle.trim()) {
+      const targetTopic = this.getProject(topicIdOrTitle.trim());
+      const tMeta = parseProjectMetaFlags(targetTopic.content);
+      if (tMeta.kind !== "topic") {
+        throw new Error(`Target "${targetTopic.id}" is not a topic (kind=topic).`);
+      }
+      nextTopicId = targetTopic.id;
+      nextTopicTitle = tMeta.title || targetTopic.id;
+    }
+
+    const now = new Date();
+    const nextRaw = this.patchProjectMetaFlags(prevRaw, { topicId: nextTopicId }, now);
+    this.recordHistory("move_task_to_topic", id, prevRaw, nextRaw);
+    this.atomicWrite(this.projectPath(id), nextRaw);
+
+    if (meta.topicId && meta.topicId !== nextTopicId) {
+      this.cleanupTaskFromTopicQueues(id, meta.topicId);
+    }
+
+    return {
+      id,
+      title: meta.title || id,
+      ...(meta.topicId ? { prevTopicId: meta.topicId } : {}),
+      ...(nextTopicId ? { topicId: nextTopicId, topicTitle: nextTopicTitle } : {})
+    };
+  }
+
+  public deleteProject(idOrTitle: string): {
+    id: string;
+    title: string;
+    kind: "topic" | "task";
+    trashKey: string;
+    detachedChildIds: string[];
+  } {
+    this.ensureDirs();
+    const { id, content: raw } = this.getProject(idOrTitle);
+    const meta = parseProjectMetaFlags(raw);
+    const title = meta.title || id;
+    const isTopic = meta.kind === "topic";
+    const filePath = this.projectPath(id);
+    const now = new Date();
+    const epochMs = now.getTime();
+    const deletedAt = now.toISOString();
+    const trashKey = `${id}__${epochMs}`;
+    const trashDir = path.join(this.metaDir, "trash");
+    fs.mkdirSync(trashDir, { recursive: true });
+
+    // 1. Soft-delete Markdown + metadata into .flownote/trash/ (100% compatible with desktop Trash UI)
+    const preview = raw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((t) => t && !t.startsWith("#") && !t.startsWith("<!--"))
+      .slice(0, 2)
+      .join(" · ")
+      .slice(0, 120);
+    this.atomicWrite(path.join(trashDir, `${trashKey}.md`), raw);
+    this.atomicWrite(
+      path.join(trashDir, `${trashKey}.json`),
+      `${JSON.stringify({ trashKey, id, title, deletedAt, epochMs, preview }, null, 2)}\n`
+    );
+
+    // 2. Backup & strip this project's slice from .flownote/footprints.json
+    const fpMap = this.loadFootprintsMap() as Record<string, Record<string, any>>;
+    const savedSlice: Record<string, any> = {};
+    let fpChanged = false;
+    for (const [dKey, bucket] of Object.entries(fpMap)) {
+      if (bucket && typeof bucket === "object" && id in bucket) {
+        savedSlice[dKey] = bucket[id];
+        delete bucket[id];
+        fpChanged = true;
+        if (Object.keys(bucket).length === 0) {
+          delete fpMap[dKey];
+        }
+      }
+    }
+    if (Object.keys(savedSlice).length > 0) {
+      this.atomicWrite(
+        path.join(trashDir, `${trashKey}.footprints`),
+        `${JSON.stringify(savedSlice, null, 2)}\n`
+      );
+    }
+    if (fpChanged) {
+      this.atomicWrite(this.footprintsPath, `${JSON.stringify(fpMap, null, 2)}\n`);
+    }
+
+    // 3. If deleting a Topic, detach child tasks cleanly (never delete child tasks)
+    const detachedChildIds: string[] = [];
+    if (isTopic) {
+      for (const f of fs.readdirSync(this.projectsDir).filter((n) => n.endsWith(".md"))) {
+        const cid = f.slice(0, -3);
+        if (cid === id) continue;
+        const cPath = path.join(this.projectsDir, f);
+        const cRaw = fs.readFileSync(cPath, "utf8");
+        const cMeta = parseProjectMetaFlags(cRaw);
+        if (cMeta.topicId === id) {
+          const updatedChild = this.patchProjectMetaFlags(cRaw, { topicId: null }, now);
+          this.recordHistory("detach_child_on_topic_delete", cid, cRaw, updatedChild);
+          this.atomicWrite(cPath, updatedChild);
+          detachedChildIds.push(cid);
+        }
+      }
+      const settings = this.readSettingsJson();
+      if (settings.topicQueueLayouts && id in settings.topicQueueLayouts) {
+        delete settings.topicQueueLayouts[id];
+        this.writeSettingsJson(settings);
+      }
+    } else {
+      this.cleanupTaskFromTopicQueues(id, meta.topicId);
+    }
+
+    // 4. Record in deletions.jsonl & remove active Markdown file
+    fs.appendFileSync(
+      this.deletionsLogPath,
+      `${JSON.stringify({
+        ts: deletedAt,
+        epochMs,
+        kind: "project",
+        id,
+        title,
+        trashKey,
+        reason: "deleted_by_mcp"
+      })}\n`,
+      "utf8"
+    );
+    this.recordHistory("delete_project", id, raw, "");
+    fs.unlinkSync(filePath);
+
+    return {
+      id,
+      title,
+      kind: isTopic ? "topic" : "task",
+      trashKey,
+      detachedChildIds
+    };
+  }
+
+  public manageTopicQueues(
+    topicIdOrTitle: string,
+    opts: {
+      action:
+        | "inspect"
+        | "add_queue"
+        | "rename_queue"
+        | "delete_queue"
+        | "move_task"
+        | "reset_auto"
+        | "set_layout";
+      queueIdOrName?: string;
+      name?: string;
+      color?: string;
+      taskIdOrTitle?: string;
+      beforeTaskIdOrTitle?: string;
+      laneHeight?: number;
+      horizontalMode?: "fit" | "scroll";
+    }
+  ): {
+    topicId: string;
+    topicTitle: string;
+    action: string;
+    layout: {
+      categoryVersion: 1;
+      queues: Array<{
+        id: string;
+        name: string;
+        color: string;
+        activityRule?: "sustained" | "recent" | "quiet";
+        width?: number;
+        taskIds: string[];
+      }>;
+      manualAssignments: Record<string, string>;
+      cardColors?: Record<string, string>;
+      laneHeight?: number;
+      horizontalMode?: "fit" | "scroll";
+    };
+    childTasks: Array<{ id: string; title: string; pinnedQueueId?: string }>;
+  } {
+    const topic = this.getProject(topicIdOrTitle);
+    const tMeta = parseProjectMetaFlags(topic.content);
+    if (tMeta.kind !== "topic") {
+      throw new Error(`Target "${topic.id}" is not a topic (kind=topic).`);
+    }
+    const topicId = topic.id;
+    const topicTitle = tMeta.title || topicId;
+
+    const childTasksRaw: Array<{ id: string; title: string }> = [];
+    for (const f of fs.readdirSync(this.projectsDir).filter((n) => n.endsWith(".md")).sort()) {
+      const cid = f.slice(0, -3);
+      if (cid === topicId) continue;
+      const cRaw = fs.readFileSync(path.join(this.projectsDir, f), "utf8");
+      const cMeta = parseProjectMetaFlags(cRaw);
+      if (cMeta.topicId === topicId && !cMeta.archived) {
+        childTasksRaw.push({ id: cid, title: cMeta.title || cid });
+      }
+    }
+
+    const settings = this.readSettingsJson();
+    const allLayouts: Record<string, any> =
+      settings.topicQueueLayouts && typeof settings.topicQueueLayouts === "object"
+        ? { ...settings.topicQueueLayouts }
+        : {};
+
+    const defaultQueues = () => [
+      {
+        id: "activity_sustained",
+        name: "最活跃任务",
+        color: "#28715d",
+        activityRule: "sustained" as const,
+        taskIds: [] as string[]
+      },
+      {
+        id: "activity_recent",
+        name: "一般活跃任务",
+        color: "#386ab0",
+        activityRule: "recent" as const,
+        taskIds: [] as string[]
+      },
+      {
+        id: "activity_quiet",
+        name: "待启动",
+        color: "#956914",
+        activityRule: "quiet" as const,
+        taskIds: [] as string[]
+      }
+    ];
+
+    const existing = allLayouts[topicId];
+    const layout: {
+      categoryVersion: 1;
+      queues: Array<{
+        id: string;
+        name: string;
+        color: string;
+        activityRule?: "sustained" | "recent" | "quiet";
+        width?: number;
+        taskIds: string[];
+      }>;
+      manualAssignments: Record<string, string>;
+      cardColors?: Record<string, string>;
+      laneHeight?: number;
+      horizontalMode?: "fit" | "scroll";
+    } = {
+      categoryVersion: 1,
+      queues:
+        existing && Array.isArray(existing.queues) && existing.queues.length > 0
+          ? existing.queues.map((q: any) => ({
+              id: String(q.id),
+              name: String(q.name ?? ""),
+              color: String(q.color || "#3f8f63"),
+              ...(q.activityRule ? { activityRule: q.activityRule } : {}),
+              ...(typeof q.width === "number" ? { width: q.width } : {}),
+              taskIds: Array.isArray(q.taskIds) ? q.taskIds.map(String) : []
+            }))
+          : defaultQueues(),
+      manualAssignments:
+        existing && existing.manualAssignments && typeof existing.manualAssignments === "object"
+          ? { ...existing.manualAssignments }
+          : {},
+      ...(existing?.cardColors && typeof existing.cardColors === "object"
+        ? { cardColors: { ...existing.cardColors } }
+        : {}),
+      ...(typeof existing?.laneHeight === "number" ? { laneHeight: existing.laneHeight } : {}),
+      ...(existing?.horizontalMode === "fit" || existing?.horizontalMode === "scroll"
+        ? { horizontalMode: existing.horizontalMode }
+        : {})
+    };
+
+    const findQueue = (qKey?: string) => {
+      const needle = (qKey || "").trim();
+      if (!needle) return undefined;
+      const lower = needle.toLowerCase();
+      return (
+        layout.queues.find((q) => q.id === needle) ||
+        layout.queues.find((q) => q.name.trim().toLowerCase() === lower) ||
+        layout.queues.find((q) => q.name.trim().toLowerCase().includes(lower))
+      );
+    };
+
+    const resolveChildTask = (tKey?: string) => {
+      const needle = (tKey || "").trim();
+      if (!needle) return undefined;
+      const lower = needle.toLowerCase();
+      return (
+        childTasksRaw.find((t) => t.id === needle) ||
+        childTasksRaw.find((t) => t.title.toLowerCase() === lower) ||
+        childTasksRaw.find((t) => t.title.toLowerCase().includes(lower))
+      );
+    };
+
+    let dirty = false;
+
+    if (opts.action === "add_queue") {
+      const name = (opts.name || "").trim();
+      if (!name) throw new Error("Queue name cannot be empty for add_queue.");
+      const color = this.resolveTopicColorInput(opts.color) || "#3f8f63";
+      const qid = `q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      layout.queues.push({ id: qid, name, color, taskIds: [] });
+      dirty = true;
+    } else if (opts.action === "rename_queue") {
+      const target = findQueue(opts.queueIdOrName);
+      if (!target) throw new Error(`Queue not found: ${opts.queueIdOrName || "(empty)"}`);
+      if (opts.name !== undefined) {
+        target.name = opts.name.trim();
+        dirty = true;
+      }
+      const nextColor = this.resolveTopicColorInput(opts.color);
+      if (nextColor) {
+        target.color = nextColor;
+        dirty = true;
+      }
+    } else if (opts.action === "delete_queue") {
+      if (layout.queues.length <= 1) {
+        throw new Error("Cannot delete the last remaining queue in a topic.");
+      }
+      const target = findQueue(opts.queueIdOrName);
+      if (!target) throw new Error(`Queue not found: ${opts.queueIdOrName || "(empty)"}`);
+      layout.queues = layout.queues.filter((q) => q.id !== target.id);
+      for (const [tid, qid] of Object.entries(layout.manualAssignments)) {
+        if (qid === target.id) {
+          delete layout.manualAssignments[tid];
+        }
+      }
+      dirty = true;
+    } else if (opts.action === "move_task") {
+      const task = resolveChildTask(opts.taskIdOrTitle);
+      if (!task) {
+        throw new Error(
+          `Child task "${opts.taskIdOrTitle || "(empty)"}" not found inside topic "${topicTitle}" (${topicId}).`
+        );
+      }
+      const targetQ = findQueue(opts.queueIdOrName);
+      if (!targetQ) {
+        throw new Error(`Target queue not found: ${opts.queueIdOrName || "(empty)"}`);
+      }
+      for (const q of layout.queues) {
+        q.taskIds = q.taskIds.filter((x) => x !== task.id);
+      }
+      const beforeTask = opts.beforeTaskIdOrTitle
+        ? resolveChildTask(opts.beforeTaskIdOrTitle)
+        : undefined;
+      if (beforeTask && targetQ.taskIds.includes(beforeTask.id)) {
+        const idx = targetQ.taskIds.indexOf(beforeTask.id);
+        targetQ.taskIds.splice(idx, 0, task.id);
+      } else {
+        targetQ.taskIds.push(task.id);
+      }
+      layout.manualAssignments[task.id] = targetQ.id;
+      dirty = true;
+    } else if (opts.action === "reset_auto") {
+      if (opts.taskIdOrTitle && opts.taskIdOrTitle.trim()) {
+        const task = resolveChildTask(opts.taskIdOrTitle);
+        if (!task) throw new Error(`Child task not found: ${opts.taskIdOrTitle}`);
+        delete layout.manualAssignments[task.id];
+      } else {
+        layout.manualAssignments = {};
+      }
+      dirty = true;
+    } else if (opts.action === "set_layout") {
+      if (typeof opts.laneHeight === "number" && Number.isFinite(opts.laneHeight)) {
+        layout.laneHeight = Math.max(120, Math.min(520, Math.round(opts.laneHeight)));
+        dirty = true;
+      }
+      if (opts.horizontalMode === "fit" || opts.horizontalMode === "scroll") {
+        layout.horizontalMode = opts.horizontalMode;
+        dirty = true;
+      }
+    }
+
+    if (dirty) {
+      allLayouts[topicId] = layout;
+      settings.topicQueueLayouts = allLayouts;
+      this.writeSettingsJson(settings);
+    }
+
+    return {
+      topicId,
+      topicTitle,
+      action: opts.action,
+      layout,
+      childTasks: childTasksRaw.map((t) => ({
+        id: t.id,
+        title: t.title,
+        ...(layout.manualAssignments[t.id] ? { pinnedQueueId: layout.manualAssignments[t.id] } : {})
+      }))
+    };
+  }
 }

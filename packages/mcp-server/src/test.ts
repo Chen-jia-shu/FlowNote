@@ -1970,3 +1970,122 @@ test("v2.7.21: dated headings in project notes surface in read-only cold-start d
   }
 });
 
+test("v2.7.22: project/topic structure management tools (create_topic, create_project, archive_project, move_task_to_topic, manage_topic_queues, delete_project)", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v2722-struct-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+
+    // 1. createTopic & createProject inside topic
+    const topic1 = store.createTopic({
+      title: "声子与热输运课题",
+      color: "indigo",
+      notes: "总纲说明：统一整理计算与实验结果。"
+    });
+    assert.equal(topic1.color, "#4f78c4");
+    const topic2 = store.createTopic({ title: "备选新课题", color: "#c98a2e" });
+
+    const task1 = store.createProject({
+      title: "低温电导拟合",
+      topicIdOrTitle: topic1.id,
+      items: [
+        { text: "准备原始数据", status: "done" },
+        { text: "拟合散射率", status: "doing" },
+        "核对单位换算"
+      ],
+      notes: "初始拟合脚本在 `scripts/fit.py`"
+    });
+    assert.equal(task1.topicId, topic1.id);
+    assert.equal(task1.itemCount, 3);
+
+    const listed = store.listProjects();
+    const listedTopic = listed.find((p) => p.id === topic1.id);
+    const listedTask = listed.find((p) => p.id === task1.id);
+    assert.equal(listedTopic?.kind, "topic");
+    assert.equal(listedTask?.topicId, topic1.id);
+    assert.equal(listedTask?.doneCount, 1);
+    assert.equal(listedTask?.doingCount, 1);
+    assert.equal(listedTask?.totalTodos, 3);
+
+    // 2. manageTopicQueues: add_queue, move_task, rename_queue, set_layout, reset_auto, delete_queue
+    const addedQ = store.manageTopicQueues(topic1.id, {
+      action: "add_queue",
+      name: "待投稿核验",
+      color: "plum"
+    });
+    const customQ = addedQ.layout.queues.find((q) => q.name === "待投稿核验");
+    assert.ok(customQ, "Custom queue must be added to topicQueueLayouts");
+    assert.equal(customQ.color, "#8d5bb8");
+
+    const movedQ = store.manageTopicQueues(topic1.id, {
+      action: "move_task",
+      taskIdOrTitle: task1.id,
+      queueIdOrName: "待投稿核验"
+    });
+    assert.equal(movedQ.layout.manualAssignments[task1.id], customQ.id);
+    assert.ok(movedQ.layout.queues.find((q) => q.id === customQ.id)?.taskIds.includes(task1.id));
+
+    const renamedQ = store.manageTopicQueues(topic1.id, {
+      action: "rename_queue",
+      queueIdOrName: customQ.id,
+      name: "终稿复核"
+    });
+    assert.equal(renamedQ.layout.queues.find((q) => q.id === customQ.id)?.name, "终稿复核");
+
+    const layoutUpdated = store.manageTopicQueues(topic1.id, {
+      action: "set_layout",
+      laneHeight: 320,
+      horizontalMode: "scroll"
+    });
+    assert.equal(layoutUpdated.layout.laneHeight, 320);
+    assert.equal(layoutUpdated.layout.horizontalMode, "scroll");
+
+    const resetAuto = store.manageTopicQueues(topic1.id, {
+      action: "reset_auto",
+      taskIdOrTitle: task1.id
+    });
+    assert.equal(resetAuto.layout.manualAssignments[task1.id], undefined);
+
+    // Re-pin then move task to topic2 -> verify old topic1 queue pin is cleaned automatically
+    store.manageTopicQueues(topic1.id, {
+      action: "move_task",
+      taskIdOrTitle: task1.id,
+      queueIdOrName: customQ.id
+    });
+    const movedTopic = store.moveTaskToTopic(task1.id, topic2.id);
+    assert.equal(movedTopic.prevTopicId, topic1.id);
+    assert.equal(movedTopic.topicId, topic2.id);
+    const inspectedAfterMove = store.manageTopicQueues(topic1.id, { action: "inspect" });
+    assert.equal(inspectedAfterMove.layout.manualAssignments[task1.id], undefined);
+
+    const deletedQ = store.manageTopicQueues(topic1.id, {
+      action: "delete_queue",
+      queueIdOrName: customQ.id
+    });
+    assert.equal(deletedQ.layout.queues.find((q) => q.id === customQ.id), undefined);
+
+    // 3. archiveProject (archive then unarchive)
+    store.archiveProject(task1.id, true);
+    assert.equal(store.listProjects(false).find((p) => p.id === task1.id), undefined);
+    assert.equal(store.listProjects(true).find((p) => p.id === task1.id)?.archived, true);
+    store.archiveProject(task1.id, false);
+    assert.equal(store.listProjects(false).find((p) => p.id === task1.id)?.archived, false);
+
+    // 4. deleteProject on Topic2 detaches child task1 (never deletes task1) & soft-deletes Topic2 with footprints into .flownote/trash/
+    store.appendProjectNote(topic2.id, "记录一条课题总笔记以生成足迹");
+    const delTopicRes = store.deleteProject(topic2.id);
+    assert.equal(delTopicRes.kind, "topic");
+    assert.deepEqual(delTopicRes.detachedChildIds, [task1.id]);
+    assert.equal(fs.existsSync(path.join(store.projectsDir, `${topic2.id}.md`)), false);
+    assert.equal(fs.existsSync(path.join(store.metaDir, "trash", `${delTopicRes.trashKey}.md`)), true);
+    assert.equal(fs.existsSync(path.join(store.metaDir, "trash", `${delTopicRes.trashKey}.json`)), true);
+    assert.equal(fs.existsSync(path.join(store.metaDir, "trash", `${delTopicRes.trashKey}.footprints`)), true);
+    // Child task1 survives as standalone task
+    const task1AfterTopicDel = store.listProjects(false).find((p) => p.id === task1.id);
+    assert.ok(task1AfterTopicDel, "Child task must remain intact after parent topic is deleted");
+    assert.equal(task1AfterTopicDel.topicId, undefined);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+

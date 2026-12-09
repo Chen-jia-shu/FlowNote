@@ -413,6 +413,22 @@ export async function listenSettingsPatch(handler: (patch: Partial<AppSettings>)
   return listen<Partial<AppSettings>>("flownote://settings-patch", (ev) => handler(ev.payload));
 }
 
+export async function listenExternalSettingsFileChange(
+  handler: (rawSettings: Partial<AppSettings>) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("flownote://settings-file-changed", (ev) => {
+    try {
+      const parsed = JSON.parse(ev.payload);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        handler(parsed as Partial<AppSettings>);
+      }
+    } catch {
+      // ignore malformed external edit
+    }
+  });
+}
+
 export async function emitSelectionState(state: TextSelectionState): Promise<void> {
   if (isTauriRuntime()) await emit("flownote://selection-state", state);
 }
@@ -800,7 +816,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.7.21";
+  return "2.7.22";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -815,7 +831,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.7.21");
+  const current = await getAppVersion().catch(() => "2.7.22");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");

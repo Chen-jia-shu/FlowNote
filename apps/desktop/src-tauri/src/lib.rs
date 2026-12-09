@@ -832,6 +832,9 @@ fn load_settings(state: State<'_, AppState>) -> Result<Option<String>, String> {
 fn save_settings(state: State<'_, AppState>, content: String) -> Result<(), String> {
     let base_dir = current_base_dir(&state);
     ensure_layout(&base_dir)?;
+    if let Ok(mut writes) = state.recent_self_writes.lock() {
+        writes.insert("meta:settings".to_string(), Instant::now());
+    }
     let path = base_dir.join(".flownote").join("settings.json");
     atomic_write_file(&path, &content)
 }
@@ -3687,6 +3690,7 @@ fn spawn_daily_file_watcher(
 ) {
     let daily_dir = base_dir.join("daily");
     let proj_dir = base_dir.join("projects");
+    let meta_dir = base_dir.join(".flownote");
     std::thread::spawn(move || {
         let (tx, rx) = std::sync::mpsc::channel();
         let Ok(mut watcher) = RecommendedWatcher::new(tx, Config::default()) else {
@@ -3694,6 +3698,7 @@ fn spawn_daily_file_watcher(
         };
         let _ = watcher.watch(&daily_dir, RecursiveMode::NonRecursive);
         let _ = watcher.watch(&proj_dir, RecursiveMode::NonRecursive);
+        let _ = watcher.watch(&meta_dir, RecursiveMode::NonRecursive);
         for res in rx {
             if watcher_gen.load(Ordering::SeqCst) != my_gen {
                 break;
@@ -3706,17 +3711,38 @@ fn spawn_daily_file_watcher(
                     continue;
                 }
                 for path in paths {
+                    let parent_name = path
+                        .parent()
+                        .and_then(|p| p.file_name())
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("");
+                    let file_name = path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("");
+
+                    // External edit to .flownote/settings.json (e.g. MCP manage_topic_queues)
+                    if parent_name == ".flownote" && file_name == "settings.json" {
+                        let is_self = recent_writes
+                            .lock()
+                            .ok()
+                            .and_then(|m| m.get("meta:settings").copied())
+                            .map(|t| t.elapsed() < Duration::from_millis(850))
+                            .unwrap_or(false);
+                        if !is_self && path.exists() {
+                            if let Ok(content) = fs::read_to_string(&path) {
+                                let _ = app.emit("flownote://settings-file-changed", content);
+                            }
+                        }
+                        continue;
+                    }
+
                     if path.extension().and_then(|s| s.to_str()) != Some("md") {
                         continue;
                     }
                     let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                         continue;
                     };
-                    let parent_name = path
-                        .parent()
-                        .and_then(|p| p.file_name())
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("");
 
                     if parent_name == "daily" && is_valid_date_name(stem) {
                         let key = format!("daily:{}", stem);

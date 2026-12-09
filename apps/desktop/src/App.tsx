@@ -52,6 +52,7 @@ import {
   listenFootprintsChanges,
   listenMaximizeChanged,
   listenProjectChanges,
+  listenExternalSettingsFileChange,
   listenProjectDeleted,
   listenSettingsPatch,
   listenWindowMorph,
@@ -661,6 +662,17 @@ export default function App() {
         setActivePageTab((cur) => (cur === id ? "weekly" : cur));
       });
       if (uProjDel) cleanups.push(uProjDel);
+
+      const uExtSettings = await listenExternalSettingsFileChange((incoming) => {
+        if (incoming.topicQueueLayouts && typeof incoming.topicQueueLayouts === "object") {
+          setSettings((prev) => {
+            const next = { ...prev, topicQueueLayouts: incoming.topicQueueLayouts };
+            settingsRef.current = next;
+            return next;
+          });
+        }
+      });
+      if (uExtSettings) cleanups.push(uExtSettings);
 
       const uFocusTab = await listenFocusProjectTab((id) => {
         setActivePageTab(id);

@@ -27,14 +27,14 @@
 
 | 版本类型 | 文件名示例 | 适合人群 |
 | :--- | :--- | :--- |
-| **绿色便携版（推荐）** | `FlowNote-Portable-win-x64-v2.7.21.zip` | 解压后双击 `FlowNote.exe` 直接运行，免安装、方便放 U 盘或工作目录，内置应用内自动覆盖更新 |
-| **标准安装包** | `FlowNote_2.7.21_x64-setup.exe` / `.msi` | 希望创建开始菜单与桌面快捷方式的用户，按向导一键安装 |
+| **绿色便携版（推荐）** | `FlowNote-Portable-win-x64-v2.7.22.zip` | 解压后双击 `FlowNote.exe` 直接运行，免安装、方便放 U 盘或工作目录，内置应用内自动覆盖更新 |
+| **标准安装包** | `FlowNote_2.7.22_x64-setup.exe` / `.msi` | 希望创建开始菜单与桌面快捷方式的用户，按向导一键安装 |
 
 > **下载来源与完整性核验（首次运行防踩坑）**：
 > - **唯一官方来源**：仅从本仓库 [`Chen-jia-shu/FlowNote/releases`](https://github.com/Chen-jia-shu/FlowNote/releases/latest) 下载；每次发版均由 GitHub Actions 自动构建并附带 `SHA256SUMS.txt`。
 > - **一行校验文件完整性**（在下载目录打开终端 / PowerShell，对比输出与 `SHA256SUMS.txt` 是否一致）：
 >   ```powershell
->   certutil -hashfile FlowNote-Portable-win-x64-v2.7.21.zip SHA256
+>   certutil -hashfile FlowNote-Portable-win-x64-v2.7.22.zip SHA256
 >   ```
 > - **SmartScreen 提示说明**：独立开源软件未购买商业签名证书，首次运行若弹出 Windows SmartScreen，确认来自官方发布页且哈希一致后，点击「更多信息 → 仍要运行」即可。
 > - **旧版用户过渡提示**：若当前使用的是 **`v2.7.18` 及更早版本** 且点击一键更新遇到旧更新器误报，请从上方官方发布页**手动下载便携包覆盖升级一次**，从 `v2.7.19+` 起已改用 Rust 原生 SHA-256 校验，后续均可一键更新。
@@ -97,7 +97,8 @@ FlowNote 坚持**离线优先**，绝不私自上传你的笔记，所有功能�
 
 ## 版本更新记录
 
-- **v2.7.21（当前版本）**：彻底修复 MCP 增量同步（`get_changes_since`）与只读冷启动 `datedFootprintDates` 漏扫「任务笔记（`## 任务笔记`）中手写旧日期标题」的边界问题（完整跳过 `` ``` `` 与 `~~~` 代码块、普通正文不误报），补齐对应自动化回归测试；同时在 README 补充官方来源说明、`certutil` 一行 SHA-256 核验命令与旧版手动升级提示。
+- **v2.7.22（当前版本）**：补齐 MCP 全部 6 项项目级结构管理工具（`create_topic`、`create_project`、`archive_project`、`delete_project`、`move_task_to_topic`、`manage_topic_queues`），支持 AI 完整建课题/建长任务/归档/软删入 30 天回收站（同步保留足迹并解绑子任务）/移入课题/调整泳道分类，桌面端新增 `.flownote/settings.json` 外部改动热监听实现看板泳道实时刷新，全库共 28 个标准 MCP 工具。
+- **v2.7.21**：彻底修复 MCP 增量同步（`get_changes_since`）与只读冷启动 `datedFootprintDates` 漏扫「任务笔记（`## 任务笔记`）中手写旧日期标题」的边界问题（完整跳过 `` ``` `` 与 `~~~` 代码块、普通正文不误报），补齐对应自动化回归测试；同时在 README 补充官方来源说明、`certutil` 一行 SHA-256 核验命令与旧版手动升级提示。
 - **v2.7.20**：全新升级 **「流金潮迹」金色打底应用图标**（全套 SVG / 多分辨率 PNG / Windows `.ico` / 网页 `favicon.ico`），并新增面向普通用户与 AI Agent 协作的 [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) 简明使用说明。
 - **v2.7.19**：根治应用内「下载并覆盖更新」在 Windows PowerShell 5.1 缺少 `Get-FileHash` / `Expand-Archive` 模块时误报 SHA256 失败的问题——改用 **Rust 原生流式 SHA-256 校验**、分阶段明确报错（清单下载失败 / 清单缺项 / 计算异常 / 哈希不一致）以及 **`.NET ZipFile` → `tar.exe` → `Expand-Archive` 三级免模块解压兜底**；「更改目录 → 迁移数据过去」补全 `.flownote/trash/` 与 `.flownote/backups/` 完整迁移并支持 `FLOWNOTE_CONFIG_PATH` 隔离测试入口；设置子窗监听主窗删除事件实时刷新「回收站 (N)」计数。
 - **v2.7.18**：修复误删课题/长任务后从回收站恢复时时间流足迹（如「笔记更新」与「看笔记」回跳）丢失的问题——软删除时在 `.flownote/trash/` 同步保存该项对应的足迹快照，恢复时按日期与项目 ID 精准合并回 `footprints.json`（绝不覆盖其他课题记录），并在 Windows CI 新增 Rust 单元测试与多课题并发非覆盖回归验证。

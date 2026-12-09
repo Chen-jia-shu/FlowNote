@@ -13,7 +13,7 @@ import {
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.7.21";
+const MCP_VERSION = "2.7.22";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -684,23 +684,230 @@ if (!readOnly) {
       };
     }
   );
+
+  server.tool(
+    "create_topic",
+    "Create a new FlowNote Topic (课题, kind=topic) container to organize related Long-Term Tasks with an accent color stripe and overview notes.",
+    {
+      title: z.string().min(1).describe("Topic title"),
+      color: z
+        .string()
+        .optional()
+        .describe(
+          "Optional hex '#rrggbb' or palette name (jade, indigo, amber, plum, cinnabar, teal, cobalt, tangerine, berry, sprout, linen, mica)"
+        ),
+      notes: z.string().optional().describe("Optional initial Markdown notes under '## 任务笔记'"),
+      id: z.string().optional().describe("Optional custom slug ID [a-zA-Z0-9_-]{2,64}")
+    },
+    async ({ title, color, notes, id }) => {
+      const res = store.createTopic({ title, color, notes, id });
+      return {
+        content: [
+          {
+            type: "text",
+            text: `已创建课题「${res.title}」(${res.id})，标记色 ${res.color}。`
+          }
+        ]
+      };
+    }
+  );
+
+  server.tool(
+    "create_project",
+    "Create a new FlowNote Long-Term Task (长任务) page, optionally assigned to a Topic with initial outline items and Markdown notes.",
+    {
+      title: z.string().min(1).describe("Long-Term Task title"),
+      topic_id_or_title: z.string().optional().describe("Optional parent Topic ID or title keyword"),
+      items: z
+        .array(
+          z.union([
+            z.string(),
+            z.object({
+              text: z.string().min(1),
+              status: z.enum(["todo", "doing", "done"]).optional(),
+              indent: z.number().int().min(0).max(9).optional()
+            })
+          ])
+        )
+        .optional()
+        .describe("Optional initial outline items"),
+      notes: z.string().optional().describe("Optional initial Markdown notes under '## 任务笔记'"),
+      color: z.string().optional().describe("Optional hex '#rrggbb' or palette name"),
+      root_line_mode: z.enum(["todo", "numbered"]).optional().describe("Default Level-1 outline style"),
+      id: z.string().optional().describe("Optional custom slug ID [a-zA-Z0-9_-]{2,64}")
+    },
+    async ({ title, topic_id_or_title, items, notes, color, root_line_mode, id }) => {
+      const res = store.createProject({
+        title,
+        topicIdOrTitle: topic_id_or_title,
+        items,
+        notes,
+        color,
+        rootLineMode: root_line_mode,
+        id
+      });
+      return {
+        content: [
+          {
+            type: "text",
+            text: `已创建长任务「${res.title}」(${res.id})${res.topicId ? `，归属课题 ${res.topicId}` : ""}，初始大纲 ${res.itemCount} 项。`
+          }
+        ]
+      };
+    }
+  );
+
+  server.tool(
+    "archive_project",
+    "Archive or unarchive a FlowNote Topic or Long-Term Task page (updates archived=true/false in project-meta).",
+    {
+      project_id_or_title: z.string().min(1).describe("Project or Topic ID or title keyword"),
+      archived: z.boolean().optional().describe("true to archive (default), false to unarchive")
+    },
+    async ({ project_id_or_title, archived }) => {
+      const res = store.archiveProject(project_id_or_title, archived ?? true);
+      return {
+        content: [
+          {
+            type: "text",
+            text: `已${res.archived ? "归档" : "取消归档"}「${res.title}」(${res.id})。`
+          }
+        ]
+      };
+    }
+  );
+
+  server.tool(
+    "delete_project",
+    "Soft-delete a FlowNote Topic or Long-Term Task into the 30-day .flownote/trash/ (preserving Markdown, footprints snapshot, and image assets; detaching child tasks if deleting a Topic).",
+    {
+      project_id_or_title: z.string().min(1).describe("Project or Topic ID or title keyword")
+    },
+    async ({ project_id_or_title }) => {
+      const res = store.deleteProject(project_id_or_title);
+      return {
+        content: [
+          {
+            type: "text",
+            text: `已将${res.kind === "topic" ? "课题" : "长任务"}「${res.title}」(${res.id}) 移入 30 天回收站（trashKey: ${res.trashKey}）${
+              res.detachedChildIds.length > 0
+                ? `，并已解绑 ${res.detachedChildIds.length} 条子长任务（未删除子任务）`
+                : ""
+            }。`
+          }
+        ]
+      };
+    }
+  );
+
+  server.tool(
+    "move_task_to_topic",
+    "Move an existing Long-Term Task into a Topic, or detach it to standalone by passing null or empty string.",
+    {
+      project_id_or_title: z.string().min(1).describe("Long-Term Task ID or title keyword"),
+      topic_id_or_title: z
+        .string()
+        .nullable()
+        .describe("Target Topic ID or title keyword, or null/empty to detach from its current Topic")
+    },
+    async ({ project_id_or_title, topic_id_or_title }) => {
+      const res = store.moveTaskToTopic(project_id_or_title, topic_id_or_title);
+      return {
+        content: [
+          {
+            type: "text",
+            text: res.topicId
+              ? `已将长任务「${res.title}」(${res.id}) 移入课题「${res.topicTitle}」(${res.topicId})。`
+              : `已将长任务「${res.title}」(${res.id}) 从课题中移出为独立长任务。`
+          }
+        ]
+      };
+    }
+  );
+
+  server.tool(
+    "manage_topic_queues",
+    "Inspect or modify a Topic's parallel swimlane classification board (add/rename/delete custom queues, pin/move tasks across queues, reset auto-categorization, or adjust lane height & horizontal mode).",
+    {
+      topic_id_or_title: z.string().min(1).describe("Target Topic ID or title keyword"),
+      action: z
+        .enum([
+          "inspect",
+          "add_queue",
+          "rename_queue",
+          "delete_queue",
+          "move_task",
+          "reset_auto",
+          "set_layout"
+        ])
+        .describe("Queue board operation to perform"),
+      queue_id_or_name: z
+        .string()
+        .optional()
+        .describe("Target queue ID or name (for rename_queue, delete_queue, move_task)"),
+      name: z.string().optional().describe("New queue name (for add_queue, rename_queue)"),
+      color: z.string().optional().describe("Optional hex '#rrggbb' or palette name"),
+      task_id_or_title: z
+        .string()
+        .optional()
+        .describe("Child task ID or title (for move_task, or single-task reset_auto)"),
+      before_task_id_or_title: z
+        .string()
+        .optional()
+        .describe("Optional sibling task ID/title to insert before inside target queue"),
+      lane_height: z.number().int().min(120).max(520).optional().describe("Swimlane height in px (120-520)"),
+      horizontal_mode: z.enum(["fit", "scroll"]).optional().describe("Board horizontal layout mode")
+    },
+    async ({
+      topic_id_or_title,
+      action,
+      queue_id_or_name,
+      name,
+      color,
+      task_id_or_title,
+      before_task_id_or_title,
+      lane_height,
+      horizontal_mode
+    }) => {
+      const res = store.manageTopicQueues(topic_id_or_title, {
+        action,
+        queueIdOrName: queue_id_or_name,
+        name,
+        color,
+        taskIdOrTitle: task_id_or_title,
+        beforeTaskIdOrTitle: before_task_id_or_title,
+        laneHeight: lane_height,
+        horizontalMode: horizontal_mode
+      });
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(res, null, 2)
+          }
+        ]
+      };
+    }
+  );
 }
 
 server.tool(
   "list_projects",
-  "List all dedicated FlowNote Long-Term Task pages with tri-state progress counts (todo / doing / done) and explicit archived status.",
+  "List all FlowNote Topics (课题) and Long-Term Task pages with tri-state progress counts (todo / doing / done), parent topic attribution, and explicit archived status.",
   {
     include_archived: z.boolean().optional().describe("Include completed/archived projects")
   },
   async ({ include_archived }) => {
     const list = store.listProjects(include_archived ?? false);
     if (list.length === 0) {
-      return { content: [{ type: "text", text: "暂无独立长任务页面。" }] };
+      return { content: [{ type: "text", text: "暂无课题或独立长任务页面。" }] };
     }
     const text = list
       .map(
         (p) =>
-          `- [${p.id}]${p.archived ? " [已归档]" : ""} ${p.title}（立项 ${p.createdAt}）| 已完成 ${p.doneCount}/${p.totalTodos} · 运行中 ${p.doingCount} · 进展日志 ${p.logCount} 条 · ${
+          `- [${p.id}]${p.kind === "topic" ? " [课题]" : ""}${p.archived ? " [已归档]" : ""} ${p.title}${
+            p.topicId ? `（所属课题: ${p.topicId}）` : ""
+          }（立项 ${p.createdAt}）| 已完成 ${p.doneCount}/${p.totalTodos} · 运行中 ${p.doingCount} · 进展日志 ${p.logCount} 条 · ${
             p.hasNotes ? `项目笔记 ${p.notesChars}字` : "项目笔记 空"
           }`
       )
