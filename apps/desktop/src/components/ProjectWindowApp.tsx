@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppSettings, FontProfile, ProjectFootprintsMap, ProjectTask } from "../types";
-import { BUILTIN_FONTS, buildEffectiveFontFamily, getCuratedThemeTokens } from "../themes";
+import {
+  BUILTIN_FONTS,
+  buildEffectiveFontFamily,
+  buildUnifiedUiFontFamily,
+  getCuratedThemeTokens
+} from "../themes";
 import {
   DEFAULT_SETTINGS,
   closeProjectWindow,
@@ -191,6 +196,16 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
     () => buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman),
     [activeFont, settings.latinTimesNewRoman]
   );
+  const unifiedUiFontFamily = useMemo(
+    () => buildUnifiedUiFontFamily(activeFont, settings.latinTimesNewRoman),
+    [activeFont, settings.latinTimesNewRoman]
+  );
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--fn-font-ui", unifiedUiFontFamily);
+    root.style.setProperty("--fn-font-content", effectiveFontFamily);
+  }, [unifiedUiFontFamily, effectiveFontFamily]);
 
   const bgIsLight = isLightColor(settings.bgColor);
   const tokens = getCuratedThemeTokens(

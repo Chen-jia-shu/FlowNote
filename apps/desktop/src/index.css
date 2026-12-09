@@ -24,12 +24,13 @@ body,
   margin: 0;
   padding: 0;
   background: transparent;
+  font-family: var(--fn-font-ui, "KaiTi", "STKaiti", "Kaiti SC", "Microsoft YaHei UI", "PingFang SC", serif);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 .font-ui {
-  font-family: "Times New Roman", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  font-family: var(--fn-font-ui, "KaiTi", "STKaiti", "Kaiti SC", "Microsoft YaHei UI", "PingFang SC", serif);
 }
 
 .font-mono-code {

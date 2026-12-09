@@ -1810,10 +1810,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 });
               }}
               placeholder={isTopic ? "输入课题名称…" : "输入长期任务名称…"}
-              className="w-full bg-transparent font-semibold text-[15px] outline-none border-b border-transparent focus:border-current/25 pb-0.5"
+              className="w-full bg-transparent font-semibold text-[16.5px] leading-snug outline-none border-b border-transparent focus:border-current/25 pb-0.5"
             />
           </div>
-          <div className="flex items-center gap-1 shrink-0 font-ui text-[10.5px] select-none">
+          <div className="flex items-center gap-1 shrink-0 font-ui text-[11px] leading-normal select-none">
             {isTopic && onSetTopicColor && (
               <TopicColorToggle
                 current={stripeAccent} controls={topicColorsId} expanded={showTopicColors}
@@ -1856,7 +1856,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         </div>
 
         {isTopic && onSetTopicColor && (
-          <div id={topicColorsId} hidden={!showTopicColors} className="ml-auto max-w-[38rem] rounded-lg border border-current/15 p-2">
+          <div id={topicColorsId} hidden={!showTopicColors} className="ml-auto max-w-[38rem] rounded-xl border border-current/15 p-2.5 font-ui text-xs leading-normal">
             {showTopicColors && <TopicColorChoices current={stripeAccent} onSelect={(hex) => onSetTopicColor(project.id, hex)} />}
           </div>
         )}

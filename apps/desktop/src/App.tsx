@@ -13,7 +13,14 @@ import {
   type TaskMigrationRecord
 } from "./types";
 import { computeOrderedLineNumbers, formatOrderedMarker, inferSiblingTemplate } from "./numberStyles";
-import { BUILTIN_FONTS, TEXT_SWATCHES, buildClockFontFamily, buildEffectiveFontFamily, getCuratedThemeTokens } from "./themes";
+import {
+  BUILTIN_FONTS,
+  TEXT_SWATCHES,
+  buildClockFontFamily,
+  buildEffectiveFontFamily,
+  buildUnifiedUiFontFamily,
+  getCuratedThemeTokens
+} from "./themes";
 import { AppSidebar } from "./components/AppSidebar";
 import {
   DEFAULT_SETTINGS,
@@ -406,6 +413,17 @@ export default function App() {
     () => buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman),
     [activeFont, settings.latinTimesNewRoman]
   );
+
+  const unifiedUiFontFamily = useMemo(
+    () => buildUnifiedUiFontFamily(activeFont, settings.latinTimesNewRoman),
+    [activeFont, settings.latinTimesNewRoman]
+  );
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--fn-font-ui", unifiedUiFontFamily);
+    root.style.setProperty("--fn-font-content", effectiveFontFamily);
+  }, [unifiedUiFontFamily, effectiveFontFamily]);
 
   // Initial load & Tauri listeners
   useEffect(() => {

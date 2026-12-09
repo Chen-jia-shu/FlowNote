@@ -638,6 +638,23 @@ export function buildEffectiveFontFamily(font: FontProfile, latinTimesNewRoman: 
   return `"Times New Roman", Times, ${font.cjkStack}`;
 }
 
+/**
+ * Unified UI font that harmonizes with the user's chosen global font:
+ * - Classic serif fonts (楷体 / 仿宋) apply consistently across the whole app.
+ * - Decorative calligraphy fonts (行楷) pair with crisp 楷体 for compact UI controls
+ *   so buttons & badges stay razor-legible without clashing with system sans-serif.
+ */
+export function buildUnifiedUiFontFamily(font: FontProfile, latinTimesNewRoman: boolean): string {
+  const cjk =
+    font.category === "calligraphy"
+      ? '"KaiTi", "STKaiti", "Kaiti SC", serif'
+      : font.cjkStack;
+  if (!latinTimesNewRoman) {
+    return cjk;
+  }
+  return `"Times New Roman", Times, ${cjk}`;
+}
+
 /** Header place-name & clock: Chinese follows the chosen font, Latin & digits always Times New Roman */
 export function buildClockFontFamily(font: FontProfile): string {
   return `"Times New Roman", Times, ${font.cjkStack}`;

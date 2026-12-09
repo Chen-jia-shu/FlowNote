@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type { AppSettings, FontProfile } from "../types";
 import type { TextSelectionState } from "../inlineFormat";
-import { BUILTIN_FONTS } from "../themes";
+import { BUILTIN_FONTS, buildEffectiveFontFamily, buildUnifiedUiFontFamily } from "../themes";
 import {
   DEFAULT_SETTINGS,
   closeAppearanceWindow,
@@ -77,6 +77,25 @@ export const AppearanceWindowApp: React.FC = () => {
   }, []);
 
   const allFonts = useMemo(() => [...BUILTIN_FONTS, ...customFonts], [customFonts]);
+  const activeFont = useMemo(
+    () =>
+      allFonts.find((f) => f.id === settings.fontId) ||
+      BUILTIN_FONTS.find((f) => f.id === "std-kai") ||
+      BUILTIN_FONTS[0],
+    [allFonts, settings.fontId]
+  );
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty(
+      "--fn-font-ui",
+      buildUnifiedUiFontFamily(activeFont, settings.latinTimesNewRoman)
+    );
+    root.style.setProperty(
+      "--fn-font-content",
+      buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman)
+    );
+  }, [activeFont, settings.latinTimesNewRoman]);
 
   const handleUpdate = (patch: Partial<AppSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));

@@ -91,11 +91,15 @@ export const CircularProgressRing: React.FC<CircularProgressRingProps> = ({
       </svg>
       {showText && (
         <span
-          className="absolute inset-0 flex items-center justify-center font-mono tabular-nums font-semibold leading-none"
-          style={{ fontSize: Math.max(7, Math.round(size * 0.28)), color: textColor }}
+          className="absolute inset-0 flex items-center justify-center tabular-nums font-semibold leading-none"
+          style={{
+            fontSize: Math.max(9, Math.round(size * 0.29)),
+            letterSpacing: "-0.02em",
+            color: textColor
+          }}
         >
           {Math.round(done)}
-          <span style={{ fontSize: "0.7em", opacity: 0.7 }}>%</span>
+          <span style={{ fontSize: "0.72em", opacity: 0.72 }}>%</span>
         </span>
       )}
     </span>
@@ -674,10 +678,15 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
                 const laneDoingPct = totalSum > 0 ? (doingSum / totalSum) * 100 : 0;
                 const tip = ruleDesc(q);
 
+                const fluidFit = !customWidths && mode === "fit" && !overflow;
                 const laneStyle = {
                   "--tf-lane-accent": q.color,
-                  flexBasis: widths[index]
+                  flex: fluidFit ? "1 1 0%" : undefined,
+                  minWidth: fluidFit ? MIN_LANE_WIDTH : undefined,
+                  flexBasis: fluidFit ? undefined : widths[index]
                 } as React.CSSProperties;
+
+                const hasActivityLane = queues.some((lane) => Boolean(lane.activityRule));
 
                 return (
                   <section
@@ -688,7 +697,7 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
                     style={laneStyle}
                     aria-label={name}
                   >
-                    {/* Compact 34px 1-line Lane Header */}
+                    {/* Compact 38px 1-line Lane Header */}
                     <div className="tf-lane-header">
                       <button
                         type="button"
@@ -751,7 +760,7 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
                         title={`本分类汇总完成率 ${Math.round(lanePct)}%`}
                       >
                         <CircularProgressRing
-                          size={20}
+                          size={22}
                           stroke={2.4}
                           donePct={lanePct}
                           doingPct={laneDoingPct}
@@ -845,17 +854,17 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
                                 className="tf-card-stats"
                                 title={`已完成 ${s.doneCount} / ${s.totalTodos} 个待办${a?.lastDay ? ` · 最近推进 ${a.lastDay}` : ""}`}
                               >
-                                <span className="font-mono">
+                                <span className="tabular-nums">
                                   {s.doneCount}/{s.totalTodos}
                                 </span>
                                 {s.doingCount > 0 ? (
                                   <span style={{ color: runningAmber, fontWeight: 600 }}>
-                                    ●{s.doingCount}
+                                    ● {s.doingCount}
                                   </span>
                                 ) : isDone ? (
                                   <span style={{ color: progressGreen, fontWeight: 600 }}>✓</span>
                                 ) : null}
-                                {pins[t.id] && (
+                                {hasActivityLane && pins[t.id] && (
                                   <span
                                     className="tf-manual-badge"
                                     title="已手动固定在此分类，可在 ··· 菜单恢复自动"
@@ -871,7 +880,7 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
                               title={`完成比例 ${s.percent}%${a?.lastDay ? ` · 最近推进 ${a.lastDay}` : ""}`}
                             >
                               <CircularProgressRing
-                                size={32}
+                                size={36}
                                 stroke={3}
                                 donePct={s.percent}
                                 doingPct={s.totalTodos ? (s.doingCount / s.totalTodos) * 100 : 0}
@@ -1098,7 +1107,7 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
                   {taskGroup.id === q.id && <small>当前</small>}
                 </button>
               ))}
-              {pins[menuTask.id] && (
+              {queues.some((lane) => Boolean(lane.activityRule)) && pins[menuTask.id] && (
                 <button
                   type="button"
                   className="tf-menu-action tf-menu-break"
