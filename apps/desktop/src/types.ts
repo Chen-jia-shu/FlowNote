@@ -189,10 +189,16 @@ export interface AppSettings {
   fontId: string;
   latinTimesNewRoman: boolean;
   fontSize: number;
+  /** Wide / full-screen note editor font size in px (12–24, default 18) when noteFontAutoScale is enabled */
+  fontSizeWide?: number;
+  /** Automatically interpolate note font size between compact (fontSize) and wide (fontSizeWide) windows (default true) */
+  noteFontAutoScale?: boolean;
   lineHeight: number;
-  /** Stepless UI chrome font scale percentage (80–135, default 100), independent from note editor fontSize */
+  /** Compact-window (and global when auto off) UI font scale percentage (85–130, default 100) */
   uiFontScale?: number;
-  /** Automatically adapt UI font scale to window width (compact on narrow windows, generous on fullscreen; default true) */
+  /** Wide / full-screen UI font scale percentage (85–130, default 110) when uiFontAutoScale is enabled */
+  uiFontScaleWide?: number;
+  /** Automatically interpolate UI font scale between compact (uiFontScale) and wide (uiFontScaleWide) windows (default true) */
   uiFontAutoScale?: boolean;
   uiTheme?: string;
   uiMode?: "light" | "dark";

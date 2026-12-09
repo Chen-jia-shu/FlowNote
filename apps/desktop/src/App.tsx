@@ -19,6 +19,7 @@ import {
   buildClockFontFamily,
   buildEffectiveFontFamily,
   buildUnifiedUiFontFamily,
+  computeEffectiveNoteFontSize,
   computeEffectiveUiScale,
   getCuratedThemeTokens
 } from "./themes";
@@ -425,8 +426,25 @@ export default function App() {
   );
 
   const effectiveUiScale = useMemo(
-    () => computeEffectiveUiScale(settings.uiFontScale, settings.uiFontAutoScale, windowWidth),
-    [settings.uiFontScale, settings.uiFontAutoScale, windowWidth]
+    () =>
+      computeEffectiveUiScale(
+        settings.uiFontScale,
+        settings.uiFontScaleWide,
+        settings.uiFontAutoScale,
+        windowWidth
+      ),
+    [settings.uiFontScale, settings.uiFontScaleWide, settings.uiFontAutoScale, windowWidth]
+  );
+
+  const effectiveNoteFontSize = useMemo(
+    () =>
+      computeEffectiveNoteFontSize(
+        settings.fontSize,
+        settings.fontSizeWide,
+        settings.noteFontAutoScale,
+        windowWidth
+      ),
+    [settings.fontSize, settings.fontSizeWide, settings.noteFontAutoScale, windowWidth]
   );
 
   useEffect(() => {
@@ -5886,7 +5904,7 @@ export default function App() {
         className="relative z-10 flex-1 overflow-y-auto fine-scroll px-4 py-3.5 space-y-3.5"
         style={{
           fontFamily: effectiveFontFamily,
-          fontSize: `${settings.fontSize}px`,
+          fontSize: `${effectiveNoteFontSize}px`,
           lineHeight: settings.lineHeight
         }}
       >
@@ -6192,7 +6210,7 @@ export default function App() {
                       <div>
                         <div className="font-semibold text-[0.84375rem]">欢迎使用 FlowNote</div>
                         <div className="text-[0.71875rem] mt-0.5 leading-relaxed" style={{ color: tokens.muted }}>
-                          按时间记录每天事项，按课题推进长期项目；每一条进展都会自动沉淀为当日足迹，并支持一键生成周期周报。
+                          按时间流记录每日事项，用「课题泳道看板」管理长期任务与行级随记；自动沉淀当日足迹、支持课题笔记汇总与 AI 梳理，并提供流光磨砂主题与小窗/全屏双端字号自适应。
                         </div>
                       </div>
                     </div>
@@ -6237,7 +6255,7 @@ export default function App() {
                     color: tokens.accent
                   }}
                 >
-                  <span>当前工作区包含示范数据，可随时体验课题联动与周期周报</span>
+                  <span>当前工作区包含示范数据，可点击顶栏「示例课题」体验活跃度分类泳道、行级随记与课题汇总</span>
                   <button
                     type="button"
                     onClick={handleClearDemoWorkspace}
@@ -6691,7 +6709,7 @@ export default function App() {
                       className="px-3.5 pb-3 pt-1.5 space-y-2.5 border-t border-current/8"
                       style={{
                         fontFamily: effectiveFontFamily,
-                        fontSize: `${Math.max(12, settings.fontSize - 1)}px`,
+                        fontSize: `${Math.max(12, Math.round(effectiveNoteFontSize - 1))}px`,
                         lineHeight: settings.lineHeight
                       }}
                     >

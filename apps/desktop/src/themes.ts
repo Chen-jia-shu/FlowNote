@@ -661,33 +661,75 @@ export function buildClockFontFamily(font: FontProfile): string {
 }
 
 export const DEFAULT_UI_FONT_SCALE = 100;
-export const MIN_UI_FONT_SCALE = 80;
-export const MAX_UI_FONT_SCALE = 135;
+export const DEFAULT_UI_FONT_SCALE_WIDE = 110;
+export const MIN_UI_FONT_SCALE = 85;
+export const MAX_UI_FONT_SCALE = 130;
 
-/**
- * Smooth responsive UI multiplier based on window width:
- * - <= 520px (compact sticky window): 0.94x
- * - 860px (standard desktop window): 1.00x
- * - 1280px -> 1920px+ (wide / full-screen): smoothly scales up to 1.20x
- */
-export function computeWindowUiScaleFactor(windowWidth: number): number {
+export const DEFAULT_NOTE_FONT_SIZE = 15;
+export const DEFAULT_NOTE_FONT_SIZE_WIDE = 18;
+export const MIN_NOTE_FONT_SIZE = 12;
+export const MAX_NOTE_FONT_SIZE = 24;
+
+export const COMPACT_WINDOW_WIDTH = 600;
+export const WIDE_WINDOW_WIDTH = 1280;
+
+/** Normalized 0..1 interpolation factor between compact sticky window (<=600px) and wide/fullscreen (>=1280px) */
+export function computeWindowWidthProgress(windowWidth: number): number {
   const w = Number.isFinite(windowWidth) && windowWidth > 0 ? windowWidth : 860;
-  if (w <= 520) return 0.94;
-  if (w <= 860) return 0.94 + ((w - 520) / (860 - 520)) * 0.06;
-  if (w >= 1920) return 1.2;
-  return 1 + ((w - 860) / (1920 - 860)) * 0.2;
+  if (w <= COMPACT_WINDOW_WIDTH) return 0;
+  if (w >= WIDE_WINDOW_WIDTH) return 1;
+  return (w - COMPACT_WINDOW_WIDTH) / (WIDE_WINDOW_WIDTH - COMPACT_WINDOW_WIDTH);
 }
 
-/** Combine user's stepless UI font scale (80–135%) with optional window-width adaptation */
+/**
+ * Compute effective UI scale using independent compact & wide endpoints (no multiplicative seesaw!).
+ * - When autoScale is OFF: returns compactPct / 100 directly.
+ * - When autoScale is ON: smoothly interpolates from compactPct (<=600px) to widePct (>=1280px).
+ */
 export function computeEffectiveUiScale(
-  basePct: number | undefined,
+  compactPct: number | undefined,
+  widePct: number | undefined,
   autoScale: boolean | undefined,
   windowWidth: number
 ): number {
-  const pct =
-    typeof basePct === "number" && Number.isFinite(basePct)
-      ? Math.max(MIN_UI_FONT_SCALE, Math.min(MAX_UI_FONT_SCALE, basePct))
+  const lo =
+    typeof compactPct === "number" && Number.isFinite(compactPct)
+      ? Math.max(MIN_UI_FONT_SCALE, Math.min(MAX_UI_FONT_SCALE, compactPct))
       : DEFAULT_UI_FONT_SCALE;
-  const factor = autoScale !== false ? computeWindowUiScaleFactor(windowWidth) : 1;
-  return Number(Math.max(0.78, Math.min(1.45, (pct / 100) * factor)).toFixed(3));
+  if (autoScale === false) {
+    return Number((lo / 100).toFixed(3));
+  }
+  const hi =
+    typeof widePct === "number" && Number.isFinite(widePct)
+      ? Math.max(MIN_UI_FONT_SCALE, Math.min(MAX_UI_FONT_SCALE, widePct))
+      : DEFAULT_UI_FONT_SCALE_WIDE;
+  const t = computeWindowWidthProgress(windowWidth);
+  return Number(((lo + (hi - lo) * t) / 100).toFixed(3));
+}
+
+/**
+ * Compute effective note/editor font size in px using independent compact & wide endpoints.
+ * - When autoScale is OFF: returns compactPx directly.
+ * - When autoScale is ON: smoothly interpolates from compactPx (<=600px) to widePx (>=1280px).
+ */
+export function computeEffectiveNoteFontSize(
+  compactPx: number | undefined,
+  widePx: number | undefined,
+  autoScale: boolean | undefined,
+  windowWidth: number
+): number {
+  const lo =
+    typeof compactPx === "number" && Number.isFinite(compactPx)
+      ? Math.max(MIN_NOTE_FONT_SIZE, Math.min(MAX_NOTE_FONT_SIZE, compactPx))
+      : DEFAULT_NOTE_FONT_SIZE;
+  if (autoScale === false) {
+    return lo;
+  }
+  const fallbackHi = Math.min(MAX_NOTE_FONT_SIZE, Math.max(lo, DEFAULT_NOTE_FONT_SIZE_WIDE));
+  const hi =
+    typeof widePx === "number" && Number.isFinite(widePx)
+      ? Math.max(MIN_NOTE_FONT_SIZE, Math.min(MAX_NOTE_FONT_SIZE, widePx))
+      : fallbackHi;
+  const t = computeWindowWidthProgress(windowWidth);
+  return Number((lo + (hi - lo) * t).toFixed(1));
 }

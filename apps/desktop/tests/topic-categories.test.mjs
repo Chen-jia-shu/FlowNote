@@ -126,17 +126,24 @@ test("fit, scroll and custom widths: never crush a card; narrowing/expanding res
   assert.ok(requestedWidths(custom,650,"fit").reduce((a,b)=>a+b)+2*LANE_GAP>650);
   assert.ok(requestedWidths(custom,1100,"fit").reduce((a,b)=>a+b)+2*LANE_GAP<=1100);
 });
-test("stepless UI font scale and window-width auto-adaptation stay monotonic and clamped", async () => {
-  const { computeWindowUiScaleFactor, computeEffectiveUiScale } = await source.ssrLoadModule("/src/themes.ts");
-  assert.equal(computeWindowUiScaleFactor(420), 0.94);
-  assert.equal(computeWindowUiScaleFactor(860), 1);
-  assert.equal(computeWindowUiScaleFactor(1920), 1.2);
-  assert.ok(computeWindowUiScaleFactor(1440) > 1.05 && computeWindowUiScaleFactor(1440) < 1.18);
-  assert.equal(computeEffectiveUiScale(100, false, 1920), 1);
-  assert.equal(computeEffectiveUiScale(115, false, 480), 1.15);
-  assert.equal(computeEffectiveUiScale(100, true, 1920), 1.2);
-  assert.equal(computeEffectiveUiScale(135, true, 2560), 1.45);
-  assert.equal(computeEffectiveUiScale(80, true, 400), 0.78);
+test("dual-endpoint UI scale and note font size interpolate smoothly without seesaw jumps", async () => {
+  const { computeWindowWidthProgress, computeEffectiveUiScale, computeEffectiveNoteFontSize } =
+    await source.ssrLoadModule("/src/themes.ts");
+  assert.equal(computeWindowWidthProgress(420), 0);
+  assert.equal(computeWindowWidthProgress(600), 0);
+  assert.equal(computeWindowWidthProgress(940), 0.5);
+  assert.equal(computeWindowWidthProgress(1280), 1);
+  assert.equal(computeWindowWidthProgress(1920), 1);
+
+  assert.equal(computeEffectiveUiScale(100, 110, true, 480), 1);
+  assert.equal(computeEffectiveUiScale(100, 110, true, 940), 1.05);
+  assert.equal(computeEffectiveUiScale(100, 110, true, 1920), 1.1);
+  assert.equal(computeEffectiveUiScale(118, 125, false, 1920), 1.18);
+
+  assert.equal(computeEffectiveNoteFontSize(14, 18, true, 480), 14);
+  assert.equal(computeEffectiveNoteFontSize(14, 18, true, 940), 16);
+  assert.equal(computeEffectiveNoteFontSize(14, 18, true, 1920), 18);
+  assert.equal(computeEffectiveNoteFontSize(16, 20, false, 1920), 16);
 });
 test("fitScaledWidths preserves custom column ratios while filling fullscreen without right dead space", async () => {
   const { fitScaledWidths } = await source.ssrLoadModule("/src/topicQueueUtils.ts");
@@ -147,4 +154,14 @@ test("fitScaledWidths preserves custom column ratios while filling fullscreen wi
   const full = fitScaledWidths(qs, 1212, "fit"); // room = 1200 -> 1:2 ratio => 400 + 800
   assert.deepEqual(full, [400, 800]);
   assert.deepEqual(fitScaledWidths(qs, 1212, "scroll"), [200, 400]);
+});
+test("demo workspace populates all three activity tiers cleanly", async () => {
+  const { buildDemoWorkspace, DEMO_TOPIC_ID, DEMO_TASK_A_ID, DEMO_TASK_B_ID, DEMO_TASK_C_ID } =
+    await source.ssrLoadModule("/src/demoWorkspace.ts");
+  const demo = buildDemoWorkspace(today);
+  const children = Object.values(demo.projects).filter((p) => p.topicId === DEMO_TOPIC_ID);
+  const qs = group(children, undefined, today, { [today]: demo.dayFootprints });
+  assert.deepEqual(bucket(qs, hot), [DEMO_TASK_A_ID]);
+  assert.deepEqual(bucket(qs, recent), [DEMO_TASK_B_ID]);
+  assert.deepEqual(bucket(qs, quiet), [DEMO_TASK_C_ID]);
 });

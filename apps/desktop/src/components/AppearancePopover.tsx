@@ -3,8 +3,13 @@ import type { AiApiConfig, AppSettings, FontProfile, ThemeCategory } from "../ty
 import type { TextSelectionState } from "../inlineFormat";
 import {
   CURATED_THEMES,
+  DEFAULT_NOTE_FONT_SIZE,
+  DEFAULT_NOTE_FONT_SIZE_WIDE,
   DEFAULT_UI_FONT_SCALE,
+  DEFAULT_UI_FONT_SCALE_WIDE,
+  MAX_NOTE_FONT_SIZE,
   MAX_UI_FONT_SCALE,
+  MIN_NOTE_FONT_SIZE,
   MIN_UI_FONT_SCALE,
   normalizeFrostedGlassPercent,
   THEME_CATEGORIES,
@@ -65,7 +70,7 @@ interface AppearancePopoverProps {
   onClose: () => void;
 }
 
-type FoldSection = "theme" | "font" | "typo" | "stamp" | "memo" | "navDetail" | "reminder" | "ai";
+type FoldSection = "theme" | "font" | "typo" | "stamp" | "memo" | "navDetail" | "reminder" | "ai" | "guide";
 
 export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   settings,
@@ -80,7 +85,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.15");
+  const [appVersion, setAppVersion] = useState<string>("2.7.16");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -104,7 +109,8 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     memo: false,
     navDetail: false,
     reminder: false,
-    ai: false
+    ai: false,
+    guide: false
   });
 
   const cancelFolderClose = () => {
@@ -756,107 +762,172 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               )}
             </div>
 
-            {/* Collapsible Sliders: UI Font Scale + Auto-Adapt, Note FontSize, LineHeight */}
+            {/* Collapsible Sliders: Dual-Endpoint UI Scale & Note FontSize + LineHeight */}
             <div className="ap-row-border">
-              <button
-                type="button"
-                onClick={() => toggleFold("typo")}
-                className="ap-row ap-row-btn"
-              >
-                <span>字号 · 行距</span>
-                <span className="inline-flex items-center gap-1.5 text-[0.6875rem] ap-muted tabular-nums">
-                  <span>
-                    界面 {settings.uiFontScale ?? DEFAULT_UI_FONT_SCALE}% · 笔记 {settings.fontSize}px
-                  </span>
-                  <span className="text-[0.625rem]">{openFold.typo ? "▾" : "▸"}</span>
-                </span>
-              </button>
-              {openFold.typo && (
-                <div
-                  className="px-3 pb-3 pt-2 border-t ap-divide space-y-2.5"
-                  style={{ backgroundColor: tokens.popoverBg }}
-                >
-                  <label className="block space-y-1">
-                    <div className="flex justify-between items-center text-[0.6875rem] ap-muted">
-                      <span>界面字号</span>
-                      <span className="inline-flex items-center gap-1 tabular-nums">
-                        <span style={{ color: tokens.accent }} className="font-semibold">
-                          {settings.uiFontScale ?? DEFAULT_UI_FONT_SCALE}%
+              {(() => {
+                const uiCompact = settings.uiFontScale ?? DEFAULT_UI_FONT_SCALE;
+                const uiWide = settings.uiFontScaleWide ?? DEFAULT_UI_FONT_SCALE_WIDE;
+                const uiAuto = settings.uiFontAutoScale !== false;
+                const noteCompact = settings.fontSize ?? DEFAULT_NOTE_FONT_SIZE;
+                const noteWide =
+                  settings.fontSizeWide ??
+                  Math.min(MAX_NOTE_FONT_SIZE, Math.max(noteCompact, DEFAULT_NOTE_FONT_SIZE_WIDE));
+                const noteAuto = settings.noteFontAutoScale !== false;
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => toggleFold("typo")}
+                      className="ap-row ap-row-btn"
+                    >
+                      <span>字号 · 行距</span>
+                      <span className="inline-flex items-center gap-1.5 text-[0.6875rem] ap-muted tabular-nums">
+                        <span>
+                          {uiAuto ? `界面 ${uiCompact}→${uiWide}%` : `界面 ${uiCompact}%`} ·{" "}
+                          {noteAuto ? `笔记 ${noteCompact}→${noteWide}` : `笔记 ${noteCompact}px`}
                         </span>
-                        {settings.uiFontAutoScale !== false && (
-                          <span className="text-[0.59375rem] opacity-75">· 自适应</span>
-                        )}
+                        <span className="text-[0.625rem]">{openFold.typo ? "▾" : "▸"}</span>
                       </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={MIN_UI_FONT_SCALE}
-                      max={MAX_UI_FONT_SCALE}
-                      step={1}
-                      value={settings.uiFontScale ?? DEFAULT_UI_FONT_SCALE}
-                      onChange={(e) => onUpdate({ uiFontScale: Number(e.target.value) })}
-                      onDoubleClick={() => onUpdate({ uiFontScale: DEFAULT_UI_FONT_SCALE })}
-                      title="无极调节界面字号（双击复位 100%）"
-                      className="slim-range w-full"
-                    />
-                    <div className="flex justify-between text-[0.59375rem] leading-none ap-muted opacity-80">
-                      <span>紧凑 {MIN_UI_FONT_SCALE}%</span>
-                      <span>标准 100%</span>
-                      <span>舒展 {MAX_UI_FONT_SCALE}%</span>
-                    </div>
-                  </label>
+                    </button>
+                    {openFold.typo && (
+                      <div
+                        className="px-3 pb-3 pt-2 border-t ap-divide space-y-3"
+                        style={{ backgroundColor: tokens.popoverBg }}
+                      >
+                        {/* 1. UI Chrome Font Scale (Independent Compact / Wide Endpoints) */}
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-col">
+                              <span className="text-[0.71875rem] font-medium">界面字号</span>
+                              <span className="text-[0.59375rem] ap-muted">
+                                {uiAuto ? "小窗与全屏双端独立，拖拽窗口平滑过渡" : "全局固定比例，不随窗口变化"}
+                              </span>
+                            </div>
+                            <div className="inline-flex items-center gap-1.5 shrink-0">
+                              <span className="text-[0.59375rem] ap-muted">双端自适应</span>
+                              {renderSwitch(uiAuto, () => onUpdate({ uiFontAutoScale: !uiAuto }))}
+                            </div>
+                          </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <div className="flex flex-col">
-                      <span className="text-[0.6875rem]">界面随窗口大小自适应</span>
-                      <span className="text-[0.59375rem] ap-muted">
-                        全屏大窗自动放大，窄便签自动收紧
-                      </span>
-                    </div>
-                    {renderSwitch(
-                      settings.uiFontAutoScale !== false,
-                      () => onUpdate({ uiFontAutoScale: settings.uiFontAutoScale === false })
+                          <label className="block space-y-1">
+                            <div className="flex justify-between items-center text-[0.65625rem] ap-muted">
+                              <span>{uiAuto ? "小窗界面 (≤600px)" : "全局界面字号"}</span>
+                              <span style={{ color: tokens.accent }} className="font-semibold tabular-nums">
+                                {uiCompact}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={MIN_UI_FONT_SCALE}
+                              max={MAX_UI_FONT_SCALE}
+                              step={1}
+                              value={uiCompact}
+                              onChange={(e) => onUpdate({ uiFontScale: Number(e.target.value) })}
+                              onDoubleClick={() => onUpdate({ uiFontScale: DEFAULT_UI_FONT_SCALE })}
+                              title="双击复位 100%"
+                              className="slim-range w-full"
+                            />
+                          </label>
+
+                          {uiAuto && (
+                            <label className="block space-y-1">
+                              <div className="flex justify-between items-center text-[0.65625rem] ap-muted">
+                                <span>全屏 / 大窗界面 (≥1280px)</span>
+                                <span style={{ color: tokens.accent }} className="font-semibold tabular-nums">
+                                  {uiWide}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={MIN_UI_FONT_SCALE}
+                                max={MAX_UI_FONT_SCALE}
+                                step={1}
+                                value={uiWide}
+                                onChange={(e) => onUpdate({ uiFontScaleWide: Number(e.target.value) })}
+                                onDoubleClick={() => onUpdate({ uiFontScaleWide: DEFAULT_UI_FONT_SCALE_WIDE })}
+                                title="双击复位 110%"
+                                className="slim-range w-full"
+                              />
+                            </label>
+                          )}
+                        </div>
+
+                        {/* 2. Note Body Font Size (Independent Compact / Wide Endpoints) + LineHeight */}
+                        <div className="border-t ap-divide pt-2.5 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-col">
+                              <span className="text-[0.71875rem] font-medium">笔记字号</span>
+                              <span className="text-[0.59375rem] ap-muted">
+                                {noteAuto ? "小窗紧凑防频换行，全屏舒展更护眼" : "正文与大纲字号固定不变"}
+                              </span>
+                            </div>
+                            <div className="inline-flex items-center gap-1.5 shrink-0">
+                              <span className="text-[0.59375rem] ap-muted">双端自适应</span>
+                              {renderSwitch(noteAuto, () => onUpdate({ noteFontAutoScale: !noteAuto }))}
+                            </div>
+                          </div>
+
+                          <label className="block space-y-1">
+                            <div className="flex justify-between text-[0.65625rem] ap-muted">
+                              <span>{noteAuto ? "小窗笔记 (≤600px)" : "全局笔记字号"}</span>
+                              <span className="tabular-nums font-medium">{noteCompact}px</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={MIN_NOTE_FONT_SIZE}
+                              max={MAX_NOTE_FONT_SIZE}
+                              step={1}
+                              value={noteCompact}
+                              onChange={(e) => onUpdate({ fontSize: Number(e.target.value) })}
+                              onDoubleClick={() => onUpdate({ fontSize: DEFAULT_NOTE_FONT_SIZE })}
+                              title="双击复位 15px"
+                              className="slim-range w-full"
+                            />
+                          </label>
+
+                          {noteAuto && (
+                            <label className="block space-y-1">
+                              <div className="flex justify-between text-[0.65625rem] ap-muted">
+                                <span>全屏 / 大窗笔记 (≥1280px)</span>
+                                <span className="tabular-nums font-medium">{noteWide}px</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={MIN_NOTE_FONT_SIZE}
+                                max={MAX_NOTE_FONT_SIZE}
+                                step={1}
+                                value={noteWide}
+                                onChange={(e) => onUpdate({ fontSizeWide: Number(e.target.value) })}
+                                onDoubleClick={() => onUpdate({ fontSizeWide: DEFAULT_NOTE_FONT_SIZE_WIDE })}
+                                title="双击复位 18px"
+                                className="slim-range w-full"
+                              />
+                            </label>
+                          )}
+
+                          <label className="block space-y-1 pt-1">
+                            <div className="flex justify-between text-[0.65625rem] ap-muted">
+                              <span>行距</span>
+                              <span className="tabular-nums">{settings.lineHeight.toFixed(2)}</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={1.35}
+                              max={2.1}
+                              step={0.05}
+                              value={settings.lineHeight}
+                              onChange={(e) => onUpdate({ lineHeight: Number(e.target.value) })}
+                              onDoubleClick={() => onUpdate({ lineHeight: 1.65 })}
+                              title="双击复位 1.65"
+                              className="slim-range w-full"
+                            />
+                          </label>
+                        </div>
+                      </div>
                     )}
-                  </div>
-
-                  <div className="border-t ap-divide pt-2 space-y-2.5">
-                    <label className="block space-y-1">
-                      <div className="flex justify-between text-[0.6875rem] ap-muted">
-                        <span>笔记字号</span>
-                        <span className="tabular-nums">{settings.fontSize}px</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={12}
-                        max={22}
-                        step={1}
-                        value={settings.fontSize}
-                        onChange={(e) => onUpdate({ fontSize: Number(e.target.value) })}
-                        onDoubleClick={() => onUpdate({ fontSize: 15 })}
-                        title="调节笔记与大纲正文大小（双击复位 15px）"
-                        className="slim-range w-full"
-                      />
-                    </label>
-                    <label className="block space-y-1">
-                      <div className="flex justify-between text-[0.6875rem] ap-muted">
-                        <span>行距</span>
-                        <span className="tabular-nums">{settings.lineHeight.toFixed(2)}</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={1.35}
-                        max={2.1}
-                        step={0.05}
-                        value={settings.lineHeight}
-                        onChange={(e) => onUpdate({ lineHeight: Number(e.target.value) })}
-                        onDoubleClick={() => onUpdate({ lineHeight: 1.65 })}
-                        title="调节笔记行距（双击复位 1.65）"
-                        className="slim-range w-full"
-                      />
-                    </label>
-                  </div>
-                </div>
-              )}
+                  </>
+                );
+              })()}
             </div>
 
             {/* Collapsible Completion Stamp */}
@@ -1770,6 +1841,62 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         复制 Cursor
                       </button>
                     </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Quick-Start Onboarding Guide (always accessible to both new & existing users) */}
+            <div className="ap-row-border">
+              <button
+                type="button"
+                onClick={() => toggleFold("guide")}
+                className="ap-row ap-row-btn"
+              >
+                <span>新手快速上手</span>
+                <span className="inline-flex items-center gap-1.5 text-[0.65625rem] ap-muted">
+                  <span>核心功能速览</span>
+                  <span className="text-[0.625rem]">{openFold.guide ? "▾" : "▸"}</span>
+                </span>
+              </button>
+              {openFold.guide && (
+                <div
+                  className="px-3 pb-3 pt-2 border-t ap-divide space-y-2 text-[0.65625rem] leading-relaxed"
+                  style={{ backgroundColor: tokens.popoverBg }}
+                >
+                  <div className="space-y-1.5">
+                    <div>
+                      <b style={{ color: tokens.accent }}>1. 时间流 & 每日足迹</b>：日常事项按天记录，复选框点击循环「未开始 → 推进中 → 已完成」；在长任务里推进任意一条，都会自动沉淀到当天的 Time Flow 足迹中。
+                    </div>
+                    <div>
+                      <b style={{ color: tokens.accent }}>2. 课题与长任务分类看板</b>：用「课题」收纳多条长任务，默认按近 7/28 天真实推进记录自动分为「最活跃 / 一般活跃 / 待启动」；整卡直接拖拽跨类排序，点列标题内联改名、拖边界无极调列宽与高度，并支持「全展 / 滚动」切换与 🔍 关键字筛选。
+                    </div>
+                    <div>
+                      <b style={{ color: tokens.accent }}>3. 行级随记 & 课题汇总 / AI 梳理</b>：每条大纲均可添加行级「随记」与时间轴；在课题页可直接「汇总长任务」或「AI 梳理课题」，将分散笔记一键整合，长任务页顶部支持「同课题速切 ▾」。
+                    </div>
+                    <div>
+                      <b style={{ color: tokens.accent }}>4. 主题磨砂 & 小窗/全屏双端字号</b>：悬停「流光 / 臻彩 / 素雅」切换 23 套主题，支持 0–100% 无极磨砂；「界面字号」与「笔记字号」均支持小窗/全屏双端独立自适应。
+                    </div>
+                    <div>
+                      <b style={{ color: tokens.accent }}>5. 本地 Markdown & AI 接入</b>：所有笔记明文存储在本地目录，内置 MCP 服务端一键配置，支持 Codex / Claude / Cursor 直接读写知识库。
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => triggerDemo("load")}
+                      className="px-2.5 py-1 rounded-md text-[0.65625rem] font-semibold text-white cursor-pointer"
+                      style={{ backgroundColor: tokens.accent }}
+                    >
+                      加载 30 秒示范工作区
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => triggerDemo("clear")}
+                      className="ap-btn px-2 py-1 rounded-md text-[0.65625rem] cursor-pointer"
+                    >
+                      清理示例
+                    </button>
                   </div>
                 </div>
               )}

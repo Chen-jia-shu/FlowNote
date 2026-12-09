@@ -644,7 +644,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                   className="pointer-events-none absolute left-0 top-1 bottom-1 w-[2.5px] rounded-full"
                   style={{ backgroundColor: stripeColor }}
                 />
-                <div className="pl-1 flex items-center justify-between gap-2 font-ui text-[0.6875rem] select-none">
+                <div className="pl-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 font-ui text-[0.6875rem] select-none">
                   <button
                     type="button"
                     onClick={() =>
@@ -654,13 +654,13 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                       }))
                     }
                     title={isTopicFolded ? `展开课题「${tp.title}」` : `折叠课题「${tp.title}」`}
-                    className="inline-flex items-center gap-1.5 min-w-0 font-semibold hover:opacity-85 cursor-pointer text-left"
+                    className="inline-flex items-center gap-1.5 min-w-0 max-w-full overflow-hidden font-semibold hover:opacity-85 cursor-pointer text-left"
                   >
                     <span className="w-3 text-center opacity-60 text-[0.65625rem] shrink-0">
                       {isTopicFolded ? "▸" : "▾"}
                     </span>
                     <span className="truncate">{tp.title || "未命名课题"}</span>
-                    <span className="text-[0.625rem] font-normal opacity-60 shrink-0">
+                    <span className="text-[0.625rem] font-normal opacity-60 shrink-0 whitespace-nowrap">
                       · 推进 {bucket.items.length} 个长任务
                     </span>
                     {isTopicFolded && tpMiniStats.length > 0 && (

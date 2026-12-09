@@ -5,6 +5,7 @@ import {
   BUILTIN_FONTS,
   buildEffectiveFontFamily,
   buildUnifiedUiFontFamily,
+  computeEffectiveNoteFontSize,
   computeEffectiveUiScale,
   getCuratedThemeTokens
 } from "../themes";
@@ -212,8 +213,25 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   }, []);
 
   const effectiveUiScale = useMemo(
-    () => computeEffectiveUiScale(settings.uiFontScale, settings.uiFontAutoScale, windowWidth),
-    [settings.uiFontScale, settings.uiFontAutoScale, windowWidth]
+    () =>
+      computeEffectiveUiScale(
+        settings.uiFontScale,
+        settings.uiFontScaleWide,
+        settings.uiFontAutoScale,
+        windowWidth
+      ),
+    [settings.uiFontScale, settings.uiFontScaleWide, settings.uiFontAutoScale, windowWidth]
+  );
+
+  const effectiveNoteFontSize = useMemo(
+    () =>
+      computeEffectiveNoteFontSize(
+        settings.fontSize,
+        settings.fontSizeWide,
+        settings.noteFontAutoScale,
+        windowWidth
+      ),
+    [settings.fontSize, settings.fontSizeWide, settings.noteFontAutoScale, windowWidth]
   );
 
   useEffect(() => {
@@ -375,7 +393,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
         className="relative z-10 flex-1 overflow-y-auto fine-scroll px-3.5 py-3"
         style={{
           fontFamily: effectiveFontFamily,
-          fontSize: `${settings.fontSize}px`,
+          fontSize: `${effectiveNoteFontSize}px`,
           lineHeight: settings.lineHeight
         }}
       >
