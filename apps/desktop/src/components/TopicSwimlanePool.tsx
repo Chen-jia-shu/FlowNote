@@ -18,7 +18,7 @@ import {
   moveCategoryTask,
   newActivityCategories,
   nextQueueColor,
-  requestedWidths,
+  fitScaledWidths,
   resolveEffectiveTopicQueues,
   toPersistedLayout,
   topicQueueUid,
@@ -190,6 +190,8 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [filter, setFilter] = useState<StatusFilter>("all");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const [menu, setMenu] = useState<Menu | null>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
@@ -222,7 +224,7 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
     live && live.id !== TOPIC_HEIGHT
       ? queues.map((q) => (q.id === live.id ? { ...q, width: live.value } : q))
       : queues;
-  const widths = requestedWidths(widthGroups, available, mode);
+  const widths = fitScaledWidths(widthGroups, available, mode);
   const overflow =
     available > 0 && widths.reduce((a, b) => a + b, (widths.length - 1) * LANE_GAP) > available + 1;
   const customWidths = widthGroups.some((q) => q.width !== undefined);
@@ -374,7 +376,13 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
     announce("已将各分类内推进中任务置顶");
   };
 
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const isFiltering = filter !== "all" || normalizedSearch.length > 0;
+
   const passes = (t: ProjectTask) => {
+    if (normalizedSearch && !(t.title || "").toLowerCase().includes(normalizedSearch)) {
+      return false;
+    }
     const s = stats.get(t.id)!;
     if (filter === "all") return true;
     if (filter === "doing") return s.doingCount > 0;
@@ -511,6 +519,77 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
                     </button>
                   ))}
                 </div>
+              )}
+
+              {childTasks.length > 0 && (
+                searchOpen || searchQuery ? (
+                  <div className="tf-search-box">
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="shrink-0 opacity-60"
+                      aria-hidden="true"
+                    >
+                      <circle cx="11" cy="11" r="7" />
+                      <path d="m20 20-3.5-3.5" />
+                    </svg>
+                    <input
+                      autoFocus
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          setSearchQuery("");
+                          setSearchOpen(false);
+                        }
+                      }}
+                      placeholder="筛选当前课题长任务…"
+                      aria-label="筛选当前课题长任务"
+                    />
+                    <button
+                      type="button"
+                      className="tf-search-clear"
+                      title="清空并收起搜索"
+                      aria-label="清空并收起搜索"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setSearchOpen(false);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="tf-info-btn"
+                    title="按关键字筛选当前课题长任务"
+                    aria-label="搜索课题长任务"
+                    onClick={() => setSearchOpen(true)}
+                  >
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="11" cy="11" r="7" />
+                      <path d="m20 20-3.5-3.5" />
+                    </svg>
+                  </button>
+                )
               )}
             </>
           )}
@@ -752,7 +831,7 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
                       )}
 
                       <span className="tf-count">
-                        {filter === "all"
+                        {!isFiltering
                           ? q.tasks.length
                           : `${visibleTasks.length}/${q.tasks.length}`}
                       </span>

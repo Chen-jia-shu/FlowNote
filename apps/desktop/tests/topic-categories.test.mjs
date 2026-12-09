@@ -138,3 +138,13 @@ test("stepless UI font scale and window-width auto-adaptation stay monotonic and
   assert.equal(computeEffectiveUiScale(135, true, 2560), 1.45);
   assert.equal(computeEffectiveUiScale(80, true, 400), 0.78);
 });
+test("fitScaledWidths preserves custom column ratios while filling fullscreen without right dead space", async () => {
+  const { fitScaledWidths } = await source.ssrLoadModule("/src/topicQueueUtils.ts");
+  const qs = [
+    { id: "a", name: "A", color: "#111", width: 200, taskIds: [] },
+    { id: "b", name: "B", color: "#222", width: 400, taskIds: [] }
+  ];
+  const full = fitScaledWidths(qs, 1212, "fit"); // room = 1200 -> 1:2 ratio => 400 + 800
+  assert.deepEqual(full, [400, 800]);
+  assert.deepEqual(fitScaledWidths(qs, 1212, "scroll"), [200, 400]);
+});

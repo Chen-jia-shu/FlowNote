@@ -241,3 +241,20 @@ export function requestedWidths(groups: TopicQueueSpec[], available: number, mod
   const auto = mode === "scroll" ? COMFORT_LANE_WIDTH : clampLaneWidth(Math.floor(remainingRoom / (remaining || 1)));
   return groups.map(q => q.width === undefined ? auto : clampLaneWidth(q.width));
 }
+
+/**
+ * In fit mode, if custom column widths sum to less than the available viewport (e.g. resized on a
+ * narrow window then maximized to fullscreen), scale each lane proportionally so the user's relative
+ * width ratio is preserved while filling the full width cleanly without right-side dead space.
+ */
+export function fitScaledWidths(groups: TopicQueueSpec[], available: number, mode: "fit" | "scroll"): number[] {
+  const base = requestedWidths(groups, available, mode);
+  if (mode !== "fit" || groups.length === 0 || available <= 0) return base;
+  const room = Math.max(0, available - Math.max(0, groups.length - 1) * LANE_GAP);
+  const sum = base.reduce((a, b) => a + b, 0);
+  if (sum <= 0 || sum >= room) return base;
+  const scaled = base.map((w) => Math.max(MIN_LANE_WIDTH, Math.floor((w / sum) * room)));
+  const diff = room - scaled.reduce((a, b) => a + b, 0);
+  if (diff > 0) scaled[scaled.length - 1] += diff;
+  return scaled;
+}

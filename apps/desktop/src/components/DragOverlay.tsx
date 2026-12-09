@@ -88,7 +88,7 @@ export const ProjectItemTimeTag: React.FC<ProjectItemTimeTagProps> = ({
         backgroundColor: bg,
         border: `1px solid ${border}`,
         fontFamily: UNIFIED_BADGE_FONT,
-        fontSize: "10px",
+        fontSize: "0.625rem",
         lineHeight: 1,
         fontVariantNumeric: "tabular-nums"
       }}
@@ -193,7 +193,7 @@ export const NotionDragOverlay: React.FC<NotionDragOverlayProps> = ({
                       key={lv}
                       className="px-1 py-[1px] rounded font-semibold tabular-nums shadow-xs"
                       style={{
-                        fontSize: "9.5px",
+                        fontSize: "0.59375rem",
                         lineHeight: 1.15,
                         backgroundColor: active
                           ? lineAccent
@@ -239,7 +239,7 @@ export const NotionDragOverlay: React.FC<NotionDragOverlayProps> = ({
               <span
                 className="truncate font-semibold"
                 style={{
-                  fontSize: "10.5px",
+                  fontSize: "0.65625rem",
                   lineHeight: 1.15,
                   color: bgIsLight ? "#1f2937" : "#f8fafc",
                   fontVariantNumeric: "tabular-nums"
@@ -272,7 +272,7 @@ export const NotionDragOverlay: React.FC<NotionDragOverlayProps> = ({
               position: "absolute",
               right: "4px",
               bottom: "-20px",
-              fontSize: "10px",
+              fontSize: "0.625rem",
               lineHeight: 1.15,
               backgroundColor: pillBg,
               color: pillFg
@@ -285,7 +285,7 @@ export const NotionDragOverlay: React.FC<NotionDragOverlayProps> = ({
 
       {/* 3. Floating Dragged Block Ghost Card */}
       <div
-        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg shadow-xl border max-w-[250px]"
+        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg shadow-xl border max-w-[15.625rem]"
         style={{
           position: "fixed",
           left: `${Math.min(window.innerWidth - 180, pointerX + 12)}px`,
@@ -293,14 +293,14 @@ export const NotionDragOverlay: React.FC<NotionDragOverlayProps> = ({
           backgroundColor: bgIsLight ? "rgba(252, 250, 245, 0.96)" : "rgba(30, 33, 38, 0.96)",
           color: bgIsLight ? "#1e2022" : "#f1f5f9",
           borderColor: hexToRgba(lineAccent, 0.65),
-          fontSize: "11.5px",
+          fontSize: "0.71875rem",
           lineHeight: 1.25
         }}
       >
         <span className="truncate font-medium">{titlePreview || "空条目"}</span>
         {childCount > 0 && !singleOnly && (
           <span
-            className="px-1 py-0.5 rounded text-[10px] font-semibold shrink-0"
+            className="px-1 py-0.5 rounded text-[0.625rem] font-semibold shrink-0"
             style={{
               backgroundColor: hexToRgba(lineAccent, 0.18),
               color: lineAccent,
@@ -312,7 +312,7 @@ export const NotionDragOverlay: React.FC<NotionDragOverlayProps> = ({
         )}
         {singleOnly && (
           <span
-            className="px-1 py-0.5 rounded text-[10px] font-semibold shrink-0"
+            className="px-1 py-0.5 rounded text-[0.625rem] font-semibold shrink-0"
             style={{
               backgroundColor: "rgba(234, 179, 8, 0.2)",
               color: bgIsLight ? "#92400e" : "#fde047"

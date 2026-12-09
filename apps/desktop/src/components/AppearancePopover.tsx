@@ -80,7 +80,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.14");
+  const [appVersion, setAppVersion] = useState<string>("2.7.15");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -446,7 +446,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
   const containerClass = standalone
     ? "ap-panel relative w-full h-full flex flex-col rounded-[18px] overflow-hidden text-xs font-ui select-none"
-    : "ap-panel absolute top-11 right-2.5 w-[336px] max-h-[calc(100%-56px)] flex flex-col z-30 rounded-2xl overflow-hidden text-xs font-ui";
+    : "ap-panel absolute top-11 right-2.5 w-[21rem] max-w-[calc(100vw-20px)] max-h-[calc(100%-56px)] flex flex-col z-30 rounded-2xl overflow-hidden text-xs font-ui";
 
   const panelStyle: React.CSSProperties = {
     background: tokens.popoverBg,

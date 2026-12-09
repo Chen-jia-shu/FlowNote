@@ -172,7 +172,9 @@ import {
 } from "./components/Icons";
 import { CalendarPopover } from "./components/CalendarPopover";
 import { AppearancePopover } from "./components/AppearancePopover";
-import { ExportModal } from "./components/ExportModal";
+const ExportModal = React.lazy(() =>
+  import("./components/ExportModal").then((m) => ({ default: m.ExportModal }))
+);
 import { EditableLine } from "./components/EditableLine";
 import { DoneStamp, DoneStampFilterDefs, DoneTimeStamp } from "./components/DoneStamp";
 import { OriginStamp } from "./components/OriginStamp";
@@ -194,7 +196,9 @@ import {
 import { SelectionActionBar } from "./components/SelectionActionBar";
 import { HeaderGeoClock, formatCompactHM, formatCoordPair } from "./components/HeaderGeoClock";
 import { DailyNotesView } from "./components/DailyNotesView";
-import { TimelineOverviewView } from "./components/TimelineOverviewView";
+const TimelineOverviewView = React.lazy(() =>
+  import("./components/TimelineOverviewView").then((m) => ({ default: m.TimelineOverviewView }))
+);
 import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import {
   LineMemoBadge,
@@ -5724,7 +5728,7 @@ export default function App() {
         <>
           <div className="fixed inset-0 z-[65]" onClick={() => setNewCreateMenuOpen(false)} />
           <div
-            className="absolute right-3 top-full mt-1 z-[75] w-[224px] rounded-xl border shadow-2xl backdrop-blur-md p-1.5 font-ui text-[0.75rem] select-none"
+            className="absolute right-3 top-full mt-1 z-[75] w-[14rem] max-w-[calc(100vw-16px)] rounded-xl border shadow-2xl backdrop-blur-md p-1.5 font-ui text-[0.75rem] select-none"
             style={{
               backgroundColor: bgIsLight ? "rgba(252,251,247,0.98)" : "rgba(24,27,31,0.98)",
               color: bgIsLight ? "#1f2328" : "#f0f2f5",
@@ -5772,6 +5776,7 @@ export default function App() {
         <TopicHoverDrawer
           topic={hoveredTopicObj}
           childTasks={hoveredTopicChildren}
+          categoryActivity={categoryActivity}
           activePageTab={activePageTab}
           anchorLeftPx={hoveredTopicDrawer.leftPx}
           settings={settings}
@@ -5915,27 +5920,33 @@ export default function App() {
             }
           />
         ) : activePageTab === "timeline" ? (
-          <TimelineOverviewView
-            todayYMD={todayYMD}
-            notes={notes}
-            dailyNotes={dailyNotes}
-            projects={sortedProjects}
-            footprints={footprints}
-            customLabels={settings.timelineCustomLabels || {}}
-            onUpdateCustomLabel={handleUpdateTimelineCustomLabel}
-            doneStampStyle={settings.doneStampStyle}
-            doneStampColor={settings.doneStampColor}
-            accentColor={settings.headerColor}
-            bgIsLight={bgIsLight}
-            onOpenDailyNote={(ymd) => {
-              setSelectedDailyNoteYmd(ymd);
-              setActivePageTab("daily-notes");
-            }}
-            onJumpToTimeFlowDate={(ymd) => {
-              setActivePageTab("weekly");
-              jumpToDate(ymd);
-            }}
-          />
+          <React.Suspense
+            fallback={
+              <div className="py-10 text-center text-xs opacity-60 font-ui">正在加载时间线总览…</div>
+            }
+          >
+            <TimelineOverviewView
+              todayYMD={todayYMD}
+              notes={notes}
+              dailyNotes={dailyNotes}
+              projects={sortedProjects}
+              footprints={footprints}
+              customLabels={settings.timelineCustomLabels || {}}
+              onUpdateCustomLabel={handleUpdateTimelineCustomLabel}
+              doneStampStyle={settings.doneStampStyle}
+              doneStampColor={settings.doneStampColor}
+              accentColor={settings.headerColor}
+              bgIsLight={bgIsLight}
+              onOpenDailyNote={(ymd) => {
+                setSelectedDailyNoteYmd(ymd);
+                setActivePageTab("daily-notes");
+              }}
+              onJumpToTimeFlowDate={(ymd) => {
+                setActivePageTab("weekly");
+                jumpToDate(ymd);
+              }}
+            />
+          </React.Suspense>
         ) : activePageTab !== "weekly" && projects[activePageTab] ? (
           <ProjectView
             project={projects[activePageTab]}
@@ -7181,7 +7192,7 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[360px] rounded-2xl p-4 space-y-3 text-xs shadow-2xl"
+            className="w-full max-w-[22.5rem] rounded-2xl p-4 space-y-3 text-xs shadow-2xl"
             style={{
               background: tokens.popoverBg,
               color: tokens.text,
@@ -7263,34 +7274,36 @@ export default function App() {
 
       {/* Selective / Full Export Modal */}
       {showExport && (
-        <ExportModal
-          tokens={tokens}
-          todayYMD={todayYMD}
-          currentWeekDates={currentWeekDates}
-          archivedWeeks={archivedWeeks}
-          notes={notes}
-          projects={sortedProjects}
-          footprints={footprints}
-          aiApi={settings.aiApi}
-          onOpenSettings={() => {
-            if (isTauriRuntime()) {
-              openAppearanceWindow("ai");
-            } else {
-              setShowExport(false);
-              setPopover("appearance");
-            }
-          }}
-          onWriteToDailyNote={(ymd, md) => {
-            const existing = dailyNotesRef.current[ymd] || "";
-            const nextMd = existing.trim() ? `${existing.trim()}
+        <React.Suspense fallback={null}>
+          <ExportModal
+            tokens={tokens}
+            todayYMD={todayYMD}
+            currentWeekDates={currentWeekDates}
+            archivedWeeks={archivedWeeks}
+            notes={notes}
+            projects={sortedProjects}
+            footprints={footprints}
+            aiApi={settings.aiApi}
+            onOpenSettings={() => {
+              if (isTauriRuntime()) {
+                openAppearanceWindow("ai");
+              } else {
+                setShowExport(false);
+                setPopover("appearance");
+              }
+            }}
+            onWriteToDailyNote={(ymd, md) => {
+              const existing = dailyNotesRef.current[ymd] || "";
+              const nextMd = existing.trim() ? `${existing.trim()}
 
 ---
 
 ${md}` : md;
-            mutateDailyNote(ymd, nextMd);
-          }}
-          onClose={() => setShowExport(false)}
-        />
+              mutateDailyNote(ymd, nextMd);
+            }}
+            onClose={() => setShowExport(false)}
+          />
+        </React.Suspense>
       )}
 
       <NotionDragOverlay

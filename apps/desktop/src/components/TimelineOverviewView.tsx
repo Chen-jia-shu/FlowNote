@@ -207,7 +207,7 @@ const HoverPreviewPopover: React.FC<HoverPreviewPopoverProps> = ({
   return (
     <div
       ref={cardRef}
-      className="fixed z-[95] w-[276px] max-w-[calc(100vw-20px)] rounded-xl p-2.5 font-ui text-[0.6875rem] pointer-events-none backdrop-blur-md space-y-2 transition-opacity duration-100"
+      className="fixed z-[95] w-[17.25rem] max-w-[calc(100vw-20px)] rounded-xl p-2.5 font-ui text-[0.6875rem] pointer-events-none backdrop-blur-md space-y-2 transition-opacity duration-100"
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
@@ -1012,7 +1012,7 @@ export const TimelineOverviewView: React.FC<TimelineOverviewViewProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[300px] rounded-xl p-3.5 font-ui text-xs space-y-2.5 shadow-2xl"
+            className="w-full max-w-[min(18.75rem,calc(100vw-24px))] rounded-xl p-3.5 font-ui text-xs space-y-2.5 shadow-2xl"
             style={{
               backgroundColor: bgIsLight ? "#fbfaf6" : "#22252b",
               color: bgIsLight ? "#1e2022" : "#eceef0",

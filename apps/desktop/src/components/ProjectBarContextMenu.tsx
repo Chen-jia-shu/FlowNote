@@ -137,7 +137,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
         color: surfaceText,
         borderColor
       }}
-      className="fixed z-[95] w-[274px] max-h-[84vh] overflow-y-auto fine-scroll rounded-xl border shadow-2xl backdrop-blur-md p-1.5 font-ui text-[0.75rem] select-none"
+      className="fixed z-[95] w-[17.125rem] max-w-[calc(100vw-16px)] max-h-[84vh] overflow-y-auto fine-scroll rounded-xl border shadow-2xl backdrop-blur-md p-1.5 font-ui text-[0.75rem] select-none"
     >
       {project && (
         <>

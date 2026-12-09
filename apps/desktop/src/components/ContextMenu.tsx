@@ -88,7 +88,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-[120] min-w-[168px] max-w-[260px] rounded-xl py-1.5 px-1 font-ui text-[0.71875rem] select-none backdrop-blur-md"
+      className="fixed z-[120] min-w-[10.5rem] max-w-[min(16.25rem,calc(100vw-16px))] rounded-xl py-1.5 px-1 font-ui text-[0.71875rem] select-none backdrop-blur-md"
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,

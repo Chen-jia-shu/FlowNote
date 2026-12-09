@@ -336,12 +336,29 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
     setOpen(false);
   };
 
+  const slotRef = useRef<HTMLDivElement>(null);
+  const [slotWidth, setSlotWidth] = useState(400);
+
+  useEffect(() => {
+    const el = slotRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => setSlotWidth(el.clientWidth);
+    update();
+    const obs = new ResizeObserver(update);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
   const timeStr = formatLiveClock(now);
   const compactHmStr = formatCompactHM(now);
   const coordStr = coords ? formatCoordPair(coords) : locating ? "定位中…" : "点击定位";
+  const showFullCoords = slotWidth >= (coords?.label ? 295 : 240);
+  const showLabelOnly = !showFullCoords && Boolean(coords?.label) && slotWidth >= 175;
+  const showFullTime = slotWidth >= 115;
 
   return (
     <div
+      ref={slotRef}
       data-tauri-drag-region
       className="relative flex-1 min-w-[12px] flex items-center justify-center px-1.5 h-full overflow-hidden"
     >
@@ -364,32 +381,42 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
             fontFamily: fontFamily || '"Times New Roman", Times, serif'
           }}
         >
-          {displayMode === "full" ? (
+          {displayMode === "full" && showFullTime ? (
             <>
-              <span className="inline-flex items-center gap-1 opacity-85 truncate">
-                <svg
-                  width="10"
-                  height="10"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.1"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="shrink-0 opacity-80"
-                >
-                  <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
-                  <circle cx="12" cy="10" r="3" />
-                </svg>
-                {coords?.label && (
-                  <span className={`font-semibold leading-none ${isCalligraphyFont ? "text-[0.96875rem]" : "text-[0.84375rem]"}`}>
-                    {coords.label}
+              {(showFullCoords || showLabelOnly) && (
+                <>
+                  <span className="inline-flex items-center gap-1 opacity-85 shrink-0">
+                    <svg
+                      width="10"
+                      height="10"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="shrink-0 opacity-80"
+                    >
+                      <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+                      <circle cx="12" cy="10" r="3" />
+                    </svg>
+                    {coords?.label && (
+                      <span className={`font-semibold leading-none ${isCalligraphyFont ? "text-[0.96875rem]" : "text-[0.84375rem]"}`}>
+                        {coords.label}
+                      </span>
+                    )}
+                    {showFullCoords && (
+                      <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>
+                        {coordStr}
+                      </span>
+                    )}
                   </span>
-                )}
-                <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>{coordStr}</span>
+                  <span className="opacity-45">·</span>
+                </>
+              )}
+              <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>
+                {timeStr}
               </span>
-              <span className="opacity-45">·</span>
-              <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>{timeStr}</span>
             </>
           ) : (
             <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>

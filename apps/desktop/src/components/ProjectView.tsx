@@ -97,7 +97,11 @@ import {
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { PlusIcon } from "./Icons";
 import { TopicSwimlanePool } from "./TopicSwimlanePool";
-import { getOrderedTopicChildren } from "../topicQueueUtils";
+import {
+  getOrderedTopicChildren,
+  getQueueDisplayName,
+  resolveEffectiveTopicQueues
+} from "../topicQueueUtils";
 import type { TopicQueueLayout } from "../types";
 import type { TopicActivityMap } from "../topicActivity";
 
@@ -164,6 +168,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 }) => {
   const [showMatrix, setShowMatrix] = useState(false);
   const [showTopicColors, setShowTopicColors] = useState(false);
+  const [siblingSwitcherOpen, setSiblingSwitcherOpen] = useState(false);
   const topicColorsId = React.useId();
   const [logsExpanded, setLogsExpanded] = useState(true);
   const [logDraft, setLogDraft] = useState("");
@@ -209,6 +214,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
   useEffect(() => {
     setShowTopicColors(false);
+    setSiblingSwitcherOpen(false);
     setActivePopoverMemoId(null);
     setFocusMemoTarget(null);
     setMemoDirectMenuOpen(false);
@@ -1728,42 +1734,141 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
       {!notesFocusMode && (
         <>
-      {/* 0. Parent Topic Breadcrumb when viewing a Long-Term Task inside a 课题 */}
-      {parentTopic && (
-        <div
-          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border font-ui text-[0.71875rem] select-none"
-          style={{
-            backgroundColor: hexToRgba(stripeAccent, bgIsLight ? 0.055 : 0.09),
-            borderColor: hexToRgba(stripeAccent, bgIsLight ? 0.22 : 0.3)
-          }}
-        >
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span
-              className="w-[3px] h-3.5 rounded-full shrink-0"
-              style={{ backgroundColor: stripeAccent }}
-            />
-            <button
-              type="button"
-              onClick={() => onOpenProject?.(parentTopic.id)}
-              title={`返回课题「${parentTopic.title}」总览页`}
-              className="font-medium opacity-75 hover:opacity-100 hover:underline truncate cursor-pointer"
-            >
-              {parentTopic.title || "未命名课题"}
-            </button>
-            <span className="opacity-45 shrink-0">›</span>
-            <span className="font-semibold truncate">{project.title || "未命名长任务"}</span>
+      {/* 0. Parent Topic Breadcrumb + Sibling Task Quick Switcher */}
+      {parentTopic && (() => {
+        const siblingTasks = allProjects.filter(
+          (p) => !isTopicProject(p) && p.topicId === parentTopic.id && !p.archived
+        );
+        const parentLayout = settings.topicQueueLayouts?.[parentTopic.id];
+        const siblingLanes = resolveEffectiveTopicQueues(
+          siblingTasks,
+          parentLayout,
+          stripeAccent,
+          categoryActivity
+        ).filter((l) => l.tasks.length > 0);
+        const siblingCardColors = parentLayout?.cardColors || {};
+
+        return (
+          <div
+            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border font-ui text-[0.71875rem] select-none"
+            style={{
+              backgroundColor: hexToRgba(stripeAccent, bgIsLight ? 0.055 : 0.09),
+              borderColor: hexToRgba(stripeAccent, bgIsLight ? 0.22 : 0.3)
+            }}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className="w-[3px] h-3.5 rounded-full shrink-0"
+                style={{ backgroundColor: stripeAccent }}
+              />
+              <button
+                type="button"
+                onClick={() => onOpenProject?.(parentTopic.id)}
+                title={`返回课题「${parentTopic.title}」总览页`}
+                className="font-medium opacity-75 hover:opacity-100 hover:underline truncate cursor-pointer"
+              >
+                {parentTopic.title || "未命名课题"}
+              </button>
+              <span className="opacity-45 shrink-0">›</span>
+              <span className="font-semibold truncate">{project.title || "未命名长任务"}</span>
+            </div>
+
+            {onOpenProject && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {siblingTasks.length > 1 && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setSiblingSwitcherOpen((v) => !v)}
+                      title="在同课题下的其他长任务间一键切换"
+                      className="px-2 py-0.5 rounded-md border border-current/15 text-[0.65625rem] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+                    >
+                      同课题 · {siblingTasks.length}个 ▾
+                    </button>
+                    {siblingSwitcherOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-40"
+                          onClick={() => setSiblingSwitcherOpen(false)}
+                        />
+                        <div
+                          className="absolute right-0 top-full mt-1 z-50 w-[16.5rem] max-w-[calc(100vw-24px)] max-h-[20rem] overflow-y-auto fine-scroll rounded-xl border border-current/15 shadow-2xl backdrop-blur-md p-1.5 space-y-1 text-[0.71875rem]"
+                          style={{
+                            backgroundColor: bgIsLight
+                              ? "rgba(253, 252, 250, 0.97)"
+                              : "rgba(25, 29, 39, 0.97)",
+                            color: settings.textColor || undefined
+                          }}
+                        >
+                          {siblingLanes.map((lane) => (
+                            <div key={lane.id} className="space-y-0.5">
+                              {siblingLanes.length > 1 && (
+                                <div className="flex items-center gap-1.5 px-2 pt-1 pb-0.5 text-[0.625rem] font-semibold opacity-65">
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: lane.color }}
+                                  />
+                                  <span className="truncate">{getQueueDisplayName(lane).name}</span>
+                                </div>
+                              )}
+                              {lane.tasks.map((st) => {
+                                const isSelf = st.id === project.id;
+                                const sStats = computeProjectStats(st.lines);
+                                const dotColor = siblingCardColors[st.id] || lane.color;
+                                return (
+                                  <button
+                                    key={st.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setSiblingSwitcherOpen(false);
+                                      if (!isSelf) onOpenProject(st.id);
+                                    }}
+                                    className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-lg text-left transition-colors cursor-pointer ${
+                                      isSelf ? "font-semibold" : "hover:bg-current/10"
+                                    }`}
+                                    style={
+                                      isSelf
+                                        ? {
+                                            backgroundColor: hexToRgba(
+                                              dotColor,
+                                              bgIsLight ? 0.14 : 0.24
+                                            )
+                                          }
+                                        : undefined
+                                    }
+                                  >
+                                    <span className="flex items-center gap-1.5 min-w-0">
+                                      <span
+                                        className="w-[3px] h-3 rounded-full shrink-0"
+                                        style={{ backgroundColor: dotColor }}
+                                      />
+                                      <span className="truncate">{st.title || "未命名长任务"}</span>
+                                    </span>
+                                    <span className="text-[0.625rem] opacity-65 tabular-nums shrink-0">
+                                      {isSelf ? "当前" : `${sStats.percent}%`}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onOpenProject(parentTopic.id)}
+                  className="px-2 py-0.5 rounded-md border border-current/15 text-[0.65625rem] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0"
+                >
+                  ← 课题总览
+                </button>
+              </div>
+            )}
           </div>
-          {onOpenProject && (
-            <button
-              type="button"
-              onClick={() => onOpenProject(parentTopic.id)}
-              className="px-2 py-0.5 rounded-md border border-current/15 text-[0.65625rem] opacity-80 hover:opacity-100 hover:bg-current/10 cursor-pointer shrink-0"
-            >
-              ← 课题总览
-            </button>
-          )}
-        </div>
-      )}
+        );
+      })()}
 
       {/* 1. Project / Topic Header Card */}
       <div
@@ -2269,7 +2374,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         <>
                           <div className="fixed inset-0 z-40" onClick={() => setRootStyleMenuOpen(false)} />
                           <div
-                            className="absolute right-0 top-full mt-1 z-50 w-[276px] rounded-lg border border-current/15 shadow-xl p-1.5 text-[0.71875rem]"
+                            className="absolute right-0 top-full mt-1 z-50 w-[17.25rem] max-w-[calc(100vw-24px)] rounded-lg border border-current/15 shadow-xl p-1.5 text-[0.71875rem]"
                             style={{
                               backgroundColor: settings.bgColor,
                               color: settings.textColor || undefined
@@ -3454,7 +3559,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           onClick={() => setMemoDirectMenuOpen(false)}
                         />
                         <div
-                          className="absolute right-0 top-full mt-1 z-40 w-[252px] rounded-xl border p-1.5 shadow-2xl space-y-0.5 text-[0.6875rem] font-ui"
+                          className="absolute right-0 top-full mt-1 z-40 w-[15.75rem] max-w-[calc(100vw-24px)] rounded-xl border p-1.5 shadow-2xl space-y-0.5 text-[0.6875rem] font-ui"
                           style={{
                             backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
                             borderColor: hexToRgba(settings.headerColor, 0.3),
@@ -3518,7 +3623,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           onClick={() => setMemoAiMenuOpen(false)}
                         />
                         <div
-                          className="absolute right-0 top-full mt-1 z-40 w-[312px] rounded-2xl border p-2.5 shadow-2xl space-y-2 text-[0.6875rem] font-ui"
+                          className="absolute right-0 top-full mt-1 z-40 w-[19.5rem] max-w-[calc(100vw-24px)] rounded-2xl border p-2.5 shadow-2xl space-y-2 text-[0.6875rem] font-ui"
                           style={{
                             backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
                             borderColor: hexToRgba(settings.headerColor, 0.35),
@@ -3619,7 +3724,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           onClick={() => setMemoDirectMenuOpen(false)}
                         />
                         <div
-                          className="absolute right-0 top-full mt-1 z-40 w-[228px] rounded-xl border p-1.5 shadow-2xl space-y-0.5 text-[0.6875rem] font-ui"
+                          className="absolute right-0 top-full mt-1 z-40 w-[14.25rem] max-w-[calc(100vw-24px)] rounded-xl border p-1.5 shadow-2xl space-y-0.5 text-[0.6875rem] font-ui"
                           style={{
                             backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
                             borderColor: hexToRgba(settings.headerColor, 0.3),
@@ -3683,7 +3788,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           onClick={() => setMemoAiMenuOpen(false)}
                         />
                         <div
-                          className="absolute right-0 top-full mt-1 z-40 w-[300px] rounded-2xl border p-2.5 shadow-2xl space-y-2 text-[0.6875rem] font-ui"
+                          className="absolute right-0 top-full mt-1 z-40 w-[18.75rem] max-w-[calc(100vw-24px)] rounded-2xl border p-2.5 shadow-2xl space-y-2 text-[0.6875rem] font-ui"
                           style={{
                             backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
                             borderColor: hexToRgba(settings.headerColor, 0.35),

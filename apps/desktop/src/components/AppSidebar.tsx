@@ -117,10 +117,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
   const widthClass =
     sidebarWidth === "compact"
-      ? "w-[184px]"
+      ? "w-[11.5rem]"
       : sidebarWidth === "wide"
-        ? "w-[248px]"
-        : "w-[214px]";
+        ? "w-[15.5rem]"
+        : "w-[13.375rem]";
   const coreTextClass =
     navSize === "lg" ? "text-[0.875rem]" : navSize === "md" ? "text-[0.8125rem]" : "text-[0.78125rem]";
   const itemPadClass =

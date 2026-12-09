@@ -2,11 +2,14 @@ import React, { useEffect, useMemo, useState } from "react";
 import { MAX_INDENT, type AppSettings, type NoteLine, type ProjectTask } from "../types";
 import { computeOrderedLineNumbers, formatOrderedMarker } from "../numberStyles";
 import { computeProjectStats, resolveTopicColor } from "../projectUtils";
+import { getQueueDisplayName, resolveEffectiveTopicQueues } from "../topicQueueUtils";
+import type { TopicActivityMap } from "../topicActivity";
 import { hexToRgba, stripHtml } from "../utils";
 
 interface TopicHoverDrawerProps {
   topic: ProjectTask;
   childTasks: ProjectTask[];
+  categoryActivity?: TopicActivityMap;
   activePageTab: string;
   anchorLeftPx: number;
   settings: AppSettings;
@@ -79,6 +82,7 @@ function nodeMatchesQuery(node: OutlineTreeNode, q: string): boolean {
 export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
   topic,
   childTasks,
+  categoryActivity,
   activePageTab,
   anchorLeftPx,
   settings,
@@ -268,7 +272,7 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
         color: surfaceText,
         borderColor
       }}
-      className="absolute top-full z-[70] w-[356px] max-w-[calc(100vw-16px)] rounded-b-xl rounded-tr-xl border shadow-2xl backdrop-blur-md p-2 font-ui text-[0.75rem] select-none"
+      className="absolute top-full z-[70] w-[22.25rem] max-w-[calc(100vw-16px)] rounded-b-xl rounded-tr-xl border shadow-2xl backdrop-blur-md p-2 font-ui text-[0.75rem] select-none"
     >
       {/* Drawer Header */}
       <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-current/10">
@@ -320,124 +324,152 @@ export const TopicHoverDrawer: React.FC<TopicHoverDrawerProps> = ({
         )}
       </div>
 
-      {/* First-Layer Long-Term Tasks Tree */}
-      <div className="max-h-[320px] overflow-y-auto fine-scroll pr-0.5 space-y-0.5">
+      {/* Category-Grouped First-Layer Long-Term Tasks Tree */}
+      <div className="max-h-[20rem] overflow-y-auto fine-scroll pr-0.5 space-y-1">
         {filteredTasks.length === 0 ? (
           <div className="py-4 text-center text-[0.71875rem] opacity-55">
             {childTasks.length === 0 ? "该课题下暂无长任务，可点击下方新建或右键已有长任务归入" : "未找到匹配内容"}
           </div>
         ) : (
-          filteredTasks.map((task, tIdx) => {
-            const stats = computeProjectStats(task.lines);
-            const roots = taskTrees.get(task.id) || [];
-            const hasOutline = roots.length > 0;
-            const isExpanded = q
-              ? roots.some((n) => nodeMatchesQuery(n, q))
-              : Boolean(expandedTasks[task.id]);
-            const isCurrent = activePageTab === task.id;
-            const isLastTask = tIdx === filteredTasks.length - 1;
+          (() => {
+            const layout = settings.topicQueueLayouts?.[topic.id];
+            const cardColors = layout?.cardColors || {};
+            const filteredIds = new Set(filteredTasks.map((t) => t.id));
+            const lanes = resolveEffectiveTopicQueues(childTasks, layout, stripeColor, categoryActivity)
+              .map((lane) => ({
+                ...lane,
+                visible: lane.tasks.filter((t) => filteredIds.has(t.id))
+              }))
+              .filter((lane) => lane.visible.length > 0);
+            const showGroupHeaders = lanes.length > 1;
 
-            return (
-              <div key={task.id}>
-                <div
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onTaskContextMenu(e, task.id);
-                  }}
-                  className={`flex items-stretch min-h-[28px] rounded-md transition-colors ${
-                    isCurrent ? "font-semibold" : "hover:bg-current/[0.06]"
-                  }`}
-                  style={
-                    isCurrent
-                      ? { backgroundColor: hexToRgba(stripeColor, bgIsLight ? 0.13 : 0.22) }
-                      : undefined
-                  }
-                >
-                  {/* Root branch guide connecting Topic -> Task */}
-                  <span className="w-4 shrink-0 self-stretch relative inline-block">
+            return lanes.map((lane) => (
+              <div key={lane.id} className="space-y-0.5">
+                {showGroupHeaders && (
+                  <div className="flex items-center gap-1.5 px-1.5 pt-1 pb-0.5 text-[0.65625rem] font-semibold opacity-70">
                     <span
-                      className={`absolute left-[7px] top-0 ${isLastTask && !isExpanded ? "h-[52%]" : "bottom-0"} w-px`}
-                      style={{ backgroundColor: guideColor }}
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: lane.color }}
                     />
-                    <span
-                      className="absolute left-[7px] top-[50%] w-2.5 h-px"
-                      style={{ backgroundColor: guideColor }}
-                    />
-                  </span>
-
-                  <div className="flex-1 min-w-0 flex items-center gap-1 pr-1.5 py-0.5">
-                    {hasOutline ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setExpandedTasks((prev) => {
-                            const next = { ...prev, [task.id]: !prev[task.id] };
-                            const anyOpen = Object.values(next).some(Boolean);
-                            if (!anyOpen) setAllExpanded(false);
-                            return next;
-                          });
-                        }}
-                        title={isExpanded ? "收起此长任务的待办大纲" : "展开查看此长任务的待办大纲"}
-                        className="w-4 h-4 shrink-0 flex items-center justify-center rounded hover:bg-current/15 opacity-70 hover:opacity-100 cursor-pointer text-[0.65625rem]"
-                      >
-                        {isExpanded ? "▾" : "▸"}
-                      </button>
-                    ) : (
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0 ml-1 mr-1"
-                        style={{ backgroundColor: stripeColor, opacity: 0.4 }}
-                      />
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => onSelectTask(task.id)}
-                      title={`${task.title}（已完成 ${stats.doneCount}/${stats.totalTodos} · 点击进入长任务详情 · 右键更多操作）`}
-                      className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer"
-                    >
-                      <span className="truncate">{task.title || "未命名长任务"}</span>
-                      <span className="inline-flex items-center gap-1.5 shrink-0">
-                        {stats.doingCount > 0 && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full"
-                            style={{ backgroundColor: runningAmber }}
-                            title={`${stats.doingCount} 项推进中`}
-                          />
-                        )}
-                        {stats.totalTodos > 0 && (
-                          <>
-                            <span
-                              className="w-10 h-1 rounded-full overflow-hidden inline-block"
-                              style={{ backgroundColor: subtleBg }}
-                            >
-                              <span
-                                className="block h-full rounded-full transition-all"
-                                style={{
-                                  width: `${stats.percent}%`,
-                                  backgroundColor: stats.percent === 100 ? doneGreen : stripeColor
-                                }}
-                              />
-                            </span>
-                            <span className="font-mono tabular-nums text-[0.65625rem] opacity-65 w-7 text-right">
-                              {stats.percent}%
-                            </span>
-                          </>
-                        )}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                {hasOutline && isExpanded && (
-                  <div className="pl-1">
-                    {renderOutlineBranch(task.id, roots, [!isLastTask])}
+                    <span className="truncate">{getQueueDisplayName(lane).name}</span>
+                    <span className="opacity-65 tabular-nums">{lane.visible.length}</span>
                   </div>
                 )}
+                {lane.visible.map((task, tIdx) => {
+                  const stats = computeProjectStats(task.lines);
+                  const roots = taskTrees.get(task.id) || [];
+                  const hasOutline = roots.length > 0;
+                  const isExpanded = q
+                    ? roots.some((n) => nodeMatchesQuery(n, q))
+                    : Boolean(expandedTasks[task.id]);
+                  const isCurrent = activePageTab === task.id;
+                  const isLastTask = tIdx === lane.visible.length - 1;
+                  const itemAccent = cardColors[task.id] || lane.color || stripeColor;
+
+                  return (
+                    <div key={task.id}>
+                      <div
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onTaskContextMenu(e, task.id);
+                        }}
+                        className={`flex items-stretch min-h-[1.75rem] rounded-md transition-colors ${
+                          isCurrent ? "font-semibold" : "hover:bg-current/[0.06]"
+                        }`}
+                        style={
+                          isCurrent
+                            ? { backgroundColor: hexToRgba(itemAccent, bgIsLight ? 0.13 : 0.22) }
+                            : undefined
+                        }
+                      >
+                        {/* Root branch guide connecting Category/Topic -> Task */}
+                        <span className="w-4 shrink-0 self-stretch relative inline-block">
+                          <span
+                            className={`absolute left-[7px] top-0 ${isLastTask && !isExpanded ? "h-[52%]" : "bottom-0"} w-px`}
+                            style={{ backgroundColor: hexToRgba(itemAccent, bgIsLight ? 0.36 : 0.44) }}
+                          />
+                          <span
+                            className="absolute left-[7px] top-[50%] w-2.5 h-px"
+                            style={{ backgroundColor: hexToRgba(itemAccent, bgIsLight ? 0.36 : 0.44) }}
+                          />
+                        </span>
+
+                        <div className="flex-1 min-w-0 flex items-center gap-1 pr-1.5 py-0.5">
+                          {hasOutline ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedTasks((prev) => {
+                                  const next = { ...prev, [task.id]: !prev[task.id] };
+                                  const anyOpen = Object.values(next).some(Boolean);
+                                  if (!anyOpen) setAllExpanded(false);
+                                  return next;
+                                });
+                              }}
+                              title={isExpanded ? "收起此长任务的待办大纲" : "展开查看此长任务的待办大纲"}
+                              className="w-4 h-4 shrink-0 flex items-center justify-center rounded hover:bg-current/15 opacity-70 hover:opacity-100 cursor-pointer text-[0.65625rem]"
+                            >
+                              {isExpanded ? "▾" : "▸"}
+                            </button>
+                          ) : (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0 ml-1 mr-1"
+                              style={{ backgroundColor: itemAccent, opacity: 0.65 }}
+                            />
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => onSelectTask(task.id)}
+                            title={`${task.title}（已完成 ${stats.doneCount}/${stats.totalTodos} · 点击进入长任务详情 · 右键更多操作）`}
+                            className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer"
+                          >
+                            <span className="truncate">{task.title || "未命名长任务"}</span>
+                            <span className="inline-flex items-center gap-1.5 shrink-0">
+                              {stats.doingCount > 0 && (
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full"
+                                  style={{ backgroundColor: runningAmber }}
+                                  title={`${stats.doingCount} 项推进中`}
+                                />
+                              )}
+                              {stats.totalTodos > 0 && (
+                                <>
+                                  <span
+                                    className="w-10 h-1 rounded-full overflow-hidden inline-block"
+                                    style={{ backgroundColor: subtleBg }}
+                                  >
+                                    <span
+                                      className="block h-full rounded-full transition-all"
+                                      style={{
+                                        width: `${stats.percent}%`,
+                                        backgroundColor: stats.percent === 100 ? doneGreen : itemAccent
+                                      }}
+                                    />
+                                  </span>
+                                  <span className="tabular-nums text-[0.65625rem] opacity-65 w-7 text-right">
+                                    {stats.percent}%
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {hasOutline && isExpanded && (
+                        <div className="pl-1">
+                          {renderOutlineBranch(task.id, roots, [!isLastTask])}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            );
-          })
+            ));
+          })()
         )}
       </div>
 

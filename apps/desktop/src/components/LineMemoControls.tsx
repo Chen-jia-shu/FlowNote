@@ -98,7 +98,7 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
         <div
           className={`pointer-events-none absolute ${
             peekAlign === "right" ? "right-0" : "left-0"
-          } top-full mt-1.5 z-40 w-[280px] max-w-[78vw] rounded-xl border p-2.5 shadow-xl text-[0.71875rem] leading-relaxed`}
+          } top-full mt-1.5 z-40 w-[17.5rem] max-w-[78vw] rounded-xl border p-2.5 shadow-xl text-[0.71875rem] leading-relaxed`}
           style={{
             backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
             borderColor: hexToRgba(accentColor, 0.35),
@@ -474,7 +474,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
       <div
         className={`absolute ${popoverAlign === "left" ? "left-0" : "right-1"} ${
           flipUp ? "bottom-full mb-1" : "top-full mt-1"
-        } z-40 w-[340px] max-w-[88vw] rounded-xl shadow-2xl`}
+        } z-40 w-[21.25rem] max-w-[88vw] rounded-xl shadow-2xl`}
       >
         {innerCard}
       </div>
