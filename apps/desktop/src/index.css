@@ -719,6 +719,9 @@ input[type="range"].slim-range::-webkit-slider-thumb {
 html[data-fn-smooth-caret="active"] [data-fn-caret-hidden="1"] {
   caret-color: transparent !important;
 }
+textarea {
+  caret-color: var(--fn-caret-accent, currentColor);
+}
 
 /* ── Visible thin horizontal scrollbar for Export topic strip ── */
 .fn-hscroll {

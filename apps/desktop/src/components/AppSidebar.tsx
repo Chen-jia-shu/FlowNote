@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ProjectBarSize, ProjectTask, SidebarWidthMode, TopicQueueLayout } from "../types";
 import type { TopicActivityMap } from "../topicActivity";
 import type { CuratedThemeTokens } from "../themes";
@@ -29,6 +30,27 @@ interface AppSidebarProps {
   sidebarTaskSortMode?: "manual" | "recent";
   recentTaskUsedAt?: Record<string, number>;
   onReorderTopicTask?: (topicId: string, nextLayout: TopicQueueLayout) => void;
+  onReorderTopProject?: (sourceId: string, targetId: string, position: "before" | "after") => void;
+}
+
+interface SidebarPointerDrag {
+  kind: "child" | "top";
+  topicId?: string;
+  taskId: string;
+  title: string;
+  color: string;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  active: boolean;
+}
+
+interface SidebarDropTarget {
+  kind: "child" | "lane" | "top";
+  targetId: string;
+  laneId?: string;
+  position: "before" | "after";
 }
 
 export const AppSidebar: React.FC<AppSidebarProps> = ({
@@ -52,11 +74,33 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   categoryActivity,
   sidebarTaskSortMode = "manual",
   recentTaskUsedAt,
-  onReorderTopicTask
+  onReorderTopicTask,
+  onReorderTopProject
 }) => {
   const [newMenuOpen, setNewMenuOpen] = useState(false);
-  const [dragTask, setDragTask] = useState<{ topicId: string; taskId: string } | null>(null);
-  const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null);
+  const [pointerDrag, setPointerDrag] = useState<SidebarPointerDrag | null>(null);
+  const [dropTarget, setDropTarget] = useState<SidebarDropTarget | null>(null);
+  const justDraggedAtRef = useRef(0);
+  const latestDataRef = useRef({
+    sortedProjects,
+    topicQueueLayouts,
+    categoryActivity,
+    sidebarTaskSortMode,
+    recentTaskUsedAt,
+    onReorderTopicTask,
+    onReorderTopProject,
+    accent: tokens.accent
+  });
+  latestDataRef.current = {
+    sortedProjects,
+    topicQueueLayouts,
+    categoryActivity,
+    sidebarTaskSortMode,
+    recentTaskUsedAt,
+    onReorderTopicTask,
+    onReorderTopProject,
+    accent: tokens.accent
+  };
   const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>(() => {
     try {
       const raw = localStorage.getItem("flownote:sidebar-collapsed-topics");
@@ -66,6 +110,133 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     }
   });
   const [archivedOpen, setArchivedOpen] = useState(false);
+
+  useEffect(() => {
+    if (!pointerDrag) return;
+    let currentDrag = pointerDrag;
+    let currentDrop: SidebarDropTarget | null = null;
+
+    const hitTest = (cx: number, cy: number): SidebarDropTarget | null => {
+      const els = document.elementsFromPoint(cx, cy);
+      if (currentDrag.kind === "child") {
+        for (const el of els) {
+          if (!(el instanceof HTMLElement)) continue;
+          const childEl = el.closest<HTMLElement>("[data-sb-child-id]");
+          if (childEl) {
+            const tId = childEl.dataset.sbChildTopic || "";
+            const cId = childEl.dataset.sbChildId || "";
+            const lId = childEl.dataset.sbChildLane || "";
+            if (tId === currentDrag.topicId && cId && cId !== currentDrag.taskId) {
+              const r = childEl.getBoundingClientRect();
+              const pos: "before" | "after" = cy < r.top + r.height / 2 ? "before" : "after";
+              return { kind: "child", targetId: cId, laneId: lId, position: pos };
+            }
+          }
+          const laneEl = el.closest<HTMLElement>("[data-sb-lane-id]");
+          if (laneEl) {
+            const tId = laneEl.dataset.sbLaneTopic || "";
+            const lId = laneEl.dataset.sbLaneId || "";
+            if (tId === currentDrag.topicId && lId) {
+              return { kind: "lane", targetId: lId, laneId: lId, position: "after" };
+            }
+          }
+        }
+        return null;
+      }
+      // Top-level topic / standalone long-term task
+      for (const el of els) {
+        if (!(el instanceof HTMLElement)) continue;
+        const topEl = el.closest<HTMLElement>("[data-sb-top-id]");
+        if (topEl) {
+          const pId = topEl.dataset.sbTopId || "";
+          if (pId && pId !== currentDrag.taskId) {
+            const r = topEl.getBoundingClientRect();
+            const pos: "before" | "after" = cy < r.top + r.height / 2 ? "before" : "after";
+            return { kind: "top", targetId: pId, position: pos };
+          }
+        }
+      }
+      return null;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const dist = Math.hypot(ev.clientX - currentDrag.startX, ev.clientY - currentDrag.startY);
+      if (!currentDrag.active && dist < 5) return;
+      currentDrag = { ...currentDrag, x: ev.clientX, y: ev.clientY, active: true };
+      setPointerDrag(currentDrag);
+      currentDrop = hitTest(ev.clientX, ev.clientY);
+      setDropTarget(currentDrop);
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      if (currentDrag.active) {
+        justDraggedAtRef.current = Date.now();
+        const data = latestDataRef.current;
+        if (currentDrag.kind === "child" && currentDrag.topicId && currentDrop && data.onReorderTopicTask) {
+          const activeList = data.sortedProjects.filter((p) => !p.archived);
+          const topic = activeList.find((p) => p.id === currentDrag.topicId);
+          if (topic) {
+            const children = activeList.filter((c) => !isTopicProject(c) && c.topicId === topic.id);
+            const baseLayout = data.topicQueueLayouts?.[topic.id];
+            const lanes = resolveEffectiveTopicQueues(
+              children,
+              baseLayout,
+              topic.color || data.accent,
+              data.categoryActivity
+            );
+            const targetLaneId = currentDrop.laneId || "";
+            const targetLane = lanes.find((l) => l.id === targetLaneId);
+            if (targetLane) {
+              let beforeId: string | null = null;
+              if (currentDrop.kind === "child") {
+                const ordered =
+                  data.sidebarTaskSortMode === "recent" && data.recentTaskUsedAt
+                    ? [...targetLane.tasks].sort(
+                        (a, b) => (data.recentTaskUsedAt?.[b.id] || 0) - (data.recentTaskUsedAt?.[a.id] || 0)
+                      )
+                    : targetLane.tasks;
+                const remaining = ordered.filter((t) => t.id !== currentDrag.taskId);
+                const idx = remaining.findIndex((t) => t.id === currentDrop!.targetId);
+                if (idx >= 0) {
+                  beforeId =
+                    currentDrop.position === "before"
+                      ? remaining[idx].id
+                      : remaining[idx + 1]?.id ?? null;
+                }
+              }
+              const nextLayout = moveCategoryTask(
+                lanes,
+                baseLayout,
+                currentDrag.taskId,
+                targetLaneId,
+                beforeId,
+                false
+              );
+              if (nextLayout) {
+                data.onReorderTopicTask(topic.id, nextLayout);
+              }
+            }
+          }
+        } else if (currentDrag.kind === "top" && currentDrop?.kind === "top" && data.onReorderTopProject) {
+          data.onReorderTopProject(currentDrag.taskId, currentDrop.targetId, currentDrop.position);
+        }
+      }
+      setPointerDrag(null);
+      setDropTarget(null);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [Boolean(pointerDrag)]);
 
   const updateCollapsedTopics = (
     updater: (prev: Record<string, boolean>) => Record<string, boolean>
@@ -113,6 +284,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   };
 
   const selectAndClose = (tab: string) => {
+    if (Date.now() - justDraggedAtRef.current < 260) return;
     onSelectTab(tab);
     onCloseDrawer?.();
   };
@@ -294,13 +466,46 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               const stripeColor = isTopic ? proj.color || tokens.accent : tokens.muted;
               const isCollapsed = Boolean(collapsedTopics[proj.id]);
 
+              const isTopDragging =
+                pointerDrag?.active && pointerDrag.kind === "top" && pointerDrag.taskId === proj.id;
+              const topDropPos =
+                pointerDrag?.active && dropTarget?.kind === "top" && dropTarget.targetId === proj.id
+                  ? dropTarget.position
+                  : null;
+
               return (
                 <div key={proj.id} className="space-y-0.5">
                   <div
+                    data-sb-top-id={proj.id}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0 || !onReorderTopProject) return;
+                      if ((e.target as HTMLElement | null)?.closest("button")) return;
+                      setPointerDrag({
+                        kind: "top",
+                        taskId: proj.id,
+                        title: proj.title || "未命名",
+                        color: stripeColor,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        x: e.clientX,
+                        y: e.clientY,
+                        active: false
+                      });
+                    }}
                     onContextMenu={(e) => onContextMenuProject(e, proj)}
-                    className="group flex items-center gap-1 px-2 py-1.5 rounded-lg cursor-pointer transition-colors hover:bg-current/5"
-                    style={navItemStyle(active)}
+                    className={`group flex items-center gap-1 px-2 py-1.5 rounded-lg cursor-pointer transition-colors hover:bg-current/5 ${
+                      isTopDragging ? "opacity-40" : ""
+                    }`}
+                    style={{
+                      ...navItemStyle(active),
+                      ...(topDropPos === "before"
+                        ? { boxShadow: `inset 0 2px 0 0 ${tokens.accent}` }
+                        : topDropPos === "after"
+                          ? { boxShadow: `inset 0 -2px 0 0 ${tokens.accent}` }
+                          : {})
+                    }}
                     onClick={() => selectAndClose(proj.id)}
+                    title={onReorderTopProject ? "点击打开 · 按住拖动可调整顺序" : undefined}
                   >
                     {isTopic && children.length > 0 ? (
                       <button
@@ -342,12 +547,21 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                       <div className="pl-4 space-y-0.5">
                         {lanes.map((lane) => {
                           if (multi && lane.tasks.length === 0) return null;
+                          const isLaneHover =
+                            pointerDrag?.active &&
+                            dropTarget?.kind === "lane" &&
+                            dropTarget.targetId === lane.id;
                           return (
                             <div key={lane.id} className="space-y-0.5">
                               {multi && (
                                 <div
-                                  className="flex items-center gap-1 px-2 pt-1 text-[0.59375rem] font-semibold tracking-wide opacity-70"
-                                  style={{ color: tokens.muted }}
+                                  data-sb-lane-id={lane.id}
+                                  data-sb-lane-topic={proj.id}
+                                  className="flex items-center gap-1 px-2 pt-1 pb-0.5 rounded text-[0.59375rem] font-semibold tracking-wide opacity-75 transition-colors"
+                                  style={{
+                                    color: tokens.muted,
+                                    ...(isLaneHover ? { backgroundColor: tokens.accentSoft, color: tokens.accent } : {})
+                                  }}
                                 >
                                   <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: lane.color }} />
                                   <span className="truncate">{getQueueDisplayName(lane).name}</span>
@@ -364,64 +578,51 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                   const cStats = computeProjectStats(child.lines);
                                   const cActive = activePageTab === child.id;
                                   const dot = cardColors[child.id] || (multi ? lane.color : null);
-                                  const isDropTarget =
-                                    dragTask?.topicId === proj.id &&
-                                    dragTask.taskId !== child.id &&
-                                    dragOverTaskId === child.id;
+                                  const isDraggingChild =
+                                    pointerDrag?.active &&
+                                    pointerDrag.kind === "child" &&
+                                    pointerDrag.taskId === child.id;
+                                  const childDropPos =
+                                    pointerDrag?.active &&
+                                    dropTarget?.kind === "child" &&
+                                    dropTarget.targetId === child.id
+                                      ? dropTarget.position
+                                      : null;
                                   return (
                                     <div
                                       key={child.id}
-                                      draggable={Boolean(onReorderTopicTask)}
-                                      onDragStart={(e) => {
-                                        if (!onReorderTopicTask) return;
+                                      data-sb-child-id={child.id}
+                                      data-sb-child-topic={proj.id}
+                                      data-sb-child-lane={lane.id}
+                                      onPointerDown={(e) => {
+                                        if (e.button !== 0 || !onReorderTopicTask) return;
                                         e.stopPropagation();
-                                        setDragTask({ topicId: proj.id, taskId: child.id });
-                                        try {
-                                          e.dataTransfer.effectAllowed = "move";
-                                          e.dataTransfer.setData("text/plain", child.id);
-                                        } catch {
-                                          // ignore
-                                        }
-                                      }}
-                                      onDragOver={(e) => {
-                                        if (!dragTask || dragTask.topicId !== proj.id || dragTask.taskId === child.id) return;
-                                        e.preventDefault();
-                                        e.dataTransfer.dropEffect = "move";
-                                        if (dragOverTaskId !== child.id) setDragOverTaskId(child.id);
-                                      }}
-                                      onDragLeave={() => {
-                                        if (dragOverTaskId === child.id) setDragOverTaskId(null);
-                                      }}
-                                      onDrop={(e) => {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        if (dragTask && dragTask.topicId === proj.id && dragTask.taskId !== child.id && onReorderTopicTask) {
-                                          const nextLayout = moveCategoryTask(
-                                            lanes,
-                                            layout,
-                                            dragTask.taskId,
-                                            lane.id,
-                                            child.id,
-                                            false
-                                          );
-                                          if (nextLayout) onReorderTopicTask(proj.id, nextLayout);
-                                        }
-                                        setDragTask(null);
-                                        setDragOverTaskId(null);
-                                      }}
-                                      onDragEnd={() => {
-                                        setDragTask(null);
-                                        setDragOverTaskId(null);
+                                        setPointerDrag({
+                                          kind: "child",
+                                          topicId: proj.id,
+                                          taskId: child.id,
+                                          title: child.title || "未命名",
+                                          color: dot || stripeColor,
+                                          startX: e.clientX,
+                                          startY: e.clientY,
+                                          x: e.clientX,
+                                          y: e.clientY,
+                                          active: false
+                                        });
                                       }}
                                       onContextMenu={(e) => onContextMenuProject(e, child)}
                                       onClick={() => selectAndClose(child.id)}
                                       title={onReorderTopicTask ? "点击打开 · 按住拖动可调整排序或跨分类移动" : undefined}
                                       className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-md cursor-pointer text-[0.71875rem] transition-colors hover:bg-current/5 ${
-                                        dragTask?.taskId === child.id ? "opacity-45" : ""
+                                        isDraggingChild ? "opacity-40" : ""
                                       }`}
                                       style={{
                                         ...(cActive ? navItemStyle(true) : { color: tokens.muted }),
-                                        ...(isDropTarget ? { boxShadow: `inset 0 2px 0 0 ${tokens.accent}` } : {})
+                                        ...(childDropPos === "before"
+                                          ? { boxShadow: `inset 0 2px 0 0 ${tokens.accent}` }
+                                          : childDropPos === "after"
+                                            ? { boxShadow: `inset 0 -2px 0 0 ${tokens.accent}` }
+                                            : {})
                                       }}
                                     >
                                       <span className="flex items-center gap-1.5 min-w-0">
@@ -522,6 +723,23 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           设置
         </button>
       </div>
+      {pointerDrag?.active &&
+        createPortal(
+          <div
+            className="fixed z-[140] pointer-events-none px-2.5 py-1 rounded-lg border shadow-xl text-[0.71875rem] font-ui font-medium flex items-center gap-1.5 max-w-[14rem]"
+            style={{
+              left: `${pointerDrag.x + 12}px`,
+              top: `${pointerDrag.y - 14}px`,
+              backgroundColor: tokens.shellBg,
+              borderColor: tokens.accent,
+              color: tokens.text
+            }}
+          >
+            <span className="w-1.5 h-3 rounded-full shrink-0" style={{ backgroundColor: pointerDrag.color }} />
+            <span className="truncate">{pointerDrag.title}</span>
+          </div>,
+          document.body
+        )}
     </aside>
   );
 };

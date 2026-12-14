@@ -5699,12 +5699,16 @@ export default function App() {
             recentTaskUsedAt={settings.recentTaskUsedAt}
             onReorderTopicTask={(tid, nextLayout) =>
               updateSettings({
+                sidebarTaskSortMode: "manual",
                 topicQueueLayouts: {
                   ...(settingsRef.current.topicQueueLayouts || {}),
                   [tid]: nextLayout
                 }
               })
             }
+            onReorderTopProject={(src, dst, pos) => {
+              reorderProjectTabs(src, dst, pos);
+            }}
             navSize={settings.projectBarSize}
             sidebarWidth={settings.sidebarWidth}
             availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
@@ -5763,11 +5767,35 @@ export default function App() {
                 sortedProjects={sortedProjects}
                 topicQueueLayouts={settings.topicQueueLayouts}
                 categoryActivity={categoryActivity}
+                sidebarTaskSortMode={settings.sidebarTaskSortMode || "manual"}
+                recentTaskUsedAt={settings.recentTaskUsedAt}
+                onReorderTopicTask={(tid, nextLayout) =>
+                  updateSettings({
+                    sidebarTaskSortMode: "manual",
+                    topicQueueLayouts: {
+                      ...(settingsRef.current.topicQueueLayouts || {}),
+                      [tid]: nextLayout
+                    }
+                  })
+                }
+                onReorderTopProject={(src, dst, pos) => {
+                  reorderProjectTabs(src, dst, pos);
+                }}
                 navSize={settings.projectBarSize}
                 sidebarWidth={settings.sidebarWidth}
                 availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
                 onOpenUpdateModal={() => setShowUpdateModal(true)}
-                onSelectTab={(tab) => setActivePageTab(tab)}
+                onSelectTab={(tab) => {
+                  setActivePageTab(tab);
+                  if (tab !== "weekly" && tab !== "daily-notes" && tab !== "timeline") {
+                    updateSettings({
+                      recentTaskUsedAt: {
+                        ...(settingsRef.current.recentTaskUsedAt || {}),
+                        [tab]: Date.now()
+                      }
+                    });
+                  }
+                }}
                 onCreateTopic={() => createNewTopic("新建课题")}
                 onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
                 onOpenImportMd={() => mdImportInputRef.current?.click()}

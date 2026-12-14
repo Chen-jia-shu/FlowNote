@@ -3622,7 +3622,7 @@ async fn open_snippets_window(
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
-        .shadow(true)
+        .shadow(false)
         .center()
         .build()
         .map_err(|e| e.to_string())?;

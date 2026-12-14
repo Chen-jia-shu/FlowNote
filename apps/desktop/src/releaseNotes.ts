@@ -8,6 +8,20 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.8.4": {
+    version: "2.8.4",
+    date: "2026-12-14",
+    headline: "根治小窗光标错位、重构侧栏真指针拖动排序 & 独立剪贴板真圆角修复",
+    major: [
+      "左侧边栏改用原生指针事件拖动（彻底绕开 Windows WebView2 对 HTML5 拖拽的拦截）：无论固定侧栏还是小窗抽屉侧栏，均支持按住拖动长任务调序/跨分类归位（带实时悬浮幽灵卡片与蓝/主题色落位线），并同时支持顶层课题与独立长任务拖动排序"
+    ],
+    improvements: [
+      "多行笔记编辑框全面采用高对比主题色原生光标，彻底消除小窗中英混排与折行图片链接下的光标漂移错位；大纲行继续保留像素级精准滑行光标"
+    ],
+    fixes: [
+      "修复独立剪贴板窗口四角出现 Windows DWM 直角阴影框（假圆角）的问题，现与主窗一致呈现通透真圆角"
+    ]
+  },
   "2.8.3": {
     version: "2.8.3",
     date: "2026-12-14",

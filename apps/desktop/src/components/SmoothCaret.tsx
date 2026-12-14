@@ -45,13 +45,9 @@ interface CaretBox {
 function getEditableElement(el: Element | null): HTMLElement | null {
   if (!el || !(el instanceof HTMLElement)) return null;
   if (el.dataset.noSmoothCaret === "true") return null;
-  if (el.tagName === "TEXTAREA") {
-    const ta = el as HTMLTextAreaElement;
-    if (ta.readOnly || ta.disabled) return null;
-    // Keep 70,000+ char raw Markdown textareas at guaranteed 60fps by falling back to native caret above 16k chars
-    if (ta.value.length > 16000) return null;
-    return ta;
-  }
+  // Textareas mix wrapped ASCII URLs and CJK fonts where mirror-div estimation drifts in narrow windows;
+  // keep the razor-sharp native browser caret on textareas and apply pixel-exact gliding caret on contentEditable outlines.
+  if (el.tagName === "TEXTAREA") return null;
   if (el.isContentEditable) return el;
   return null;
 }
@@ -201,6 +197,9 @@ export const SmoothCaretController: React.FC<SmoothCaretControllerProps> = ({
   const blinkTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (accentColor) {
+      document.documentElement.style.setProperty("--fn-caret-accent", accentColor);
+    }
     const caretEl = caretRef.current;
     if (!enabled || !caretEl) {
       document.documentElement.removeAttribute("data-fn-smooth-caret");
