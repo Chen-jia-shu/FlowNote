@@ -13,7 +13,7 @@ import {
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.8.1";
+const MCP_VERSION = "2.8.2";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -642,6 +642,34 @@ if (!readOnly) {
         content: [{
           type: "text",
           text: `已更新长任务「${res.projectTitle}」(${res.id}) 条目 [${res.lineId || "matched"}] 的随记：\n${res.memo || "（已清空）"}`
+        }]
+      };
+    }
+  );
+
+  server.tool(
+    "set_daily_item_memo",
+    "Attach, append to, or replace the Markdown item-level memo ('随记') of an existing outline item in a FlowNote Time Flow daily note (YYYY-MM-DD).",
+    {
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Target date in YYYY-MM-DD format"),
+      line_id: z.string().optional().describe("Preferred: stable <!-- id:l_xxx --> of the target daily item"),
+      line_number: z.number().int().min(1).optional().describe("1-based non-memo outline line number in that day's note"),
+      keyword: z.string().optional().describe("Keyword substring to locate the item if line_id/line_number are omitted"),
+      memo: z.string().describe("Markdown memo text (pass empty string with mode='replace' to clear)"),
+      mode: z.enum(["append", "replace"]).optional().describe("'append' (default) preserves existing memo; 'replace' overwrites it")
+    },
+    async ({ date, line_id, line_number, keyword, memo, mode }) => {
+      const res = store.setDailyItemMemo(date, {
+        lineId: line_id,
+        lineNumber: line_number,
+        keyword,
+        memo,
+        mode
+      });
+      return {
+        content: [{
+          type: "text",
+          text: `已更新 ${res.date} 第 ${res.lineIndex} 行 [${res.lineId || "matched"}] 的行级随记：\n${res.memo || "（已清空）"}`
         }]
       };
     }

@@ -8,6 +8,20 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.8.2": {
+    version: "2.8.2",
+    date: "2026-12-14",
+    headline: "修复独立剪贴板窗口拖动权限 & 新增 Time Flow 行级随记 MCP 工具",
+    major: [
+      "新增 MCP 工具 set_daily_item_memo（全库共 31 个标准工具）：支持 AI Agent 直接读写、追加或清空 Time Flow 任意日期某条待办的行级随记，桌面端自动热刷新"
+    ],
+    improvements: [
+      "独立剪贴板窗口标题栏全区域接入原生跨屏拖动（data-tauri-drag-region）"
+    ],
+    fixes: [
+      "修复 v2.8.1 独立剪贴板窗口因缺少 Tauri v2 capabilities/default.json 窗口授权而无法拖动的问题，现在可在双屏/多屏间丝滑自由拖动"
+    ]
+  },
   "2.8.1": {
     version: "2.8.1",
     date: "2026-12-14",

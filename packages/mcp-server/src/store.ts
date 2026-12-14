@@ -3721,6 +3721,121 @@ export class FlowNoteStore {
     return { id, projectTitle, lineId, memo: finalMemo };
   }
 
+  public setDailyItemMemo(
+    date: string,
+    opts: {
+      lineId?: string;
+      lineNumber?: number;
+      keyword?: string;
+      memo: string;
+      mode?: "replace" | "append";
+    }
+  ): { date: string; lineIndex: number; lineId: string; memo: string } {
+    const cleanDate = date.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      throw new Error(`Invalid date format "${date}". Expected YYYY-MM-DD.`);
+    }
+    const incoming = (opts.memo || "").replace(/\r\n/g, "\n").trim();
+    const mode = opts.mode ?? "append";
+    const filePath = this.notePath(cleanDate);
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`Daily note for ${cleanDate} does not exist.`);
+    }
+    const prevRaw = fs.readFileSync(filePath, "utf-8").replace(/\r\n/g, "\n");
+    const allLines = prevRaw.split("\n");
+    const dailyHeadingIdx = allLines.findIndex((l) => /^##\s*当日随记\s*$/.test(l.trim()));
+    const outlineLines = dailyHeadingIdx >= 0 ? allLines.slice(0, dailyHeadingIdx) : allLines;
+    const suffixLines = dailyHeadingIdx >= 0 ? allLines.slice(dailyHeadingIdx) : [];
+
+    let targetIdx = -1;
+    if (opts.lineId) {
+      const needle = opts.lineId.trim();
+      targetIdx = outlineLines.findIndex((l) => {
+        const m = l.match(/<!--\s*id:([A-Za-z0-9_-]{2,64})\s*-->/);
+        return m && m[1] === needle;
+      });
+    } else if (typeof opts.lineNumber === "number" && opts.lineNumber >= 1) {
+      let seen = 0;
+      for (let i = 0; i < outlineLines.length; i++) {
+        const t = outlineLines[i].trimStart();
+        if (!t || t.startsWith(">") || /^#\s+/.test(t)) continue;
+        seen += 1;
+        if (seen === opts.lineNumber) {
+          targetIdx = i;
+          break;
+        }
+      }
+    } else if (opts.keyword) {
+      const kw = opts.keyword.trim().toLowerCase();
+      targetIdx = outlineLines.findIndex((l) => {
+        const t = l.trimStart();
+        if (!t || t.startsWith(">") || /^#\s+/.test(t)) return false;
+        return t.toLowerCase().includes(kw);
+      });
+    }
+
+    if (targetIdx < 0) {
+      throw new Error(`Could not locate target daily item in ${cleanDate}.`);
+    }
+
+    const targetLine = outlineLines[targetIdx];
+    const lineId = targetLine.match(/<!--\s*id:([A-Za-z0-9_-]{2,64})\s*-->/)?.[1] || "";
+    const indent = this.getLineIndent(targetLine);
+    const memoEnd = this.getOutlineMemoEnd(outlineLines, targetIdx);
+    const existingMemoLines = outlineLines.slice(targetIdx + 1, memoEnd);
+
+    let existingCreatedIso = "";
+    const existingBodyLines: string[] = [];
+    const preservedLogLines: string[] = [];
+    let inLogBlock = false;
+    for (const ln of existingMemoLines) {
+      const t = ln.trimStart();
+      const body = t === ">" ? "" : t.startsWith("> ") ? t.slice(2) : t.slice(1);
+      const bTrim = body.trim();
+      const mMeta = bTrim.match(/^<!--\s*memo:([^>]+?)\s*-->$/);
+      if (mMeta) {
+        const cm = mMeta[1].match(/created=([^\s]+)/);
+        if (cm) existingCreatedIso = cm[1];
+        continue;
+      }
+      if (/^<!--\s*memo-log:/.test(bTrim)) {
+        inLogBlock = true;
+      }
+      if (inLogBlock) {
+        preservedLogLines.push(ln);
+      } else {
+        existingBodyLines.push(body);
+      }
+    }
+
+    const now = new Date();
+    const nowIso = this.formatNowIsoMinute(now);
+    const createdIso = existingCreatedIso || nowIso;
+    const prevFree = existingBodyLines.join("\n").trim();
+    const finalMemo =
+      mode === "replace"
+        ? incoming
+        : prevFree && incoming
+          ? `${prevFree}\n\n${incoming}`
+          : incoming || prevFree;
+
+    const newMemoBlock = finalMemo
+      ? this.formatMemoQuoteBlock(indent, finalMemo, createdIso, nowIso)
+      : [];
+    const replacementBlock = [...newMemoBlock, ...preservedLogLines];
+
+    const nextOutline = [
+      ...outlineLines.slice(0, targetIdx + 1),
+      ...replacementBlock,
+      ...outlineLines.slice(memoEnd)
+    ];
+
+    const nextRaw = [...nextOutline, ...suffixLines].join("\n");
+    this.recordHistory("set_daily_item_memo", cleanDate, prevRaw, nextRaw);
+    this.atomicWrite(filePath, nextRaw);
+    return { date: cleanDate, lineIndex: targetIdx + 1, lineId, memo: finalMemo };
+  }
+
   public deleteProjectItem(
     idOrKeyword: string,
     opts: {

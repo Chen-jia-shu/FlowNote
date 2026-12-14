@@ -527,7 +527,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     >
       {/* Draggable Header (native OS cross-monitor drag in standalone Tauri window) */}
       <div
-        data-tauri-drag-region={standalone ? "" : undefined}
+        data-tauri-drag-region={standalone ? true : undefined}
         onPointerDown={startDrag}
         onDoubleClick={handleToggleExpand}
         title={standalone ? "按住标题栏可跨屏自由拖动 · 双击放大/还原" : "按住标题栏可自由拖动 · 双击放大/还原"}
@@ -540,12 +540,12 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
         }}
       >
         <div
-          data-tauri-drag-region={standalone ? "" : undefined}
-          className="flex items-center gap-1.5 min-w-0"
+          data-tauri-drag-region={standalone ? true : undefined}
+          className="flex items-center gap-1.5 min-w-0 flex-1"
         >
-          <span className="opacity-45 text-[0.625rem]">⋮⋮</span>
-          <span className="font-semibold text-[0.75rem] truncate">📋 常用片段与剪贴板</span>
-          <span className="text-[0.625rem] opacity-60 tabular-nums">({snippets.length})</span>
+          <span data-tauri-drag-region={standalone ? true : undefined} className="opacity-45 text-[0.625rem]">⋮⋮</span>
+          <span data-tauri-drag-region={standalone ? true : undefined} className="font-semibold text-[0.75rem] truncate">📋 常用片段与剪贴板</span>
+          <span data-tauri-drag-region={standalone ? true : undefined} className="text-[0.625rem] opacity-60 tabular-nums">({snippets.length})</span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {toast && (
