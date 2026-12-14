@@ -179,6 +179,18 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
                   + 在本课题下新建长任务
                 </button>
               )}
+              {canDetachWindow && onDetachWindow && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDetachWindow(project.id);
+                    onClose();
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer transition-colors"
+                >
+                  ↗ 课题独立窗口打开
+                </button>
+              )}
               {onSetTopicColor && activeTopicColor && (
                 <div className="px-2 py-1.5">
                   <TopicColorChoices current={activeTopicColor} onSelect={(hex) => onSetTopicColor(project.id, hex)} />

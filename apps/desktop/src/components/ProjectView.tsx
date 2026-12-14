@@ -102,7 +102,7 @@ import {
   getQueueDisplayName,
   resolveEffectiveTopicQueues
 } from "../topicQueueUtils";
-import type { TopicQueueLayout } from "../types";
+import type { TaskLineRunRecord, TaskRunAttempt, TaskRunStatus, TopicQueueLayout } from "../types";
 import type { TopicActivityMap } from "../topicActivity";
 
 interface ProjectViewProps {
@@ -118,6 +118,16 @@ interface ProjectViewProps {
   weekDates?: string[];
   todayYMD?: string;
   keepOriginal?: boolean;
+  taskRunsByLine?: Record<string, TaskLineRunRecord>;
+  onRecordTaskRun?: (
+    lineId: string,
+    patch: {
+      jobId?: string;
+      status: TaskRunStatus;
+      summary?: string;
+      receipt?: string;
+    }
+  ) => void;
   onToggleKeepOriginal?: (next: boolean) => void;
   onTransferToDate?: (selectedLines: NoteLine[], targetYmd: string, keepOriginal: boolean) => void;
   onTransferToProject?: (
@@ -135,6 +145,8 @@ interface ProjectViewProps {
   onDetachWindow?: (id: string) => void;
   onFocusLine?: (lineId: string) => void;
   onToggleNotesFirstLineIndent?: () => void;
+  onSplitRatioChange?: (ratio: number) => void;
+  onSaveSnippet?: (text: string) => void;
   jumpTargetSignal?: { lineId?: string; focusNotes?: boolean; seq: number } | null;
 }
 
@@ -151,6 +163,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   weekDates,
   todayYMD,
   keepOriginal,
+  taskRunsByLine,
+  onRecordTaskRun,
   onToggleKeepOriginal,
   onTransferToDate,
   onTransferToProject,
@@ -164,6 +178,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onDetachWindow,
   onFocusLine,
   onToggleNotesFirstLineIndent,
+  onSplitRatioChange,
+  onSaveSnippet,
   jumpTargetSignal
 }) => {
   const [showMatrix, setShowMatrix] = useState(false);
@@ -200,7 +216,20 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [memoAiError, setMemoAiError] = useState<string | null>(null);
   const [memoToast, setMemoToast] = useState<string | null>(null);
   const [notesUndoStack, setNotesUndoStack] = useState<string[]>([]);
+  const [expandedRunLineId, setExpandedRunLineId] = useState<string | null>(null);
+  const [runDraftJobId, setRunDraftJobId] = useState("");
+  const [runDraftSummary, setRunDraftSummary] = useState("");
   const memoToastTimerRef = useRef<number | null>(null);
+
+  const runsByLineId = useMemo(() => {
+    const map = new Map<string, TaskRunAttempt[]>();
+    if (!taskRunsByLine) return map;
+    for (const rec of Object.values(taskRunsByLine)) {
+      if (rec.projectId !== project.id || !rec.lineId || !rec.attempts?.length) continue;
+      map.set(rec.lineId, rec.attempts);
+    }
+    return map;
+  }, [taskRunsByLine, project.id]);
 
   const memoOpenMode = settings.memoOpenMode ?? "inline";
   const memoCollapsedStyle = settings.memoCollapsedStyle ?? "badge";
@@ -1949,11 +1978,15 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 {showMatrix ? "▾ 矩阵速览" : "⊞ 矩阵速览"}
               </button>
             )}
-            {!standalone && !isTopic && onDetachWindow && (
+            {!standalone && onDetachWindow && (
               <button
                 type="button"
                 onClick={() => onDetachWindow(project.id)}
-                title="作为独立置顶小便签窗口弹出（也可直接把顶部标签拖出窗外）"
+                title={
+                  isTopic
+                    ? "在独立窗口中打开整个课题总览及旗下长任务（也可直接把顶部标签拖出窗外）"
+                    : "作为独立置顶小便签窗口弹出（也可直接把顶部标签拖出窗外）"
+                }
                 className="px-1.5 py-0.5 rounded-md border border-current/20 opacity-75 hover:opacity-100 cursor-pointer"
               >
                 ↗ 独立窗
@@ -2039,6 +2072,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 : undefined
             }
             onOpenProject={onOpenProject}
+            onDetachChildTask={onDetachWindow}
             onAssignTaskToTopic={onAssignTaskToTopic}
             onCreateTaskInTopic={onCreateTaskInTopic}
           />
@@ -3005,8 +3039,41 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           }
                           accentColor={settings.headerColor}
                           bgIsLight={bgIsLight}
+                          flowNoteDir={flowNoteDir}
                           onToggle={() => toggleLineMemoOpen(line.id)}
                         />
+
+                        {(() => {
+                          const lineRuns = runsByLineId.get(line.id);
+                          if (!lineRuns || lineRuns.length === 0) return null;
+                          const latestRun = lineRuns[lineRuns.length - 1];
+                          const isRunsOpen = expandedRunLineId === line.id;
+                          return (
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedRunLineId(isRunsOpen ? null : line.id);
+                              }}
+                              title={`查看该条目的 ${lineRuns.length} 次运行/重算历史（最新：${latestRun.jobId ? `#${latestRun.jobId}` : latestRun.attemptId} · ${latestRun.status}）`}
+                              className="inline-flex items-center gap-1 text-[0.625rem] leading-none px-1.5 py-0.5 rounded-md border font-ui tabular-nums cursor-pointer select-none transition-colors"
+                              style={{
+                                borderColor: hexToRgba(settings.headerColor, isRunsOpen ? 0.55 : 0.28),
+                                backgroundColor: hexToRgba(
+                                  settings.headerColor,
+                                  isRunsOpen ? (bgIsLight ? 0.16 : 0.24) : bgIsLight ? 0.07 : 0.12
+                                )
+                              }}
+                            >
+                              <span>⚙</span>
+                              <span>
+                                {latestRun.jobId ? `#${latestRun.jobId}` : `第${lineRuns.length}次`}
+                                {lineRuns.length > 1 ? ` · ${lineRuns.length}次` : ""}
+                              </span>
+                            </button>
+                          );
+                        })()}
 
                         {(() => {
                           const plainText = stripHtml(line.html);
@@ -3352,6 +3419,101 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       onOpen={() => toggleLineMemoOpen(line.id)}
                     />
 
+                    {expandedRunLineId === line.id && (() => {
+                      const lineRuns = runsByLineId.get(line.id) || [];
+                      if (lineRuns.length === 0) return null;
+                      return (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="mt-1.5 mb-1 mr-1 rounded-xl border p-2 space-y-1.5 font-ui text-[0.6875rem]"
+                          style={{
+                            borderColor: hexToRgba(settings.headerColor, 0.28),
+                            backgroundColor: bgIsLight
+                              ? hexToRgba(settings.headerColor, 0.05)
+                              : "rgba(255,255,255,0.04)"
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2 select-none">
+                            <span className="font-semibold">
+                              ⚙ 运行 / 重算台账（共 {lineRuns.length} 次，历史不可覆写）
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedRunLineId(null)}
+                              className="opacity-65 hover:opacity-100 cursor-pointer text-[0.625rem]"
+                            >
+                              收起
+                            </button>
+                          </div>
+                          <div className="space-y-1">
+                            {lineRuns.map((r, rIdx) => (
+                              <div
+                                key={r.attemptId}
+                                className="flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-lg bg-current/[0.04] text-[0.65625rem]"
+                              >
+                                <span className="font-mono-code opacity-60">#{rIdx + 1}</span>
+                                {r.jobId && (
+                                  <span className="font-mono-code font-semibold px-1 py-[0.5px] rounded bg-current/10">
+                                    Job {r.jobId}
+                                  </span>
+                                )}
+                                <span className="px-1.5 py-[0.5px] rounded-full border border-current/20">
+                                  {r.status}
+                                </span>
+                                {r.artifactStatus && r.artifactStatus !== "unknown" && (
+                                  <span className="text-[0.59375rem] opacity-70">
+                                    产物:{r.artifactStatus}
+                                  </span>
+                                )}
+                                {(r.summary || r.failureReason) && (
+                                  <span className="opacity-80 break-words">
+                                    · {r.summary || r.failureReason}
+                                  </span>
+                                )}
+                                <span className="ml-auto opacity-50 font-mono-code text-[0.59375rem]">
+                                  {(r.startedAt || r.recordedAt || r.occurredDate).slice(0, 16)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                          {onRecordTaskRun && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-current/10">
+                              <input
+                                type="text"
+                                value={runDraftJobId}
+                                onChange={(e) => setRunDraftJobId(e.target.value)}
+                                placeholder="新作业号（如 107038）"
+                                className="w-32 px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.65625rem] font-mono-code outline-none"
+                              />
+                              <input
+                                type="text"
+                                value={runDraftSummary}
+                                onChange={(e) => setRunDraftSummary(e.target.value)}
+                                placeholder="本次重算/续算说明（可选）"
+                                className="flex-1 min-w-[120px] px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.65625rem] outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onRecordTaskRun(line.id, {
+                                    jobId: runDraftJobId.trim() || undefined,
+                                    status: "running",
+                                    summary: runDraftSummary.trim() || undefined
+                                  });
+                                  setRunDraftJobId("");
+                                  setRunDraftSummary("");
+                                }}
+                                className="px-2 py-0.5 rounded text-white text-[0.625rem] font-semibold cursor-pointer shrink-0"
+                                style={{ backgroundColor: settings.headerColor }}
+                              >
+                                + 记一次运行
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {memoOpenMode === "inline" && Boolean(expandedMemoIds[line.id]) && (
                       <LineMemoCard
                         line={line}
@@ -3508,6 +3670,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           onToggleFocusMode={() => setNotesFocusMode((v) => !v)}
           firstLineIndent={Boolean(settings.notesFirstLineIndent)}
           onToggleFirstLineIndent={onToggleNotesFirstLineIndent}
+          splitRatio={settings.notesSplitRatio}
+          onSplitRatioChange={onSplitRatioChange}
+          onSaveSnippet={onSaveSnippet}
           onExportProjectMd={() => {
             const md = projectToMarkdown(project);
             navigator.clipboard?.writeText(md).catch(() => {});
@@ -3886,6 +4051,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             bgIsLight={bgIsLight}
             firstLineIndent={Boolean(settings.notesFirstLineIndent)}
             onToggleFirstLineIndent={onToggleNotesFirstLineIndent}
+            splitRatio={settings.notesSplitRatio}
+            onSplitRatioChange={onSplitRatioChange}
+            onSaveSnippet={onSaveSnippet}
             onUpdateMemo={(patch) => updateLineMemo(targetLine.id, patch)}
             onClose={() => setFocusMemoTarget(null)}
           />

@@ -55,6 +55,15 @@ import {
   DoneStampFilterDefs
 } from "./DoneStamp";
 import { CloseIcon } from "./Icons";
+import {
+  addCustomAiProfile,
+  deleteCustomAiProfile,
+  isBuiltInProviderConfigured,
+  normalizeAiSettings,
+  patchActiveAiConfig,
+  selectCustomAiProfile,
+  switchAiProvider
+} from "../aiApiUtils";
 
 interface AppearancePopoverProps {
   settings: AppSettings;
@@ -87,7 +96,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.7.23");
+  const [appVersion, setAppVersion] = useState<string>("2.8.0");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -101,6 +110,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   const [updateErr, setUpdateErr] = useState<string | null>(null);
   const [aiTesting, setAiTesting] = useState(false);
   const [aiStatus, setAiStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [showApiKey, setShowApiKey] = useState(false);
   const [openThemeFolder, setOpenThemeFolder] = useState<ThemeCategory | null>(null);
   const folderCloseTimerRef = useRef<number | null>(null);
   const [openFold, setOpenFold] = useState<Record<FoldSection, boolean>>({
@@ -238,17 +248,19 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   const currentStampColor =
     DONE_STAMP_COLORS.find((c) => c.id === settings.doneStampColor)?.label.slice(0, 2) || "翠玉";
 
-  const aiCfg: AiApiConfig = settings.aiApi ?? {
-    provider: AI_PROVIDER_PRESETS[0].id,
-    baseUrl: AI_PROVIDER_PRESETS[0].baseUrl,
-    apiKey: "",
-    model: AI_PROVIDER_PRESETS[0].model
-  };
+  const normAi = normalizeAiSettings(settings);
+  const aiCfg: AiApiConfig = normAi.aiApi;
+  const activeCustomProfile =
+    aiCfg.provider === "custom"
+      ? normAi.aiCustomProfiles.find((p) => p.id === normAi.aiActiveCustomProfileId) ||
+        normAi.aiCustomProfiles[0] ||
+        null
+      : null;
   const activeAiPreset =
     AI_PROVIDER_PRESETS.find((p) => p.id === aiCfg.provider) || AI_PROVIDER_PRESETS[0];
 
-  const patchAiCfg = (patch: Partial<AiApiConfig>) => {
-    onUpdate({ aiApi: { ...aiCfg, ...patch } });
+  const patchAiCfg = (patch: Partial<{ baseUrl: string; apiKey: string; model: string; customName: string }>) => {
+    onUpdate(patchActiveAiConfig(settings, patch));
   };
 
   const applyCuratedTheme = (themeId: string, mode: "light" | "dark") => {
@@ -1191,6 +1203,26 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               </div>
             </div>
 
+            {/* Word-like Smooth Caret Toggle */}
+            <div className="ap-row ap-row-border" title="开启后在大纲与笔记打字/退格时呈现微软 Word 风格的丝滑滑动光标（中文输入法组字期间自动退让）">
+              <span>平滑光标（Word 手感）</span>
+              <button
+                type="button"
+                onClick={() => onUpdate({ smoothCaret: settings.smoothCaret === false })}
+                className="w-8 h-[18px] rounded-full p-0.5 transition-colors cursor-pointer flex items-center shrink-0"
+                style={{
+                  backgroundColor: settings.smoothCaret !== false ? tokens.accent : "rgba(128,128,128,0.28)"
+                }}
+              >
+                <span
+                  className="w-3.5 h-3.5 rounded-full bg-white shadow transition-transform"
+                  style={{
+                    transform: settings.smoothCaret !== false ? "translateX(14px)" : "translateX(0px)"
+                  }}
+                />
+              </button>
+            </div>
+
             {/* Collapsible Nav Size & Style Details */}
             <div className="ap-row-border">
               <button
@@ -1684,41 +1716,126 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   className="px-3 pb-3 pt-2 border-t ap-divide space-y-2.5 text-[0.65625rem]"
                   style={{ backgroundColor: tokens.popoverBg }}
                 >
-                  {/* Part A: AI Weekly Report API */}
+                  {/* Part A: AI Weekly Report API (Multi-Provider Memory + Multi-Custom Profiles) */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[0.6875rem]">AI 周报整理接口（OpenAI 兼容）</span>
-                      <span className="text-[0.59375rem] ap-muted">免费模型即够用</span>
+                      <span className="font-medium text-[0.6875rem]">AI 接口配置（各平台独立记忆）</span>
+                      <span className="text-[0.59375rem] ap-muted">切换不覆盖 · 不串 Key</span>
                     </div>
                     <div className="grid grid-cols-2 gap-1">
-                      {AI_PROVIDER_PRESETS.map((pr) => (
-                        <button
-                          key={pr.id}
-                          type="button"
-                          onClick={() =>
-                            patchAiCfg({
-                              provider: pr.id,
-                              baseUrl: pr.baseUrl || aiCfg.baseUrl,
-                              model: pr.model || aiCfg.model
-                            })
-                          }
-                          className={`${btn(aiCfg.provider === pr.id)} py-1 px-1.5 rounded text-[0.625rem] cursor-pointer flex items-center justify-between gap-1`}
-                        >
-                          <span className="truncate">{pr.label}</span>
-                          {pr.free && (
-                            <span
-                              className="px-1 py-[0.5px] rounded text-[0.53125rem] shrink-0 font-medium"
-                              style={{
-                                backgroundColor: tokens.accentSoft,
-                                color: tokens.accent
-                              }}
-                            >
-                              免费
+                      {AI_PROVIDER_PRESETS.map((pr) => {
+                        const configured = isBuiltInProviderConfigured(settings, pr.id);
+                        return (
+                          <button
+                            key={pr.id}
+                            type="button"
+                            onClick={() => {
+                              onUpdate(switchAiProvider(settings, pr.id));
+                              setAiStatus(null);
+                            }}
+                            title={configured ? `${pr.label}：已记住配置，点击直接切换` : pr.hint}
+                            className={`${btn(aiCfg.provider === pr.id)} py-1 px-1.5 rounded text-[0.625rem] cursor-pointer flex items-center justify-between gap-1`}
+                          >
+                            <span className="inline-flex items-center gap-1 min-w-0">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{
+                                  backgroundColor: configured ? "#2f855a" : "transparent",
+                                  border: configured ? "none" : "1px solid rgba(128,128,128,0.28)"
+                                }}
+                              />
+                              <span className="truncate">{pr.label}</span>
                             </span>
-                          )}
-                        </button>
-                      ))}
+                            {pr.free && (
+                              <span
+                                className="px-1 py-[0.5px] rounded text-[0.53125rem] shrink-0 font-medium"
+                                style={{
+                                  backgroundColor: tokens.accentSoft,
+                                  color: tokens.accent
+                                }}
+                              >
+                                免费
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
+
+                    {/* Multi-profile manager when "custom" provider is active */}
+                    {aiCfg.provider === "custom" && (
+                      <div
+                        className="p-1.5 rounded-lg space-y-1.5"
+                        style={{
+                          backgroundColor: tokens.cardBg,
+                          border: `1px solid ${tokens.border}`
+                        }}
+                      >
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {normAi.aiCustomProfiles.map((cp) => {
+                            const isCur = cp.id === activeCustomProfile?.id;
+                            const cpReady = isAiApiReady(cp);
+                            return (
+                              <div key={cp.id} className="inline-flex items-center">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onUpdate(selectCustomAiProfile(settings, cp.id));
+                                    setAiStatus(null);
+                                  }}
+                                  className={`${btn(isCur)} px-1.5 py-0.5 rounded text-[0.59375rem] cursor-pointer inline-flex items-center gap-1 max-w-[115px]`}
+                                >
+                                  {cpReady && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" />
+                                  )}
+                                  <span className="truncate">{cp.name || "未命名"}</span>
+                                </button>
+                                {normAi.aiCustomProfiles.length > 1 && isCur && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onUpdate(deleteCustomAiProfile(settings, cp.id));
+                                      setAiStatus(null);
+                                    }}
+                                    title="删除当前自定义接口"
+                                    className="ml-0.5 px-1 py-0.5 text-[0.59375rem] opacity-55 hover:opacity-100 hover:text-red-500 cursor-pointer"
+                                  >
+                                    ×
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdate(addCustomAiProfile(settings));
+                              setAiStatus(null);
+                            }}
+                            className="px-1.5 py-0.5 rounded border border-dashed text-[0.59375rem] opacity-75 hover:opacity-100 cursor-pointer"
+                            style={{ borderColor: tokens.border }}
+                            title="新增一套独立的自定义 OpenAI 兼容接口"
+                          >
+                            + 新增
+                          </button>
+                        </div>
+                        {activeCustomProfile && (
+                          <input
+                            type="text"
+                            value={activeCustomProfile.name}
+                            onChange={(e) => patchAiCfg({ customName: e.target.value })}
+                            placeholder="自定义接口名称（如：OpenRouter / 中转 Gemini / 实验室 vLLM）"
+                            className="w-full px-2 py-0.5 rounded text-[0.625rem] outline-none"
+                            style={{
+                              backgroundColor: tokens.popoverBg,
+                              border: `1px solid ${tokens.border}`,
+                              color: tokens.text
+                            }}
+                          />
+                        )}
+                      </div>
+                    )}
+
                     <div className="text-[0.59375rem] ap-muted leading-snug">{activeAiPreset.hint}</div>
                     <input
                       type="text"
@@ -1733,22 +1850,32 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       }}
                     />
                     <div className="grid grid-cols-2 gap-1.5">
-                      <input
-                        type="password"
-                        value={aiCfg.apiKey}
-                        onChange={(e) => patchAiCfg({ apiKey: e.target.value })}
-                        placeholder={
-                          isLocalAiEndpoint(aiCfg.baseUrl)
-                            ? "本地模型可留空"
-                            : "API Key（仅存本机）"
-                        }
-                        className="w-full px-2 py-1 rounded-md text-[0.65625rem] outline-none font-mono-code"
-                        style={{
-                          backgroundColor: tokens.cardBg,
-                          border: `1px solid ${tokens.border}`,
-                          color: tokens.text
-                        }}
-                      />
+                      <div className="relative flex items-center">
+                        <input
+                          type={showApiKey ? "text" : "password"}
+                          value={aiCfg.apiKey}
+                          onChange={(e) => patchAiCfg({ apiKey: e.target.value })}
+                          placeholder={
+                            isLocalAiEndpoint(aiCfg.baseUrl)
+                              ? "本地模型可留空"
+                              : "API Key（仅存本机）"
+                          }
+                          className="w-full pl-2 pr-6 py-1 rounded-md text-[0.65625rem] outline-none font-mono-code"
+                          style={{
+                            backgroundColor: tokens.cardBg,
+                            border: `1px solid ${tokens.border}`,
+                            color: tokens.text
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowApiKey((v) => !v)}
+                          title={showApiKey ? "隐藏 API Key" : "显示 API Key"}
+                          className="absolute right-1.5 text-[0.625rem] opacity-55 hover:opacity-100 cursor-pointer select-none"
+                        >
+                          {showApiKey ? "🙈" : "👁"}
+                        </button>
+                      </div>
                       <input
                         type="text"
                         value={aiCfg.model}
@@ -1770,13 +1897,13 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         type="button"
                         disabled={aiTesting}
                         onClick={async () => {
-                          const normalized: AiApiConfig = {
-                            provider: aiCfg.provider,
+                          const syncedPatch = patchActiveAiConfig(settings, {
                             baseUrl: aiCfg.baseUrl.trim(),
                             apiKey: aiCfg.apiKey.trim(),
                             model: aiCfg.model.trim()
-                          };
-                          onUpdate({ aiApi: normalized });
+                          });
+                          onUpdate(syncedPatch);
+                          const normalized = syncedPatch.aiApi!;
                           if (!isAiApiReady(normalized)) {
                             setAiStatus({ ok: false, msg: "请先填写 API Key（本地 Ollama 可留空）与模型名" });
                             return;
@@ -1793,7 +1920,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                               userPrompt: "ping"
                             });
                             const ms = Date.now() - t0;
-                            setAiStatus({ ok: true, msg: `✓ 连接正常 (${ms}ms) · 已同步` });
+                            setAiStatus({ ok: true, msg: `✓ 连接正常 (${ms}ms) · 已独立保存` });
                           } catch (err) {
                             setAiStatus({ ok: false, msg: String(err) });
                           } finally {
@@ -1807,19 +1934,19 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          const normalized: AiApiConfig = {
-                            provider: aiCfg.provider,
+                          const syncedPatch = patchActiveAiConfig(settings, {
                             baseUrl: aiCfg.baseUrl.trim(),
                             apiKey: aiCfg.apiKey.trim(),
                             model: aiCfg.model.trim()
-                          };
-                          onUpdate({ aiApi: normalized });
+                          });
+                          onUpdate(syncedPatch);
+                          const normalized = syncedPatch.aiApi!;
                           if (!isAiApiReady(normalized)) {
                             setAiStatus({ ok: false, msg: "配置已保存（待填写 API Key 后即可启用）" });
                           } else {
                             setAiStatus({
                               ok: true,
-                              msg: `✓ 已确认并刷新（${normalized.model || activeAiPreset.model}）`
+                              msg: `✓ 已保存并激活（${normalized.model || activeAiPreset.model}）`
                             });
                           }
                         }}

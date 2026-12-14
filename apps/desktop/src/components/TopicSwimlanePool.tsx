@@ -123,6 +123,7 @@ interface TopicSwimlanePoolProps {
   uiScale?: number;
   onUpdateLayout?: (next: TopicQueueLayout) => void;
   onOpenProject?: (projectId: string) => void;
+  onDetachChildTask?: (projectId: string) => void;
   onAssignTaskToTopic?: (taskId: string, topicId: string | null) => void;
   onCreateTaskInTopic?: (topicId: string, queueId?: string) => void;
 }
@@ -185,6 +186,7 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
   uiScale = 1,
   onUpdateLayout,
   onOpenProject,
+  onDetachChildTask,
   onCreateTaskInTopic,
   onAssignTaskToTopic
 }) => {
@@ -1204,6 +1206,19 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
                   ↺ 恢复自动分类
                 </button>
               )}
+              {onDetachChildTask && (
+                <button
+                  type="button"
+                  className="tf-menu-action tf-menu-break"
+                  onClick={() => {
+                    onDetachChildTask(menuTask.id);
+                    closeMenu();
+                    announce("已在独立窗口中打开该长任务");
+                  }}
+                >
+                  ↗ 弹出为独立窗口
+                </button>
+              )}
               {onAssignTaskToTopic && (
                 <button
                   type="button"
@@ -1214,7 +1229,7 @@ export const TopicSwimlanePool: React.FC<TopicSwimlanePoolProps> = ({
                     announce("已从本课题移出（恢复为独立长任务）");
                   }}
                 >
-                  ↗ 从本课题移出（变为独立任务）
+                  ⇠ 从本课题移出（变为独立任务）
                 </button>
               )}
             </>

@@ -116,17 +116,58 @@ export function renderResearchMarkdown(source: string, flowNoteDir?: string): st
           highlighted = escapeHtml(text);
         }
         const encodedRaw = encodeURIComponent(text);
+        const lineCount = text.split("\n").length;
+        const foldBtn =
+          lineCount > 24
+            ? `<button type="button" class="fn-code-copy fn-code-fold" data-toggle-code-fold="1">折叠 (${lineCount}行)</button>`
+            : "";
         const langBadge = cleanLang ? `<span class="fn-code-lang">${escapeHtml(cleanLang)}</span>` : `<span class="fn-code-lang">code</span>`;
-        return `<div class="fn-code-wrap"><div class="fn-code-head">${langBadge}<button type="button" class="fn-code-copy" data-copy-code="${encodedRaw}">复制</button></div><pre><code class="hljs">${highlighted}</code></pre></div>`;
+        return `<div class="fn-code-wrap"><div class="fn-code-head">${langBadge}<span style="display:inline-flex;gap:6px;align-items:center">${foldBtn}<button type="button" class="fn-code-copy" data-copy-code="${encodedRaw}">复制</button></span></div><pre><code class="hljs">${highlighted}</code></pre></div>`;
       },
       image({ href, title, text }: { href: string; title?: string | null; text: string }) {
         const resolved = resolveAssetUrl(href, flowNoteDir);
-        const alt = escapeHtml(text || "笔记图片");
+        const rawAlt = text || "笔记图片";
+        let cleanAlt = rawAlt;
+        let widthSpec = "";
+        let alignSpec = "";
+        const parts = rawAlt.split("|").map((s) => s.trim());
+        if (parts.length > 1) {
+          cleanAlt = parts[0] || "笔记图片";
+          for (const token of parts.slice(1)) {
+            const wm = token.match(/^w=(\d+(?:px|%)?)$/i);
+            if (wm) {
+              widthSpec = /^\d+$/.test(wm[1]) ? `${wm[1]}px` : wm[1];
+            } else if (/^(?:center|left|right)$/i.test(token)) {
+              alignSpec = token.toLowerCase();
+            }
+          }
+        }
+        const styleParts: string[] = [];
+        if (widthSpec) styleParts.push(`width:${widthSpec}`, "max-width:100%");
+        if (alignSpec === "center") styleParts.push("display:block", "margin-left:auto", "margin-right:auto");
+        else if (alignSpec === "right") styleParts.push("display:block", "margin-left:auto");
+        const styleAttr = styleParts.length > 0 ? ` style="${escapeHtml(styleParts.join(";"))}"` : "";
         const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
-        return `<img src="${escapeHtml(resolved)}" alt="${alt}"${titleAttr} class="fn-md-img" />`;
+        return `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(cleanAlt)}" data-md-href="${escapeHtml(href)}"${styleAttr}${titleAttr} class="fn-md-img" />`;
       },
       link({ href, title, text }: { href: string; title?: string | null; text: string }) {
-        const safeHref = /^(https?:|mailto:|file:)/i.test(href || "") ? href : "#";
+        const rawHref = (href || "").trim();
+        // Local script / document attachment stored under assets/files/...
+        if (/^(?:\.\/)?assets\/files\//i.test(rawHref)) {
+          const cleanPath = rawHref.replace(/^\.\//, "");
+          const displayName = (text || cleanPath.split("/").pop() || "附件").replace(/^📎\s*/, "");
+          const ext = (cleanPath.split(".").pop() || "file").toUpperCase().slice(0, 6);
+          const isTextPreviewable = /\.(py|sh|bash|zsh|in|inp|out|log|slurm|pbs|sbatch|txt|md|json|ya?ml|toml|csv|tsv|cfg|conf|ini|f90|f95|c|cpp|h|hpp|rs|ts|tsx|js|jsx|css|html|xml|sql|tex|bib|dat)$/i.test(
+            cleanPath
+          );
+          const encPath = escapeHtml(cleanPath);
+          return `<span class="fn-attach-card" data-attach-card="${encPath}"><span style="font-size:0.75em;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(128,128,128,0.18)">${escapeHtml(ext)}</span><span style="font-weight:500;word-break:break-all">📎 ${escapeHtml(displayName)}</span>${
+            isTextPreviewable
+              ? `<button type="button" data-attach-action="preview" data-attach-path="${encPath}">预览</button>`
+              : ""
+          }<button type="button" data-attach-action="open" data-attach-path="${encPath}">打开</button><button type="button" data-attach-action="reveal" data-attach-path="${encPath}">目录</button></span>`;
+        }
+        const safeHref = /^(https?:|mailto:|file:)/i.test(rawHref) ? rawHref : "#";
         const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
         return `<a href="${escapeHtml(safeHref)}" target="_blank" rel="noreferrer"${titleAttr}>${text}</a>`;
       }

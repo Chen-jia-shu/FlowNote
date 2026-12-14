@@ -10,7 +10,10 @@ import {
   type ProjectFootprintsMap,
   type ProjectTask,
   type TaskMigrationItem,
-  type TaskMigrationRecord
+  type TaskMigrationRecord,
+  type TaskRunAttempt,
+  type TaskRunLedger,
+  type TaskRunStatus
 } from "./types";
 import { computeOrderedLineNumbers, formatOrderedMarker, inferSiblingTemplate } from "./numberStyles";
 import {
@@ -30,6 +33,7 @@ import {
   dockWindowToEdge,
   emitSelectionState,
   emitSettingsSync,
+  ensureDailyBackup,
   getFlowNoteDir,
   type UpdateCheckResult,
   checkGithubUpdate,
@@ -55,13 +59,16 @@ import {
   listenExternalSettingsFileChange,
   listenProjectDeleted,
   listenSettingsPatch,
+  listenTaskRunsChanges,
   listenWindowMorph,
   type WindowMorphKind,
   loadAllDayData,
   loadAllProjects,
   loadFootprints,
   loadSettings,
+  loadTaskRuns,
   loadUserCustomFonts,
+  minimizeWindow,
   openAppearanceWindow,
   openDataFolder,
   openProjectWindow,
@@ -73,6 +80,7 @@ import {
   saveImageAsset,
   saveProject,
   saveSettings,
+  saveTaskRuns,
   sendDesktopNotification,
   setEdgeAutoFoldEnabled,
   setWindowAlwaysOnTop,
@@ -82,6 +90,11 @@ import {
   undockWindow,
   unpeekDockedWindow
 } from "./storage";
+import {
+  selectCustomAiProfile,
+  switchAiProvider,
+  type ReadyAiProfileItem
+} from "./aiApiUtils";
 import {
   applyColorToElementRange,
   getSelectionInElement,
@@ -156,6 +169,7 @@ import {
   CheckSquareIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ClipboardIcon,
   CloseIcon,
   DockRightIcon,
   DownloadIcon,
@@ -166,6 +180,7 @@ import {
   JournalIcon,
   ListIcon,
   MaximizeIcon,
+  MinimizeIcon,
   MoreHorizontalIcon,
   PinIcon,
   PlusIcon,
@@ -211,13 +226,22 @@ import {
   LineMemoSnippet,
   type LineMemoPatch
 } from "./components/LineMemoControls";
+import { SmoothCaretController } from "./components/SmoothCaret";
+import { SnippetClipboardPanel, useLastEditableInserter } from "./components/SnippetClipboardPanel";
 import { buildOutlineBreadcrumb } from "./lineMemoUtils";
 
 export default function App() {
-  const todayYMD = useMemo(() => getTodayYMD(), []);
+  const [todayYMD, setTodayYMD] = useState<string>(() => getTodayYMD());
+  const todayYMDRef = useRef<string>(todayYMD);
+  todayYMDRef.current = todayYMD;
   const [notes, setNotes] = useState<Record<string, NoteLine[]>>({});
   const [dailyNotes, setDailyNotes] = useState<Record<string, string>>({});
-  const [selectedDailyNoteYmd, setSelectedDailyNoteYmd] = useState(todayYMD);
+  const [selectedDailyNoteYmd, setSelectedDailyNoteYmd] = useState(() => getTodayYMD());
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [pendingSnippetDraft, setPendingSnippetDraft] = useState<string | null>(null);
+  const [taskRunLedger, setTaskRunLedger] = useState<TaskRunLedger>({ schemaVersion: 1, byLine: {} });
+  const selfRunsAtRef = useRef<number>(0);
+  const insertAtLastEditable = useLastEditableInserter();
   const [isMaximized, setIsMaximized] = useState(false);
   const [winMorphClass, setWinMorphClass] = useState<string>("");
   const winMorphTimerRef = useRef<number | null>(null);
@@ -382,10 +406,13 @@ export default function App() {
   const [hoveredWeeklySpine, setHoveredWeeklySpine] = useState<{ ymd: string; ownerId: string } | null>(null);
 
   const saveTimersRef = useRef<Record<string, number>>({});
+  const pendingDaySavesRef = useRef<Map<string, { lines: NoteLine[]; dailyNote?: string }>>(new Map());
   const projSaveTimersRef = useRef<Record<string, number>>({});
+  const pendingProjSavesRef = useRef<Map<string, ProjectTask>>(new Map());
   const projSelfSavedAtRef = useRef<Record<string, number>>({});
   const projLastSelfContentRef = useRef<Record<string, string>>({});
   const footprintSaveTimerRef = useRef<number | null>(null);
+  const pendingFootprintsDirtyRef = useRef<boolean>(false);
   const selfFootprintAtRef = useRef<number>(0);
   const lastSelfFootprintsRawRef = useRef<string>("");
   const unpeekTimerRef = useRef<number | null>(null);
@@ -408,6 +435,40 @@ export default function App() {
   projectsRef.current = projects;
   const footprintsRef = useRef<ProjectFootprintsMap>(footprints);
   footprintsRef.current = footprints;
+
+  // Reactive midnight / multi-day rollover so "今天" NEVER freezes when minimized to tray for days
+  useEffect(() => {
+    const syncToday = () => {
+      const live = getTodayYMD();
+      const prev = todayYMDRef.current;
+      if (live === prev) return;
+      todayYMDRef.current = live;
+      setTodayYMD(live);
+      setActiveDay((cur) => (cur === prev ? live : cur));
+      setSelectedDailyNoteYmd((cur) => (cur === prev ? live : cur));
+      void ensureDailyBackup();
+    };
+    const intervalId = window.setInterval(syncToday, 15_000);
+    window.addEventListener("focus", syncToday);
+    document.addEventListener("visibilitychange", syncToday);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", syncToday);
+      document.removeEventListener("visibilitychange", syncToday);
+    };
+  }, []);
+
+  // Global Alt+Shift+C shortcut for Quick Snippets & Clipboard manager
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && e.shiftKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        setSnippetsOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const allFonts = useMemo(() => [...userFonts, ...BUILTIN_FONTS], [userFonts]);
 
@@ -463,21 +524,30 @@ export default function App() {
     const cleanups: Array<() => void> = [];
 
     (async () => {
-      const [loadedDayData, loadedProjects, loadedFootprints, loadedSettings, dir, customFonts] =
-        await Promise.all([
-          loadAllDayData(),
-          loadAllProjects(),
-          loadFootprints(),
-          loadSettings(),
-          getFlowNoteDir(),
-          loadUserCustomFonts()
-        ]);
+      const [
+        loadedDayData,
+        loadedProjects,
+        loadedFootprints,
+        loadedSettings,
+        dir,
+        customFonts,
+        loadedRuns
+      ] = await Promise.all([
+        loadAllDayData(),
+        loadAllProjects(),
+        loadFootprints(),
+        loadSettings(),
+        getFlowNoteDir(),
+        loadUserCustomFonts(),
+        loadTaskRuns()
+      ]);
       const loadedNotes = loadedDayData.notes;
       setNotes(loadedNotes);
       setDailyNotes(loadedDayData.dailyNotes);
       setProjects(loadedProjects);
       setFootprints(loadedFootprints);
       footprintsRef.current = loadedFootprints;
+      setTaskRunLedger(loadedRuns);
       Object.values(loadedProjects).forEach((p) => {
         projLastSelfContentRef.current[p.id] = projectToMarkdown(p).trim();
       });
@@ -504,6 +574,12 @@ export default function App() {
       setLoaded(true);
       await setWindowAlwaysOnTop(loadedSettings.pinned);
       await setEdgeAutoFoldEnabled(loadedSettings.edgeAutoFold);
+
+      const uRuns = await listenTaskRunsChanges((ledger) => {
+        if (Date.now() - selfRunsAtRef.current < 500) return;
+        setTaskRunLedger(ledger);
+      });
+      if (uRuns) cleanups.push(uRuns);
 
       const uNotes = await listenExternalNoteChanges(({ date, content }) => {
         const externalVersion = Date.now();
@@ -552,12 +628,13 @@ export default function App() {
       });
 
       const uDataDir = await listenDataDirChanged(async (nextDir) => {
-        const [reDay, reProjs, reFp, reSet, reFonts] = await Promise.all([
+        const [reDay, reProjs, reFp, reSet, reFonts, reRuns] = await Promise.all([
           loadAllDayData(),
           loadAllProjects(),
           loadFootprints(),
           loadSettings(),
-          loadUserCustomFonts()
+          loadUserCustomFonts(),
+          loadTaskRuns()
         ]);
         const extVer = Date.now();
         const bumpedNotes: Record<string, NoteLine[]> = {};
@@ -578,6 +655,7 @@ export default function App() {
         setProjects(bumpedProjs);
         setFootprints(reFp);
         footprintsRef.current = reFp;
+        setTaskRunLedger(reRuns);
         setSettings(reSet);
         settingsRef.current = reSet;
         setUserFonts(reFonts);
@@ -849,12 +927,22 @@ export default function App() {
 
   const scheduleDaySave = useCallback((ymd: string, lines: NoteLine[], dailyNoteOverride?: string) => {
     setStatusText("保存中…");
+    pendingDaySavesRef.current.set(ymd, { lines, dailyNote: dailyNoteOverride });
     if (saveTimersRef.current[ymd]) {
       window.clearTimeout(saveTimersRef.current[ymd]);
     }
     saveTimersRef.current[ymd] = window.setTimeout(async () => {
-      const noteMd = dailyNoteOverride !== undefined ? dailyNoteOverride : dailyNotesRef.current[ymd];
-      await saveDayNote(ymd, lines, noteMd);
+      delete saveTimersRef.current[ymd];
+      const payload = pendingDaySavesRef.current.get(ymd);
+      pendingDaySavesRef.current.delete(ymd);
+      const targetLines = payload?.lines ?? lines;
+      const noteMd =
+        payload?.dailyNote !== undefined
+          ? payload.dailyNote
+          : dailyNoteOverride !== undefined
+            ? dailyNoteOverride
+            : dailyNotesRef.current[ymd];
+      await saveDayNote(ymd, targetLines, noteMd);
       setStatusText("已保存");
     }, 240);
   }, []);
@@ -982,11 +1070,13 @@ export default function App() {
   );
 
   const scheduleFootprintsSave = useCallback((nextFp: ProjectFootprintsMap) => {
+    pendingFootprintsDirtyRef.current = true;
     if (footprintSaveTimerRef.current) {
       window.clearTimeout(footprintSaveTimerRef.current);
     }
     footprintSaveTimerRef.current = window.setTimeout(() => {
       footprintSaveTimerRef.current = null;
+      pendingFootprintsDirtyRef.current = false;
       selfFootprintAtRef.current = Date.now();
       lastSelfFootprintsRawRef.current = JSON.stringify(nextFp, null, 2);
       void saveFootprints(nextFp);
@@ -1013,16 +1103,150 @@ export default function App() {
 
   const scheduleProjectSave = useCallback((proj: ProjectTask) => {
     setStatusText("保存中…");
+    pendingProjSavesRef.current.set(proj.id, proj);
     if (projSaveTimersRef.current[proj.id]) {
       window.clearTimeout(projSaveTimersRef.current[proj.id]);
     }
     projSaveTimersRef.current[proj.id] = window.setTimeout(async () => {
-      projSelfSavedAtRef.current[proj.id] = Date.now();
-      projLastSelfContentRef.current[proj.id] = projectToMarkdown(proj).trim();
-      await saveProject(proj);
+      delete projSaveTimersRef.current[proj.id];
+      const latest = pendingProjSavesRef.current.get(proj.id) || proj;
+      pendingProjSavesRef.current.delete(proj.id);
+      projSelfSavedAtRef.current[latest.id] = Date.now();
+      projLastSelfContentRef.current[latest.id] = projectToMarkdown(latest).trim();
+      await saveProject(latest);
       setStatusText("已保存");
     }, 240);
   }, []);
+
+  const flushAllPendingSaves = useCallback(async () => {
+    for (const [ymd, tid] of Object.entries(saveTimersRef.current)) {
+      window.clearTimeout(tid);
+      delete saveTimersRef.current[ymd];
+    }
+    const dayEntries = Array.from(pendingDaySavesRef.current.entries());
+    pendingDaySavesRef.current.clear();
+    for (const [ymd, payload] of dayEntries) {
+      const noteMd =
+        payload.dailyNote !== undefined ? payload.dailyNote : dailyNotesRef.current[ymd];
+      await saveDayNote(ymd, payload.lines, noteMd);
+    }
+
+    for (const [pid, tid] of Object.entries(projSaveTimersRef.current)) {
+      window.clearTimeout(tid);
+      delete projSaveTimersRef.current[pid];
+    }
+    const projEntries = Array.from(pendingProjSavesRef.current.values());
+    pendingProjSavesRef.current.clear();
+    for (const proj of projEntries) {
+      projSelfSavedAtRef.current[proj.id] = Date.now();
+      projLastSelfContentRef.current[proj.id] = projectToMarkdown(proj).trim();
+      await saveProject(proj);
+    }
+
+    if (footprintSaveTimerRef.current) {
+      window.clearTimeout(footprintSaveTimerRef.current);
+      footprintSaveTimerRef.current = null;
+    }
+    if (pendingFootprintsDirtyRef.current) {
+      pendingFootprintsDirtyRef.current = false;
+      selfFootprintAtRef.current = Date.now();
+      lastSelfFootprintsRawRef.current = JSON.stringify(footprintsRef.current, null, 2);
+      await saveFootprints(footprintsRef.current);
+    }
+    if (dayEntries.length > 0 || projEntries.length > 0) {
+      setStatusText("已保存");
+    }
+  }, []);
+
+  // Flush pending debounced edits on pagehide/beforeunload/visibility hidden or tab switch
+  useEffect(() => {
+    const onFlush = () => {
+      void flushAllPendingSaves();
+    };
+    const onVis = () => {
+      if (document.visibilityState === "hidden") void flushAllPendingSaves();
+    };
+    window.addEventListener("beforeunload", onFlush);
+    window.addEventListener("pagehide", onFlush);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("beforeunload", onFlush);
+      window.removeEventListener("pagehide", onFlush);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [flushAllPendingSaves]);
+
+  useEffect(() => {
+    void flushAllPendingSaves();
+  }, [activePageTab, flushAllPendingSaves]);
+
+  const handleRecordTaskRun = useCallback(
+    (
+      projectId: string,
+      lineId: string,
+      patch: {
+        jobId?: string;
+        status: TaskRunStatus;
+        summary?: string;
+        receipt?: string;
+      }
+    ) => {
+      const nowMs = Date.now();
+      const nowStamp = nowProjectStamp();
+      const today = getTodayYMD();
+      const attemptId = `run_${uid()}`;
+      const attempt: TaskRunAttempt = {
+        attemptId,
+        jobId: patch.jobId,
+        startedAt: nowStamp,
+        endedAt:
+          patch.status === "succeeded" || patch.status === "failed" || patch.status === "canceled"
+            ? nowStamp
+            : undefined,
+        occurredDate: today,
+        status: patch.status,
+        artifactStatus: patch.status === "succeeded" ? "complete" : "unknown",
+        summary: patch.summary,
+        receipt: patch.receipt,
+        recordedAt: nowStamp,
+        recordedAtMs: nowMs
+      };
+      const key = `${projectId}:${lineId}`;
+      setTaskRunLedger((prev) => {
+        const existing = prev.byLine[key] || {
+          projectId,
+          lineId,
+          attempts: []
+        };
+        const nextLedger: TaskRunLedger = {
+          schemaVersion: 1,
+          byLine: {
+            ...prev.byLine,
+            [key]: {
+              ...existing,
+              currentAttemptId: attemptId,
+              attempts: [...existing.attempts, attempt]
+            }
+          }
+        };
+        selfRunsAtRef.current = Date.now();
+        void saveTaskRuns(nextLedger);
+        return nextLedger;
+      });
+    },
+    []
+  );
+
+  const handleQuickSwitchAiProfile = useCallback(
+    (item: ReadyAiProfileItem) => {
+      const patch =
+        item.provider === "custom" && item.customProfileId
+          ? selectCustomAiProfile(settingsRef.current, item.customProfileId)
+          : switchAiProvider(settingsRef.current, item.provider);
+      updateSettings(patch);
+    },
+    [updateSettings]
+  );
 
   const mutateProject = useCallback(
     (id: string, updater: (prev: ProjectTask) => ProjectTask) => {
@@ -1063,11 +1287,11 @@ export default function App() {
   const toggleFootprintProjectCollapse = useCallback(
     (ymd: string, projectId: string) => {
       const key = `${ymd}:${projectId}`;
-      const cur = Boolean(settingsRef.current.collapsedFootprintProjects?.[key]);
-      const nextMap = { ...(settingsRef.current.collapsedFootprintProjects || {}) };
-      if (cur) delete nextMap[key];
+      const isExpanded = Boolean(settingsRef.current.expandedFootprintProjects?.[key]);
+      const nextMap = { ...(settingsRef.current.expandedFootprintProjects || {}) };
+      if (isExpanded) delete nextMap[key];
       else nextMap[key] = true;
-      updateSettings({ collapsedFootprintProjects: nextMap });
+      updateSettings({ expandedFootprintProjects: nextMap });
     },
     [updateSettings]
   );
@@ -1075,13 +1299,13 @@ export default function App() {
   const setFootprintProjectsCollapsedBatch = useCallback(
     (ymd: string, projectIds: string[], collapsed: boolean) => {
       if (projectIds.length === 0) return;
-      const nextMap = { ...(settingsRef.current.collapsedFootprintProjects || {}) };
+      const nextMap = { ...(settingsRef.current.expandedFootprintProjects || {}) };
       for (const pid of projectIds) {
         const key = `${ymd}:${pid}`;
-        if (collapsed) nextMap[key] = true;
-        else delete nextMap[key];
+        if (collapsed) delete nextMap[key];
+        else nextMap[key] = true;
       }
-      updateSettings({ collapsedFootprintProjects: nextMap });
+      updateSettings({ expandedFootprintProjects: nextMap });
     },
     [updateSettings]
   );
@@ -1392,9 +1616,10 @@ export default function App() {
 
   const handleDetachProjectWindow = useCallback(async (id: string) => {
     if (!isTauriRuntime()) return;
+    await flushAllPendingSaves();
     await openProjectWindow(id);
     setActivePageTab((cur) => (cur === id ? "weekly" : cur));
-  }, []);
+  }, [flushAllPendingSaves]);
 
   // Pointer-event drag-to-reorder for top Long-Term Task tabs.
   // Uses pointer events instead of HTML5 draggable because Tauri v2 Windows WebView2 intercepts
@@ -1672,6 +1897,34 @@ export default function App() {
       window.setTimeout(run, 55);
     });
   }, []);
+
+  const jumpToLiveToday = useCallback(
+    (opts?: { closePopover?: boolean; flash?: boolean }) => {
+      const liveToday = getTodayYMD();
+      if (liveToday !== todayYMDRef.current) {
+        todayYMDRef.current = liveToday;
+        setTodayYMD(liveToday);
+        void ensureDailyBackup();
+      }
+      setWeekOffset(0);
+      setActiveDay(liveToday);
+      setSelectedDailyNoteYmd(liveToday);
+      setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
+      if (settingsRef.current.collapsedDays?.[liveToday]) {
+        const nextMap = { ...settingsRef.current.collapsedDays };
+        delete nextMap[liveToday];
+        updateSettings({ collapsedDays: nextMap });
+      }
+      if (opts?.closePopover) setPopover(null);
+      if (opts?.flash) {
+        setFlashedDay(liveToday);
+        window.setTimeout(() => setFlashedDay((c) => (c === liveToday ? null : c)), 1300);
+      }
+      // Wait an extra frame if todayYMD just rolled over so the new week block DOM mounts first
+      window.requestAnimationFrame(() => scrollDayFlushTop(liveToday, true));
+    },
+    [scrollDayFlushTop, updateSettings]
+  );
 
   // Always default-focus Today flush-top whenever launching or returning to Time Flow from any other page
   // (skipped only when user explicitly jumped to a specific other date via jumpToDate)
@@ -4319,6 +4572,7 @@ export default function App() {
                   }
                   accentColor={settings.headerColor}
                   bgIsLight={bgIsLight}
+                  flowNoteDir={flowNoteDir}
                   onToggle={() => toggleWeeklyLineMemo(ymd, line.id)}
                 />
 
@@ -4646,6 +4900,10 @@ export default function App() {
       )}
 
       <DoneStampFilterDefs />
+      <SmoothCaretController
+        enabled={settings.smoothCaret !== false}
+        accentColor={settings.headerColor}
+      />
 
       {/* Explicit Frameless Native Resize Handles (Windows smooth edge & corner resize) */}
       {isTauriRuntime() && !isMaximized && (
@@ -4772,6 +5030,8 @@ export default function App() {
           openRequestTick={geoOpenTick}
           fontFamily={buildClockFontFamily(activeFont)}
           isCalligraphyFont={activeFont.category === "calligraphy"}
+          refreshMinutes={settings.geoRefreshMinutes ?? 3}
+          onChangeRefreshMinutes={(mins) => updateSettings({ geoRefreshMinutes: mins })}
         />
 
         <div className="flex items-center gap-0.5 shrink-0">
@@ -4779,17 +5039,20 @@ export default function App() {
             <>
               <button
                 type="button"
-                onClick={() => {
-                  setWeekOffset(0);
-                  setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
-                  setActiveDay(todayYMD);
-                  setSelectedDailyNoteYmd(todayYMD);
-                  scrollDayFlushTop(todayYMD, true);
-                }}
-                title="回到今天（平滑定位到本周今日）"
+                onClick={() => jumpToLiveToday({ flash: true })}
+                title="回到今天（实时校准系统日期并定位今日）"
                 className="icon-btn px-2 h-7 text-[0.6875rem] font-semibold"
               >
                 今
+              </button>
+              <button
+                type="button"
+                onClick={() => setSnippetsOpen((v) => !v)}
+                title="常用片段与剪贴板 (Alt+Shift+C)"
+                className="icon-btn w-7 h-7"
+                style={snippetsOpen ? { backgroundColor: tokens.accentSoft, color: tokens.accent } : undefined}
+              >
+                <ClipboardIcon size={14} />
               </button>
               <button
                 type="button"
@@ -4912,6 +5175,20 @@ export default function App() {
           {isTauriRuntime() && (
             <button
               type="button"
+              onClick={async () => {
+                setPopover(null);
+                await flushAllPendingSaves();
+                await minimizeWindow("main");
+              }}
+              title="最小化到任务栏"
+              className="icon-btn w-7 h-7"
+            >
+              <MinimizeIcon size={12} />
+            </button>
+          )}
+          {isTauriRuntime() && (
+            <button
+              type="button"
               onClick={handleToggleMaximize}
               title={isMaximized ? "还原便签窗口 (F11)" : "最大化全屏写作 (F11)"}
               className="icon-btn w-7 h-7"
@@ -4922,8 +5199,9 @@ export default function App() {
           {isTauriRuntime() && (
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 setPopover(null);
+                await flushAllPendingSaves();
                 closeAppearanceWindow().catch(() => {});
                 hideWindowToTray();
               }}
@@ -5011,14 +5289,7 @@ export default function App() {
               jumpToDate(ymd);
             }
           }}
-          onJumpToday={() => {
-            setWeekOffset(0);
-            setActiveDay(todayYMD);
-            setSelectedDailyNoteYmd(todayYMD);
-            setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
-            setPopover(null);
-            scrollDayFlushTop(todayYMD, true);
-          }}
+          onJumpToday={() => jumpToLiveToday({ closePopover: true, flash: true })}
         />
       )}
 
@@ -5112,14 +5383,7 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setWeekOffset(0);
-                      setActiveDay(todayYMD);
-                      setSelectedDailyNoteYmd(todayYMD);
-                      setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
-                      setPopover(null);
-                      scrollDayFlushTop(todayYMD, true);
-                    }}
+                    onClick={() => jumpToLiveToday({ closePopover: true, flash: true })}
                     className="px-2.5 py-1 rounded-md border border-current/18 font-semibold hover:bg-current/8 cursor-pointer text-[0.65625rem]"
                   >
                     今天
@@ -5140,19 +5404,7 @@ export default function App() {
             {headerTier === "standard" && (
               <button
                 type="button"
-                onClick={() => {
-                  setWeekOffset(0);
-                  setActiveDay(todayYMD);
-                  setSelectedDailyNoteYmd(todayYMD);
-                  setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
-                  setPopover(null);
-                  window.requestAnimationFrame(() => {
-                    const target =
-                      document.getElementById(`day-block-${todayYMD}`) ||
-                      document.getElementById(`week-block-0`);
-                    target?.scrollIntoView({ behavior: "smooth", block: "center" });
-                  });
-                }}
+                onClick={() => jumpToLiveToday({ closePopover: true, flash: true })}
                 className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
               >
                 <span className="inline-flex items-center gap-2">
@@ -5162,6 +5414,21 @@ export default function App() {
                 <span className="text-[0.625rem] opacity-55 tabular-nums">{shortMD(todayYMD)}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setPopover(null);
+                setSnippetsOpen((v) => !v);
+              }}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="inline-flex items-center gap-2">
+                <ClipboardIcon size={13} className="opacity-75" />
+                <span>常用片段与剪贴板</span>
+              </span>
+              <span className="text-[0.625rem] opacity-50">Alt+Shift+C</span>
+            </button>
 
             <button
               type="button"
@@ -5962,9 +6229,15 @@ export default function App() {
                 setPopover("appearance");
               }
             }}
+            onQuickSwitchAiProfile={handleQuickSwitchAiProfile}
             onToggleNotesFirstLineIndent={() =>
               updateSettings({ notesFirstLineIndent: !settings.notesFirstLineIndent })
             }
+            onSplitRatioChange={(ratio) => updateSettings({ notesSplitRatio: ratio })}
+            onSaveSnippet={(text) => {
+              setPendingSnippetDraft(text);
+              setSnippetsOpen(true);
+            }}
           />
         ) : activePageTab === "timeline" ? (
           <React.Suspense
@@ -6007,6 +6280,10 @@ export default function App() {
             weekDates={currentWeekDates}
             todayYMD={todayYMD}
             keepOriginal={keepOriginalOnTransfer}
+            taskRunsByLine={taskRunLedger.byLine}
+            onRecordTaskRun={(lineId, patch) =>
+              handleRecordTaskRun(activePageTab, lineId, patch)
+            }
             onToggleKeepOriginal={setKeepOriginalOnTransfer}
             onTransferToDate={(selLines, targetYmd, keepOrig) =>
               handleProjectTransferToDate(activePageTab, projects[activePageTab].title, selLines, targetYmd, keepOrig)
@@ -6043,6 +6320,11 @@ export default function App() {
             onToggleNotesFirstLineIndent={() =>
               updateSettings({ notesFirstLineIndent: !settings.notesFirstLineIndent })
             }
+            onSplitRatioChange={(ratio) => updateSettings({ notesSplitRatio: ratio })}
+            onSaveSnippet={(text) => {
+              setPendingSnippetDraft(text);
+              setSnippetsOpen(true);
+            }}
             jumpTargetSignal={
               projectJumpSignal?.projectId === activePageTab ? projectJumpSignal : null
             }
@@ -6055,13 +6337,7 @@ export default function App() {
           const nextWeekOff = weekOffset + futureWeeksCount + 1;
           const nextWeekDates = getWeekRange(todayYMD, settings.weekMode, nextWeekOff);
           const scrollToTodayNow = () => {
-            setWeekOffset(0);
-            setActiveDay(todayYMD);
-            setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
-            if (settings.collapsedDays?.[todayYMD]) toggleDayCollapse(todayYMD);
-            setFlashedDay(todayYMD);
-            scrollDayFlushTop(todayYMD, true);
-            window.setTimeout(() => setFlashedDay(null), 1300);
+            jumpToLiveToday({ flash: true });
           };
           const prevWeekFirstDay = getWeekRange(todayYMD, settings.weekMode, -1)[0];
           const nextWeekFirstDay = getWeekRange(todayYMD, settings.weekMode, 1)[0];
@@ -6518,24 +6794,44 @@ export default function App() {
                                     </button>
                                   )}
                                   <span
-                                    className={`tabular-nums text-[0.94em] tracking-tight ${
+                                    className={`tabular-nums tracking-tight leading-none ${
                                       isToday
-                                        ? "font-semibold"
+                                        ? "text-[1.24em] font-bold"
                                         : hasContent
-                                          ? "font-medium opacity-85"
-                                          : "opacity-42 group-hover:opacity-80"
+                                          ? "text-[1.14em] font-bold opacity-92"
+                                          : "text-[1.06em] font-semibold opacity-52 group-hover:opacity-85"
                                     }`}
+                                    style={
+                                      isToday
+                                        ? { color: resolveTreeThreadColor(settings.headerColor, bgIsLight) }
+                                        : undefined
+                                    }
                                   >
                                     {ymd.replace(/-/g, ".")}
                                   </span>
-                                  <span className={`text-[0.82em] ${isToday ? "opacity-80 font-medium" : "opacity-45"}`}>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-md leading-none font-ui ${
+                                      isToday
+                                        ? "text-[0.78em] font-bold"
+                                        : hasContent
+                                          ? "text-[0.75em] font-semibold opacity-80"
+                                          : "text-[0.72em] font-medium opacity-50"
+                                    }`}
+                                    style={{
+                                      backgroundColor: isToday
+                                        ? hexToRgba(settings.headerColor, bgIsLight ? 0.14 : 0.22)
+                                        : bgIsLight
+                                          ? "rgba(0,0,0,0.055)"
+                                          : "rgba(255,255,255,0.08)"
+                                    }}
+                                  >
                                     {wd}
                                   </span>
                                   {isToday && (
                                     <span
-                                      className="text-[0.625rem] px-1.5 py-0.5 rounded-full font-semibold leading-none font-ui"
+                                      className="text-[0.65625rem] px-1.5 py-0.5 rounded-full font-semibold leading-none font-ui"
                                       style={{
-                                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.18 : 0.25),
+                                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
                                         color: bgIsLight ? "#1c4f21" : "#8ef096"
                                       }}
                                     >
@@ -6586,7 +6882,7 @@ export default function App() {
                                         bgIsLight={bgIsLight}
                                         headerIsLight={headerIsLight}
                                         cardCollapsed={Boolean(settings.collapsedFootprintDays?.[ymd])}
-                                        collapsedProjectMap={settings.collapsedFootprintProjects || {}}
+                                        expandedProjectMap={settings.expandedFootprintProjects || {}}
                                         onToggleCardCollapse={() => toggleFootprintCardCollapse(ymd)}
                                         onToggleProjectGroupCollapse={(pid) => toggleFootprintProjectCollapse(ymd, pid)}
                                         onSetProjectGroupsCollapsed={(pids, collapsed) =>
@@ -6748,8 +7044,16 @@ export default function App() {
                         const dFpGroups = buildDayProjectFootprintGroups(d, sortedProjects, footprints[d]);
                         return (
                           <div key={d} data-day-section={d} className="space-y-1.5">
-                            <div className="text-[0.6875rem] opacity-55 font-medium tabular-nums">
-                              {d.replace(/-/g, ".")} {wd}
+                            <div className="flex items-center gap-1.5 tabular-nums">
+                              <span className="text-[1.06em] font-bold opacity-85">{d.replace(/-/g, ".")}</span>
+                              <span
+                                className="text-[0.72em] font-semibold px-1.5 py-0.5 rounded font-ui opacity-75"
+                                style={{
+                                  backgroundColor: bgIsLight ? "rgba(0,0,0,0.055)" : "rgba(255,255,255,0.08)"
+                                }}
+                              >
+                                {wd}
+                              </span>
                             </div>
                             {dFpGroups.length > 0 && (
                               <DailyProjectFootprintCard
@@ -6761,7 +7065,7 @@ export default function App() {
                                 bgIsLight={bgIsLight}
                                 headerIsLight={headerIsLight}
                                 cardCollapsed={Boolean(settings.collapsedFootprintDays?.[d])}
-                                collapsedProjectMap={settings.collapsedFootprintProjects || {}}
+                                expandedProjectMap={settings.expandedFootprintProjects || {}}
                                 onToggleCardCollapse={() => toggleFootprintCardCollapse(d)}
                                 onToggleProjectGroupCollapse={(pid) => toggleFootprintProjectCollapse(d, pid)}
                                 onSetProjectGroupsCollapsed={(pids, collapsed) =>
@@ -7330,6 +7634,7 @@ export default function App() {
             notes={notes}
             projects={sortedProjects}
             footprints={footprints}
+            flowNoteDir={flowNoteDir}
             aiApi={settings.aiApi}
             onOpenSettings={() => {
               if (isTauriRuntime()) {
@@ -7400,6 +7705,12 @@ ${md}` : md;
             onToggleFirstLineIndent={() =>
               updateSettings({ notesFirstLineIndent: !settings.notesFirstLineIndent })
             }
+            splitRatio={settings.notesSplitRatio}
+            onSplitRatioChange={(ratio) => updateSettings({ notesSplitRatio: ratio })}
+            onSaveSnippet={(text) => {
+              setPendingSnippetDraft(text);
+              setSnippetsOpen(true);
+            }}
             onUpdateMemo={(patch: LineMemoPatch) =>
               mutateDay(weeklyFocusMemo.ymd, (prev) =>
                 prev.map((l) => (l.id === targetLine.id ? { ...l, ...patch } : l))
@@ -7409,6 +7720,18 @@ ${md}` : md;
           />
         );
       })()}
+
+      <SnippetClipboardPanel
+        open={snippetsOpen}
+        onClose={() => setSnippetsOpen(false)}
+        accentColor={settings.headerColor}
+        bgIsLight={bgIsLight}
+        onInsertText={(text) => {
+          insertAtLastEditable(text);
+        }}
+        pendingDraftText={pendingSnippetDraft}
+        onClearPendingDraft={() => setPendingSnippetDraft(null)}
+      />
     </div>
   );
 }

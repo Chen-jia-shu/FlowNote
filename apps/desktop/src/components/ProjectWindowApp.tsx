@@ -1,6 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { AppSettings, FontProfile, ProjectFootprintsMap, ProjectTask } from "../types";
+import type {
+  AppSettings,
+  FontProfile,
+  ProjectFootprintsMap,
+  ProjectTask,
+  TaskRunAttempt,
+  TaskRunLedger,
+  TaskRunStatus,
+  TopicQueueLayout
+} from "../types";
 import {
   BUILTIN_FONTS,
   buildEffectiveFontFamily,
@@ -22,60 +31,140 @@ import {
   listenProjectChanges,
   listenProjectDeleted,
   listenSettingsSync,
+  listenTaskRunsChanges,
   loadAllProjects,
   loadFootprints,
   loadSettings,
+  loadTaskRuns,
   loadUserCustomFonts,
+  minimizeWindow,
+  openProjectWindow,
   saveFootprints,
   saveProject,
+  saveTaskRuns,
   startNativeResize,
   toggleMaximizeWindow
 } from "../storage";
-import { getTodayYMD, hexToRgba, isLightColor } from "../utils";
-import { computeProjectStats, markdownToProject, nowProjectStamp, projectToMarkdown } from "../projectUtils";
+import { getTodayYMD, hexToRgba, isLightColor, uid } from "../utils";
+import {
+  computeProjectStats,
+  computeTopicAggregateStats,
+  isTopicProject,
+  markdownToProject,
+  nowProjectStamp,
+  projectToMarkdown,
+  resolveTopicColor
+} from "../projectUtils";
 import { extractProjectFootprintSlice, recordProjectDiffFootprints } from "../projectFootprints";
+import { getTopicActivity } from "../topicActivity";
+import { pinNewCategoryTask } from "../topicQueueUtils";
 import { DoneStampFilterDefs } from "./DoneStamp";
 import { ProjectView } from "./ProjectView";
-import { CloseIcon, MaximizeIcon, PinIcon, RestoreIcon } from "./Icons";
+import { SmoothCaretController } from "./SmoothCaret";
+import { SnippetClipboardPanel, useLastEditableInserter } from "./SnippetClipboardPanel";
+import { ClipboardIcon, CloseIcon, MaximizeIcon, MinimizeIcon, PinIcon, RestoreIcon } from "./Icons";
 
 interface ProjectWindowAppProps {
   projectId: string;
 }
 
 export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId }) => {
-  const [project, setProject] = useState<ProjectTask | null>(null);
+  const [allProjects, setAllProjects] = useState<Record<string, ProjectTask>>({});
+  const [activeProjectId, setActiveProjectId] = useState<string>(projectId);
+  const [footprints, setFootprints] = useState<ProjectFootprintsMap>({});
+  const [taskRunLedger, setTaskRunLedger] = useState<TaskRunLedger>({ schemaVersion: 1, byLine: {} });
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [customFonts, setCustomFonts] = useState<FontProfile[]>([]);
   const [flowNoteDir, setFlowNoteDir] = useState("");
   const [pinned, setPinned] = useState(true);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [statusText, setStatusText] = useState("独立长任务窗");
-  const saveTimerRef = useRef<number | null>(null);
-  const selfSavedAtRef = useRef<number>(0);
-  const lastSelfContentRef = useRef<string>("");
+  const [statusText, setStatusText] = useState("独立窗口");
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [pendingSnippetDraft, setPendingSnippetDraft] = useState<string | null>(null);
+  const [todayYMD, setTodayYMD] = useState<string>(() => getTodayYMD());
+
+  const saveTimersRef = useRef<Map<string, number>>(new Map());
+  const pendingProjectsRef = useRef<Map<string, ProjectTask>>(new Map());
+  const selfSavedAtRef = useRef<Record<string, number>>({});
+  const lastSelfContentRef = useRef<Record<string, string>>({});
   const footprintsRef = useRef<ProjectFootprintsMap>({});
   const footprintsDirtyRef = useRef<boolean>(false);
   const selfFootprintAtRef = useRef<number>(0);
+  const selfRunsAtRef = useRef<number>(0);
+  const allProjectsRef = useRef<Record<string, ProjectTask>>({});
+  allProjectsRef.current = allProjects;
+  const activeProjectIdRef = useRef<string>(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
+
+  const insertAtLastEditable = useLastEditableInserter();
   const windowLabel = `proj-${projectId}`;
+
+  // Reactive todayYMD across midnight
+  useEffect(() => {
+    const syncToday = () => {
+      const live = getTodayYMD();
+      setTodayYMD((prev) => (prev === live ? prev : live));
+    };
+    const id = window.setInterval(syncToday, 15_000);
+    window.addEventListener("focus", syncToday);
+    document.addEventListener("visibilitychange", syncToday);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("focus", syncToday);
+      document.removeEventListener("visibilitychange", syncToday);
+    };
+  }, []);
+
+  const flushAllPendingSaves = useCallback(async () => {
+    for (const timer of saveTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    saveTimersRef.current.clear();
+
+    const dirtyList = Array.from(pendingProjectsRef.current.values());
+    pendingProjectsRef.current.clear();
+
+    for (const proj of dirtyList) {
+      selfSavedAtRef.current[proj.id] = Date.now();
+      lastSelfContentRef.current[proj.id] = projectToMarkdown(proj).trim();
+      await saveProject(proj);
+    }
+    if (footprintsDirtyRef.current) {
+      footprintsDirtyRef.current = false;
+      selfFootprintAtRef.current = Date.now();
+      await saveFootprints(footprintsRef.current);
+    }
+    if (dirtyList.length > 0) {
+      setStatusText("已同步落盘");
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const [allProjs, loadedSettings, fonts, dir, loadedFp] = await Promise.all([
+      const [allProjs, loadedSettings, fonts, dir, loadedFp, loadedRuns] = await Promise.all([
         loadAllProjects(),
         loadSettings(),
         loadUserCustomFonts(),
         getFlowNoteDir(),
-        loadFootprints()
+        loadFootprints(),
+        loadTaskRuns()
       ]);
       if (!active) return;
+      setAllProjects(allProjs);
       setSettings(loadedSettings);
       setCustomFonts(fonts);
       setFlowNoteDir(dir);
       footprintsRef.current = loadedFp;
-      if (allProjs[projectId]) {
-        setProject(allProjs[projectId]);
-        lastSelfContentRef.current = projectToMarkdown(allProjs[projectId]).trim();
+      setFootprints(loadedFp);
+      setTaskRunLedger(loadedRuns);
+      for (const p of Object.values(allProjs)) {
+        lastSelfContentRef.current[p.id] = projectToMarkdown(p).trim();
+      }
+      if (allProjs[projectId] && isTopicProject(allProjs[projectId])) {
+        setStatusText("课题独立窗");
+      } else {
+        setStatusText("独立长任务窗");
       }
     })();
     return () => {
@@ -88,85 +177,303 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
     listenSettingsSync((next) => setSettings(next)).then((u) => u && cleanups.push(u));
     listenDataDirChanged(async (nextDir) => {
       setFlowNoteDir(nextDir);
-      const [fonts, loadedFp] = await Promise.all([
+      const [allProjs, fonts, loadedFp, loadedRuns] = await Promise.all([
+        loadAllProjects(),
         loadUserCustomFonts(),
-        loadFootprints()
+        loadFootprints(),
+        loadTaskRuns()
       ]);
+      setAllProjects(allProjs);
       setCustomFonts(fonts);
       footprintsRef.current = loadedFp;
+      setFootprints(loadedFp);
       footprintsDirtyRef.current = false;
+      setTaskRunLedger(loadedRuns);
     }).then((u) => u && cleanups.push(u));
     listenFootprintsChanges((nextFp) => {
       if (Date.now() - selfFootprintAtRef.current < 500) return;
       footprintsRef.current = nextFp;
+      setFootprints(nextFp);
+    }).then((u) => u && cleanups.push(u));
+    listenTaskRunsChanges((ledger) => {
+      if (Date.now() - selfRunsAtRef.current < 500) return;
+      setTaskRunLedger(ledger);
     }).then((u) => u && cleanups.push(u));
     listenMaximizeChanged(({ label, maximized }) => {
       if (label === windowLabel) setIsMaximized(maximized);
     }).then((u) => u && cleanups.push(u));
     listenProjectChanges(({ id, content }) => {
-      if (id !== projectId) return;
       const incomingTrimmed = (content || "").replace(/\r\n/g, "\n").trim();
-      if (incomingTrimmed === lastSelfContentRef.current) return;
-      if (Date.now() - selfSavedAtRef.current < 900) return;
+      if (incomingTrimmed === lastSelfContentRef.current[id]) return;
+      if (Date.now() - (selfSavedAtRef.current[id] || 0) < 900) return;
       const extVer = Date.now();
       const parsed = markdownToProject(id, content);
       parsed.lines = parsed.lines.map((l) => ({ ...l, syncVersion: extVer }));
-      lastSelfContentRef.current = incomingTrimmed;
-      setProject(parsed);
+      lastSelfContentRef.current[id] = incomingTrimmed;
+      setAllProjects((prev) => ({ ...prev, [id]: parsed }));
     }).then((u) => u && cleanups.push(u));
     listenProjectDeleted((id) => {
       if (id === projectId) {
-        closeProjectWindow(projectId, false);
+        void closeProjectWindow(projectId, false);
+        return;
+      }
+      setAllProjects((prev) => {
+        if (!prev[id]) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      if (activeProjectIdRef.current === id) {
+        setActiveProjectId(projectId);
       }
     }).then((u) => u && cleanups.push(u));
     return () => {
       cleanups.forEach((fn) => fn());
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      void flushAllPendingSaves();
     };
-  }, [projectId, windowLabel]);
+  }, [projectId, windowLabel, flushAllPendingSaves]);
+
+  // Flush pending saves on beforeunload / pagehide
+  useEffect(() => {
+    const onFlush = () => {
+      void flushAllPendingSaves();
+    };
+    window.addEventListener("beforeunload", onFlush);
+    window.addEventListener("pagehide", onFlush);
+    return () => {
+      window.removeEventListener("beforeunload", onFlush);
+      window.removeEventListener("pagehide", onFlush);
+    };
+  }, [flushAllPendingSaves]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "F11" && isTauriRuntime()) {
         e.preventDefault();
         toggleMaximizeWindow(windowLabel).then(setIsMaximized).catch(() => {});
+      } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        setSnippetsOpen((v) => !v);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [windowLabel]);
 
-  const handleUpdateProject = useCallback((updater: (prev: ProjectTask) => ProjectTask) => {
-    setProject((prev) => {
-      if (!prev) return prev;
-      const next = updater(prev);
-      const nextFp = recordProjectDiffFootprints(
-        prev,
-        next,
-        footprintsRef.current,
-        getTodayYMD(),
-        nowProjectStamp()
-      );
-      if (nextFp !== footprintsRef.current) {
-        footprintsRef.current = nextFp;
-        footprintsDirtyRef.current = true;
+  const scheduleProjectSave = useCallback((next: ProjectTask) => {
+    pendingProjectsRef.current.set(next.id, next);
+    setStatusText("保存中…");
+    const existingTimer = saveTimersRef.current.get(next.id);
+    if (existingTimer) window.clearTimeout(existingTimer);
+    const timer = window.setTimeout(async () => {
+      saveTimersRef.current.delete(next.id);
+      const latest = pendingProjectsRef.current.get(next.id) || next;
+      pendingProjectsRef.current.delete(next.id);
+      selfSavedAtRef.current[latest.id] = Date.now();
+      lastSelfContentRef.current[latest.id] = projectToMarkdown(latest).trim();
+      await saveProject(latest);
+      if (footprintsDirtyRef.current) {
+        footprintsDirtyRef.current = false;
+        selfFootprintAtRef.current = Date.now();
+        await saveFootprints(footprintsRef.current);
       }
-      setStatusText("保存中…");
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(async () => {
-        selfSavedAtRef.current = Date.now();
-        lastSelfContentRef.current = projectToMarkdown(next).trim();
-        await saveProject(next);
-        if (footprintsDirtyRef.current) {
-          footprintsDirtyRef.current = false;
-          selfFootprintAtRef.current = Date.now();
-          await saveFootprints(footprintsRef.current);
-        }
-        setStatusText("已同步落盘");
-      }, 240);
-      return next;
-    });
+      setStatusText("已同步落盘");
+    }, 240);
+    saveTimersRef.current.set(next.id, timer);
   }, []);
+
+  const handleUpdateProjectById = useCallback(
+    (targetId: string, updater: (prev: ProjectTask) => ProjectTask) => {
+      setAllProjects((prevMap) => {
+        const prev = prevMap[targetId];
+        if (!prev) return prevMap;
+        const next = updater(prev);
+        const nextFp = recordProjectDiffFootprints(
+          prev,
+          next,
+          footprintsRef.current,
+          getTodayYMD(),
+          nowProjectStamp()
+        );
+        if (nextFp !== footprintsRef.current) {
+          footprintsRef.current = nextFp;
+          footprintsDirtyRef.current = true;
+          setFootprints(nextFp);
+        }
+        scheduleProjectSave(next);
+        return { ...prevMap, [targetId]: next };
+      });
+    },
+    [scheduleProjectSave]
+  );
+
+  const handleUpdateActiveProject = useCallback(
+    (updater: (prev: ProjectTask) => ProjectTask) => {
+      handleUpdateProjectById(activeProjectIdRef.current, updater);
+    },
+    [handleUpdateProjectById]
+  );
+
+  const handleOpenProjectInWindow = useCallback(
+    (targetId: string) => {
+      if (!allProjectsRef.current[targetId]) return;
+      void flushAllPendingSaves();
+      setActiveProjectId(targetId);
+    },
+    [flushAllPendingSaves]
+  );
+
+  const handleCreateTaskInTopic = useCallback(
+    (topicId: string, queueId?: string) => {
+      const stamp = nowProjectStamp();
+      const newId = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const newTask: ProjectTask = {
+        id: newId,
+        title: "新建长任务",
+        kind: "task",
+        topicId,
+        archived: false,
+        createdAt: stamp,
+        updatedAt: stamp,
+        lines: [
+          {
+            id: uid(),
+            type: "todo",
+            done: false,
+            doing: false,
+            html: "",
+            indent: 0,
+            syncVersion: 1
+          }
+        ],
+        logs: [],
+        notes: ""
+      };
+      setAllProjects((prev) => ({ ...prev, [newId]: newTask }));
+      selfSavedAtRef.current[newId] = Date.now();
+      lastSelfContentRef.current[newId] = projectToMarkdown(newTask).trim();
+      void saveProject(newTask);
+
+      if (queueId) {
+        const layouts = settings.topicQueueLayouts || {};
+        const siblings = Object.values(allProjectsRef.current).filter(
+          (p) => p.topicId === topicId && !p.archived && !isTopicProject(p)
+        );
+        const topicObj = allProjectsRef.current[topicId];
+        const act = getTopicActivity(siblings, footprintsRef.current, getTodayYMD());
+        const nextLayout = pinNewCategoryTask(
+          siblings,
+          layouts[topicId],
+          resolveTopicColor(topicObj, settings.headerColor),
+          newId,
+          queueId,
+          act
+        );
+        if (nextLayout) {
+          const nextLayouts = { ...layouts, [topicId]: nextLayout };
+          setSettings((prev) => ({ ...prev, topicQueueLayouts: nextLayouts }));
+          emitSettingsPatch({ topicQueueLayouts: nextLayouts });
+        }
+      }
+      setActiveProjectId(newId);
+    },
+    [settings.topicQueueLayouts, settings.headerColor]
+  );
+
+  const handleAssignTaskToTopic = useCallback(
+    (taskId: string, topicId: string | null) => {
+      handleUpdateProjectById(taskId, (prev) => ({
+        ...prev,
+        topicId: topicId || undefined,
+        updatedAt: nowProjectStamp()
+      }));
+    },
+    [handleUpdateProjectById]
+  );
+
+  const handleSetTopicColor = useCallback(
+    (topicId: string, colorHex: string) => {
+      handleUpdateProjectById(topicId, (prev) => ({
+        ...prev,
+        topicColor: colorHex,
+        updatedAt: nowProjectStamp()
+      }));
+    },
+    [handleUpdateProjectById]
+  );
+
+  const handleUpdateTopicQueueLayout = useCallback(
+    (topicId: string, nextLayout: TopicQueueLayout) => {
+      setSettings((prev) => {
+        const nextLayouts = { ...(prev.topicQueueLayouts || {}), [topicId]: nextLayout };
+        emitSettingsPatch({ topicQueueLayouts: nextLayouts });
+        return { ...prev, topicQueueLayouts: nextLayouts };
+      });
+    },
+    []
+  );
+
+  const handleRecordTaskRun = useCallback(
+    (
+      targetProjectId: string,
+      lineId: string,
+      patch: {
+        jobId?: string;
+        status: TaskRunStatus;
+        summary?: string;
+        receipt?: string;
+      }
+    ) => {
+      const nowMs = Date.now();
+      const nowStamp = nowProjectStamp();
+      const today = getTodayYMD();
+      const attemptId = `run_${uid()}`;
+      const attempt: TaskRunAttempt = {
+        attemptId,
+        jobId: patch.jobId,
+        startedAt: nowStamp,
+        endedAt:
+          patch.status === "succeeded" || patch.status === "failed" || patch.status === "canceled"
+            ? nowStamp
+            : undefined,
+        occurredDate: today,
+        status: patch.status,
+        artifactStatus: patch.status === "succeeded" ? "complete" : "unknown",
+        summary: patch.summary,
+        receipt: patch.receipt,
+        recordedAt: nowStamp,
+        recordedAtMs: nowMs
+      };
+      const key = `${targetProjectId}:${lineId}`;
+      setTaskRunLedger((prev) => {
+        const existing = prev.byLine[key] || {
+          projectId: targetProjectId,
+          lineId,
+          attempts: []
+        };
+        const nextLedger: TaskRunLedger = {
+          schemaVersion: 1,
+          byLine: {
+            ...prev.byLine,
+            [key]: {
+              ...existing,
+              currentAttemptId: attemptId,
+              attempts: [...existing.attempts, attempt]
+            }
+          }
+        };
+        selfRunsAtRef.current = Date.now();
+        void saveTaskRuns(nextLedger);
+        return nextLedger;
+      });
+    },
+    []
+  );
+
+  const handleCloseWindow = async (focusInMain: boolean) => {
+    await flushAllPendingSaves();
+    await closeProjectWindow(projectId, focusInMain);
+  };
 
   const togglePin = async () => {
     const next = !pinned;
@@ -174,6 +481,12 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
     if (isTauriRuntime()) {
       await getCurrentWindow().setAlwaysOnTop(next);
     }
+  };
+
+  const handleMinimize = async () => {
+    if (!isTauriRuntime()) return;
+    await flushAllPendingSaves();
+    await minimizeWindow(windowLabel);
   };
 
   const handleToggleMaximize = async () => {
@@ -204,7 +517,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   );
 
   const [windowWidth, setWindowWidth] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth : 720
+    typeof window !== "undefined" ? window.innerWidth : 780
   );
   useEffect(() => {
     const onResize = () => setWindowWidth(window.innerWidth);
@@ -250,10 +563,37 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   );
   const headerIsLight = isLightColor(settings.headerColor);
   const effectiveTextColor = settings.textColor || tokens.text;
-  const stats = useMemo(
-    () => computeProjectStats(project?.lines || []),
-    [project?.lines]
+
+  const projectList = useMemo(() => Object.values(allProjects), [allProjects]);
+  const rootProject = allProjects[projectId] || null;
+  const activeProject = allProjects[activeProjectId] || rootProject;
+  const isTopicWindow = isTopicProject(rootProject);
+  const isViewingChildInTopic = Boolean(
+    isTopicWindow && rootProject && activeProject && activeProject.id !== rootProject.id
   );
+  const topicChildTasks = useMemo(() => {
+    if (!rootProject || !isTopicWindow) return [];
+    return projectList.filter((p) => !isTopicProject(p) && p.topicId === rootProject.id);
+  }, [projectList, rootProject, isTopicWindow]);
+
+  const categoryActivity = useMemo(
+    () => (isTopicWindow ? getTopicActivity(topicChildTasks, footprints, todayYMD) : undefined),
+    [isTopicWindow, topicChildTasks, footprints, todayYMD]
+  );
+
+  const headerStats = useMemo(() => {
+    if (!activeProject) return { percent: 0 };
+    if (isTopicProject(activeProject)) {
+      const children = projectList.filter(
+        (p) => !isTopicProject(p) && p.topicId === activeProject.id
+      );
+      return computeTopicAggregateStats(activeProject, children);
+    }
+    return computeProjectStats(activeProject.lines || []);
+  }, [activeProject, projectList]);
+
+  const topicAccentColor =
+    isTopicWindow && rootProject ? resolveTopicColor(rootProject, settings.headerColor) : settings.headerColor;
 
   return (
     <div
@@ -280,6 +620,10 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
       }}
     >
       <DoneStampFilterDefs />
+      <SmoothCaretController
+        enabled={settings.smoothCaret !== false}
+        accentColor={settings.headerColor}
+      />
 
       {settings.bgImage ? (
         <>
@@ -335,28 +679,54 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
         }}
       >
         <div data-tauri-drag-region className="flex items-center gap-1.5 min-w-0">
-          <span
-            data-tauri-drag-region
-            className="text-[0.625rem] px-1.5 py-0.5 rounded bg-black/15 font-semibold shrink-0"
-          >
-            长任务
-          </span>
+          {isViewingChildInTopic && rootProject ? (
+            <button
+              type="button"
+              onClick={() => handleOpenProjectInWindow(rootProject.id)}
+              title={`返回课题「${rootProject.title}」总览`}
+              className="px-1.5 py-0.5 rounded bg-black/18 hover:bg-black/28 text-[0.65625rem] font-semibold cursor-pointer shrink-0 transition-colors"
+            >
+              ← 课题
+            </button>
+          ) : (
+            <span
+              data-tauri-drag-region
+              className="text-[0.625rem] px-1.5 py-0.5 rounded bg-black/15 font-semibold shrink-0 inline-flex items-center gap-1"
+            >
+              {isTopicWindow && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full"
+                  style={{ backgroundColor: topicAccentColor }}
+                />
+              )}
+              {isTopicWindow ? "课题" : "长任务"}
+            </span>
+          )}
           <span data-tauri-drag-region className="text-xs font-semibold truncate">
-            {project?.title || "加载中…"}
+            {activeProject?.title || "加载中…"}
           </span>
           <span data-tauri-drag-region className="text-[0.65625rem] opacity-80 tabular-nums shrink-0">
-            {stats.percent}%
+            {headerStats.percent}%
           </span>
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
-            onClick={() => closeProjectWindow(projectId, true)}
+            onClick={() => void handleCloseWindow(true)}
             title="收回至主便签窗口的顶部标签页"
             className="icon-btn px-1.5 h-6 text-[0.65625rem] font-medium"
           >
             ↙ 收回标签
+          </button>
+          <button
+            type="button"
+            onClick={() => setSnippetsOpen((v) => !v)}
+            title="常用片段与剪贴板 (Alt+Shift+C)"
+            className="icon-btn w-6 h-6"
+            style={{ opacity: snippetsOpen ? 1 : 0.78 }}
+          >
+            <ClipboardIcon size={13} />
           </button>
           <button
             type="button"
@@ -370,6 +740,16 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           {isTauriRuntime() && (
             <button
               type="button"
+              onClick={handleMinimize}
+              title="最小化到任务栏"
+              className="icon-btn w-6 h-6"
+            >
+              <MinimizeIcon size={11} />
+            </button>
+          )}
+          {isTauriRuntime() && (
+            <button
+              type="button"
               onClick={handleToggleMaximize}
               title={isMaximized ? "还原小窗 (F11)" : "最大化全屏写作 (F11)"}
               className="icon-btn w-6 h-6"
@@ -379,8 +759,8 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           )}
           <button
             type="button"
-            onClick={() => closeProjectWindow(projectId, false)}
-            title="关闭此独立窗口（数据已自动保存在长任务标签中）"
+            onClick={() => void handleCloseWindow(false)}
+            title="关闭此独立窗口（数据已自动保存）"
             className="icon-btn w-6 h-6"
           >
             <CloseIcon size={12} />
@@ -397,38 +777,89 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           lineHeight: settings.lineHeight
         }}
       >
-        {project ? (
+        {activeProject ? (
           <ProjectView
             standalone
             flowNoteDir={flowNoteDir}
-            project={project}
+            project={activeProject}
+            allProjects={projectList}
+            categoryActivity={categoryActivity}
+            todayYMD={todayYMD}
             settings={settings}
             bgIsLight={bgIsLight}
             headerIsLight={headerIsLight}
             uiScale={effectiveUiScale}
-            onUpdateProject={handleUpdateProject}
+            taskRunsByLine={taskRunLedger.byLine}
+            onRecordTaskRun={(lineId, patch) =>
+              handleRecordTaskRun(activeProject.id, lineId, patch)
+            }
+            onUpdateProject={handleUpdateActiveProject}
+            onOpenProject={handleOpenProjectInWindow}
+            onCreateTaskInTopic={handleCreateTaskInTopic}
+            onAssignTaskToTopic={handleAssignTaskToTopic}
+            onSetTopicColor={handleSetTopicColor}
+            onUpdateTopicQueueLayout={handleUpdateTopicQueueLayout}
+            onDetachWindow={(id) => {
+              void openProjectWindow(id);
+            }}
             onToggleNotesFirstLineIndent={() => {
               const nextVal = !settings.notesFirstLineIndent;
               setSettings((prev) => ({ ...prev, notesFirstLineIndent: nextVal }));
               emitSettingsPatch({ notesFirstLineIndent: nextVal });
             }}
+            onSplitRatioChange={(ratio) => {
+              setSettings((prev) => ({ ...prev, notesSplitRatio: ratio }));
+              emitSettingsPatch({ notesSplitRatio: ratio });
+            }}
+            onSaveSnippet={(text) => {
+              setPendingSnippetDraft(text);
+              setSnippetsOpen(true);
+            }}
             onDeleteProject={async (id) => {
+              const target = allProjectsRef.current[id];
               const fpSlice = extractProjectFootprintSlice(footprintsRef.current, id);
-              await deleteProject(id, project.title, fpSlice);
-              await closeProjectWindow(id, false);
+              await deleteProject(id, target?.title || "", fpSlice);
+              if (id === projectId) {
+                await closeProjectWindow(id, false);
+              } else {
+                setAllProjects((prev) => {
+                  const next = { ...prev };
+                  delete next[id];
+                  return next;
+                });
+                setActiveProjectId(projectId);
+              }
             }}
           />
         ) : (
-          <div className="text-xs opacity-60 py-6 text-center font-ui">正在加载长任务数据…</div>
+          <div className="text-xs opacity-60 py-6 text-center font-ui">正在加载数据…</div>
         )}
       </main>
+
+      <SnippetClipboardPanel
+        open={snippetsOpen}
+        onClose={() => setSnippetsOpen(false)}
+        accentColor={settings.headerColor}
+        bgIsLight={bgIsLight}
+        onInsertText={(text) => {
+          insertAtLastEditable(text);
+        }}
+        pendingDraftText={pendingSnippetDraft}
+        onClearPendingDraft={() => setPendingSnippetDraft(null)}
+      />
 
       {/* Minimal Status Footer */}
       <footer
         className="relative z-10 h-7 px-3 flex items-center justify-between text-[0.65625rem] font-ui opacity-70 border-t border-current/10 shrink-0 select-none"
         style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.03)" : "rgba(0,0,0,0.20)" }}
       >
-        <span>独立长任务便签 · 不随周归档</span>
+        <span>
+          {isTopicWindow
+            ? isViewingChildInTopic && rootProject
+              ? `课题「${rootProject.title}」独立窗 · 点击左上角可返回总览`
+              : `课题独立窗 · 共 ${topicChildTasks.length} 个长任务 · 点击卡片即可在窗内切换`
+            : "独立长任务便签 · 不随周归档"}
+        </span>
         <span>{statusText}</span>
       </footer>
     </div>

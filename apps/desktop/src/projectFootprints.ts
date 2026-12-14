@@ -312,18 +312,23 @@ function findNoteHeadingForDate(notes: string | undefined, ymd: string): { ts: s
   if (!notes || !notes.trim()) return null;
   const [y, m, d] = ymd.split("-");
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Strictly accept:
+  // 1) Full calendar date with year (YYYY-MM-DD / YYYY.MM.DD / YYYY/MM/DD / YYYY年M月D日)
+  // 2) Explicit Chinese month+day ("M月D日" / "M月D号")
+  // 3) Legacy "M.D HH:mm" ONLY when paired with explicit HH:mm time (never bare section numbers like "3.1" or "4.4"!)
   const datePatterns = [
-    `${esc(y)}[-./]0?${Number(m)}[-./]0?${Number(d)}`,
-    `0?${Number(m)}\\.0?${Number(d)}`,
-    `${Number(m)}月0?${Number(d)}日`
+    `${esc(y)}[-./]0?${Number(m)}[-./]0?${Number(d)}(?![0-9.])`,
+    `${esc(y)}年0?${Number(m)}月0?${Number(d)}[日号](?![0-9])`,
+    `0?${Number(m)}月0?${Number(d)}[日号](?![0-9])`,
+    `0?${Number(m)}[.\\-/]0?${Number(d)}\\s+(?:[01]?\\d|2[0-3]):[0-5]\\d(?![0-9])`
   ];
   const datePrefix = `(?:${datePatterns.join("|")})`;
-  // 1. Markdown heading starting with date: e.g. "### 2026-11-29 21:53 | ..." or "## 11.29 ..."
-  const mdHeadingRe = new RegExp(`^#{1,4}\\s+(?:\\*\\*)?${datePrefix}(?![0-9.])`);
-  // 2. Standalone bold date header line: e.g. "**2026-11-29 21:53 | ...**"
-  const boldHeaderRe = new RegExp(`^\\*\\*${datePrefix}(?![0-9.]).*\\*\\*$`);
-  // 3. Explicit structured timestamp header at start of line: e.g. "2026-11-29 21:53 | ..."
-  const structuredTsRe = new RegExp(`^${esc(y)}[-./]0?${Number(m)}[-./]0?${Number(d)}\\s+\\d{1,2}:\\d{2}\\s*[|｜·\\-—:：]`);
+  // 1. Markdown heading starting with explicit date
+  const mdHeadingRe = new RegExp(`^#{1,4}\\s+(?:\\*\\*)?${datePrefix}`);
+  // 2. Standalone bold date header line
+  const boldHeaderRe = new RegExp(`^\\*\\*${datePrefix}.*\\*\\*$`);
+  // 3. Explicit structured timestamp header at start of line
+  const structuredTsRe = new RegExp(`^${esc(y)}[-./]0?${Number(m)}[-./]0?${Number(d)}\\s+(?:[01]?\\d|2[0-3]):[0-5]\\d\\s*[|｜·\\-—:：]`);
 
   const lines = notes.replace(/\r\n/g, "\n").split("\n");
   let fenceChar: "`" | "~" | null = null;
@@ -359,15 +364,16 @@ function findNoteHeadingForDate(notes: string | undefined, ymd: string): { ts: s
       .replace(/^#{1,4}\s*/, "")
       .replace(/\*+/g, "")
       .trim();
-    const timeMatch = cleaned.match(/(\d{2}:\d{2})/);
+    const timeMatch = cleaned.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+    const normTime = timeMatch ? `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}` : "";
     const titlePart = cleaned
       .replace(
-        /^(?:20\d{2}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}\.\d{1,2}|\d{1,2}月\d{1,2}日)(?:\s+\d{1,2}:\d{2})?(?:\s*[（(][^）)]*[）)])?\s*[|｜·\-—:：]?\s*/,
+        /^(?:20\d{2}[-./]\d{1,2}[-./]\d{1,2}|20\d{2}年\d{1,2}月\d{1,2}[日号]|\d{1,2}月\d{1,2}[日号]|\d{1,2}[.\-/]\d{1,2})(?:\s+\d{1,2}:\d{2})?(?:\s*[（(][^）)]*[）)])?\s*[|｜·\-—:：]?\s*/,
         ""
       )
       .trim();
     return {
-      ts: timeMatch ? `${ymd} ${timeMatch[1]}` : ymd,
+      ts: normTime ? `${ymd} ${normTime}` : ymd,
       heading: (titlePart || cleaned).slice(0, 48)
     };
   }

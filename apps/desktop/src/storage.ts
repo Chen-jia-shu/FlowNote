@@ -9,7 +9,9 @@ import type {
   NoteLine,
   ProjectFootprintsMap,
   ProjectTask,
-  TaskMigrationRecord
+  SnippetItem,
+  TaskMigrationRecord,
+  TaskRunLedger
 } from "./types";
 import type { TextSelectionState } from "./inlineFormat";
 import { parseDayFile, serializeDayFile, getTodayYMD, uid } from "./utils";
@@ -21,6 +23,8 @@ const WEB_NOTES_KEY = "flownote_desktop_web_notes_v1";
 const WEB_DAILY_NOTES_KEY = "flownote_desktop_web_daily_notes_v1";
 const WEB_SETTINGS_KEY = "flownote_desktop_web_settings_v1";
 const WEB_FOOTPRINTS_KEY = "flownote_desktop_web_footprints_v1";
+const WEB_SNIPPETS_KEY = "flownote_desktop_web_snippets_v1";
+const WEB_TASK_RUNS_KEY = "flownote_desktop_web_task_runs_v1";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -65,6 +69,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   projectTabOrder: [],
   treeGuideStyle: "rounded",
   collapsedFootprintProjects: {},
+  expandedFootprintProjects: {},
   collapsedFootprintDays: {},
   projectBarSize: "sm",
   projectBarTitleWidth: "med",
@@ -72,6 +77,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   projectBarStyle: "pill",
   navLayoutMode: "auto",
   sidebarWidth: "normal",
+  smoothCaret: true,
+  notesSplitRatio: 0.5,
+  geoRefreshMinutes: 3,
   settingsCloseOnOutsideClick: true,
   memoOpenMode: "inline",
   memoWeekForcePopover: true,
@@ -801,6 +809,15 @@ export async function createBackupNow(): Promise<BackupInfo | null> {
   return invoke<BackupInfo>("create_backup_now");
 }
 
+export async function ensureDailyBackup(): Promise<BackupInfo | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await invoke<BackupInfo | null>("ensure_daily_backup");
+  } catch {
+    return null;
+  }
+}
+
 export async function listBackups(): Promise<BackupInfo[]> {
   if (!isTauriRuntime()) return [];
   return invoke<BackupInfo[]>("list_backups");
@@ -816,7 +833,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.7.23";
+  return "2.8.0";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -831,7 +848,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.7.23");
+  const current = await getAppVersion().catch(() => "2.8.0");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");
@@ -1077,3 +1094,161 @@ export async function callAiChatCompletion(params: {
   if (!content) throw new Error("AI 未返回有效内容");
   return content;
 }
+
+export async function minimizeWindow(windowLabel?: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke("minimize_window", { windowLabel: windowLabel || "main" });
+  } catch {
+    try {
+      await getCurrentWindow().minimize();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function saveFileAsset(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("读取文件失败"));
+    reader.readAsDataURL(file);
+  });
+  if (isTauriRuntime()) {
+    return invoke<string>("save_file_asset", {
+      dataBase64: dataUrl,
+      fileName: file.name || "attachment.bin"
+    });
+  }
+  return dataUrl;
+}
+
+export async function openAssetFile(relPath: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("open_asset_file", { relPath });
+}
+
+export async function revealAssetFile(relPath: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("reveal_asset_file", { relPath });
+}
+
+export async function readTextAsset(relPath: string): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("仅桌面端支持读取本地脚本附件内容");
+  }
+  return invoke<string>("read_text_asset", { relPath });
+}
+
+export async function loadSnippets(): Promise<SnippetItem[]> {
+  if (isTauriRuntime()) {
+    try {
+      const raw = await invoke<string | null>("load_snippets");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  }
+  try {
+    const raw = localStorage.getItem(WEB_SNIPPETS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export async function saveSnippets(items: SnippetItem[]): Promise<void> {
+  const json = JSON.stringify(items, null, 2);
+  if (isTauriRuntime()) {
+    await invoke("save_snippets", { content: json });
+    return;
+  }
+  try {
+    localStorage.setItem(WEB_SNIPPETS_KEY, json);
+  } catch {
+    // ignore
+  }
+}
+
+export async function listenSnippetsChanges(
+  handler: (items: SnippetItem[]) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("flownote://snippets-changed", (ev) => {
+    try {
+      const parsed = JSON.parse(ev.payload);
+      if (Array.isArray(parsed)) handler(parsed);
+    } catch {
+      // ignore
+    }
+  });
+}
+
+export async function loadTaskRuns(): Promise<TaskRunLedger> {
+  const empty: TaskRunLedger = { schemaVersion: 1, byLine: {} };
+  if (isTauriRuntime()) {
+    try {
+      const raw = await invoke<string | null>("load_task_runs");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && parsed.byLine) {
+          return { schemaVersion: 1, byLine: parsed.byLine };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return empty;
+  }
+  try {
+    const raw = localStorage.getItem(WEB_TASK_RUNS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && parsed.byLine) {
+        return { schemaVersion: 1, byLine: parsed.byLine };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return empty;
+}
+
+export async function saveTaskRuns(ledger: TaskRunLedger): Promise<void> {
+  const json = JSON.stringify({ ...ledger, schemaVersion: 1 }, null, 2);
+  if (isTauriRuntime()) {
+    await invoke("save_task_runs", { content: json });
+    return;
+  }
+  try {
+    localStorage.setItem(WEB_TASK_RUNS_KEY, json);
+  } catch {
+    // ignore
+  }
+}
+
+export async function listenTaskRunsChanges(
+  handler: (ledger: TaskRunLedger) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("flownote://task-runs-changed", (ev) => {
+    try {
+      const parsed = JSON.parse(ev.payload);
+      if (parsed && typeof parsed === "object" && parsed.byLine) {
+        handler({ schemaVersion: 1, byLine: parsed.byLine });
+      }
+    } catch {
+      // ignore
+    }
+  });
+}
+

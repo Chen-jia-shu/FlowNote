@@ -16,7 +16,9 @@ import {
   stripHtml
 } from "../utils";
 import { buildDayProjectFootprintGroups } from "../projectFootprints";
-import { isTopicProject } from "../projectUtils";
+import { computeProjectStats, isTopicProject, resolveTopicColor } from "../projectUtils";
+import { getLineMemoFullMarkdown, hasLineMemo } from "../lineMemoUtils";
+import { exportNoteAsPdf } from "../exportNoteUtils";
 import { callAiChatCompletion, isAiApiReady } from "../storage";
 import { CloseIcon } from "./Icons";
 
@@ -47,6 +49,7 @@ interface ExportModalProps {
   notes: Record<string, NoteLine[]>;
   projects: ProjectTask[];
   footprints: ProjectFootprintsMap;
+  flowNoteDir?: string;
   aiApi?: AiApiConfig;
   onOpenSettings?: () => void;
   onWriteToDailyNote?: (ymd: string, md: string) => void;
@@ -118,22 +121,32 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   notes,
   projects,
   footprints,
+  flowNoteDir,
   aiApi,
   onOpenSettings,
   onWriteToDailyNote,
   onClose
 }) => {
   const [modeTab, setModeTab] = useState<"report" | "raw">("report");
+  const [rawSource, setRawSource] = useState<"projects" | "daily">("projects");
   const [reportEngine, setReportEngine] = useState<ReportEngine>("local");
   const [reportRange, setReportRange] = useState<ReportRange>("this_week");
   const [reportFormat, setReportFormat] = useState<"markdown" | "plain">("markdown");
   const [foldCodeLeaves, setFoldCodeLeaves] = useState<boolean>(true);
   const [selectedTopicFilter, setSelectedTopicFilter] = useState<string>("all");
+  const [selectedReportChildIds, setSelectedReportChildIds] = useState<Set<string>>(() => new Set());
   const [aiStyle, setAiStyle] = useState<AiReportStyle>("concise");
   const [aiBusy, setAiBusy] = useState(false);
   const [aiDraft, setAiDraft] = useState<string>("");
   const [aiErr, setAiErr] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+
+  // Per-project / per-child-task selective note export state
+  const [selectedExportProjectIds, setSelectedExportProjectIds] = useState<Set<string>>(() => new Set());
+  const [incProjNotes, setIncProjNotes] = useState(true);
+  const [incProjOutline, setIncProjOutline] = useState(true);
+  const [incProjMemos, setIncProjMemos] = useState(true);
+  const [incProjLogs, setIncProjLogs] = useState(false);
 
   const flashMsg = (msg: string) => {
     setActionMsg(msg);
@@ -146,12 +159,22 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return active.filter((p) => isTopicProject(p) || !p.topicId || !topicIds.has(p.topicId));
   }, [projects]);
 
+  const activeTopicChildrenForReport = useMemo(() => {
+    if (selectedTopicFilter === "all") return [];
+    const selectedObj = projects.find((p) => p.id === selectedTopicFilter);
+    if (!selectedObj || !isTopicProject(selectedObj)) return [];
+    return projects.filter((p) => !isTopicProject(p) && p.topicId === selectedObj.id);
+  }, [projects, selectedTopicFilter]);
+
   const filteredProjects = useMemo(() => {
     if (selectedTopicFilter === "all") return projects;
+    if (activeTopicChildrenForReport.length > 0 && selectedReportChildIds.size > 0) {
+      return projects.filter((p) => selectedReportChildIds.has(p.id));
+    }
     return projects.filter(
       (p) => p.id === selectedTopicFilter || p.topicId === selectedTopicFilter
     );
-  }, [projects, selectedTopicFilter]);
+  }, [projects, selectedTopicFilter, activeTopicChildrenForReport.length, selectedReportChildIds]);
 
   // Smart Human-Friendly Local Synthesis + Raw Material for AI
   const { reportMarkdown, reportPlain, aiPromptPayload, reportStats } = useMemo(() => {
@@ -589,6 +612,150 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     });
   };
 
+  // ---- Project & Child-Task Selective Notes Export ----
+  const projectExportTree = useMemo(() => {
+    const activeTopics = projects.filter((p) => isTopicProject(p));
+    const topicIds = new Set(activeTopics.map((t) => t.id));
+    const topicGroups = activeTopics.map((topic) => ({
+      topic,
+      children: projects.filter((p) => !isTopicProject(p) && p.topicId === topic.id)
+    }));
+    const soloTasks = projects.filter(
+      (p) => !isTopicProject(p) && (!p.topicId || !topicIds.has(p.topicId))
+    );
+    return { topicGroups, soloTasks };
+  }, [projects]);
+
+  const toggleExportProjectId = (pid: string) => {
+    setSelectedExportProjectIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(pid)) next.delete(pid);
+      else next.add(pid);
+      return next;
+    });
+  };
+
+  const toggleExportTopicGroup = (topicId: string, childIds: string[]) => {
+    const allIds = [topicId, ...childIds];
+    setSelectedExportProjectIds((prev) => {
+      const next = new Set(prev);
+      const allSelected = allIds.every((id) => next.has(id));
+      allIds.forEach((id) => (allSelected ? next.delete(id) : next.add(id)));
+      return next;
+    });
+  };
+
+  const selectProjectExportPreset = (preset: "all" | "with_notes" | "none") => {
+    if (preset === "none") {
+      setSelectedExportProjectIds(new Set());
+      return;
+    }
+    const next = new Set<string>();
+    for (const p of projects) {
+      if (preset === "with_notes") {
+        if ((p.notes || "").trim().length > 0) next.add(p.id);
+      } else {
+        next.add(p.id);
+      }
+    }
+    setSelectedExportProjectIds(next);
+  };
+
+  const projectsExportMarkdown = useMemo(() => {
+    const blocks: string[] = [];
+    const renderOne = (p: ProjectTask, headingPrefix: string): string => {
+      const parts: string[] = [];
+      const stats = computeProjectStats(p.lines || []);
+      parts.push(`${headingPrefix} ${p.title}${isTopicProject(p) ? "（课题）" : `（进度 ${stats.percent}%）`}`);
+
+      if (incProjNotes && (p.notes || "").trim()) {
+        parts.push("", (p.notes || "").trim());
+      }
+
+      if (incProjOutline) {
+        const outlineLines: string[] = [];
+        for (const l of p.lines || []) {
+          if (l.type === "image") {
+            outlineLines.push(`![${l.name || "image"}](assets/${l.name || "image.png"})`);
+            continue;
+          }
+          const txt = stripHtml(l.html).trim();
+          if (!txt) continue;
+          const indent = "  ".repeat(Math.max(0, Math.min(9, l.indent ?? 0)));
+          if (l.type === "todo") {
+            const mark = l.done ? "x" : l.doing ? "-" : " ";
+            outlineLines.push(`${indent}- [${mark}] ${txt}`);
+          } else if (l.type === "numbered") {
+            outlineLines.push(`${indent}1. ${txt}`);
+          } else {
+            outlineLines.push(`${indent}- ${txt}`);
+          }
+          if (incProjMemos && hasLineMemo(l)) {
+            const memoMd = getLineMemoFullMarkdown(l);
+            if (memoMd) {
+              const quoted = memoMd
+                .split("\n")
+                .map((ml) => `${indent}  > ${ml}`)
+                .join("\n");
+              outlineLines.push(quoted);
+            }
+          }
+        }
+        if (outlineLines.length > 0) {
+          parts.push("", "#### 大纲与进度", "", outlineLines.join("\n"));
+        }
+      } else if (incProjMemos) {
+        const memoOnly: string[] = [];
+        for (const l of p.lines || []) {
+          if (l.type === "image" || !hasLineMemo(l)) continue;
+          const txt = stripHtml(l.html).trim();
+          const memoMd = getLineMemoFullMarkdown(l);
+          if (memoMd) {
+            memoOnly.push(`- **${txt || "条目随记"}**\n${memoMd.split("\n").map((s) => `  > ${s}`).join("\n")}`);
+          }
+        }
+        if (memoOnly.length > 0) {
+          parts.push("", "#### 条目随记", "", memoOnly.join("\n"));
+        }
+      }
+
+      if (incProjLogs && (p.logs || []).length > 0) {
+        const logLines = p.logs.map((lg) => `- **${lg.ts}**：${lg.text}`);
+        parts.push("", "#### 进展手记", "", logLines.join("\n"));
+      }
+      return parts.join("\n").trim();
+    };
+
+    for (const grp of projectExportTree.topicGroups) {
+      const topicSelected = selectedExportProjectIds.has(grp.topic.id);
+      const pickedChildren = grp.children.filter((c) => selectedExportProjectIds.has(c.id));
+      if (!topicSelected && pickedChildren.length === 0) continue;
+      const section: string[] = [];
+      if (topicSelected) {
+        section.push(renderOne(grp.topic, "##"));
+      } else {
+        section.push(`## ${grp.topic.title}（课题）`);
+      }
+      for (const ch of pickedChildren) {
+        section.push(renderOne(ch, "###"));
+      }
+      blocks.push(section.join("\n\n"));
+    }
+
+    for (const solo of projectExportTree.soloTasks) {
+      if (!selectedExportProjectIds.has(solo.id)) continue;
+      blocks.push(renderOne(solo, "##"));
+    }
+    return blocks.join("\n\n---\n\n");
+  }, [
+    projectExportTree,
+    selectedExportProjectIds,
+    incProjNotes,
+    incProjOutline,
+    incProjMemos,
+    incProjLogs
+  ]);
+
   const rawMarkdown = useMemo(() => {
     const out: string[] = [];
     groups.forEach((g) => {
@@ -663,7 +830,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[640px] max-h-[88vh] rounded-2xl flex flex-col overflow-hidden text-xs shadow-2xl"
+        className="w-full max-w-[680px] max-h-[88vh] rounded-2xl flex flex-col overflow-hidden text-xs shadow-2xl"
         style={{
           background: tokens.popoverBg,
           color: tokens.text,
@@ -683,7 +850,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             {(
               [
                 { id: "report", label: "周期周报" },
-                { id: "raw", label: "原始笔记导出" }
+                { id: "raw", label: "笔记与记录导出" }
               ] as const
             ).map((t) => (
               <button
@@ -772,13 +939,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </div>
               </div>
 
-              {/* Second row: Topic Filter + Engine-Specific Options */}
+              {/* Second row: Topic Filter with visible horizontal scrollbar + Engine-Specific Options */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 {filterItems.length > 0 ? (
-                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-[360px]">
+                  <div
+                    onWheel={(e) => {
+                      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                        e.currentTarget.scrollLeft += e.deltaY;
+                      }
+                    }}
+                    title="滚轮或拖动下方滑块横向浏览全部课题"
+                    className="flex items-center gap-1 overflow-x-auto fn-hscroll pb-1 flex-1 min-w-[200px]"
+                  >
                     <button
                       type="button"
-                      onClick={() => setSelectedTopicFilter("all")}
+                      onClick={() => {
+                        setSelectedTopicFilter("all");
+                        setSelectedReportChildIds(new Set());
+                      }}
                       className="px-2 py-0.5 rounded-full border text-[0.65625rem] shrink-0 cursor-pointer"
                       style={pillStyle(selectedTopicFilter === "all")}
                     >
@@ -788,8 +966,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => setSelectedTopicFilter(item.id)}
-                        className="px-2 py-0.5 rounded-full border text-[0.65625rem] shrink-0 max-w-[125px] truncate cursor-pointer"
+                        onClick={() => {
+                          setSelectedTopicFilter(item.id);
+                          setSelectedReportChildIds(new Set());
+                        }}
+                        className="px-2 py-0.5 rounded-full border text-[0.65625rem] shrink-0 max-w-[140px] truncate cursor-pointer"
                         style={pillStyle(selectedTopicFilter === item.id)}
                       >
                         {item.title}
@@ -801,7 +982,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 )}
 
                 {reportEngine === "local" ? (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => setFoldCodeLeaves((v) => !v)}
@@ -831,7 +1012,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     {(
                       [
                         { id: "concise", label: "精炼汇报" },
@@ -852,6 +1033,49 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* Optional child-task sub-filter when a Topic is selected */}
+              {activeTopicChildrenForReport.length > 0 && (
+                <div
+                  onWheel={(e) => {
+                    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                      e.currentTarget.scrollLeft += e.deltaY;
+                    }
+                  }}
+                  className="flex items-center gap-1 overflow-x-auto fn-hscroll pb-1 pt-0.5 text-[0.625rem]"
+                >
+                  <span className="opacity-60 shrink-0 mr-0.5">子任务：</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedReportChildIds(new Set())}
+                    className="px-2 py-0.5 rounded-full border shrink-0 cursor-pointer"
+                    style={pillStyle(selectedReportChildIds.size === 0)}
+                  >
+                    全部 ({activeTopicChildrenForReport.length})
+                  </button>
+                  {activeTopicChildrenForReport.map((ch) => {
+                    const checked = selectedReportChildIds.has(ch.id);
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedReportChildIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(ch.id)) next.delete(ch.id);
+                            else next.add(ch.id);
+                            return next;
+                          })
+                        }
+                        className="px-2 py-0.5 rounded-full border shrink-0 max-w-[140px] truncate cursor-pointer"
+                        style={pillStyle(checked)}
+                      >
+                        {checked ? "✓ " : ""}{ch.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Report Body */}
@@ -956,7 +1180,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <span className="text-[0.6875rem] tabular-nums" style={{ color: tokens.muted }}>
                 涉及 {reportStats.projectCount} 项课题 · 完成 {reportStats.doneCount} · 推进中 {reportStats.doingCount}
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 {reportEngine === "local" && (
                   <button
                     type="button"
@@ -994,6 +1218,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <button
                   type="button"
                   onClick={() =>
+                    exportNoteAsPdf({
+                      title: `周期周报 ${todayYMD}`,
+                      markdown: reportEngine === "ai" && aiDraft.trim() ? aiDraft : reportMarkdown,
+                      flowNoteDir
+                    })
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border text-[0.6875rem] cursor-pointer"
+                  style={pillStyle(false)}
+                >
+                  导出 PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
                     downloadFile(
                       activeOutputText,
                       `FlowNote_周报_${todayYMD}.${
@@ -1011,165 +1249,432 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </>
         ) : (
           <>
-            {/* Quick Selection Bar */}
+            {/* Source Switcher: Topic/Task Notes vs Time Flow Daily Records */}
             <div
-              className="px-4 py-2 flex items-center justify-between gap-2 shrink-0"
+              className="px-4 py-2 space-y-2 shrink-0"
               style={{ borderBottom: `1px solid ${tokens.border}` }}
             >
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {(
-                  [
-                    { id: "current", label: "仅本周" },
-                    { id: "all", label: "全选全部" },
-                    { id: "todos", label: "仅待办" },
-                    { id: "none", label: "清空" }
-                  ] as const
-                ).map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => selectPreset(p.id)}
-                    className="px-2 py-0.5 rounded-md border text-[0.6875rem] cursor-pointer"
-                    style={pillStyle(false)}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              <span className="text-[0.6875rem] tabular-nums" style={{ color: tokens.muted }}>
-                已选 {selectedIds.size} 条
-              </span>
-            </div>
-
-            {/* Tree Checklist */}
-            <div className="flex-1 overflow-y-auto fine-scroll p-4 space-y-3">
-              {groups.length === 0 ? (
-                <div className="py-10 text-center" style={{ color: tokens.muted }}>
-                  暂无可导出的笔记记录
-                </div>
-              ) : (
-                groups.map((g) => {
-                  const groupIds: string[] = [];
-                  g.days.forEach((d) =>
-                    (notes[d] || []).forEach((l) => {
-                      if (l.type === "image" || stripHtml(l.html) !== "") groupIds.push(l.id);
-                    })
-                  );
-                  const allChecked =
-                    groupIds.length > 0 && groupIds.every((id) => selectedIds.has(id));
-                  return (
-                    <div
-                      key={g.key}
-                      className="rounded-xl overflow-hidden"
-                      style={{
-                        border: `1px solid ${tokens.border}`,
-                        backgroundColor: tokens.cardBg
-                      }}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  className="inline-flex items-center gap-1 p-0.5 rounded-lg"
+                  style={{ backgroundColor: tokens.cardBg, border: `1px solid ${tokens.border}` }}
+                >
+                  {(
+                    [
+                      { id: "projects", label: "课题与长任务笔记" },
+                      { id: "daily", label: "时间流每日记录" }
+                    ] as const
+                  ).map((src) => (
+                    <button
+                      key={src.id}
+                      type="button"
+                      onClick={() => setRawSource(src.id)}
+                      className="px-2.5 py-1 rounded-md text-[0.6875rem] cursor-pointer transition-colors"
+                      style={
+                        rawSource === src.id
+                          ? { backgroundColor: tokens.accentSoft, color: tokens.accent, fontWeight: 600 }
+                          : { color: tokens.muted }
+                      }
                     >
-                      <label
-                        className="flex items-center gap-2 px-3 py-2 cursor-pointer"
-                        style={{ borderBottom: `1px solid ${tokens.border}` }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={allChecked}
-                          onChange={() => toggleGroup(g)}
-                          style={{ accentColor: tokens.accent }}
-                        />
-                        <span className="font-semibold">{g.label}</span>
-                        <span className="ml-auto text-[0.625rem] tabular-nums" style={{ color: tokens.muted }}>
-                          {groupIds.filter((id) => selectedIds.has(id)).length}/{groupIds.length}
-                        </span>
-                      </label>
+                      {src.label}
+                    </button>
+                  ))}
+                </div>
 
-                      <div className="p-2.5 space-y-2.5">
-                        {g.days.map((d) => {
-                          const dayLines = (notes[d] || []).filter(
-                            (l) => l.type === "image" || stripHtml(l.html) !== ""
-                          );
-                          if (dayLines.length === 0) return null;
-                          const dayAll = dayLines.every((l) => selectedIds.has(l.id));
-                          const wd = WEEKDAYS_SHORT[parseYMD(d).getDay()];
-                          return (
-                            <div key={d} className="space-y-1">
-                              <label
-                                className="flex items-center gap-2 text-[0.6875rem] cursor-pointer"
-                                style={{ color: tokens.muted }}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={dayAll}
-                                  onChange={() => toggleDay(d)}
-                                  style={{ accentColor: tokens.accent }}
-                                />
-                                <span className="font-mono-code font-medium">
-                                  {d} {wd}
-                                </span>
-                              </label>
-                              <div className="pl-5 space-y-1">
-                                {dayLines.map((l) => (
-                                  <label
-                                    key={l.id}
-                                    className="flex items-start gap-2 cursor-pointer"
-                                    style={{
-                                      paddingLeft: `${Math.min(9, l.indent ?? 0) * 14}px`,
-                                      opacity: l.done ? 0.65 : 1
-                                    }}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={selectedIds.has(l.id)}
-                                      onChange={() => toggleLine(l.id)}
-                                      className="mt-0.5 shrink-0"
-                                      style={{ accentColor: tokens.accent }}
-                                    />
-                                    <span className="truncate">
-                                      {l.type === "image"
-                                        ? `[图片] ${l.name || "image"}`
-                                        : `${l.type === "todo" ? (l.done ? "☑ " : l.doing ? "◐ " : "☐ ") : ""}${stripHtml(l.html)}`}
-                                    </span>
-                                  </label>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })
+                {rawSource === "projects" ? (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => selectProjectExportPreset("with_notes")}
+                      className="px-2 py-0.5 rounded-md border text-[0.65625rem] cursor-pointer"
+                      style={pillStyle(false)}
+                    >
+                      仅含正文笔记
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectProjectExportPreset("all")}
+                      className="px-2 py-0.5 rounded-md border text-[0.65625rem] cursor-pointer"
+                      style={pillStyle(false)}
+                    >
+                      全选
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectProjectExportPreset("none")}
+                      className="px-2 py-0.5 rounded-md border text-[0.65625rem] cursor-pointer"
+                      style={pillStyle(false)}
+                    >
+                      清空
+                    </button>
+                    <span className="text-[0.65625rem] tabular-nums ml-1" style={{ color: tokens.muted }}>
+                      已选 {selectedExportProjectIds.size} 项
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {(
+                      [
+                        { id: "current", label: "仅本周" },
+                        { id: "all", label: "全选全部" },
+                        { id: "todos", label: "仅待办" },
+                        { id: "none", label: "清空" }
+                      ] as const
+                    ).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => selectPreset(p.id)}
+                        className="px-2 py-0.5 rounded-md border text-[0.65625rem] cursor-pointer"
+                        style={pillStyle(false)}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                    <span className="text-[0.65625rem] tabular-nums ml-1" style={{ color: tokens.muted }}>
+                      已选 {selectedIds.size} 条
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {rawSource === "projects" && (
+                <div className="flex flex-wrap items-center gap-3 text-[0.65625rem] select-none">
+                  <span style={{ color: tokens.muted }}>导出内容：</span>
+                  {[
+                    { label: "任务笔记正文", val: incProjNotes, set: setIncProjNotes },
+                    { label: "大纲进度", val: incProjOutline, set: setIncProjOutline },
+                    { label: "条目随记", val: incProjMemos, set: setIncProjMemos },
+                    { label: "进展手记", val: incProjLogs, set: setIncProjLogs }
+                  ].map((opt) => (
+                    <label key={opt.label} className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={opt.val}
+                        onChange={(e) => opt.set(e.target.checked)}
+                        style={{ accentColor: tokens.accent }}
+                      />
+                      <span>{opt.label}</span>
+                    </label>
+                  ))}
+                </div>
               )}
             </div>
 
-            {/* Footer Actions */}
-            <div
-              className="px-4 py-2.5 flex items-center justify-between gap-2 shrink-0"
-              style={{ borderTop: `1px solid ${tokens.border}` }}
-            >
-              <span className="text-[0.6875rem] font-mono-code" style={{ color: tokens.muted }}>
-                FlowNote_{todayYMD}_export.md
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={selectedIds.size === 0}
-                  onClick={() => copyText(rawMarkdown, "已复制 Markdown ✓")}
-                  className="px-3 py-1.5 rounded-lg border text-[0.6875rem] cursor-pointer disabled:opacity-40"
-                  style={pillStyle(false)}
-                >
-                  复制 Markdown
-                </button>
-                <button
-                  type="button"
-                  disabled={selectedIds.size === 0}
-                  onClick={() => downloadFile(rawMarkdown, `FlowNote_${todayYMD}_export.md`)}
-                  className="px-3 py-1.5 rounded-lg text-[0.6875rem] font-semibold cursor-pointer text-white disabled:opacity-40"
-                  style={{ backgroundColor: tokens.accent }}
-                >
-                  下载 .md
-                </button>
+            {/* Tree Checklist Body */}
+            {rawSource === "projects" ? (
+              <div className="flex-1 overflow-y-auto fine-scroll p-4 space-y-3">
+                {projectExportTree.topicGroups.length === 0 && projectExportTree.soloTasks.length === 0 ? (
+                  <div className="py-10 text-center" style={{ color: tokens.muted }}>
+                    暂无可导出的课题或长任务
+                  </div>
+                ) : (
+                  <>
+                    {projectExportTree.topicGroups.map(({ topic, children }) => {
+                      const allGroupIds = [topic.id, ...children.map((c) => c.id)];
+                      const checkedCount = allGroupIds.filter((id) => selectedExportProjectIds.has(id)).length;
+                      const allChecked = allGroupIds.length > 0 && checkedCount === allGroupIds.length;
+                      const stripe = resolveTopicColor(topic, tokens.accent);
+                      return (
+                        <div
+                          key={topic.id}
+                          className="rounded-xl overflow-hidden"
+                          style={{
+                            border: `1px solid ${tokens.border}`,
+                            backgroundColor: tokens.cardBg
+                          }}
+                        >
+                          <label
+                            className="flex items-center gap-2 px-3 py-2 cursor-pointer"
+                            style={{ borderBottom: `1px solid ${tokens.border}` }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={allChecked}
+                              onChange={() =>
+                                toggleExportTopicGroup(
+                                  topic.id,
+                                  children.map((c) => c.id)
+                                )
+                              }
+                              style={{ accentColor: stripe }}
+                            />
+                            <span
+                              className="w-1.5 h-3.5 rounded-full shrink-0"
+                              style={{ backgroundColor: stripe }}
+                            />
+                            <span className="font-semibold truncate">{topic.title || "未命名课题"}</span>
+                            <span className="text-[0.625rem] opacity-65 shrink-0">
+                              （课题 + {children.length} 个长任务）
+                            </span>
+                            <span className="ml-auto text-[0.625rem] tabular-nums" style={{ color: tokens.muted }}>
+                              {checkedCount}/{allGroupIds.length}
+                            </span>
+                          </label>
+
+                          <div className="p-2.5 space-y-1.5">
+                            <label className="flex items-center gap-2 px-1.5 py-1 rounded-md hover:bg-current/5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={selectedExportProjectIds.has(topic.id)}
+                                onChange={() => toggleExportProjectId(topic.id)}
+                                style={{ accentColor: stripe }}
+                              />
+                              <span className="font-medium">◈ 课题总览笔记</span>
+                              {(topic.notes || "").trim() ? (
+                                <span className="text-[0.59375rem] px-1.5 py-0.2 rounded bg-current/10 opacity-75">
+                                  含正文 {(topic.notes || "").trim().length} 字
+                                </span>
+                              ) : (
+                                <span className="text-[0.59375rem] opacity-45">暂无正文</span>
+                              )}
+                            </label>
+
+                            {children.map((ch) => {
+                              const st = computeProjectStats(ch.lines || []);
+                              const hasNotes = (ch.notes || "").trim().length > 0;
+                              return (
+                                <label
+                                  key={ch.id}
+                                  className="flex items-center gap-2 pl-5 pr-1.5 py-1 rounded-md hover:bg-current/5 cursor-pointer"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedExportProjectIds.has(ch.id)}
+                                    onChange={() => toggleExportProjectId(ch.id)}
+                                    style={{ accentColor: stripe }}
+                                  />
+                                  <span className="truncate flex-1">{ch.title || "未命名长任务"}</span>
+                                  <span className="text-[0.625rem] tabular-nums opacity-65 shrink-0">
+                                    {st.percent}%
+                                  </span>
+                                  {hasNotes && (
+                                    <span className="text-[0.59375rem] px-1.5 py-0.2 rounded bg-current/10 opacity-75 shrink-0">
+                                      有笔记
+                                    </span>
+                                  )}
+                                  {ch.archived && (
+                                    <span className="text-[0.59375rem] px-1 rounded border border-current/20 opacity-55 shrink-0">
+                                      已归档
+                                    </span>
+                                  )}
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {projectExportTree.soloTasks.length > 0 && (
+                      <div
+                        className="rounded-xl overflow-hidden"
+                        style={{
+                          border: `1px solid ${tokens.border}`,
+                          backgroundColor: tokens.cardBg
+                        }}
+                      >
+                        <div
+                          className="px-3 py-2 font-semibold flex items-center justify-between"
+                          style={{ borderBottom: `1px solid ${tokens.border}` }}
+                        >
+                          <span>独立长任务</span>
+                          <span className="text-[0.625rem] tabular-nums" style={{ color: tokens.muted }}>
+                            {projectExportTree.soloTasks.filter((s) => selectedExportProjectIds.has(s.id)).length}/
+                            {projectExportTree.soloTasks.length}
+                          </span>
+                        </div>
+                        <div className="p-2.5 space-y-1.5">
+                          {projectExportTree.soloTasks.map((solo) => {
+                            const st = computeProjectStats(solo.lines || []);
+                            const hasNotes = (solo.notes || "").trim().length > 0;
+                            return (
+                              <label
+                                key={solo.id}
+                                className="flex items-center gap-2 px-1.5 py-1 rounded-md hover:bg-current/5 cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={selectedExportProjectIds.has(solo.id)}
+                                  onChange={() => toggleExportProjectId(solo.id)}
+                                  style={{ accentColor: tokens.accent }}
+                                />
+                                <span className="truncate flex-1">{solo.title || "未命名长任务"}</span>
+                                <span className="text-[0.625rem] tabular-nums opacity-65 shrink-0">
+                                  {st.percent}%
+                                </span>
+                                {hasNotes && (
+                                  <span className="text-[0.59375rem] px-1.5 py-0.2 rounded bg-current/10 opacity-75 shrink-0">
+                                    有笔记
+                                  </span>
+                                )}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
-            </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto fine-scroll p-4 space-y-3">
+                {groups.length === 0 ? (
+                  <div className="py-10 text-center" style={{ color: tokens.muted }}>
+                    暂无可导出的时间流记录
+                  </div>
+                ) : (
+                  groups.map((g) => {
+                    const groupIds: string[] = [];
+                    g.days.forEach((d) =>
+                      (notes[d] || []).forEach((l) => {
+                        if (l.type === "image" || stripHtml(l.html) !== "") groupIds.push(l.id);
+                      })
+                    );
+                    const allChecked =
+                      groupIds.length > 0 && groupIds.every((id) => selectedIds.has(id));
+                    return (
+                      <div
+                        key={g.key}
+                        className="rounded-xl overflow-hidden"
+                        style={{
+                          border: `1px solid ${tokens.border}`,
+                          backgroundColor: tokens.cardBg
+                        }}
+                      >
+                        <label
+                          className="flex items-center gap-2 px-3 py-2 cursor-pointer"
+                          style={{ borderBottom: `1px solid ${tokens.border}` }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={allChecked}
+                            onChange={() => toggleGroup(g)}
+                            style={{ accentColor: tokens.accent }}
+                          />
+                          <span className="font-semibold">{g.label}</span>
+                          <span className="ml-auto text-[0.625rem] tabular-nums" style={{ color: tokens.muted }}>
+                            {groupIds.filter((id) => selectedIds.has(id)).length}/{groupIds.length}
+                          </span>
+                        </label>
+
+                        <div className="p-2.5 space-y-2.5">
+                          {g.days.map((d) => {
+                            const dayLines = (notes[d] || []).filter(
+                              (l) => l.type === "image" || stripHtml(l.html) !== ""
+                            );
+                            if (dayLines.length === 0) return null;
+                            const dayAll = dayLines.every((l) => selectedIds.has(l.id));
+                            const wd = WEEKDAYS_SHORT[parseYMD(d).getDay()];
+                            return (
+                              <div key={d} className="space-y-1">
+                                <label
+                                  className="flex items-center gap-2 text-[0.6875rem] cursor-pointer"
+                                  style={{ color: tokens.muted }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={dayAll}
+                                    onChange={() => toggleDay(d)}
+                                    style={{ accentColor: tokens.accent }}
+                                  />
+                                  <span className="font-mono-code font-medium">
+                                    {d} {wd}
+                                  </span>
+                                </label>
+                                <div className="pl-5 space-y-1">
+                                  {dayLines.map((l) => (
+                                    <label
+                                      key={l.id}
+                                      className="flex items-start gap-2 cursor-pointer"
+                                      style={{
+                                        paddingLeft: `${Math.min(9, l.indent ?? 0) * 14}px`,
+                                        opacity: l.done ? 0.65 : 1
+                                      }}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={selectedIds.has(l.id)}
+                                        onChange={() => toggleLine(l.id)}
+                                        className="mt-0.5 shrink-0"
+                                        style={{ accentColor: tokens.accent }}
+                                      />
+                                      <span className="truncate">
+                                        {l.type === "image"
+                                          ? `[图片] ${l.name || "image"}`
+                                          : `${l.type === "todo" ? (l.done ? "☑ " : l.doing ? "◐ " : "☐ ") : ""}${stripHtml(l.html)}`}
+                                      </span>
+                                    </label>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {/* Footer Actions */}
+            {(() => {
+              const isProj = rawSource === "projects";
+              const exportMd = isProj ? projectsExportMarkdown : rawMarkdown;
+              const disabled = isProj ? selectedExportProjectIds.size === 0 || !exportMd : selectedIds.size === 0;
+              const fname = isProj
+                ? `FlowNote_课题笔记_${todayYMD}.md`
+                : `FlowNote_${todayYMD}_export.md`;
+              const pdfTitle = isProj
+                ? `FlowNote 课题与任务笔记 (${todayYMD})`
+                : `FlowNote 时间流记录 (${todayYMD})`;
+              return (
+                <div
+                  className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0"
+                  style={{ borderTop: `1px solid ${tokens.border}` }}
+                >
+                  <span className="text-[0.6875rem] font-mono-code truncate" style={{ color: tokens.muted }}>
+                    {fname}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => copyText(exportMd, "已复制 Markdown ✓")}
+                      className="px-2.5 py-1.5 rounded-lg border text-[0.6875rem] cursor-pointer disabled:opacity-40"
+                      style={pillStyle(false)}
+                    >
+                      复制 Markdown
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() =>
+                        exportNoteAsPdf({
+                          title: pdfTitle,
+                          markdown: exportMd,
+                          flowNoteDir
+                        })
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border text-[0.6875rem] cursor-pointer disabled:opacity-40"
+                      style={pillStyle(false)}
+                    >
+                      导出 PDF
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => downloadFile(exportMd, fname)}
+                      className="px-3 py-1.5 rounded-lg text-[0.6875rem] font-semibold cursor-pointer text-white disabled:opacity-40"
+                      style={{ backgroundColor: tokens.accent }}
+                    >
+                      下载 .md
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </>
         )}
       </div>

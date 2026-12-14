@@ -451,6 +451,204 @@ fn save_image_asset(
     Ok(format!("assets/{}", file_name))
 }
 
+fn sanitize_attachment_filename(raw_name: &str) -> String {
+    let base = Path::new(raw_name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("attachment.bin");
+    let cleaned: String = base
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            _ => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "attachment.bin".to_string()
+    } else {
+        trimmed.chars().take(120).collect()
+    }
+}
+
+fn resolve_safe_asset_path(base_dir: &Path, rel_path: &str) -> Result<PathBuf, String> {
+    let norm = rel_path
+        .trim()
+        .replace('\\', "/")
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .to_string();
+    if norm.is_empty()
+        || norm.contains(':')
+        || norm.split('/').any(|seg| seg == ".." || seg.is_empty())
+    {
+        return Err("Invalid asset relative path".to_string());
+    }
+    let resolved_base = base_dir
+        .canonicalize()
+        .unwrap_or_else(|_| base_dir.to_path_buf());
+    let candidate = base_dir.join(&norm);
+    if candidate.exists() {
+        let resolved_cand = candidate
+            .canonicalize()
+            .unwrap_or_else(|_| candidate.clone());
+        if !resolved_cand.starts_with(&resolved_base) {
+            return Err("Asset path outside data directory".to_string());
+        }
+    }
+    Ok(candidate)
+}
+
+#[cfg(target_os = "windows")]
+fn strip_windows_verbatim_prefix(path: &Path) -> String {
+    let s = path.to_string_lossy().to_string();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{}", rest)
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s
+    }
+}
+
+#[tauri::command]
+fn save_file_asset(
+    state: State<'_, AppState>,
+    data_base64: String,
+    file_name: String,
+) -> Result<String, String> {
+    let base_dir = current_base_dir(&state);
+    ensure_layout(&base_dir)?;
+    let files_dir = base_dir.join("assets").join("files");
+    fs::create_dir_all(&files_dir).map_err(|e| e.to_string())?;
+
+    let raw_b64 = match data_base64.find(',') {
+        Some(idx) if data_base64.starts_with("data:") => &data_base64[idx + 1..],
+        _ => data_base64.as_str(),
+    };
+    let bytes = decode_base64(raw_b64)?;
+    if bytes.is_empty() {
+        return Err("Empty attachment payload".to_string());
+    }
+    if bytes.len() > 50 * 1024 * 1024 {
+        return Err("Attachment exceeds 50 MB limit".to_string());
+    }
+
+    let safe_name = sanitize_attachment_filename(&file_name);
+    let path_obj = Path::new(&safe_name);
+    let stem = path_obj
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+    let ext = path_obj.extension().and_then(|s| s.to_str()).unwrap_or("");
+
+    let mut seq: u32 = 0;
+    let final_name = loop {
+        let cand = if seq == 0 {
+            safe_name.clone()
+        } else if ext.is_empty() {
+            format!("{}_{}", stem, seq)
+        } else {
+            format!("{}_{}.{}", stem, seq, ext)
+        };
+        if !files_dir.join(&cand).exists() {
+            break cand;
+        }
+        seq += 1;
+    };
+    let target = files_dir.join(&final_name);
+    fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+    Ok(format!("assets/files/{}", final_name))
+}
+
+#[tauri::command]
+fn open_asset_file(state: State<'_, AppState>, rel_path: String) -> Result<(), String> {
+    let base_dir = current_base_dir(&state);
+    let target = resolve_safe_asset_path(&base_dir, &rel_path)?;
+    if !target.exists() {
+        return Err(format!("附件不存在：{}", rel_path));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let path_str = strip_windows_verbatim_prefix(&target);
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path_str])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn reveal_asset_file(state: State<'_, AppState>, rel_path: String) -> Result<(), String> {
+    let base_dir = current_base_dir(&state);
+    let target = resolve_safe_asset_path(&base_dir, &rel_path)?;
+    if !target.exists() {
+        return Err(format!("附件不存在：{}", rel_path));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let path_str = strip_windows_verbatim_prefix(&target);
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", path_str))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-R", &target.to_string_lossy()])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        if let Some(parent) = target.parent() {
+            std::process::Command::new("xdg-open")
+                .arg(parent)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn read_text_asset(state: State<'_, AppState>, rel_path: String) -> Result<String, String> {
+    let base_dir = current_base_dir(&state);
+    let target = resolve_safe_asset_path(&base_dir, &rel_path)?;
+    if !target.exists() {
+        return Err(format!("附件不存在：{}", rel_path));
+    }
+    let meta = fs::metadata(&target).map_err(|e| e.to_string())?;
+    if meta.len() > 512 * 1024 {
+        return Err("文件大于 512 KB，请点击「打开」用系统应用查看。".to_string());
+    }
+    let bytes = fs::read(&target).map_err(|e| e.to_string())?;
+    if bytes.iter().take(4096).any(|&b| b == 0) {
+        return Err("该文件为二进制文件，请点击「打开」用系统应用查看。".to_string());
+    }
+    Ok(String::from_utf8_lossy(&bytes).to_string())
+}
+
 #[tauri::command]
 fn get_flownote_dir(state: State<'_, AppState>) -> String {
     current_base_dir(&state).to_string_lossy().to_string()
@@ -867,6 +1065,62 @@ fn save_footprints(
 }
 
 #[tauri::command]
+fn load_snippets(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let base_dir = current_base_dir(&state);
+    ensure_layout(&base_dir)?;
+    let path = base_dir.join(".flownote").join("snippets.json");
+    if !path.exists() {
+        return Ok(None);
+    }
+    fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_snippets(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    content: String,
+) -> Result<(), String> {
+    let base_dir = current_base_dir(&state);
+    ensure_layout(&base_dir)?;
+    if let Ok(mut writes) = state.recent_self_writes.lock() {
+        writes.insert("meta:snippets".to_string(), Instant::now());
+    }
+    let path = base_dir.join(".flownote").join("snippets.json");
+    atomic_write_file(&path, &content)?;
+    let _ = app.emit("flownote://snippets-changed", content);
+    Ok(())
+}
+
+#[tauri::command]
+fn load_task_runs(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let base_dir = current_base_dir(&state);
+    ensure_layout(&base_dir)?;
+    let path = base_dir.join(".flownote").join("task-runs.json");
+    if !path.exists() {
+        return Ok(None);
+    }
+    fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_task_runs(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    content: String,
+) -> Result<(), String> {
+    let base_dir = current_base_dir(&state);
+    ensure_layout(&base_dir)?;
+    if let Ok(mut writes) = state.recent_self_writes.lock() {
+        writes.insert("meta:task-runs".to_string(), Instant::now());
+    }
+    let path = base_dir.join(".flownote").join("task-runs.json");
+    atomic_write_file(&path, &content)?;
+    let _ = app.emit("flownote://task-runs-changed", content);
+    Ok(())
+}
+
+#[tauri::command]
 fn list_custom_fonts(state: State<'_, AppState>) -> Result<Vec<CustomFontFile>, String> {
     let base_dir = current_base_dir(&state);
     ensure_layout(&base_dir)?;
@@ -1193,7 +1447,7 @@ fn create_backup_snapshot(base_dir: &Path, manual: bool) -> Result<Option<Backup
     );
     let meta_dst = target.join(".flownote");
     let _ = fs::create_dir_all(&meta_dst);
-    for fname in ["footprints.json", "settings.json"] {
+    for fname in ["footprints.json", "settings.json", "snippets.json", "task-runs.json"] {
         let src_f = base_dir.join(".flownote").join(fname);
         if src_f.exists() && fs::copy(&src_f, meta_dst.join(fname)).is_ok() {
             file_count += 1;
@@ -1226,6 +1480,12 @@ fn create_backup_snapshot(base_dir: &Path, manual: bool) -> Result<Option<Backup
 fn create_backup_now(state: State<'_, AppState>) -> Result<BackupInfo, String> {
     let base_dir = current_base_dir(&state);
     create_backup_snapshot(&base_dir, true)?.ok_or_else(|| "创建备份失败".to_string())
+}
+
+#[tauri::command]
+fn ensure_daily_backup(state: State<'_, AppState>) -> Result<Option<BackupInfo>, String> {
+    let base_dir = current_base_dir(&state);
+    create_backup_snapshot(&base_dir, false)
 }
 
 #[tauri::command]
@@ -1393,6 +1653,8 @@ fn migrate_data_dir_contents(old_dir: &Path, new_dir: &Path) -> Result<(), Strin
     for fname in [
         "footprints.json",
         "settings.json",
+        "snippets.json",
+        "task-runs.json",
         "deletions.jsonl",
         "migrations.jsonl",
         "history.log",
@@ -3225,10 +3487,21 @@ async fn open_project_window(app: AppHandle, project_id: String) -> Result<(), S
         return Ok(());
     }
 
+    let state = app.state::<AppState>();
+    let base_dir = current_base_dir(&state);
+    let proj_path = base_dir.join("projects").join(format!("{}.md", project_id));
+    let is_topic = fs::read_to_string(&proj_path)
+        .map(|s| s.contains("kind=topic"))
+        .unwrap_or(false);
+
     let url = format!("index.html?window=project&id={}", project_id);
     let win = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
-        .title("FlowNote 长任务便签")
-        .inner_size(416.0, 576.0)
+        .title(if is_topic {
+            "FlowNote 课题独立窗"
+        } else {
+            "FlowNote 长任务便签"
+        })
+        .inner_size(if is_topic { 780.0 } else { 440.0 }, if is_topic { 620.0 } else { 580.0 })
         .min_inner_size(300.0, 340.0)
         .resizable(true)
         .maximizable(true)
@@ -3389,6 +3662,28 @@ fn toggle_maximize_window(
         },
     );
     Ok(next_max)
+}
+
+#[tauri::command]
+fn minimize_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    window_label: Option<String>,
+) -> Result<(), String> {
+    let label = window_label.unwrap_or_else(|| "main".to_string());
+    let Some(win) = app.get_webview_window(&label) else {
+        return Err(format!("Window not found: {}", label));
+    };
+    if label == "main" {
+        if let Ok(mut d) = state.dock.lock() {
+            d.was_minimized = true;
+            d.pending_move_at = None;
+            d.pending_move_pos = None;
+            d.saw_user_drag = false;
+            d.anim_gen.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    win.minimize().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -3721,17 +4016,24 @@ fn spawn_daily_file_watcher(
                         .and_then(|s| s.to_str())
                         .unwrap_or("");
 
-                    // External edit to .flownote/settings.json (e.g. MCP manage_topic_queues)
-                    if parent_name == ".flownote" && file_name == "settings.json" {
+                    // External edit to .flownote/settings.json, snippets.json, or task-runs.json (e.g. MCP)
+                    if parent_name == ".flownote"
+                        && matches!(file_name, "settings.json" | "snippets.json" | "task-runs.json")
+                    {
+                        let (write_key, event_name) = match file_name {
+                            "settings.json" => ("meta:settings", "flownote://settings-file-changed"),
+                            "snippets.json" => ("meta:snippets", "flownote://snippets-changed"),
+                            _ => ("meta:task-runs", "flownote://task-runs-changed"),
+                        };
                         let is_self = recent_writes
                             .lock()
                             .ok()
-                            .and_then(|m| m.get("meta:settings").copied())
+                            .and_then(|m| m.get(write_key).copied())
                             .map(|t| t.elapsed() < Duration::from_millis(850))
                             .unwrap_or(false);
                         if !is_self && path.exists() {
                             if let Ok(content) = fs::read_to_string(&path) {
-                                let _ = app.emit("flownote://settings-file-changed", content);
+                                let _ = app.emit(event_name, content);
                             }
                         }
                         continue;
@@ -4155,6 +4457,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_flownote_dir,
             save_image_asset,
+            save_file_asset,
+            open_asset_file,
+            reveal_asset_file,
+            read_text_asset,
             load_all_notes,
             save_day_note,
             load_all_projects,
@@ -4165,6 +4471,10 @@ pub fn run() {
             save_settings,
             load_footprints,
             save_footprints,
+            load_snippets,
+            save_snippets,
+            load_task_runs,
+            save_task_runs,
             list_custom_fonts,
             open_flownote_dir,
             pick_data_dir,
@@ -4174,6 +4484,7 @@ pub fn run() {
             purge_trash_item,
             empty_trash,
             create_backup_now,
+            ensure_daily_backup,
             list_backups,
             open_backups_dir,
             get_app_version,
@@ -4193,6 +4504,7 @@ pub fn run() {
             open_project_window,
             close_project_window,
             toggle_maximize_window,
+            minimize_window,
             hide_to_tray,
             send_windows_notification,
             detect_local_coordinates
@@ -4453,6 +4765,8 @@ mod tests {
         fs::write(old_dir.join("assets").join("img_1.png"), b"PNGDATA").unwrap();
         fs::write(old_dir.join(".flownote").join("footprints.json"), r#"{"2026-12-09":{}}"#).unwrap();
         fs::write(old_dir.join(".flownote").join("settings.json"), r#"{"fontSize":15}"#).unwrap();
+        fs::write(old_dir.join(".flownote").join("snippets.json"), r#"[{"id":"s1","content":"ssh host"}]"#).unwrap();
+        fs::write(old_dir.join(".flownote").join("task-runs.json"), r#"{"schemaVersion":1,"byLine":{}}"#).unwrap();
         fs::write(old_dir.join(".flownote").join("trash").join("p2__1.md"), "# 回收课题\n").unwrap();
         fs::write(old_dir.join(".flownote").join("trash").join("p2__1.json"), r#"{"id":"p2"}"#).unwrap();
         fs::write(old_dir.join(".flownote").join("trash").join("p2__1.footprints"), r#"{"2026-12-09":{}}"#).unwrap();
@@ -4467,12 +4781,33 @@ mod tests {
         assert!(new_dir.join("assets").join("img_1.png").exists());
         assert!(new_dir.join(".flownote").join("footprints.json").exists());
         assert!(new_dir.join(".flownote").join("settings.json").exists());
+        assert!(new_dir.join(".flownote").join("snippets.json").exists());
+        assert!(new_dir.join(".flownote").join("task-runs.json").exists());
         assert!(new_dir.join(".flownote").join("trash").join("p2__1.md").exists());
         assert!(new_dir.join(".flownote").join("trash").join("p2__1.footprints").exists());
         assert!(new_dir.join(".flownote").join("backups").join("2026-12-09").join("meta.json").exists());
 
         let _ = fs::remove_dir_all(&old_dir);
         let _ = fs::remove_dir_all(&new_dir);
+    }
+
+    #[test]
+    fn attachment_filename_and_path_guards_block_traversal() {
+        assert_eq!(sanitize_attachment_filename("sub/run:01?.py"), "run_01_.py");
+        assert_eq!(sanitize_attachment_filename("..."), "attachment.bin");
+
+        let base = make_temp_dir("asset_guard");
+        ensure_layout(&base).unwrap();
+        let files_dir = base.join("assets").join("files");
+        fs::create_dir_all(&files_dir).unwrap();
+        fs::write(files_dir.join("script.py"), "print(1)\n").unwrap();
+
+        assert!(resolve_safe_asset_path(&base, "assets/files/script.py").is_ok());
+        assert!(resolve_safe_asset_path(&base, "../secret.txt").is_err());
+        assert!(resolve_safe_asset_path(&base, "assets/../../secret.txt").is_err());
+        assert!(resolve_safe_asset_path(&base, "C:/Windows/win.ini").is_err());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
 

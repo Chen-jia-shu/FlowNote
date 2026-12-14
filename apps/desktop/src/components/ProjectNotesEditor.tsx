@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { renderResearchMarkdown } from "../markdownRender";
-import { saveImageAsset } from "../storage";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { saveFileAsset, saveImageAsset } from "../storage";
 import { hexToRgba } from "../utils";
+import { exportMarkdownFile, exportNoteAsPdf } from "../exportNoteUtils";
+import { type HoveredLineRange, LiveMarkdownPreview } from "./LiveMarkdownPreview";
 
 export type NotesViewMode = "edit" | "split" | "preview";
 
@@ -176,7 +177,15 @@ interface ProjectNotesEditorProps {
   headerExtra?: React.ReactNode;
   /** Hide the built-in focus mode toggle button (e.g. when already mounted inside a Focus Modal) */
   hideFocusToggle?: boolean;
+  /** Optional initial split-pane left width ratio (0.22..0.78) */
+  splitRatio?: number;
+  /** Persist split ratio change into AppSettings */
+  onSplitRatioChange?: (ratio: number) => void;
+  /** Optional hook to save selected text directly to the Quick Snippets clipboard */
+  onSaveSnippet?: (text: string) => void;
 }
+
+const SPLIT_RATIO_STORAGE_KEY = "flownote_notes_split_ratio_v1";
 
 export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   projectId,
@@ -195,15 +204,39 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   placeholder,
   disableCollapse = false,
   headerExtra,
-  hideFocusToggle = false
+  hideFocusToggle = false,
+  splitRatio: splitRatioProp,
+  onSplitRatioChange,
+  onSaveSnippet
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const splitBodyRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const previewScrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachInputRef = useRef<HTMLInputElement>(null);
+  const syncLockRef = useRef<"editor" | "preview" | null>(null);
+  const syncUnlockTimerRef = useRef<number | null>(null);
 
   const [collapsed, setCollapsed] = useState(false);
   const [mode, setMode] = useState<NotesViewMode>("edit");
   const [userPickedMode, setUserPickedMode] = useState(false);
+  const [splitRatio, setSplitRatio] = useState<number>(() => {
+    if (typeof splitRatioProp === "number" && splitRatioProp >= 0.22 && splitRatioProp <= 0.78) {
+      return splitRatioProp;
+    }
+    try {
+      const saved = Number(localStorage.getItem(SPLIT_RATIO_STORAGE_KEY));
+      if (Number.isFinite(saved) && saved >= 0.22 && saved <= 0.78) return saved;
+    } catch {
+      // ignore
+    }
+    return 0.5;
+  });
+  const [draggingSplit, setDraggingSplit] = useState(false);
+  const [hoveredRange, setHoveredRange] = useState<HoveredLineRange | null>(null);
+  const [editorScrollTop, setEditorScrollTop] = useState(0);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [slashState, setSlashState] = useState<{
     open: boolean;
     startPos: number;
@@ -211,7 +244,14 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     activeIdx: number;
   }>({ open: false, startPos: 0, query: "", activeIdx: 0 });
   const [uploadingImg, setUploadingImg] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
   const [copiedAll, setCopiedAll] = useState(false);
+
+  useEffect(() => {
+    if (typeof splitRatioProp === "number" && splitRatioProp >= 0.22 && splitRatioProp <= 0.78) {
+      setSplitRatio(splitRatioProp);
+    }
+  }, [splitRatioProp]);
 
   // Auto-select split view when wide enough (>= 620px), unless user manually switched mode
   useEffect(() => {
@@ -233,6 +273,8 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   // Reset slash popover when switching projects
   useEffect(() => {
     setSlashState({ open: false, startPos: 0, query: "", activeIdx: 0 });
+    setHoveredRange(null);
+    setExportMenuOpen(false);
   }, [projectId]);
 
   const filteredSlash = useMemo(() => {
@@ -246,10 +288,144 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     );
   }, [slashState.query]);
 
-  const renderedHtml = useMemo(() => {
-    if (mode === "edit") return "";
-    return renderResearchMarkdown(value, flowNoteDir);
-  }, [value, mode, flowNoteDir]);
+  const totalSourceLines = useMemo(() => Math.max(1, value.split("\n").length), [value]);
+
+  const acquireSyncLock = useCallback((owner: "editor" | "preview") => {
+    syncLockRef.current = owner;
+    if (syncUnlockTimerRef.current !== null) window.clearTimeout(syncUnlockTimerRef.current);
+    syncUnlockTimerRef.current = window.setTimeout(() => {
+      syncLockRef.current = null;
+      syncUnlockTimerRef.current = null;
+    }, 120);
+  }, []);
+
+  const handleEditorScroll = useCallback(
+    (e: React.UIEvent<HTMLTextAreaElement>) => {
+      const ta = e.currentTarget;
+      setEditorScrollTop(ta.scrollTop);
+      if (mode !== "split" || syncLockRef.current === "preview") return;
+      const pv = previewScrollRef.current;
+      if (!pv) return;
+      const maxEdScroll = Math.max(1, ta.scrollHeight - ta.clientHeight);
+      const frac = Math.max(0, Math.min(1, ta.scrollTop / maxEdScroll));
+      const approxLine = Math.floor(frac * totalSourceLines);
+      const blockEls = pv.querySelectorAll<HTMLElement>("[data-start-line]");
+      let targetEl: HTMLElement | null = null;
+      for (let i = 0; i < blockEls.length; i++) {
+        const sLine = Number(blockEls[i].dataset.startLine || 0);
+        if (sLine >= approxLine) {
+          targetEl = blockEls[i];
+          break;
+        }
+        targetEl = blockEls[i];
+      }
+      acquireSyncLock("editor");
+      if (targetEl) {
+        pv.scrollTop = Math.max(0, targetEl.offsetTop - 12);
+      } else {
+        pv.scrollTop = frac * Math.max(0, pv.scrollHeight - pv.clientHeight);
+      }
+    },
+    [mode, totalSourceLines, acquireSyncLock]
+  );
+
+  const handlePreviewScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (mode !== "split" || syncLockRef.current === "editor") return;
+      const pv = e.currentTarget;
+      const ta = textareaRef.current;
+      if (!ta) return;
+      const pvTop = pv.scrollTop + 16;
+      const blockEls = pv.querySelectorAll<HTMLElement>("[data-start-line]");
+      let matchedStartLine = 0;
+      let found = false;
+      for (let i = 0; i < blockEls.length; i++) {
+        const el = blockEls[i];
+        if (el.offsetTop + el.offsetHeight >= pvTop) {
+          matchedStartLine = Number(el.dataset.startLine || 0);
+          found = true;
+          break;
+        }
+      }
+      acquireSyncLock("preview");
+      const maxEdScroll = Math.max(0, ta.scrollHeight - ta.clientHeight);
+      if (found) {
+        const frac = Math.max(0, Math.min(1, matchedStartLine / Math.max(1, totalSourceLines - 1)));
+        const nextTop = frac * maxEdScroll;
+        ta.scrollTop = nextTop;
+        setEditorScrollTop(nextTop);
+      } else {
+        const pvFrac = pv.scrollTop / Math.max(1, pv.scrollHeight - pv.clientHeight);
+        const nextTop = pvFrac * maxEdScroll;
+        ta.scrollTop = nextTop;
+        setEditorScrollTop(nextTop);
+      }
+    },
+    [mode, totalSourceLines, acquireSyncLock]
+  );
+
+  const handleJumpToSourceLine = useCallback(
+    (startLine: number, endLine: number) => {
+      const ta = textareaRef.current;
+      if (!ta) return;
+      const lines = value.split("\n");
+      let startOffset = 0;
+      for (let i = 0; i < Math.min(startLine, lines.length); i++) {
+        startOffset += lines[i].length + 1;
+      }
+      let endOffset = startOffset;
+      for (let i = startLine; i <= Math.min(endLine, lines.length - 1); i++) {
+        endOffset += lines[i].length + (i < endLine ? 1 : 0);
+      }
+      ta.focus();
+      ta.setSelectionRange(startOffset, Math.min(value.length, endOffset));
+      const frac = startLine / Math.max(1, lines.length);
+      const targetScroll = Math.max(0, frac * Math.max(0, ta.scrollHeight - ta.clientHeight) - 36);
+      acquireSyncLock("preview");
+      ta.scrollTop = targetScroll;
+      setEditorScrollTop(targetScroll);
+    },
+    [value, acquireSyncLock]
+  );
+
+  const startSplitResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const bodyEl = splitBodyRef.current;
+    if (!bodyEl) return;
+    const rect = bodyEl.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    setDraggingSplit(true);
+    let latest = splitRatio;
+
+    const onMove = (ev: PointerEvent) => {
+      const raw = (ev.clientX - rect.left) / rect.width;
+      latest = Math.max(0.22, Math.min(0.78, Math.round(raw * 200) / 200));
+      setSplitRatio(latest);
+    };
+    const onUp = () => {
+      setDraggingSplit(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      try {
+        localStorage.setItem(SPLIT_RATIO_STORAGE_KEY, String(latest));
+      } catch {
+        // ignore
+      }
+      onSplitRatioChange?.(latest);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const resetSplitRatio = () => {
+    setSplitRatio(0.5);
+    try {
+      localStorage.setItem(SPLIT_RATIO_STORAGE_KEY, "0.5");
+    } catch {
+      // ignore
+    }
+    onSplitRatioChange?.(0.5);
+  };
 
   const focusEditorWithSelection = (start: number, end: number) => {
     window.requestAnimationFrame(() => {
@@ -460,6 +636,31 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     }
   };
 
+  const insertFileAttachmentIntoNotes = async (file: File) => {
+    if (file.type.startsWith("image/")) {
+      await insertImageAssetIntoNotes(file);
+      return;
+    }
+    setUploadingFile(true);
+    try {
+      const relPath = await saveFileAsset(file);
+      const displayName = file.name || relPath.split("/").pop() || "附件";
+      const snippet = `[📎 ${displayName}](${relPath})\n`;
+      const ta = textareaRef.current;
+      const start = ta?.selectionStart ?? value.length;
+      const end = ta?.selectionEnd ?? value.length;
+      const needLeadingNl = start > 0 && value[start - 1] !== "\n" ? "\n" : "";
+      const next = value.slice(0, start) + needLeadingNl + snippet + value.slice(end);
+      onChange(next);
+      const pos = start + needLeadingNl.length + snippet.length;
+      focusEditorWithSelection(pos, pos);
+    } catch (err) {
+      console.error("Failed to save file attachment:", err);
+    } finally {
+      setUploadingFile(false);
+    }
+  };
+
   const handleTextareaPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.items;
     if (!items) return;
@@ -475,20 +676,40 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     }
   };
 
-  const handlePreviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-copy-code]");
-    if (btn) {
-      e.preventDefault();
-      e.stopPropagation();
-      const raw = decodeURIComponent(btn.dataset.copyCode || "");
-      navigator.clipboard?.writeText(raw).catch(() => {});
-      const prev = btn.textContent;
-      btn.textContent = "已复制 ✓";
-      window.setTimeout(() => {
-        btn.textContent = prev || "复制";
-      }, 1300);
+  const handleDropFiles = (e: React.DragEvent<HTMLDivElement>) => {
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const f = files[0];
+    if (f) {
+      insertFileAttachmentIntoNotes(f);
     }
   };
+
+  // Compute approximate highlight band in the left textarea when hovering a block in right Preview
+  const hoverBandStyle = useMemo<React.CSSProperties | null>(() => {
+    if (mode !== "split" || !hoveredRange || !textareaRef.current) return null;
+    const ta = textareaRef.current;
+    const cs = window.getComputedStyle(ta);
+    const padTop = parseFloat(cs.paddingTop) || 10;
+    const fontSize = parseFloat(cs.fontSize) || 14;
+    const rawLH = parseFloat(cs.lineHeight);
+    const lineH = Number.isFinite(rawLH) ? rawLH : fontSize * 1.625;
+    // Estimate top proportionally if soft-wrap causes scrollHeight > lines*lineH
+    const estimatedTotalH = Math.max(ta.scrollHeight - padTop * 2, totalSourceLines * lineH);
+    const avgLineH = estimatedTotalH / Math.max(1, totalSourceLines);
+    const topPx = padTop + hoveredRange.startLine * avgLineH - editorScrollTop;
+    const spanLines = Math.max(1, hoveredRange.endLine - hoveredRange.startLine + 1);
+    const heightPx = Math.max(lineH, spanLines * avgLineH);
+    if (topPx + heightPx < 0 || topPx > ta.clientHeight) return null;
+    return {
+      top: `${Math.max(0, topPx)}px`,
+      height: `${Math.min(heightPx, ta.clientHeight - Math.max(0, topPx))}px`,
+      backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.13 : 0.22),
+      borderLeft: `2.5px solid ${hexToRgba(accentColor, 0.72)}`
+    };
+  }, [mode, hoveredRange, totalSourceLines, editorScrollTop, accentColor, bgIsLight]);
 
   const charCount = value.trim().length;
 
@@ -501,7 +722,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
         focusMode || disableCollapse ? "flex-1 flex flex-col min-h-0" : ""
       }`}
     >
-      {/* Header row: Title + Mode switcher + First-line indent toggle + Focus & Export */}
+      {/* Header row: Title + Mode switcher + First-line indent toggle + Export MD/PDF + Focus */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 text-[0.6875rem] font-ui select-none">
         <button
           type="button"
@@ -516,7 +737,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
           <span className="font-semibold">
             {focusMode
               ? `笔记专注 · ${projectTitle || "长任务"}`
-              : titleLabel || "任务笔记（Markdown · 公式 · 代码 · 贴图）"}
+              : titleLabel || "任务笔记（Markdown · 公式 · 代码 · 贴图 · 附件）"}
           </span>
           {charCount > 0 && (
             <span className="text-[0.625rem] opacity-55 tabular-nums">{charCount} 字</span>
@@ -599,6 +820,65 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
             </button>
           )}
 
+          {/* One-click Export Note as .md or .pdf */}
+          {!isCollapsed && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setExportMenuOpen((v) => !v)}
+                title="一键将本篇笔记导出为 Markdown (.md) 或排版精美的 PDF 文件"
+                className="px-1.5 py-0.5 rounded border border-current/15 text-[0.65625rem] opacity-75 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+              >
+                导出 ▾
+              </button>
+              {exportMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setExportMenuOpen(false)}
+                  />
+                  <div
+                    className="absolute right-0 top-full mt-1 z-40 w-36 rounded-lg border shadow-xl p-1 text-[0.65625rem] space-y-0.5"
+                    style={{
+                      backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
+                      borderColor: hexToRgba(accentColor, 0.35),
+                      color: bgIsLight ? "#222" : "#eee"
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        exportMarkdownFile(
+                          projectTitle || titleLabel || "FlowNote_笔记",
+                          value
+                        );
+                      }}
+                      className="w-full text-left px-2 py-1 rounded hover:bg-current/10 cursor-pointer"
+                    >
+                      ⬇ 导出为 Markdown (.md)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        exportNoteAsPdf({
+                          title: projectTitle || titleLabel || "FlowNote 笔记",
+                          subtitle: `由 FlowNote 导出 · ${nowReadableStamp()}`,
+                          markdown: value,
+                          flowNoteDir
+                        });
+                      }}
+                      className="w-full text-left px-2 py-1 rounded hover:bg-current/10 cursor-pointer"
+                    >
+                      🖨 导出为 PDF (.pdf)
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           {!hideFocusToggle && (
             <button
               type="button"
@@ -626,6 +906,12 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
 
       {!isCollapsed && (
         <div
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types?.includes("Files")) {
+              e.preventDefault();
+            }
+          }}
+          onDrop={handleDropFiles}
           className={`rounded-xl border border-current/15 overflow-hidden flex flex-col ${
             focusMode || disableCollapse ? "flex-1 min-h-[340px]" : ""
           }`}
@@ -633,145 +919,196 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
             backgroundColor: bgIsLight ? "rgba(255,255,255,0.48)" : "rgba(0,0,0,0.20)"
           }}
         >
-          {/* Compact Notion-Friendly Quick Insert Toolbar (shown in edit & split modes) */}
-          {mode !== "preview" && (
-            <div
-              className="px-2 py-1 border-b border-current/10 flex flex-wrap items-center gap-0.5 text-[0.6875rem] font-ui select-none"
-              style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.03)" : "rgba(255,255,255,0.035)" }}
-            >
-              {[
-                { label: "H1", title: "一级标题", fn: () => applyMarkdownInsertion("# ", "", "标题") },
-                { label: "H2", title: "二级标题", fn: () => applyMarkdownInsertion("## ", "", "小节标题") },
-                { label: "B", title: "加粗 (Ctrl+B)", bold: true, fn: () => applyMarkdownInsertion("**", "**", "重点") },
-                { label: "I", title: "斜体 (Ctrl+I)", italic: true, fn: () => applyMarkdownInsertion("*", "*", "斜体") },
-                {
-                  label: "⇥2格",
-                  title: "切换当前段首行缩进两字符（　　，普通正文按 Tab / Shift+Tab 同样生效）",
-                  fn: toggleParagraphTwoSpaceIndent
-                },
-                {
-                  label: "提示框",
-                  title: "插入仿 Notion 提示卡片（适合放集群命令、配置与结论）",
-                  fn: () => applyMarkdownInsertion("> [!NOTE] ", "\n> 在此记录要点内容", "要点标题")
-                },
-                { label: "引用", title: "插入引用/结论块", fn: () => applyMarkdownInsertion("> ", "", "重点结论") },
-                {
-                  label: "代码",
-                  title: "插入 Python 代码块",
-                  fn: () => applyMarkdownInsertion("```python\n", "\n```", "# 在此粘贴代码")
-                },
-                {
-                  label: "公式$",
-                  title: "插入独立 LaTeX 公式",
-                  fn: () =>
-                    applyMarkdownInsertion(
-                      "$$\n",
-                      "\n$$",
-                      "L(\\omega) = \\frac{\\eta}{\\pi(\\omega^2 + \\eta^2)}"
-                    )
-                },
-                {
-                  label: "表格",
-                  title: "插入 3 列数据对比表格",
-                  fn: () =>
-                    applyMarkdownInsertion(
-                      "| 参数 | 数值 | 说明 |\n| --- | --- | --- |\n| ",
-                      " |  |  |\n",
-                      "项1"
-                    )
-                },
-                {
-                  label: "分割线",
-                  title: "插入分割线",
-                  fn: () => applyMarkdownInsertion("\n---\n", "", "")
-                }
-              ].map((btn) => (
-                <button
-                  key={btn.label}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={btn.fn}
-                  title={btn.title}
-                  className={`px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer ${
-                    btn.bold ? "font-bold" : ""
-                  } ${btn.italic ? "italic font-serif" : ""}`}
-                >
-                  {btn.label}
-                </button>
-              ))}
-
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => applyMarkdownInsertion(`> **${nowReadableStamp()}** — `, "", "")}
-                title="插入当前时间戳"
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer"
-              >
-                <svg
-                  width="11"
-                  height="11"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <circle cx="12" cy="12" r="10" />
-                  <polyline points="12 6 12 12 16 14" />
-                </svg>
-                <span>时间</span>
-              </button>
-
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => fileInputRef.current?.click()}
-                title="插入本地图片（也支持直接 Ctrl+V 粘贴截图，自动存入数据目录 assets/）"
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer"
-              >
-                <svg
-                  width="11"
-                  height="11"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-                  <circle cx="9" cy="9" r="2" />
-                  <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
-                </svg>
-                <span>{uploadingImg ? "存图中…" : "贴图"}</span>
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) insertImageAssetIntoNotes(f);
-                  e.target.value = "";
-                }}
-              />
-
-              <span className="ml-auto text-[0.625rem] opacity-45 hidden min-[560px]:inline">
-                / 菜单 · Tab 缩进2格 · Ctrl+V 贴图
-              </span>
-            </div>
-          )}
-
-          {/* Editor + Preview Body */}
+          {/* Compact Notion-Friendly Quick Insert Toolbar (shown in edit, split, and preview modes for fast attachments/images) */}
           <div
-            className={`relative grid flex-1 min-h-0 ${
-              mode === "split" ? "grid-cols-2 divide-x divide-current/12" : "grid-cols-1"
-            }`}
+            className="px-2 py-1 border-b border-current/10 flex flex-wrap items-center gap-0.5 text-[0.6875rem] font-ui select-none"
+            style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.03)" : "rgba(255,255,255,0.035)" }}
+          >
+            {[
+              { label: "H1", title: "一级标题", fn: () => applyMarkdownInsertion("# ", "", "标题") },
+              { label: "H2", title: "二级标题", fn: () => applyMarkdownInsertion("## ", "", "小节标题") },
+              { label: "B", title: "加粗 (Ctrl+B)", bold: true, fn: () => applyMarkdownInsertion("**", "**", "重点") },
+              { label: "I", title: "斜体 (Ctrl+I)", italic: true, fn: () => applyMarkdownInsertion("*", "*", "斜体") },
+              {
+                label: "⇥2格",
+                title: "切换当前段首行缩进两字符（　　，普通正文按 Tab / Shift+Tab 同样生效）",
+                fn: toggleParagraphTwoSpaceIndent
+              },
+              {
+                label: "提示框",
+                title: "插入仿 Notion 提示卡片（适合放集群命令、配置与结论）",
+                fn: () => applyMarkdownInsertion("> [!NOTE] ", "\n> 在此记录要点内容", "要点标题")
+              },
+              { label: "引用", title: "插入引用/结论块", fn: () => applyMarkdownInsertion("> ", "", "重点结论") },
+              {
+                label: "代码",
+                title: "插入 Python 代码块",
+                fn: () => applyMarkdownInsertion("```python\n", "\n```", "# 在此粘贴代码")
+              },
+              {
+                label: "公式$",
+                title: "插入独立 LaTeX 公式",
+                fn: () =>
+                  applyMarkdownInsertion(
+                    "$$\n",
+                    "\n$$",
+                    "L(\\omega) = \\frac{\\eta}{\\pi(\\omega^2 + \\eta^2)}"
+                  )
+              },
+              {
+                label: "表格",
+                title: "插入 3 列数据对比表格",
+                fn: () =>
+                  applyMarkdownInsertion(
+                    "| 参数 | 数值 | 说明 |\n| --- | --- | --- |\n| ",
+                    " |  |  |\n",
+                    "项1"
+                  )
+              },
+              {
+                label: "分割线",
+                title: "插入分割线",
+                fn: () => applyMarkdownInsertion("\n---\n", "", "")
+              }
+            ].map((btn) => (
+              <button
+                key={btn.label}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={btn.fn}
+                title={btn.title}
+                className={`px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer ${
+                  btn.bold ? "font-bold" : ""
+                } ${btn.italic ? "italic font-serif" : ""}`}
+              >
+                {btn.label}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => applyMarkdownInsertion(`> **${nowReadableStamp()}** — `, "", "")}
+              title="插入当前时间戳"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer"
+            >
+              <svg
+                width="11"
+                height="11"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="12 6 12 12 16 14" />
+              </svg>
+              <span>时间</span>
+            </button>
+
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => fileInputRef.current?.click()}
+              title="插入本地图片（也支持直接 Ctrl+V 粘贴截图，自动存入数据目录 assets/）"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer"
+            >
+              <svg
+                width="11"
+                height="11"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+                <circle cx="9" cy="9" r="2" />
+                <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+              </svg>
+              <span>{uploadingImg ? "存图中…" : "贴图"}</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) insertImageAssetIntoNotes(f);
+                e.target.value = "";
+              }}
+            />
+
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => attachInputRef.current?.click()}
+              title="附上脚本或文档文件（如 .py / .sh / .in / .slurm / .pdf，自动存入数据目录 assets/files/，支持拖入）"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer"
+            >
+              <span>📎</span>
+              <span>{uploadingFile ? "存附件…" : "附件"}</span>
+            </button>
+            <input
+              ref={attachInputRef}
+              type="file"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) insertFileAttachmentIntoNotes(f);
+                e.target.value = "";
+              }}
+            />
+
+            <span className="ml-auto text-[0.625rem] opacity-45 hidden min-[560px]:inline">
+              {mode === "preview"
+                ? "单击任意块直接编辑 · 悬停图片拖边缩放"
+                : mode === "split"
+                  ? "中线可拖动调宽 · 双向同步滚动 · 悬停右侧高亮源码"
+                  : "/ 菜单 · Tab 缩进2格 · Ctrl+V 贴图 · 拖入脚本附件"}
+            </span>
+          </div>
+
+          {/* Resizable Split / Edit / Live-Editable Preview Body */}
+          <div
+            ref={splitBodyRef}
+            className="relative flex flex-1 min-h-0"
           >
             {mode !== "preview" && (
-              <div className="relative flex flex-col min-h-0">
+              <div
+                className="relative flex flex-col min-h-0 min-w-0"
+                style={{
+                  width: mode === "split" ? `${Math.round(splitRatio * 1000) / 10}%` : "100%"
+                }}
+              >
+                {/* Hover sync line-band highlight overlay in Split mode */}
+                {hoverBandStyle && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-0 right-0 z-0 transition-all duration-100"
+                    style={hoverBandStyle}
+                  />
+                )}
+                {mode === "split" && hoveredRange && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-2 top-1.5 z-20 px-1.5 py-0.5 rounded text-[0.5625rem] font-mono font-ui shadow-sm"
+                    style={{
+                      backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.28),
+                      color: bgIsLight ? accentColor : "#fff"
+                    }}
+                  >
+                    对应源码 L{hoveredRange.startLine + 1}
+                    {hoveredRange.endLine > hoveredRange.startLine
+                      ? `–${hoveredRange.endLine + 1}`
+                      : ""}
+                  </div>
+                )}
+
                 <textarea
                   ref={textareaRef}
                   data-notes-textarea="true"
@@ -779,11 +1116,12 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                   onChange={handleTextareaChange}
                   onKeyDown={handleTextareaKeyDown}
                   onPaste={handleTextareaPaste}
+                  onScroll={handleEditorScroll}
                   placeholder={
                     placeholder ||
-                    `像 Notion 一样自由记录这个课题的思路、参数对比、公式与代码…\n\n小提示：\n• 输入 / 呼出快捷插入菜单（标题 / 提示框 / 代码块 / 公式 / 表格 / 时间戳）\n• 普通段落按 Tab 自动首行缩进两字符（　　），Shift+Tab 取消缩进；也可点右上角「首行缩进」一键整篇排版\n• 直接 Ctrl+V 粘贴光谱截图，自动保存到本地 assets 文件夹`
+                    `像 Notion 一样自由记录这个课题的思路、参数对比、公式与代码…\n\n小提示：\n• 输入 / 呼出快捷插入菜单（标题 / 提示框 / 代码块 / 公式 / 表格 / 时间戳）\n• 普通段落按 Tab 自动首行缩进两字符（　　），Shift+Tab 取消缩进；也可点右上角「首行缩进」一键整篇排版\n• 直接 Ctrl+V 粘贴光谱截图，或点「📎 附件」/ 直接拖入 .py/.sh/.in 脚本文件`
                   }
-                  className={`w-full flex-1 bg-transparent px-3 py-2.5 outline-none resize-y fine-scroll font-mono-code text-[0.92em] leading-relaxed ${
+                  className={`relative z-10 w-full flex-1 bg-transparent px-3 py-2.5 outline-none resize-y fine-scroll font-mono-code text-[0.92em] leading-relaxed ${
                     focusMode || disableCollapse ? "min-h-[300px]" : "min-h-[210px]"
                   }`}
                 />
@@ -830,36 +1168,43 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
               </div>
             )}
 
-            {mode !== "edit" && (
+            {/* Draggable vertical split divider (double-click resets 50:50) */}
+            {mode === "split" && (
               <div
-                onClick={handlePreviewClick}
-                onDoubleClick={() => {
-                  if (mode === "preview") {
-                    setUserPickedMode(true);
-                    setMode("edit");
-                    window.setTimeout(() => textareaRef.current?.focus(), 20);
-                  }
-                }}
-                title={mode === "preview" ? "双击进入编辑模式" : undefined}
-                className={`px-3.5 py-2.5 overflow-y-auto fine-scroll ${
-                  focusMode ? "min-h-[340px]" : "min-h-[210px] max-h-[540px]"
-                } ${mode === "preview" ? "cursor-text" : ""}`}
-              >
-                {renderedHtml ? (
-                  <div
-                    className={`flownote-md-prose ${bgIsLight ? "fn-prose-light" : "fn-prose-dark"} ${
-                      firstLineIndent ? "fn-prose-indent" : ""
-                    }`}
-                    dangerouslySetInnerHTML={{ __html: renderedHtml }}
-                  />
-                ) : (
-                  <div className="text-xs opacity-45 py-6 text-center font-ui select-none">
-                    {mode === "split"
-                      ? "在左侧输入 Markdown，这里会实时渲染公式、代码、表格与截图…"
-                      : "暂无笔记内容，双击此处或点击右上角「编辑」开始记录…"}
-                  </div>
-                )}
-              </div>
+                onPointerDown={startSplitResize}
+                onDoubleClick={resetSplitRatio}
+                title="左右拖动无极调节编辑/预览宽度（双击恢复 50:50）"
+                className={`fn-split-handle border-x border-current/10 ${
+                  draggingSplit ? "is-dragging" : ""
+                }`}
+              />
+            )}
+
+            {mode !== "edit" && (
+              <LiveMarkdownPreview
+                value={value}
+                onChange={onChange}
+                flowNoteDir={flowNoteDir}
+                accentColor={accentColor}
+                bgIsLight={bgIsLight}
+                firstLineIndent={firstLineIndent}
+                isSplitMode={mode === "split"}
+                placeholder={
+                  mode === "split"
+                    ? "在左侧输入 Markdown，或直接点击这里像 Notion 一样原地编辑…"
+                    : "暂无笔记内容，直接点击此处开始像 Notion 一样自由写作…"
+                }
+                onHoverLineRange={mode === "split" ? setHoveredRange : undefined}
+                onJumpToSourceLine={mode === "split" ? handleJumpToSourceLine : undefined}
+                onSaveSnippet={onSaveSnippet}
+                onPreviewScroll={mode === "split" ? handlePreviewScroll : undefined}
+                scrollContainerRef={previewScrollRef}
+                className={`flex-1 min-w-0 px-2.5 py-2.5 overflow-y-auto fine-scroll flownote-md-prose ${
+                  bgIsLight ? "fn-prose-light" : "fn-prose-dark"
+                } ${firstLineIndent ? "fn-prose-indent" : ""} ${
+                  focusMode || disableCollapse ? "min-h-[340px]" : "min-h-[210px] max-h-[540px]"
+                }`}
+              />
             )}
           </div>
         </div>

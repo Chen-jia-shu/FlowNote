@@ -13,7 +13,7 @@ import {
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.7.23";
+const MCP_VERSION = "2.8.0";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -93,6 +93,16 @@ function formatProjectFootprintsBlock(footprints?: ProjectDayFootprintSummary[])
         : item.ts;
       const idSuffix = item.lineId ? ` <!-- ref:project:${fp.projectId}#${item.lineId} -->` : "";
       lines.push(`  - ${stateTag} ${item.label} (${tsMeta})${idSuffix}`);
+      if (item.runs && item.runs.length > 0) {
+        for (const r of item.runs) {
+          const jobPart = r.jobId ? `作业 ${r.jobId}` : r.attemptId;
+          const reasonPart = r.failureReason ? ` · 原因=${r.failureReason}` : "";
+          const artPart = r.artifactStatus && r.artifactStatus !== "unknown" ? ` · 产物=${r.artifactStatus}` : "";
+          const contPart = r.continuedFromAttemptId ? ` · 接续自=${r.continuedFromAttemptId}` : "";
+          const summaryPart = r.summary ? ` · ${r.summary}` : "";
+          lines.push(`    - [运行 ${r.attemptId}] ${jobPart} · 状态=${r.status}${artPart}${reasonPart}${contPart}${summaryPart}`);
+        }
+      }
     }
     for (const lg of fp.logsToday) {
       lines.push(`  - [进展手记] ${lg}`);
@@ -242,6 +252,14 @@ server.tool(
             : {}),
           changeReason: c.changeReason,
           lastModified: c.lastModified,
+          ...(c.detectedAt ? { detectedAt: c.detectedAt } : {}),
+          ...(c.kind === "daily"
+            ? {
+                ...(c.eventDate ? { eventDate: c.eventDate } : {}),
+                ...(c.occurredAt ? { occurredAt: c.occurredAt } : {}),
+                ...(c.events && c.events.length > 0 ? { events: c.events } : {})
+              }
+            : {}),
           sha256: c.sha256,
           bundleSha256: c.bundleSha256,
           outlineCount: c.outlineCount,
@@ -889,7 +907,95 @@ if (!readOnly) {
       };
     }
   );
+
+  server.tool(
+    "record_task_run",
+    "Record a structured computation/job run attempt (with idempotent retry support, failure/artifact receipts, and continuedFromAttemptId lineage) under a project outline task without overwriting prior job IDs.",
+    {
+      project_id_or_title: z.string().min(1).describe("Project ID or title substring"),
+      line_id: z.string().optional().describe("Stable outline line ID (preferred)"),
+      keyword: z.string().optional().describe("Outline item keyword if line_id is omitted"),
+      parent_keyword: z.string().optional().describe("Optional parent heading to disambiguate keyword"),
+      job_id: z.string().optional().describe("External scheduler job ID (e.g. '107038')"),
+      scheduler: z.string().optional().describe("Scheduler type (e.g. 'slurm', 'pbs')"),
+      cluster: z.string().optional().describe("Cluster or account scope (e.g. 'swluo', 'Guo')"),
+      started_at: z.string().optional().describe("Start timestamp 'YYYY-MM-DD HH:mm'"),
+      ended_at: z.string().optional().describe("End timestamp 'YYYY-MM-DD HH:mm'"),
+      occurred_date: z.string().optional().describe("Calendar date YYYY-MM-DD this run event belongs to"),
+      status: z.enum(["queued", "running", "succeeded", "failed", "canceled", "unknown"]).optional(),
+      artifact_status: z.enum(["complete", "partial", "missing", "unknown"]).optional(),
+      summary: z.string().optional().describe("Concise outcome / artifact summary"),
+      failure_reason: z.string().optional().describe("Failure cause when status is failed"),
+      receipt: z.string().optional().describe("Receipt path or attachment reference"),
+      continued_from_attempt_id: z.string().optional().describe("Prior attemptId this run retries/continues from"),
+      source_text: z.string().optional().describe("Original wording for traceability"),
+      idempotency_key: z.string().optional().describe("Deduplication key so retrying the same submission never creates duplicates"),
+      update_line_text: z.string().optional().describe("Optionally update current outline display text while preserving prior date snapshots"),
+      previous_run_update: z
+        .object({
+          attempt_id: z.string().optional(),
+          status: z.enum(["queued", "running", "succeeded", "failed", "canceled", "unknown"]).optional(),
+          artifact_status: z.enum(["complete", "partial", "missing", "unknown"]).optional(),
+          ended_at: z.string().optional(),
+          failure_reason: z.string().optional(),
+          summary: z.string().optional(),
+          receipt: z.string().optional()
+        })
+        .optional()
+        .describe("Optionally finalize the prior run attempt atomically (e.g. mark 106713 failed/partial while queuing 107038)")
+    },
+    async (args) => {
+      const res = store.recordTaskRun(args.project_id_or_title, {
+        lineId: args.line_id,
+        keyword: args.keyword,
+        parentKeyword: args.parent_keyword,
+        jobId: args.job_id,
+        scheduler: args.scheduler,
+        cluster: args.cluster,
+        startedAt: args.started_at,
+        endedAt: args.ended_at,
+        occurredDate: args.occurred_date,
+        status: args.status,
+        artifactStatus: args.artifact_status,
+        summary: args.summary,
+        failureReason: args.failure_reason,
+        receipt: args.receipt,
+        continuedFromAttemptId: args.continued_from_attempt_id,
+        sourceText: args.source_text,
+        idempotencyKey: args.idempotency_key,
+        updateLineText: args.update_line_text,
+        previousRunUpdate: args.previous_run_update
+          ? {
+              attemptId: args.previous_run_update.attempt_id,
+              status: args.previous_run_update.status,
+              artifactStatus: args.previous_run_update.artifact_status,
+              endedAt: args.previous_run_update.ended_at,
+              failureReason: args.previous_run_update.failure_reason,
+              summary: args.previous_run_update.summary,
+              receipt: args.previous_run_update.receipt
+            }
+          : undefined
+      });
+      return {
+        content: [{ type: "text", text: JSON.stringify(res, null, 2) }]
+      };
+    }
+  );
 }
+
+server.tool(
+  "get_task_runs",
+  "Read structured job/run attempt history (and preserved historical line revisions) for a project.",
+  {
+    project_id_or_title: z.string().min(1).describe("Project ID or title substring")
+  },
+  async ({ project_id_or_title }) => {
+    const res = store.getProjectTaskRuns(project_id_or_title);
+    return {
+      content: [{ type: "text", text: JSON.stringify(res, null, 2) }]
+    };
+  }
+);
 
 server.tool(
   "list_projects",
@@ -918,14 +1024,35 @@ server.tool(
 
 server.tool(
   "get_project",
-  "Read the full Markdown outline (including [-] running & [x] done items) and progress journal of a Long-Term Task page.",
+  "Read the full Markdown outline (including [-] running & [x] done items), progress journal, and structured task run history of a Long-Term Task page.",
   {
     project_id_or_title: z.string().min(1).describe("Project ID or title substring (e.g. 'rebuild')")
   },
   async ({ project_id_or_title }) => {
     const proj = store.getProject(project_id_or_title);
+    const runsInfo = store.getProjectTaskRuns(proj.id);
+    const linesWithRuns = runsInfo.lines.filter((r) => r.attempts.length > 0);
+    if (linesWithRuns.length === 0) {
+      return { content: [{ type: "text", text: proj.content }] };
+    }
+    const runsBlock = [
+      "",
+      "<!-- flownote:task-runs-summary -->",
+      "## 作业运行历史（结构化回执）",
+      ...linesWithRuns.flatMap((rec) => [
+        `- 行 \`${rec.lineId}\`（当前运行: \`${rec.currentAttemptId || "无"}\`，共 ${rec.attempts.length} 次）：`,
+        ...rec.attempts.map(
+          (a) =>
+            `  - [${a.attemptId}] 日期=${a.occurredDate} · 作业=${a.jobId || "-"} · 状态=${a.status} · 产物=${a.artifactStatus}${
+              a.failureReason ? ` · 失败原因=${a.failureReason}` : ""
+            }${a.summary ? ` · 说明=${a.summary}` : ""}${
+              a.continuedFromAttemptId ? ` · 接续自=${a.continuedFromAttemptId}` : ""
+            }${a.receipt ? ` · 回执=${a.receipt}` : ""}`
+        )
+      ])
+    ].join("\n");
     return {
-      content: [{ type: "text", text: proj.content }]
+      content: [{ type: "text", text: `${proj.content.trimEnd()}\n${runsBlock}\n` }]
     };
   }
 );

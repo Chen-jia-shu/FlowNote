@@ -15,6 +15,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
 import { ProjectNotesEditor } from "./ProjectNotesEditor";
 import { DoneStamp } from "./DoneStamp";
 import { callAiChatCompletion, isAiApiReady } from "../storage";
+import { listReadyAiProfiles, type ReadyAiProfileItem } from "../aiApiUtils";
 import {
   getLineMemoFullMarkdown,
   hasLineMemo,
@@ -69,7 +70,10 @@ interface DailyNotesViewProps {
   onJumpToTimeFlowDate: (ymd: string) => void;
   onOpenProjectTab: (projectId: string) => void;
   onOpenSettings?: () => void;
+  onQuickSwitchAiProfile?: (item: ReadyAiProfileItem) => void;
   onToggleNotesFirstLineIndent: () => void;
+  onSplitRatioChange?: (ratio: number) => void;
+  onSaveSnippet?: (text: string) => void;
 }
 
 function shiftDate(ymd: string, deltaDays: number): string {
@@ -93,7 +97,10 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
   onJumpToTimeFlowDate,
   onOpenProjectTab,
   onOpenSettings,
-  onToggleNotesFirstLineIndent
+  onQuickSwitchAiProfile,
+  onToggleNotesFirstLineIndent,
+  onSplitRatioChange,
+  onSaveSnippet
 }) => {
   const [focusMode, setFocusMode] = useState(false);
   const [digestCollapsed, setDigestCollapsed] = useState(false);
@@ -693,6 +700,39 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                           </span>
                         </div>
 
+                        {onQuickSwitchAiProfile && (() => {
+                          const readyList = listReadyAiProfiles(settings);
+                          if (readyList.length < 2) return null;
+                          return (
+                            <div className="px-1 py-1 rounded-lg bg-current/[0.04] space-y-1">
+                              <div className="text-[0.59375rem] opacity-60">快速切换已记忆模型</div>
+                              <div className="flex flex-wrap gap-1">
+                                {readyList.map((item) => (
+                                  <button
+                                    key={item.key}
+                                    type="button"
+                                    onClick={() => onQuickSwitchAiProfile(item)}
+                                    title={`${item.label} · ${item.model}`}
+                                    className={`px-1.5 py-0.5 rounded border text-[0.59375rem] cursor-pointer transition-colors ${
+                                      item.active ? "font-semibold" : "border-current/15 opacity-75 hover:opacity-100"
+                                    }`}
+                                    style={
+                                      item.active
+                                        ? {
+                                            borderColor: settings.headerColor,
+                                            backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.16 : 0.28)
+                                          }
+                                        : undefined
+                                    }
+                                  >
+                                    {item.active ? "✓ " : ""}{item.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })()}
+
                         <div className="space-y-1">
                           {DAILY_AI_MODES.map((m) => (
                             <button
@@ -1004,6 +1044,9 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
           onToggleFocusMode={() => setFocusMode((v) => !v)}
           firstLineIndent={settings.notesFirstLineIndent}
           onToggleFirstLineIndent={onToggleNotesFirstLineIndent}
+          splitRatio={settings.notesSplitRatio}
+          onSplitRatioChange={onSplitRatioChange}
+          onSaveSnippet={onSaveSnippet}
           onExportProjectMd={handleCopyFullDayMd}
           disableCollapse
         />

@@ -696,3 +696,149 @@ input[type="range"].slim-range::-webkit-slider-thumb {
   opacity: 0.9;
   width: 56px;
 }
+
+/* ── Word-like Smooth Gliding Caret (v2.8.0) ── */
+.fn-smooth-caret {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 2px;
+  border-radius: 1.5px;
+  pointer-events: none;
+  z-index: 9999;
+  will-change: transform, opacity;
+}
+@keyframes fnCaretBreathe {
+  0%, 42% { opacity: 1; }
+  58%, 100% { opacity: 0.08; }
+}
+.fn-smooth-caret-idle {
+  animation: fnCaretBreathe 1.06s ease-in-out infinite;
+}
+html[data-fn-smooth-caret="active"] [data-fn-caret-hidden="1"] {
+  caret-color: transparent !important;
+}
+
+/* ── Visible thin horizontal scrollbar for Export topic strip ── */
+.fn-hscroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.42) transparent;
+  padding-bottom: 5px;
+}
+.fn-hscroll::-webkit-scrollbar {
+  height: 5px;
+}
+.fn-hscroll::-webkit-scrollbar-track {
+  background: rgba(128, 128, 128, 0.1);
+  border-radius: 999px;
+}
+.fn-hscroll::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.42);
+  border-radius: 999px;
+}
+.fn-hscroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.65);
+}
+
+/* ── Split-pane draggable vertical divider (v2.8.0) ── */
+.fn-split-handle {
+  width: 7px;
+  cursor: col-resize;
+  position: relative;
+  flex-shrink: 0;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.fn-split-handle::after {
+  content: "";
+  width: 2px;
+  height: 36px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.28);
+  transition: background-color 140ms ease, height 140ms ease, width 140ms ease;
+}
+.fn-split-handle:hover::after,
+.fn-split-handle.is-dragging::after {
+  width: 3px;
+  height: 54px;
+  background: rgba(158, 59, 51, 0.72);
+}
+
+/* ── Live Notion-like Preview Blocks & Attachments (v2.8.0) ── */
+.fn-live-block {
+  position: relative;
+  border-radius: 8px;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+.fn-live-block:hover {
+  background-color: rgba(128, 128, 128, 0.055);
+}
+.fn-live-block.is-editing {
+  background-color: rgba(128, 128, 128, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.22);
+}
+.fn-attach-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(128, 128, 128, 0.24);
+  background: rgba(128, 128, 128, 0.07);
+  margin: 4px 0;
+  max-width: 100%;
+  font-size: 0.85em;
+}
+.fn-attach-card button {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+  font-size: 0.82em;
+  cursor: pointer;
+}
+.fn-attach-card button:hover {
+  background: rgba(128, 128, 128, 0.16);
+}
+
+/* ── Clean Print-to-PDF isolation sheet (v2.8.0) ── */
+#fn-print-sheet {
+  display: none;
+}
+@media print {
+  body > *:not(#fn-print-sheet) {
+    display: none !important;
+  }
+  html, body {
+    background: #ffffff !important;
+    color: #1a1a1a !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+  #fn-print-sheet {
+    display: block !important;
+    position: static !important;
+    padding: 18px 24px !important;
+    color: #1a1a1a !important;
+    background: #ffffff !important;
+    font-size: 13.5px !important;
+    line-height: 1.72 !important;
+  }
+  #fn-print-sheet pre,
+  #fn-print-sheet .fn-code-wrap,
+  #fn-print-sheet table,
+  #fn-print-sheet .fn-callout {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  #fn-print-sheet img {
+    max-width: 100% !important;
+    height: auto !important;
+  }
+  #fn-print-sheet .fn-code-copy {
+    display: none !important;
+  }
+}
+

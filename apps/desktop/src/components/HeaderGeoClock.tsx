@@ -15,6 +15,9 @@ interface HeaderGeoClockProps {
   fontFamily?: string;
   /** True when active Chinese font is a calligraphy font with smaller optical em-box */
   isCalligraphyFont?: boolean;
+  /** Auto-refresh interval in minutes (default 3; 0 = manual fixed) */
+  refreshMinutes?: number;
+  onChangeRefreshMinutes?: (mins: number) => void;
 }
 
 export function formatCoordPair(c: LocationCoords): string {
@@ -209,12 +212,15 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
   displayMode = "full",
   openRequestTick = 0,
   fontFamily,
-  isCalligraphyFont = false
+  isCalligraphyFont = false,
+  refreshMinutes = 3,
+  onChangeRefreshMinutes
 }) => {
   const [now, setNow] = useState(() => new Date());
   const [open, setOpen] = useState(false);
   const [locating, setLocating] = useState(false);
   const [statusHint, setStatusHint] = useState<string | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
   const [latDraft, setLatDraft] = useState("");
   const [lonDraft, setLonDraft] = useState("");
   const [labelDraft, setLabelDraft] = useState("");
@@ -275,6 +281,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
         if (!mountedRef.current) return;
         if (found) {
           onUpdateCoordsRef.current(found);
+          setLastUpdatedAt(new Date());
           setStatusHint(null);
         } else {
           setStatusHint("未能自动获取，可重试或手动填写");
@@ -288,6 +295,33 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
 
     return () => window.clearTimeout(delayId);
   }, [coords]);
+
+  // Periodic silent auto-refresh of geolocation (default every 3 minutes; 0 = manual fixed)
+  useEffect(() => {
+    const mins = typeof refreshMinutes === "number" ? refreshMinutes : 3;
+    if (mins <= 0 || open) return;
+    const intervalMs = Math.max(60_000, mins * 60_000);
+    const id = window.setInterval(async () => {
+      if (!mountedRef.current) return;
+      try {
+        const found = await detectLocalCoordinates();
+        if (!mountedRef.current || !found) return;
+        const cur = coordsRef.current;
+        const changed =
+          !cur ||
+          Math.abs(cur.lat - found.lat) >= 0.005 ||
+          Math.abs(cur.lon - found.lon) >= 0.005 ||
+          (found.label && cur.label !== found.label);
+        if (changed) {
+          onUpdateCoordsRef.current(found);
+        }
+        setLastUpdatedAt(new Date());
+      } catch {
+        // silent background refresh
+      }
+    }, intervalMs);
+    return () => window.clearInterval(id);
+  }, [refreshMinutes, open]);
 
   const openEditor = () => {
     setLatDraft(coords ? String(coords.lat) : "");
@@ -306,6 +340,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
       if (!mountedRef.current) return;
       if (found) {
         onUpdateCoordsRef.current(found);
+        setLastUpdatedAt(new Date());
         setLatDraft(String(found.lat));
         setLonDraft(String(found.lon));
         setLabelDraft(found.label || "");
@@ -332,6 +367,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
       lon: Number(lon.toFixed(4)),
       label: labelDraft.trim() || undefined
     });
+    setLastUpdatedAt(new Date());
     setStatusHint(null);
     setOpen(false);
   };
@@ -371,7 +407,9 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
           }}
           title={
             coords
-              ? `${coords.label ? `${coords.label} · ` : ""}${formatCoordPair(coords)} · ${timeStr} · 点击重新定位或自定义经纬度`
+              ? `${coords.label ? `${coords.label} · ` : ""}${formatCoordPair(coords)} · ${timeStr} · ${
+                  refreshMinutes > 0 ? `每 ${refreshMinutes} 分钟自动更新` : "已设为手动固定"
+                } · 点击调整`
               : `${timeStr} · 点击获取或手动设置当地经纬度`
           }
           className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[0.6875rem] leading-none tabular-nums cursor-pointer transition-colors max-w-full whitespace-nowrap shrink-0"
@@ -429,7 +467,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
       {open && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="fixed top-11 left-1/2 -translate-x-1/2 z-[110] w-64 max-w-[calc(100vw-16px)] rounded-xl p-3 font-ui text-xs space-y-2 shadow-xl"
+          className="fixed top-11 left-1/2 -translate-x-1/2 z-[110] w-72 max-w-[calc(100vw-16px)] rounded-xl p-3 font-ui text-xs space-y-2 shadow-xl"
           style={{
             backgroundColor: bgIsLight ? "#fbfaf6" : "#22252b",
             color: bgIsLight ? "#1e2022" : "#eceef0",
@@ -461,8 +499,42 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
             </button>
           </div>
 
+          {lastUpdatedAt && (
+            <div className="text-[0.625rem] opacity-55 tabular-nums">
+              最近定位更新：{formatLiveClock(lastUpdatedAt)}
+            </div>
+          )}
+
           {statusHint && (
             <div className="text-[0.65625rem] opacity-70 leading-snug">{statusHint}</div>
+          )}
+
+          {onChangeRefreshMinutes && (
+            <div className="pt-1.5 border-t border-current/10 space-y-1">
+              <div className="text-[0.625rem] opacity-60">定时自动刷新定位</div>
+              <div className="grid grid-cols-4 gap-1 text-[0.625rem]">
+                {[
+                  { mins: 1, label: "1分钟" },
+                  { mins: 3, label: "3分钟" },
+                  { mins: 10, label: "10分钟" },
+                  { mins: 0, label: "手动固定" }
+                ].map((opt) => {
+                  const active = (refreshMinutes ?? 3) === opt.mins;
+                  return (
+                    <button
+                      key={opt.mins}
+                      type="button"
+                      onClick={() => onChangeRefreshMinutes(opt.mins)}
+                      className={`py-1 rounded border cursor-pointer transition-colors ${
+                        active ? "font-semibold border-current/45 bg-current/12" : "border-current/15 opacity-70 hover:opacity-100"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
 
           <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-current/10">

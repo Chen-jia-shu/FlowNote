@@ -21,7 +21,10 @@ interface DailyProjectFootprintCardProps {
   bgIsLight: boolean;
   headerIsLight: boolean;
   cardCollapsed: boolean;
-  collapsedProjectMap: Record<string, boolean>;
+  /** Compact-by-default mode (v2.8.0): project groups stay collapsed until explicitly expanded in this map */
+  expandedProjectMap?: Record<string, boolean>;
+  /** Legacy fallback map when expandedProjectMap is not supplied */
+  collapsedProjectMap?: Record<string, boolean>;
   onToggleCardCollapse: () => void;
   onToggleProjectGroupCollapse: (projectId: string) => void;
   onSetProjectGroupsCollapsed?: (projectIds: string[], collapsed: boolean) => void;
@@ -38,7 +41,8 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
   bgIsLight,
   headerIsLight,
   cardCollapsed,
-  collapsedProjectMap,
+  expandedProjectMap,
+  collapsedProjectMap = {},
   onToggleCardCollapse,
   onToggleProjectGroupCollapse,
   onSetProjectGroupsCollapsed,
@@ -55,6 +59,12 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
     projectId: string;
     ownerId: string;
   } | null>(null);
+
+  const isCompactDefault = expandedProjectMap !== undefined;
+  const isProjectFolded = (projectId: string) => {
+    const k = `${ymd}:${projectId}`;
+    return isCompactDefault ? !Boolean(expandedProjectMap[k]) : Boolean(collapsedProjectMap[k]);
+  };
 
   const topicBuckets = useMemo(() => {
     const buckets: Array<{
@@ -122,15 +132,24 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
   };
 
   const renderProjectGroupCard = (g: DayProjectFootprintGroup) => {
-            const groupFoldKey = `${ymd}:${g.projectId}`;
-            const isGroupFolded = Boolean(collapsedProjectMap[groupFoldKey]);
+            const isGroupFolded = isProjectFolded(g.projectId);
 
             const groupMiniStats: string[] = [];
             if (g.doneCountToday > 0) groupMiniStats.push(`完 ${g.doneCountToday}`);
-            if (g.doingCountToday > 0) groupMiniStats.push(`ing ${g.doingCountToday}`);
+            if (g.doingCountToday > 0) groupMiniStats.push(`推进 ${g.doingCountToday}`);
             if (g.addedCountToday > 0) groupMiniStats.push(`新 ${g.addedCountToday}`);
-            if (g.logsToday.length > 0) groupMiniStats.push(`记 ${g.logsToday.length}`);
-            if (g.noteUpdate && groupMiniStats.length === 0) groupMiniStats.push("笔记已更新");
+            if (g.logsToday.length > 0) groupMiniStats.push(`手记 ${g.logsToday.length}`);
+            if (g.noteUpdate && groupMiniStats.length === 0) groupMiniStats.push("笔记更新");
+
+            // Concise 1-line summary hint when collapsed so users know at a glance what moved
+            const leadSnippet = (() => {
+              const firstChanged = g.treeRows.find((r) => !r.isContextParent && r.footprint);
+              if (firstChanged) return firstChanged.text;
+              if (g.logsToday.length > 0) return `手记：${g.logsToday[0].text}`;
+              if (g.noteUpdate?.heading) return `笔记：${g.noteUpdate.heading}`;
+              if (g.noteUpdate) return "任务笔记已更新";
+              return "";
+            })();
 
             const treeLines: NoteLine[] = g.treeRows.map((r) => r.treeNodeLine);
             const activeRowId =
@@ -151,7 +170,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
             return (
               <div
                 key={g.projectId}
-                className="rounded-lg border px-2 py-1.5"
+                className={`rounded-lg border px-2 transition-colors ${isGroupFolded ? "py-1" : "py-1.5"}`}
                 style={{
                   backgroundColor: bgIsLight
                     ? "rgba(255, 255, 255, 0.54)"
@@ -166,14 +185,14 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                   <button
                     type="button"
                     onClick={() => onToggleProjectGroupCollapse(g.projectId)}
-                    title={isGroupFolded ? "展开该课题当日条目" : "折叠该课题当日条目"}
-                    className="flex items-center gap-1.5 min-w-0 cursor-pointer hover:opacity-85 text-left"
+                    title={isGroupFolded ? "点击展开该长任务当日详细推进" : "收起为简明摘要"}
+                    className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer hover:opacity-90 text-left"
                   >
                     <span className="w-3 text-center opacity-60 text-[0.65625rem] shrink-0">
                       {isGroupFolded ? "▸" : "▾"}
                     </span>
-                    <span className="font-semibold truncate">{g.projectTitle}</span>
-                    <span className="text-[0.625rem] px-1.5 py-0.2 rounded bg-current/10 opacity-70 tabular-nums shrink-0">
+                    <span className="font-semibold truncate shrink-0 max-w-[44%]">{g.projectTitle}</span>
+                    <span className="text-[0.625rem] px-1.5 py-0.2 rounded bg-current/10 opacity-75 tabular-nums shrink-0">
                       {g.percent}%
                     </span>
                     {g.archived && (
@@ -182,8 +201,19 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                       </span>
                     )}
                     {isGroupFolded && groupMiniStats.length > 0 && (
-                      <span className="text-[0.625rem] opacity-55 tabular-nums shrink-0">
-                        ({groupMiniStats.join(" · ")})
+                      <span
+                        className="text-[0.625rem] px-1.5 py-[0.5px] rounded-full tabular-nums shrink-0 font-medium"
+                        style={{
+                          backgroundColor: bgIsLight ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.07)",
+                          color: accentText
+                        }}
+                      >
+                        {groupMiniStats.join(" · ")}
+                      </span>
+                    )}
+                    {isGroupFolded && leadSnippet && (
+                      <span className="text-[0.65625rem] opacity-55 truncate min-w-0 hidden sm:inline">
+                        · {leadSnippet}
                       </span>
                     )}
                   </button>
@@ -194,7 +224,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                     title={`切换到长任务「${g.projectTitle}」`}
                     className="text-[0.65625rem] opacity-55 hover:opacity-100 cursor-pointer shrink-0"
                   >
-                    跳转课题 ↗
+                    跳转 ↗
                   </button>
                 </div>
 
@@ -505,7 +535,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
   const allProjectIds = groups.map((g) => g.projectId);
   const allProjectsCollapsed =
     allProjectIds.length > 0 &&
-    allProjectIds.every((pid) => Boolean(collapsedProjectMap[`${ymd}:${pid}`]));
+    allProjectIds.every((pid) => isProjectFolded(pid));
 
   const setProjectsCollapsed = (projectIds: string[], collapsed: boolean) => {
     if (onSetProjectGroupsCollapsed) {
@@ -513,7 +543,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
       return;
     }
     for (const pid of projectIds) {
-      const isCur = Boolean(collapsedProjectMap[`${ymd}:${pid}`]);
+      const isCur = isProjectFolded(pid);
       if (isCur !== collapsed) onToggleProjectGroupCollapse(pid);
     }
   };
@@ -579,7 +609,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
               }
               className="text-[0.625rem] px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-current/8 cursor-pointer transition-opacity"
             >
-              {allProjectsCollapsed ? "▾ 展开全部长任务" : "▸ 折叠全部长任务"}
+              {allProjectsCollapsed ? "▾ 展开全部明细" : "▸ 折叠全部明细"}
             </button>
           )}
           <button
@@ -617,9 +647,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
             const topicFoldKey = `${ymd}:${bucket.key}`;
             const isTopicFolded = Boolean(collapsedTopics[topicFoldKey]);
             const bucketProjectIds = bucket.items.map((g) => g.projectId);
-            const bucketTasksAllFolded = bucketProjectIds.every((pid) =>
-              Boolean(collapsedProjectMap[`${ymd}:${pid}`])
-            );
+            const bucketTasksAllFolded = bucketProjectIds.every((pid) => isProjectFolded(pid));
 
             let tpDone = 0;
             let tpDoing = 0;

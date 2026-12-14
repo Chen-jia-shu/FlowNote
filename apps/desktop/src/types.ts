@@ -254,8 +254,22 @@ export interface AppSettings {
   navLayoutMode?: NavLayoutMode;
   /** Left sidebar width preset ("compact" | "normal" | "wide") */
   sidebarWidth?: SidebarWidthMode;
-  /** Optional OpenAI-compatible AI API settings for weekly report polishing (stored locally only) */
+  /** Optional OpenAI-compatible AI API settings (active slot synced with aiProviderConfigs / aiCustomProfiles) */
   aiApi?: AiApiConfig;
+  /** Per-provider remembered API credentials/models so switching providers never overwrites or leaks keys */
+  aiProviderConfigs?: Partial<Record<BuiltInAiProvider, AiProviderSlot>>;
+  /** Named custom OpenAI-compatible profiles (e.g. OpenRouter, Gemini relay, lab vLLM) */
+  aiCustomProfiles?: AiCustomProfile[];
+  /** Currently selected custom profile ID when aiApi.provider === "custom" */
+  aiActiveCustomProfileId?: string;
+  /** Persisted explicitly expanded project groups inside Time Flow's compact Daily Footprint (`${ymd}:${projectId}` -> true) */
+  expandedFootprintProjects?: Record<string, boolean>;
+  /** Word-like smooth gliding text caret across outlines & Markdown note editors (default true) */
+  smoothCaret?: boolean;
+  /** Persisted split-pane left editor ratio in ProjectNotesEditor (0.25 - 0.75, default 0.5) */
+  notesSplitRatio?: number;
+  /** Auto-refresh interval in minutes for header geolocation coordinates (1 | 3 | 10 | 0=manual, default 3) */
+  geoRefreshMinutes?: number;
   /** Local save timestamp ("YYYY-MM-DD HH:mm") per daily note date so UI can display snapshot cutoff & post-cutoff progress */
   dailyNoteSavedAt?: Record<string, string>;
   /** When true (default), clicking back onto FlowNote main window or pressing Esc closes Settings; when false, Settings stays pinned open until manually closed */
@@ -272,11 +286,92 @@ export interface AppSettings {
   memoAiCustomPrompt?: string;
 }
 
-export interface AiApiConfig {
-  provider: "zhipu" | "siliconflow" | "ollama" | "deepseek" | "qwen" | "kimi" | "openai" | "custom";
+export type BuiltInAiProvider =
+  | "zhipu"
+  | "siliconflow"
+  | "ollama"
+  | "deepseek"
+  | "qwen"
+  | "kimi"
+  | "openai";
+
+export type AiProviderId = BuiltInAiProvider | "custom";
+
+export interface AiProviderSlot {
   baseUrl: string;
   apiKey: string;
   model: string;
+}
+
+export interface AiCustomProfile {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+export interface AiApiConfig {
+  provider: AiProviderId;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+export interface SnippetItem {
+  id: string;
+  title?: string;
+  content: string;
+  category: string;
+  tagColor?: string;
+  pinned?: boolean;
+  masked?: boolean;
+  useCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TaskRunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled" | "unknown";
+export type TaskArtifactStatus = "complete" | "partial" | "missing" | "unknown";
+
+export interface TaskRunAttempt {
+  attemptId: string;
+  jobId?: string;
+  scheduler?: string;
+  cluster?: string;
+  startedAt?: string;
+  endedAt?: string;
+  occurredDate: string;
+  status: TaskRunStatus;
+  artifactStatus: TaskArtifactStatus;
+  summary?: string;
+  failureReason?: string;
+  receipt?: string;
+  continuedFromAttemptId?: string;
+  sourceText?: string;
+  idempotencyKey?: string;
+  recordedAt: string;
+  recordedAtMs: number;
+}
+
+export interface TaskLineRevision {
+  date: string;
+  ts: string;
+  text: string;
+  recordedAtMs: number;
+}
+
+export interface TaskLineRunRecord {
+  projectId: string;
+  lineId: string;
+  currentAttemptId?: string;
+  attempts: TaskRunAttempt[];
+  revisions?: TaskLineRevision[];
+}
+
+export interface TaskRunLedger {
+  schemaVersion: 1;
+  byLine: Record<string, TaskLineRunRecord>;
 }
 
 export type TreeGuideStyle = "rounded" | "minimal" | "classic" | "off";

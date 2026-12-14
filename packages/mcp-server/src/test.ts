@@ -2088,4 +2088,369 @@ test("v2.7.22: project/topic structure management tools (create_topic, create_pr
   }
 });
 
+test("v2.8.0 Issue 1: bare chapter numbers (3.1, 4.4, **3.1**, 3.1.2) never fabricate dates; valid explicit/timed/CN headings work; v2->v3 index upgrade prunes 7 bogus dates without user deletions", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v280-i1-"));
+  const prevRo = process.env.FLOWNOTE_READONLY;
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "p_date_fixture";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    const editMs = new Date("2026-12-10T11:00:00+08:00");
+
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 章节号与日期边界测试",
+        "<!-- project-meta: created=2026-12-10T08:00 updated=2026-12-10T11:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [ ] 基础任务 <!-- id:l_base --> <!-- created:2026-12-10 08:00 -->",
+        "",
+        "<!-- flownote:notes-start -->",
+        "## 任务笔记",
+        "",
+        "### 3.1 各体系关键激子态编号对比",
+        "### **3.2** 加粗章节号",
+        "### 3.3 另一节",
+        "### 4.1 计算与分析主线",
+        "### 4.2 光谱后处理",
+        "### 4.3 参数灵敏度",
+        "### 4.4 结论汇总",
+        "### 3.1.2 多级编号",
+        "### 2026-02-30 无效日历日期",
+        "### 2026-12-10 10:13｜手工补录的真实进展",
+        "### 12.09 09:40 旧式带时分补记",
+        "### 12月8日 阶段小记",
+        "",
+        "```md",
+        "### 2026-12-07 21:13 围栏中的示例",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, editMs, editMs);
+
+    // 1. Read-only mode: zero bogus dates from 3.1..4.4, 3.1.2, 2026-02-30, or code fence
+    process.env.FLOWNOTE_READONLY = "true";
+    const roReport = store.getChangesReportSince("2026-12-08T20:39:00+08:00");
+    const roProj = roReport.items.find((x) => x.kind === "project" && x.id === projId);
+    assert.ok(roProj);
+    const dates = roProj.datedFootprintDates || [];
+    for (const bogus of [
+      "2026-03-01",
+      "2026-03-02",
+      "2026-03-03",
+      "2026-04-01",
+      "2026-04-02",
+      "2026-04-03",
+      "2026-04-04",
+      "2026-02-30",
+      "2026-12-07"
+    ]) {
+      assert.ok(!dates.includes(bogus), `Must not fabricate date ${bogus}`);
+      assert.equal(
+        store.getDayFull(bogus.replace("02-30", "03-01")).projectFootprints,
+        undefined
+      );
+    }
+    assert.ok(dates.includes("2026-12-10"), "Valid full date heading must be detected");
+    assert.ok(dates.includes("2026-12-09"), "Legacy M.D HH:mm heading must be detected");
+    assert.ok(dates.includes("2026-12-08"), "Explicit Chinese M月D日 heading must be detected");
+
+    const day10 = store.getDayFull("2026-12-10");
+    assert.equal(day10.projectFootprints?.[0]?.noteUpdate?.ts, "2026-12-10 10:13");
+    assert.equal(store.getDayFull("2026-03-01").projectFootprints, undefined);
+    assert.equal(store.getDayFull("2026-04-01").projectFootprints, undefined);
+
+    // 2. Legacy schema v2 index containing 7 bogus dates (3.1–3.3, 4.1–4.4) upgrades cleanly to v3
+    //    WITHOUT emitting any false user deletion/retraction events!
+    delete process.env.FLOWNOTE_READONLY;
+    const bogusKeys = [
+      "2026-03-01",
+      "2026-03-02",
+      "2026-03-03",
+      "2026-04-01",
+      "2026-04-02",
+      "2026-04-03",
+      "2026-04-04"
+    ];
+    const legacyByProjectDate: Record<string, any> = {};
+    for (const d of bogusKeys) {
+      legacyByProjectDate[`${projId}:${d}`] = {
+        sha256: "old_bogus_hash",
+        changedAtMs: editMs.getTime(),
+        maxStampMs: Date.parse(`${d}T00:00:00+08:00`)
+      };
+    }
+    fs.writeFileSync(
+      store.footprintDigestIndexPath,
+      JSON.stringify(
+        {
+          schemaVersion: 2,
+          byProjectDate: legacyByProjectDate,
+          projectsSeen: { [projId]: editMs.getTime() },
+          lineCreatedAt: {}
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    const upgradeReport = store.getChangesReportSince("2026-12-08T20:39:00+08:00");
+    for (const d of bogusKeys) {
+      assert.equal(
+        upgradeReport.items.find((x) => x.kind === "daily" && x.id === d),
+        undefined,
+        `Schema v2->v3 cleanup must NOT emit bogus/cleared daily entry for ${d}`
+      );
+    }
+    assert.equal(upgradeReport.deletedItems.length, 0);
+    const savedIndex = JSON.parse(fs.readFileSync(store.footprintDigestIndexPath, "utf8"));
+    assert.equal(savedIndex.schemaVersion, 3);
+    for (const d of bogusKeys) {
+      assert.equal(savedIndex.byProjectDate[`${projId}:${d}`], undefined);
+    }
+  } finally {
+    if (prevRo === undefined) delete process.env.FLOWNOTE_READONLY;
+    else process.env.FLOWNOTE_READONLY = prevRo;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v2.8.0 Issue 2: renaming parent heading, project title, or reordering siblings never re-emits historical daily footprints; real edits emit stable eventId/version/changeType", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v280-i2-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "p_delta_fixture";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    const oldTime = new Date("2026-11-28T08:00:00+08:00");
+    const sinceIso = "2026-12-08T20:39:00+08:00";
+    const renameTime = new Date("2026-12-10T14:00:00+08:00");
+    const backfillTime = new Date("2026-12-10T15:00:00+08:00");
+
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 原始项目名称",
+        "<!-- project-meta: created=2026-11-25T09:00 updated=2026-11-28T08:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- 原小节",
+        "  - [x] 旧任务A <!-- id:l_snapshot --> <!-- created:2026-11-26 09:00 --> <!-- done:2026-11-27 17:01 -->",
+        "  - [x] 旧任务B <!-- id:l_snapshot_b --> <!-- created:2026-11-26 09:05 --> <!-- done:2026-11-27 17:20 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, oldTime, oldTime);
+
+    // Establish baseline
+    const baseline = store.getChangesReportSince(sinceIso);
+    assert.equal(baseline.items.find((x) => x.kind === "daily" && x.id === "2026-11-27"), undefined);
+
+    // Rename parent section, rename project title, AND swap sibling order — keep task IDs/text/done timestamps intact
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 改名后的项目名称",
+        "<!-- project-meta: created=2026-11-25T09:00 updated=2026-12-10T14:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- 重命名后的新小节",
+        "  - [x] 旧任务B <!-- id:l_snapshot_b --> <!-- created:2026-11-26 09:05 --> <!-- done:2026-11-27 17:20 -->",
+        "  - [x] 旧任务A <!-- id:l_snapshot --> <!-- created:2026-11-26 09:00 --> <!-- done:2026-11-27 17:01 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, renameTime, renameTime);
+
+    // Query twice with the same cursor: project change is returned, but 2026-11-27 MUST NOT re-emit!
+    for (let pass = 0; pass < 2; pass++) {
+      const r = store.getChangesReportSince(sinceIso);
+      assert.ok(r.items.some((x) => x.kind === "project" && x.id === projId));
+      assert.equal(
+        r.items.find((x) => x.kind === "daily" && x.id === "2026-11-27"),
+        undefined,
+        `Pass ${pass + 1}: renaming parent/project or reordering siblings MUST NOT re-emit 2026-11-27`
+      );
+    }
+
+    // Now genuinely backfill an older completed task on 2026-11-26 -> MUST emit with structured event delta
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 改名后的项目名称",
+        "<!-- project-meta: created=2026-11-25T09:00 updated=2026-12-10T15:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- 重命名后的新小节",
+        "  - [x] 旧任务B <!-- id:l_snapshot_b --> <!-- created:2026-11-26 09:05 --> <!-- done:2026-11-27 17:20 -->",
+        "  - [x] 旧任务A <!-- id:l_snapshot --> <!-- created:2026-11-26 09:00 --> <!-- done:2026-11-27 17:01 -->",
+        "  - [x] 补记的真实旧进展 <!-- id:l_backfill --> <!-- done:2026-11-26 16:30 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, backfillTime, backfillTime);
+
+    const inc1 = store.getChangesReportSince(sinceIso);
+    const inc2 = new FlowNoteStore(tmpDir).getChangesReportSince(sinceIso); // simulate MCP restart
+    const d26_1 = inc1.items.find((x) => x.kind === "daily" && x.id === "2026-11-26");
+    const d26_2 = inc2.items.find((x) => x.kind === "daily" && x.id === "2026-11-26");
+    assert.ok(d26_1 && d26_2);
+    assert.equal(d26_1.eventDate, "2026-11-26");
+    assert.equal(d26_1.occurredAt, "2026-11-26 16:30");
+    assert.ok(d26_1.detectedAt);
+    assert.equal(d26_1.events?.[0]?.eventId, `task:${projId}:l_backfill`);
+    assert.equal(d26_1.events?.[0]?.changeType, "added");
+    assert.equal(d26_1.events?.[0]?.version, 1);
+    // Restart / repeat query preserves identical eventId & version for external deduplication
+    assert.deepEqual(d26_1.events, d26_2.events);
+    // Advancing checkpoint past detectedAt clears already-acknowledged event
+    const nextCursor = new Date(Date.parse(d26_1.detectedAt!) + 1000).toISOString();
+    const afterAck = store.getChangesReportSince(nextCursor);
+    assert.equal(afterAck.items.find((x) => x.kind === "daily" && x.id === "2026-11-26"), undefined);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v2.8.0 Issue 3: job resubmission preserves prior run attempt (106713 -> 107038), protects Markdown-only historical date, deduplicates retries, and survives checkbox/title edits", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v280-i3-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "p_retry_fixture";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+
+    // 1. Markdown-only legacy task (NO persisted footprints.json snapshot!)
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 激子态密度计算",
+        "<!-- project-meta: created=2026-12-09T09:00 updated=2026-12-10T10:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [-] S4 #156，作业 106713 <!-- id:l_retry_test --> <!-- created:2026-12-10 09:00 --> <!-- doing:2026-12-10 09:30 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    const dec10Before = store.getDayFull("2026-12-10");
+    assert.ok(dec10Before.projectFootprints?.[0]?.items[0]?.label.includes("106713"));
+
+    // Record initial run 106713 on 2026-12-10
+    const run1 = store.recordTaskRun(projId, {
+      lineId: "l_retry_test",
+      jobId: "106713",
+      cluster: "huadong-B",
+      scheduler: "slurm",
+      startedAt: "2026-12-10 09:30",
+      occurredDate: "2026-12-10",
+      status: "running",
+      artifactStatus: "unknown",
+      idempotencyKey: "sub:l_retry_test:106713"
+    });
+    assert.equal(run1.deduplicated, false);
+
+    // 2. On 2026-12-11, 106713 fails (electron done, hole write failed) & resubmits 107038 atomically!
+    const run2 = store.recordTaskRun(projId, {
+      lineId: "l_retry_test",
+      jobId: "107038",
+      cluster: "huadong-B",
+      scheduler: "slurm",
+      startedAt: "2026-12-11 10:15",
+      occurredDate: "2026-12-11",
+      status: "queued",
+      artifactStatus: "unknown",
+      summary: "排队重提空穴段",
+      idempotencyKey: "sub:l_retry_test:107038",
+      updateLineText: "S4 #156，作业 107038",
+      previousRunUpdate: {
+        status: "failed",
+        artifactStatus: "partial",
+        endedAt: "2026-12-11 09:50",
+        failureReason: "空穴写出失败",
+        summary: "电子段产物可用，空穴缺失",
+        receipt: "logs/slurm-106713.out"
+      }
+    });
+    assert.equal(run2.deduplicated, false);
+    assert.equal(run2.attempts.length, 2);
+    assert.equal(run2.attempts[0].jobId, "106713");
+    assert.equal(run2.attempts[0].status, "failed");
+    assert.equal(run2.attempts[0].artifactStatus, "partial");
+    assert.equal(run2.attempts[0].failureReason, "空穴写出失败");
+    assert.equal(run2.attempts[1].jobId, "107038");
+    assert.equal(run2.attempts[1].status, "queued");
+    assert.equal(run2.attempts[1].continuedFromAttemptId, run1.attempt.attemptId);
+
+    // 3. Retry the exact same submission request after restart -> idempotent deduplication!
+    const storeRestarted = new FlowNoteStore(tmpDir);
+    const run2Dup = storeRestarted.recordTaskRun(projId, {
+      lineId: "l_retry_test",
+      jobId: "107038",
+      occurredDate: "2026-12-11",
+      status: "queued",
+      idempotencyKey: "sub:l_retry_test:107038"
+    });
+    assert.equal(run2Dup.deduplicated, true);
+    assert.equal(run2Dup.attempts.length, 2);
+    assert.equal(run2Dup.currentAttemptId, run2.attempt.attemptId);
+
+    // 4. Query Dec 10 and Dec 11: Dec 10 STILL preserves 106713 (NOT overwritten by 107038!),
+    //    while Dec 11 shows the 107038 resubmission!
+    const dec10After = storeRestarted.getDayFull("2026-12-10");
+    const dec10Item = dec10After.projectFootprints?.[0]?.items.find((i) => i.lineId === "l_retry_test");
+    assert.ok(dec10Item, "Dec 10 must retain l_retry_test");
+    assert.ok(dec10Item.label.includes("106713"), `Expected 106713 preserved on Dec 10, got: ${dec10Item.label}`);
+    assert.ok(!dec10Item.label.includes("107038"), "107038 must NOT bleed backward into Dec 10");
+    assert.equal(dec10Item.runs?.[0]?.jobId, "106713");
+
+    const dec11After = storeRestarted.getDayFull("2026-12-11");
+    const dec11Item = dec11After.projectFootprints?.[0]?.items.find((i) => i.lineId === "l_retry_test");
+    assert.ok(dec11Item, "Dec 11 must surface the 107038 resubmission");
+    assert.equal(dec11Item.runs?.[0]?.jobId, "107038");
+
+    // 5. Plain-text updateProjectItem edit (e.g. checking off or renaming title) preserves both historical runs!
+    storeRestarted.updateProjectItem(projId, {
+      lineId: "l_retry_test",
+      newText: "S4 #156（最终重命名标题），作业 107038",
+      status: "done"
+    });
+    const runsAfterEdit = storeRestarted.getProjectTaskRuns(projId);
+    const recAfter = runsAfterEdit.lines.find((r) => r.lineId === "l_retry_test");
+    assert.equal(recAfter?.attempts.length, 2);
+    assert.equal(recAfter?.attempts[0].jobId, "106713");
+    assert.equal(recAfter?.attempts[0].artifactStatus, "partial");
+    assert.equal(recAfter?.attempts[1].jobId, "107038");
+
+    // 6. Plain-text-only updateProjectItem on another legacy Markdown-only line also preserves Dec 10 wording!
+    const legacyLineId = "l_plain_legacy";
+    const curRaw = fs.readFileSync(projPath, "utf8");
+    fs.writeFileSync(
+      projPath,
+      curRaw.replace(
+        "## 任务大纲\n",
+        `## 任务大纲\n- [-] S3 #88，作业 106500 <!-- id:${legacyLineId} --> <!-- doing:2026-12-10 11:00 -->\n`
+      ),
+      "utf8"
+    );
+    storeRestarted.updateProjectItem(projId, {
+      lineId: legacyLineId,
+      newText: "S3 #88，作业 107999"
+    });
+    const dec10Legacy = storeRestarted
+      .getDayFull("2026-12-10")
+      .projectFootprints?.[0]?.items.find((i) => i.lineId === legacyLineId);
+    assert.ok(dec10Legacy?.label.includes("106500"), "Plain-text cross-day edit must protect Dec 10's 106500");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 

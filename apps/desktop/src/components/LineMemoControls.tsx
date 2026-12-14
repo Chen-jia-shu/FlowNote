@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
   LineMemoLogEntry,
@@ -15,6 +15,7 @@ import {
   getLineMemoPreviewText,
   hasLineMemo
 } from "../lineMemoUtils";
+import { renderResearchMarkdown } from "../markdownRender";
 import { ProjectNotesEditor } from "./ProjectNotesEditor";
 
 export interface LineMemoPatch {
@@ -30,6 +31,7 @@ interface LineMemoBadgeProps {
   isOpen: boolean;
   accentColor: string;
   bgIsLight: boolean;
+  flowNoteDir?: string;
   onToggle: () => void;
   /** Keep hover-peek aligned cleanly inside narrow cards */
   peekAlign?: "left" | "right";
@@ -41,18 +43,42 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
   isOpen,
   accentColor,
   bgIsLight,
+  flowNoteDir,
   onToggle,
   peekAlign = "left"
 }) => {
   const [hovered, setHovered] = useState(false);
+  const [peekPos, setPeekPos] = useState<{ left: number; top: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
   const hasMemo = hasLineMemo(line);
   const preview = hasMemo ? getLineMemoPreviewText(line, contentStyle) : "";
+  const fullMarkdown = hasMemo ? getLineMemoFullMarkdown(line) : "";
+  const renderedPeekHtml = useMemo(() => {
+    if (!hovered || isOpen || !fullMarkdown) return "";
+    // Truncate extremely long markdown for fast hover peek
+    const snippet = fullMarkdown.length > 1200 ? `${fullMarkdown.slice(0, 1200)}\n\n…` : fullMarkdown;
+    return renderResearchMarkdown(snippet, flowNoteDir);
+  }, [hovered, isOpen, fullMarkdown, flowNoteDir]);
   const count = countLineMemoEntries(line, contentStyle);
+
+  useLayoutEffect(() => {
+    if (!hovered || isOpen || !btnRef.current) return;
+    const rect = btnRef.current.getBoundingClientRect();
+    const peekW = Math.min(320, window.innerWidth - 20);
+    const estH = 220;
+    const rawLeft = peekAlign === "right" ? rect.right - peekW : rect.left;
+    const left = Math.max(10, Math.min(window.innerWidth - peekW - 10, rawLeft));
+    const showAbove = rect.bottom + 8 + estH > window.innerHeight - 10 && rect.top > estH + 16;
+    const top = showAbove ? Math.max(10, rect.top - estH - 6) : Math.min(window.innerHeight - 80, rect.bottom + 6);
+    setPeekPos({ left, top });
+  }, [hovered, isOpen, peekAlign]);
 
   if (!hasMemo) {
     return (
       <button
+        ref={btnRef}
         type="button"
+        data-memo-anchor-id={line.id}
         onMouseDown={(e) => e.preventDefault()}
         onClick={(e) => {
           e.stopPropagation();
@@ -75,7 +101,9 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
       onMouseLeave={() => setHovered(false)}
     >
       <button
+        ref={btnRef}
         type="button"
+        data-memo-anchor-id={line.id}
         onMouseDown={(e) => e.preventDefault()}
         onClick={(e) => {
           e.stopPropagation();
@@ -94,26 +122,36 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
         <span>{label}</span>
       </button>
 
-      {hovered && !isOpen && preview && (
-        <div
-          className={`pointer-events-none absolute ${
-            peekAlign === "right" ? "right-0" : "left-0"
-          } top-full mt-1.5 z-40 w-[17.5rem] max-w-[78vw] rounded-xl border p-2.5 shadow-xl text-[0.71875rem] leading-relaxed`}
-          style={{
-            backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
-            borderColor: hexToRgba(accentColor, 0.35),
-            color: bgIsLight ? "#2b2926" : "#e6e3dc"
-          }}
-        >
+      {hovered && !isOpen && (renderedPeekHtml || preview) && peekPos &&
+        createPortal(
           <div
-            className="text-[0.625rem] font-medium mb-1 opacity-75"
-            style={{ color: bgIsLight ? accentColor : undefined }}
+            className="pointer-events-none fixed z-[86] w-[20rem] max-w-[calc(100vw-20px)] max-h-[15rem] overflow-hidden rounded-xl border p-2.5 shadow-2xl text-[0.71875rem] leading-relaxed font-ui"
+            style={{
+              left: `${peekPos.left}px`,
+              top: `${peekPos.top}px`,
+              backgroundColor: bgIsLight ? "#fffdf8" : "#22262e",
+              borderColor: hexToRgba(accentColor, 0.38),
+              color: bgIsLight ? "#2b2926" : "#e6e3dc"
+            }}
           >
-            ✎ 随记速览（点击展开 · 右上角可 ⤢ 专注编辑）
-          </div>
-          <div className="line-clamp-4 break-words whitespace-pre-wrap">{preview}</div>
-        </div>
-      )}
+            <div
+              className="text-[0.625rem] font-medium mb-1 opacity-75 flex items-center justify-between"
+              style={{ color: bgIsLight ? accentColor : undefined }}
+            >
+              <span>✎ 随记速览</span>
+              <span className="opacity-65">点击展开 · 可自由拖动</span>
+            </div>
+            {renderedPeekHtml ? (
+              <div
+                className="research-md text-[0.71875rem] leading-relaxed max-h-[11.5rem] overflow-hidden break-words [&_p]:my-0.5 [&_h1]:text-xs [&_h2]:text-xs [&_h3]:text-[0.71875rem] [&_img]:max-h-28 [&_img]:w-auto [&_img]:rounded-md [&_img]:object-contain [&_img]:my-1 [&_pre]:text-[0.625rem] [&_pre]:p-1.5 [&_pre]:my-1 [&_ul]:my-0.5 [&_ol]:my-0.5"
+                dangerouslySetInnerHTML={{ __html: renderedPeekHtml }}
+              />
+            ) : (
+              <div className="line-clamp-5 break-words whitespace-pre-wrap">{preview}</div>
+            )}
+          </div>,
+          document.body
+        )}
     </span>
   );
 };
@@ -182,23 +220,69 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
   onClose
 }) => {
   const [draftLog, setDraftLog] = useState("");
-  const [flipUp, setFlipUp] = useState(false);
+  const [popoverPos, setPopoverPos] = useState<{ left: number; top: number } | null>(null);
+  const [draggingPopover, setDraggingPopover] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const logInputRef = useRef<HTMLInputElement>(null);
+  const draggedManuallyRef = useRef(false);
 
-  useEffect(() => {
+  // Anchor floating popover directly beside the clicked `✎ 随记` button (viewport-clamped)
+  useLayoutEffect(() => {
     if (variant !== "popover") {
-      setFlipUp(false);
+      setPopoverPos(null);
+      draggedManuallyRef.current = false;
       return;
     }
-    window.requestAnimationFrame(() => {
-      const rect = cardRef.current?.getBoundingClientRect();
-      if (rect && rect.bottom > window.innerHeight - 16 && rect.top > 220) {
-        setFlipUp(true);
+    draggedManuallyRef.current = false;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const cardW = Math.min(352, vw - 16);
+    const estH = 230;
+    const anchor = document.querySelector<HTMLElement>(
+      `[data-memo-anchor-id="${CSS.escape(line.id)}"]`
+    );
+    if (anchor) {
+      const r = anchor.getBoundingClientRect();
+      const preferredLeft =
+        popoverAlign === "left"
+          ? r.left
+          : r.left + cardW <= vw - 12
+            ? r.left
+            : r.right - cardW;
+      const left = Math.max(8, Math.min(vw - cardW - 8, preferredLeft));
+      const fitsBelow = r.bottom + 8 + estH <= vh - 8;
+      const top = fitsBelow
+        ? r.bottom + 6
+        : Math.max(8, Math.min(vh - estH - 8, r.top - estH - 6));
+      setPopoverPos({ left, top });
+    } else {
+      setPopoverPos({
+        left: Math.max(8, Math.round((vw - cardW) / 2)),
+        top: Math.max(48, Math.round((vh - estH) / 2))
+      });
+    }
+  }, [variant, line.id, popoverAlign]);
+
+  // Refine bottom clamp once actual popover height is painted (unless user already dragged it)
+  useEffect(() => {
+    if (variant !== "popover" || !popoverPos || draggedManuallyRef.current) return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = cardRef.current;
+      if (!el || draggedManuallyRef.current) return;
+      const rect = el.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      let nextLeft = popoverPos.left;
+      let nextTop = popoverPos.top;
+      if (rect.right > vw - 8) nextLeft = Math.max(8, vw - rect.width - 8);
+      if (rect.bottom > vh - 8) nextTop = Math.max(8, vh - rect.height - 8);
+      if (nextLeft !== popoverPos.left || nextTop !== popoverPos.top) {
+        setPopoverPos({ left: nextLeft, top: nextTop });
       }
     });
-  }, [variant, line.id]);
+    return () => window.cancelAnimationFrame(raf);
+  }, [variant, popoverPos]);
 
   useEffect(() => {
     window.requestAnimationFrame(() => {
@@ -214,9 +298,10 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
   useEffect(() => {
     if (variant !== "popover") return;
     const onDown = (e: MouseEvent) => {
-      if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
-        onClose();
-      }
+      const target = e.target as HTMLElement | null;
+      if (cardRef.current && cardRef.current.contains(target)) return;
+      if (target?.closest(`[data-memo-anchor-id="${CSS.escape(line.id)}"]`)) return;
+      onClose();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -230,7 +315,37 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [variant, onClose]);
+  }, [variant, line.id, onClose]);
+
+  const handleStartPopoverDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (variant !== "popover" || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, textarea")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const baseLeft = popoverPos?.left ?? 24;
+    const baseTop = popoverPos?.top ?? 64;
+    draggedManuallyRef.current = true;
+    setDraggingPopover(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const w = cardRef.current?.offsetWidth || 340;
+      const nextLeft = Math.max(8, Math.min(vw - Math.min(w, 120), baseLeft + (ev.clientX - startX)));
+      const nextTop = Math.max(8, Math.min(vh - 48, baseTop + (ev.clientY - startY)));
+      setPopoverPos({ left: nextLeft, top: nextTop });
+    };
+    const onUp = () => {
+      setDraggingPopover(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   const logs = line.memoLogs || [];
   const freeText = line.memo || "";
@@ -299,8 +414,15 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
         color: bgIsLight ? "#2b2926" : "#e6e3dc"
       }}
     >
-      <div className="flex items-center justify-between gap-2 text-[0.6875rem] select-none">
+      <div
+        onPointerDown={variant === "popover" ? handleStartPopoverDrag : undefined}
+        title={variant === "popover" ? "按住标题栏可自由拖动浮窗位置" : undefined}
+        className={`flex items-center justify-between gap-2 text-[0.6875rem] select-none ${
+          variant === "popover" ? (draggingPopover ? "cursor-grabbing" : "cursor-grab") : ""
+        }`}
+      >
         <span className="font-medium inline-flex items-center gap-1" style={{ color: bgIsLight ? accentColor : undefined }}>
+          {variant === "popover" && <span className="opacity-45 text-[0.625rem]">⋮⋮</span>}
           <span>✎</span>
           <span>{contentStyle === "timeline" ? `随记（${logs.length} 条）` : "随记"}</span>
         </span>
@@ -381,10 +503,10 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
             </div>
           )}
           <div className="flex items-center justify-between text-[0.625rem] opacity-45 select-none">
-            <span>支持 Markdown · 点「⤢ 专注」可分屏/公式/贴图</span>
+            <span>支持 Markdown · 点「⤢ 专注」可实时预览/公式/贴图</span>
             {line.memoUpdatedAt && (
               <span title={`隐藏时间戳：创建 ${line.memoCreatedAt || line.memoUpdatedAt} · 更新 ${line.memoUpdatedAt}`}>
-                隐藏时间戳已记录
+                已记录时间戳
               </span>
             )}
           </div>
@@ -470,14 +592,18 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
   );
 
   if (variant === "popover") {
-    return (
+    if (!popoverPos) return null;
+    return createPortal(
       <div
-        className={`absolute ${popoverAlign === "left" ? "left-0" : "right-1"} ${
-          flipUp ? "bottom-full mb-1" : "top-full mt-1"
-        } z-40 w-[21.25rem] max-w-[88vw] rounded-xl shadow-2xl`}
+        className="fixed z-[88] w-[22rem] max-w-[calc(100vw-16px)] rounded-xl shadow-2xl"
+        style={{
+          left: `${popoverPos.left}px`,
+          top: `${popoverPos.top}px`
+        }}
       >
         {innerCard}
-      </div>
+      </div>,
+      document.body
     );
   }
 
@@ -495,6 +621,9 @@ interface LineMemoFocusModalProps {
   bgIsLight: boolean;
   firstLineIndent?: boolean;
   onToggleFirstLineIndent?: () => void;
+  splitRatio?: number;
+  onSplitRatioChange?: (ratio: number) => void;
+  onSaveSnippet?: (text: string) => void;
   onUpdateMemo: (patch: LineMemoPatch) => void;
   onClose: () => void;
 }
@@ -510,10 +639,22 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
   bgIsLight,
   firstLineIndent = false,
   onToggleFirstLineIndent,
+  splitRatio,
+  onSplitRatioChange,
+  onSaveSnippet,
   onUpdateMemo,
   onClose
 }) => {
   const [timelineFocusMode, setTimelineFocusMode] = useState<"tab" | "merged">("tab");
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [modalSize, setModalSize] = useState<{ w: number; h: number }>(() => {
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1000;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 740;
+    return {
+      w: Math.max(460, Math.min(920, vw - 36)),
+      h: Math.max(380, Math.min(680, Math.round(vh * 0.86)))
+    };
+  });
   const logs = line.memoLogs || [];
   const [selectedLogId, setSelectedLogId] = useState<string | null>(
     initialLogId || (logs.length > 0 ? logs[logs.length - 1].id : null)
@@ -538,6 +679,39 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  const startResize = (
+    e: React.PointerEvent,
+    dir: { dx: -1 | 0 | 1; dy: -1 | 0 | 1 }
+  ) => {
+    if (isFullscreen || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initW = modalSize.w;
+    const initH = modalSize.h;
+    const onMove = (ev: PointerEvent) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      // Since modal is centered, dragging an edge expands symmetrically by 2*delta
+      const nextW =
+        dir.dx !== 0
+          ? Math.max(420, Math.min(vw - 16, Math.round(initW + (ev.clientX - startX) * dir.dx * 2)))
+          : initW;
+      const nextH =
+        dir.dy !== 0
+          ? Math.max(340, Math.min(vh - 16, Math.round(initH + (ev.clientY - startY) * dir.dy * 2)))
+          : initH;
+      setModalSize({ w: nextW, h: nextH });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   const lineTitle = stripHtml(line.html).trim() || "（未命名条目）";
   const isTimeline = contentStyle === "timeline";
@@ -634,24 +808,46 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
 
   const modalNode = (
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-6"
+      className={`fixed inset-0 z-[90] flex items-center justify-center ${
+        isFullscreen ? "p-1.5" : "p-2 sm:p-4"
+      }`}
       style={{ backgroundColor: "rgba(15, 20, 24, 0.48)", backdropFilter: "blur(5px)" }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="w-full max-w-4xl max-h-[88vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col font-ui"
+        className={`relative border shadow-2xl overflow-hidden flex flex-col font-ui ${
+          isFullscreen ? "w-full h-full rounded-xl" : "rounded-2xl max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)]"
+        }`}
         style={{
+          width: isFullscreen ? "100%" : `${modalSize.w}px`,
+          height: isFullscreen ? "100%" : `${modalSize.h}px`,
           backgroundColor: bgIsLight ? "#faf8f3" : "#1c1f26",
           color: bgIsLight ? "#2b2926" : "#e6e3dc",
           borderColor: hexToRgba(accentColor, 0.35)
         }}
         onMouseDown={(e) => e.stopPropagation()}
       >
+        {/* Edge & Corner Resize Handles (when not fullscreen) */}
+        {!isFullscreen && (
+          <>
+            <div onPointerDown={(e) => startResize(e, { dx: -1, dy: 0 })} className="absolute left-0 top-3 bottom-3 w-1.5 z-30 cursor-ew-resize" />
+            <div onPointerDown={(e) => startResize(e, { dx: 1, dy: 0 })} className="absolute right-0 top-3 bottom-3 w-1.5 z-30 cursor-ew-resize" />
+            <div onPointerDown={(e) => startResize(e, { dx: 0, dy: -1 })} className="absolute top-0 left-3 right-3 h-1.5 z-30 cursor-ns-resize" />
+            <div onPointerDown={(e) => startResize(e, { dx: 0, dy: 1 })} className="absolute bottom-0 left-3 right-3 h-1.5 z-30 cursor-ns-resize" />
+            <div onPointerDown={(e) => startResize(e, { dx: 1, dy: 1 })} className="absolute right-0 bottom-0 w-3.5 h-3.5 z-40 cursor-nwse-resize" title="拖动调节专注窗大小" />
+            <div onPointerDown={(e) => startResize(e, { dx: -1, dy: 1 })} className="absolute left-0 bottom-0 w-3.5 h-3.5 z-40 cursor-nesw-resize" title="拖动调节专注窗大小" />
+            <div onPointerDown={(e) => startResize(e, { dx: 1, dy: -1 })} className="absolute right-0 top-0 w-3.5 h-3.5 z-40 cursor-nesw-resize" />
+            <div onPointerDown={(e) => startResize(e, { dx: -1, dy: -1 })} className="absolute left-0 top-0 w-3.5 h-3.5 z-40 cursor-nwse-resize" />
+          </>
+        )}
+
         {/* Header with outline breadcrumb */}
         <div
-          className="px-4 py-3 border-b flex items-start justify-between gap-3 shrink-0"
+          onDoubleClick={() => setIsFullscreen((v) => !v)}
+          title="双击标题栏切换全屏 / 还原"
+          className="px-4 py-3 border-b flex items-start justify-between gap-3 shrink-0 select-none"
           style={{
             borderColor: bgIsLight ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.10)",
             backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.08 : 0.14)
@@ -671,16 +867,26 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
                 </React.Fragment>
               ))}
             </div>
-            <div className="text-[0.9375rem] font-semibold leading-snug break-words">{lineTitle}</div>
+            <div className="text-[0.9375rem] font-semibold leading-snug break-words select-text">{lineTitle}</div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1 rounded-lg border border-current/20 text-xs font-medium hover:bg-current/10 cursor-pointer shrink-0"
-          >
-            完成 (Esc)
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsFullscreen((v) => !v)}
+              title={isFullscreen ? "还原专注窗口大小" : "一键全屏写作（也可拖动边缘自由缩放）"}
+              className="px-2.5 py-1 rounded-lg border border-current/20 text-xs font-medium hover:bg-current/10 cursor-pointer"
+            >
+              {isFullscreen ? "⤡ 还原" : "⤢ 全屏"}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-1 rounded-lg border border-current/20 text-xs font-medium hover:bg-current/10 cursor-pointer"
+            >
+              完成 (Esc)
+            </button>
+          </div>
         </div>
 
         {/* Optional Timeline Strip when in timeline mode */}
@@ -768,10 +974,13 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
             onToggleFocusMode={onClose}
             firstLineIndent={firstLineIndent}
             onToggleFirstLineIndent={onToggleFirstLineIndent}
+            splitRatio={splitRatio}
+            onSplitRatioChange={onSplitRatioChange}
+            onSaveSnippet={onSaveSnippet}
             disableCollapse={true}
             hideFocusToggle={true}
             titleLabel="随记正文"
-            placeholder="像任务笔记一样自由记录要点、对比表格、代码块、LaTeX 公式或 Ctrl+V 粘贴图片…"
+            placeholder="像任务笔记一样自由记录要点、对比表格、代码块、LaTeX 公式、附件脚本或 Ctrl+V 粘贴图片…"
             onExportProjectMd={() => {
               const md = getLineMemoFullMarkdown(line);
               if (md) copyTextToClipboard(md);
@@ -785,7 +994,7 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
           style={{ borderColor: bgIsLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.08)" }}
         >
           <span>{hiddenMetaText}</span>
-          <span>图片自动存入 .flownote/assets · 汇入任务笔记无缝保留</span>
+          <span>可拖动边缘缩放窗口 · 附件与图片自动存入 .flownote/assets</span>
         </div>
       </div>
     </div>
