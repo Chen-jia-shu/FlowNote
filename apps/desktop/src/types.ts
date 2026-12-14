@@ -284,6 +284,12 @@ export interface AppSettings {
   memoContentStyle?: MemoContentStyle;
   /** Optional custom extra instruction appended to universal AI memo summarization prompts */
   memoAiCustomPrompt?: string;
+  /** Periodically check GitHub Releases for new FlowNote versions (default true) */
+  autoCheckUpdates?: boolean;
+  /** Version tag the user chose to skip update prompts for */
+  ignoredUpdateVersion?: string;
+  /** Last app version whose post-update "What's New" modal the user has seen */
+  lastSeenAppVersion?: string;
 }
 
 export type BuiltInAiProvider =

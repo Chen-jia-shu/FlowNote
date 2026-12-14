@@ -229,6 +229,15 @@ import {
 import { SmoothCaretController } from "./components/SmoothCaret";
 import { SnippetClipboardPanel, useLastEditableInserter } from "./components/SnippetClipboardPanel";
 import { buildOutlineBreadcrumb } from "./lineMemoUtils";
+import {
+  getAppVersion,
+  listenInsertSnippetText,
+  openSnippetsWindow
+} from "./storage";
+import { ScopedUndoManager } from "./undoHistory";
+import { UndoRedoToolbar } from "./components/UndoRedoToolbar";
+import { getReleaseNotesForVersion } from "./releaseNotes";
+import { NewVersionPromptModal, WhatsNewModal } from "./components/UpdateNotificationModal";
 
 export default function App() {
   const [todayYMD, setTodayYMD] = useState<string>(() => getTodayYMD());
@@ -239,9 +248,23 @@ export default function App() {
   const [selectedDailyNoteYmd, setSelectedDailyNoteYmd] = useState(() => getTodayYMD());
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [pendingSnippetDraft, setPendingSnippetDraft] = useState<string | null>(null);
+  const [updatePromptDismissed, setUpdatePromptDismissed] = useState(false);
+  const [whatsNewVersion, setWhatsNewVersion] = useState<string | null>(null);
+  const weeklyUndoMgrRef = useRef<ScopedUndoManager | null>(null);
+  if (!weeklyUndoMgrRef.current) weeklyUndoMgrRef.current = new ScopedUndoManager();
+  const [, setWeeklyUndoTick] = useState(0);
   const [taskRunLedger, setTaskRunLedger] = useState<TaskRunLedger>({ schemaVersion: 1, byLine: {} });
   const selfRunsAtRef = useRef<number>(0);
   const insertAtLastEditable = useLastEditableInserter();
+
+  const openSnippets = useCallback((draftText?: string | null) => {
+    if (isTauriRuntime()) {
+      void openSnippetsWindow(draftText);
+    } else {
+      if (draftText) setPendingSnippetDraft(draftText);
+      setSnippetsOpen((v) => (draftText ? true : !v));
+    }
+  }, []);
   const [isMaximized, setIsMaximized] = useState(false);
   const [winMorphClass, setWinMorphClass] = useState<string>("");
   const winMorphTimerRef = useRef<number | null>(null);
@@ -463,7 +486,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey && e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
-        setSnippetsOpen((v) => !v);
+        openSnippets();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -673,16 +696,44 @@ export default function App() {
       });
       if (uUpdateProg) cleanups.push(uUpdateProg);
 
-      // Quietly check for a newer GitHub release 4s after launch (never blocks startup)
-      const updateTimer = window.setTimeout(() => {
+      // Listen for cross-window "↵ 插入" from standalone Snippets window
+      const uInsertSnippet = await listenInsertSnippetText((text) => {
+        insertAtLastEditable(text);
+      });
+      if (uInsertSnippet) cleanups.push(uInsertSnippet);
+
+      // Post-update "What's New" modal check on launch
+      getAppVersion()
+        .then((ver) => {
+          const cleanVer = ver.replace(/^v/i, "").trim();
+          const seen = (settingsRef.current.lastSeenAppVersion || "").replace(/^v/i, "").trim();
+          if (cleanVer && seen !== cleanVer) {
+            setWhatsNewVersion(cleanVer);
+          }
+        })
+        .catch(() => {});
+
+      // Quietly check for a newer GitHub release 6s after launch and every 6 hours
+      const runPeriodicUpdateCheck = () => {
         if (!isTauriRuntime()) return;
+        if (settingsRef.current.autoCheckUpdates === false) return;
         checkGithubUpdate()
           .then((res) => {
-            if (res.hasUpdate) setAvailableUpdate(res);
+            if (res.hasUpdate) {
+              setAvailableUpdate(res);
+              if (res.latestVersion !== settingsRef.current.ignoredUpdateVersion) {
+                setUpdatePromptDismissed(false);
+              }
+            }
           })
           .catch(() => {});
-      }, 4000);
-      cleanups.push(() => window.clearTimeout(updateTimer));
+      };
+      const updateTimer = window.setTimeout(runPeriodicUpdateCheck, 6000);
+      const updateInterval = window.setInterval(runPeriodicUpdateCheck, 6 * 60 * 60 * 1000);
+      cleanups.push(() => {
+        window.clearTimeout(updateTimer);
+        window.clearInterval(updateInterval);
+      });
 
       const uFp = await listenFootprintsChanges((incoming, rawPayload) => {
         if (
@@ -969,14 +1020,73 @@ export default function App() {
       setNotes((prev) => {
         const prevLines = prev[ymd] || [];
         const nextLines = normalizeLineIndents(updater(prevLines));
-        if (isWeeklyStructuralDiff(prevLines, nextLines)) {
+        const structural = isWeeklyStructuralDiff(prevLines, nextLines);
+        const textChanged =
+          !structural &&
+          prevLines.some((l, idx) => l.html !== nextLines[idx]?.html || l.memo !== nextLines[idx]?.memo);
+        if (structural) {
           weeklyUndoRef.current.push({ ymd, lines: prevLines.map((l) => ({ ...l })) });
           if (weeklyUndoRef.current.length > 40) weeklyUndoRef.current.shift();
           weeklyRedoRef.current = [];
           lastWeeklyStructuralAtRef.current = Date.now();
         }
+        if (structural || textChanged) {
+          weeklyUndoMgrRef.current!.push<{ ymd: string; lines: NoteLine[] }>({
+            scope: "weekly",
+            actionLabel: structural ? `${ymd.slice(5)} 待办结构/状态` : `${ymd.slice(5)} 编辑待办`,
+            before: { ymd, lines: prevLines.map((l) => ({ ...l })) },
+            after: { ymd, lines: nextLines.map((l) => ({ ...l })) },
+            coalesceKey: structural ? undefined : `day:${ymd}`
+          });
+          window.setTimeout(() => setWeeklyUndoTick((t) => t + 1), 0);
+        }
         scheduleDaySave(ymd, nextLines);
         return { ...prev, [ymd]: nextLines };
+      });
+    },
+    [scheduleDaySave]
+  );
+
+  const performWeeklyUndo = useCallback(() => {
+    const entry = weeklyUndoMgrRef.current!.undo<{ ymd: string; lines: NoteLine[] }>("weekly");
+    if (!entry) return;
+    const ver = Date.now();
+    lastWeeklyStructuralAtRef.current = ver;
+    setWeeklyUndoTick((t) => t + 1);
+    setNotes((prev) => {
+      const restored = entry.before.lines.map((l) => ({ ...l, syncVersion: ver }));
+      scheduleDaySave(entry.before.ymd, restored);
+      return { ...prev, [entry.before.ymd]: restored };
+    });
+  }, [scheduleDaySave]);
+
+  const performWeeklyRedo = useCallback(() => {
+    const entry = weeklyUndoMgrRef.current!.redo<{ ymd: string; lines: NoteLine[] }>("weekly");
+    if (!entry) return;
+    const ver = Date.now();
+    lastWeeklyStructuralAtRef.current = ver;
+    setWeeklyUndoTick((t) => t + 1);
+    setNotes((prev) => {
+      const restored = entry.after.lines.map((l) => ({ ...l, syncVersion: ver }));
+      scheduleDaySave(entry.after.ymd, restored);
+      return { ...prev, [entry.after.ymd]: restored };
+    });
+  }, [scheduleDaySave]);
+
+  const performWeeklyUndoTo = useCallback(
+    (entryId: string) => {
+      const entry = weeklyUndoMgrRef.current!.undoToEntry<{ ymd: string; lines: NoteLine[] }>(
+        "weekly",
+        entryId
+      );
+      if (!entry) return;
+      const ver = Date.now();
+      lastWeeklyStructuralAtRef.current = ver;
+      setWeeklyUndoTick((t) => t + 1);
+      setNotes((prev) => {
+        const restored = entry.before.lines.map((l) => ({ ...l, syncVersion: ver }));
+        scheduleDaySave(entry.before.ymd, restored);
+        return { ...prev, [entry.before.ymd]: restored };
       });
     },
     [scheduleDaySave]
@@ -5035,6 +5145,20 @@ export default function App() {
         />
 
         <div className="flex items-center gap-0.5 shrink-0">
+          {activePageTab === "weekly" && (
+            <UndoRedoToolbar
+              canUndo={weeklyUndoMgrRef.current!.canUndo("weekly")}
+              canRedo={weeklyUndoMgrRef.current!.canRedo("weekly")}
+              undoLabel={weeklyUndoMgrRef.current!.peekUndo("weekly")?.actionLabel}
+              redoLabel={weeklyUndoMgrRef.current!.peekRedo("weekly")?.actionLabel}
+              historyItems={weeklyUndoMgrRef.current!.getUndoList("weekly")}
+              onUndo={performWeeklyUndo}
+              onRedo={performWeeklyRedo}
+              onUndoToEntry={performWeeklyUndoTo}
+              accentColor={settings.headerColor}
+              bgIsLight={headerIsLight}
+            />
+          )}
           {headerTier === "wide" ? (
             <>
               <button
@@ -5047,8 +5171,8 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setSnippetsOpen((v) => !v)}
-                title="常用片段与剪贴板 (Alt+Shift+C)"
+                onClick={() => openSnippets()}
+                title="常用片段与剪贴板 (Alt+Shift+C，独立窗口可跨屏)"
                 className="icon-btn w-7 h-7"
                 style={snippetsOpen ? { backgroundColor: tokens.accentSoft, color: tokens.accent } : undefined}
               >
@@ -6235,8 +6359,7 @@ export default function App() {
             }
             onSplitRatioChange={(ratio) => updateSettings({ notesSplitRatio: ratio })}
             onSaveSnippet={(text) => {
-              setPendingSnippetDraft(text);
-              setSnippetsOpen(true);
+              openSnippets(text);
             }}
           />
         ) : activePageTab === "timeline" ? (
@@ -6322,8 +6445,7 @@ export default function App() {
             }
             onSplitRatioChange={(ratio) => updateSettings({ notesSplitRatio: ratio })}
             onSaveSnippet={(text) => {
-              setPendingSnippetDraft(text);
-              setSnippetsOpen(true);
+              openSnippets(text);
             }}
             jumpTargetSignal={
               projectJumpSignal?.projectId === activePageTab ? projectJumpSignal : null
@@ -7708,8 +7830,7 @@ ${md}` : md;
             splitRatio={settings.notesSplitRatio}
             onSplitRatioChange={(ratio) => updateSettings({ notesSplitRatio: ratio })}
             onSaveSnippet={(text) => {
-              setPendingSnippetDraft(text);
-              setSnippetsOpen(true);
+              openSnippets(text);
             }}
             onUpdateMemo={(patch: LineMemoPatch) =>
               mutateDay(weeklyFocusMemo.ymd, (prev) =>
@@ -7732,6 +7853,34 @@ ${md}` : md;
         pendingDraftText={pendingSnippetDraft}
         onClearPendingDraft={() => setPendingSnippetDraft(null)}
       />
+
+      {availableUpdate &&
+        availableUpdate.hasUpdate &&
+        !updatePromptDismissed &&
+        availableUpdate.latestVersion !== settings.ignoredUpdateVersion && (
+          <NewVersionPromptModal
+            update={availableUpdate}
+            accentColor={settings.headerColor}
+            bgIsLight={bgIsLight}
+            onRemindLater={() => setUpdatePromptDismissed(true)}
+            onIgnoreVersion={(ver) => {
+              setUpdatePromptDismissed(true);
+              updateSettings({ ignoredUpdateVersion: ver });
+            }}
+          />
+        )}
+
+      {whatsNewVersion && (
+        <WhatsNewModal
+          notes={getReleaseNotesForVersion(whatsNewVersion)}
+          accentColor={settings.headerColor}
+          bgIsLight={bgIsLight}
+          onClose={() => {
+            updateSettings({ lastSeenAppVersion: whatsNewVersion });
+            setWhatsNewVersion(null);
+          }}
+        />
+      )}
     </div>
   );
 }

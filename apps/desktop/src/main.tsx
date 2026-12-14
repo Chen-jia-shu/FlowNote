@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { AppearanceWindowApp } from "./components/AppearanceWindowApp";
 import { ProjectWindowApp } from "./components/ProjectWindowApp";
+import { SnippetsWindowApp } from "./components/SnippetsWindowApp";
 import "katex/dist/katex.min.css";
 import "./index.css";
 
@@ -15,6 +16,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     {windowKind === "appearance" ? (
       <AppearanceWindowApp />
+    ) : windowKind === "snippets" ? (
+      <SnippetsWindowApp />
     ) : windowKind === "project" && projectId ? (
       <ProjectWindowApp projectId={projectId} />
     ) : (

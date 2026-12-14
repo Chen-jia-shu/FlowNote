@@ -833,7 +833,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.8.0";
+  return "2.8.1";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -848,7 +848,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.8.0");
+  const current = await getAppVersion().catch(() => "2.8.1");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");
@@ -1148,6 +1148,7 @@ export async function loadSnippets(): Promise<SnippetItem[]> {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) return parsed;
+        if (parsed && typeof parsed === "object" && Array.isArray(parsed.items)) return parsed.items;
       }
     } catch {
       // ignore
@@ -1159,6 +1160,7 @@ export async function loadSnippets(): Promise<SnippetItem[]> {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
+      if (parsed && typeof parsed === "object" && Array.isArray(parsed.items)) return parsed.items;
     }
   } catch {
     // ignore
@@ -1166,8 +1168,64 @@ export async function loadSnippets(): Promise<SnippetItem[]> {
   return [];
 }
 
-export async function saveSnippets(items: SnippetItem[]): Promise<void> {
-  const json = JSON.stringify(items, null, 2);
+export const DEFAULT_SNIPPET_CATEGORIES: Array<{ label: string; color: string }> = [
+  { label: "集群路径", color: "#3b82f6" },
+  { label: "计算命令", color: "#10b981" },
+  { label: "常用语", color: "#f59e0b" },
+  { label: "账号配置", color: "#ec4899" },
+  { label: "论文公式", color: "#8b5cf6" },
+  { label: "脚本片段", color: "#06b6d4" }
+];
+
+function parseSnippetStorePayload(raw: string | null): {
+  items: SnippetItem[];
+  categories: Array<{ label: string; color: string }>;
+} {
+  const fallback = { items: [] as SnippetItem[], categories: [...DEFAULT_SNIPPET_CATEGORIES] };
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return { items: parsed, categories: [...DEFAULT_SNIPPET_CATEGORIES] };
+    }
+    if (parsed && typeof parsed === "object") {
+      const items = Array.isArray(parsed.items) ? (parsed.items as SnippetItem[]) : [];
+      const categories =
+        Array.isArray(parsed.categories) && parsed.categories.length > 0
+          ? (parsed.categories as Array<{ label: string; color: string }>)
+          : [...DEFAULT_SNIPPET_CATEGORIES];
+      return { items, categories };
+    }
+  } catch {
+    // ignore
+  }
+  return fallback;
+}
+
+export async function loadSnippetStore(): Promise<{
+  items: SnippetItem[];
+  categories: Array<{ label: string; color: string }>;
+}> {
+  if (isTauriRuntime()) {
+    try {
+      const raw = await invoke<string | null>("load_snippets");
+      return parseSnippetStorePayload(raw);
+    } catch {
+      return { items: [], categories: [...DEFAULT_SNIPPET_CATEGORIES] };
+    }
+  }
+  try {
+    return parseSnippetStorePayload(localStorage.getItem(WEB_SNIPPETS_KEY));
+  } catch {
+    return { items: [], categories: [...DEFAULT_SNIPPET_CATEGORIES] };
+  }
+}
+
+export async function saveSnippetStore(
+  items: SnippetItem[],
+  categories: Array<{ label: string; color: string }>
+): Promise<void> {
+  const json = JSON.stringify({ schemaVersion: 1, items, categories }, null, 2);
   if (isTauriRuntime()) {
     await invoke("save_snippets", { content: json });
     return;
@@ -1179,16 +1237,55 @@ export async function saveSnippets(items: SnippetItem[]): Promise<void> {
   }
 }
 
+export async function saveSnippets(items: SnippetItem[]): Promise<void> {
+  const existing = await loadSnippetStore();
+  await saveSnippetStore(items, existing.categories);
+}
+
 export async function listenSnippetsChanges(
-  handler: (items: SnippetItem[]) => void
+  handler: (items: SnippetItem[], categories?: Array<{ label: string; color: string }>) => void
 ): Promise<UnlistenFn | null> {
   if (!isTauriRuntime()) return null;
   return listen<string>("flownote://snippets-changed", (ev) => {
-    try {
-      const parsed = JSON.parse(ev.payload);
-      if (Array.isArray(parsed)) handler(parsed);
-    } catch {
-      // ignore
+    const data = parseSnippetStorePayload(ev.payload);
+    handler(data.items, data.categories);
+  });
+}
+
+export async function openSnippetsWindow(draftText?: string | null): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  await invoke("open_snippets_window", { draftText: draftText || null });
+  return true;
+}
+
+export async function closeSnippetsWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("close_snippets_window");
+}
+
+export async function emitInsertSnippetText(text: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("emit_insert_snippet_text", { text });
+}
+
+export async function listenInsertSnippetText(
+  handler: (text: string) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("flownote://insert-snippet-text", (ev) => {
+    if (typeof ev.payload === "string" && ev.payload.length > 0) {
+      handler(ev.payload);
+    }
+  });
+}
+
+export async function listenSnippetsDraft(
+  handler: (text: string) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("flownote://snippets-draft", (ev) => {
+    if (typeof ev.payload === "string" && ev.payload.trim().length > 0) {
+      handler(ev.payload);
     }
   });
 }

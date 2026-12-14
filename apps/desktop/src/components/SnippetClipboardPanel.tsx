@@ -2,11 +2,22 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SnippetItem } from "../types";
 import {
+  DEFAULT_SNIPPET_CATEGORIES,
+  closeSnippetsWindow,
+  emitInsertSnippetText,
   listenSnippetsChanges,
-  loadSnippets,
-  saveSnippets
+  loadSnippetStore,
+  minimizeWindow,
+  saveSnippetStore,
+  toggleMaximizeWindow
 } from "../storage";
 import { copyTextToClipboard, hexToRgba, uid } from "../utils";
+import { exportMarkdownFile } from "../exportNoteUtils";
+
+interface SnippetCategory {
+  label: string;
+  color: string;
+}
 
 interface SnippetClipboardPanelProps {
   open: boolean;
@@ -16,16 +27,10 @@ interface SnippetClipboardPanelProps {
   onInsertText?: (text: string) => void;
   pendingDraftText?: string | null;
   onClearPendingDraft?: () => void;
+  /** True when rendered inside its own native Tauri window (`?window=snippets`) */
+  standalone?: boolean;
+  isMaximized?: boolean;
 }
-
-const PRESET_TAGS: Array<{ label: string; color: string }> = [
-  { label: "集群路径", color: "#3b82f6" },
-  { label: "计算命令", color: "#10b981" },
-  { label: "常用语", color: "#f59e0b" },
-  { label: "账号配置", color: "#ec4899" },
-  { label: "论文公式", color: "#8b5cf6" },
-  { label: "脚本片段", color: "#06b6d4" }
-];
 
 const TAG_COLOR_SWATCHES = [
   "#3b82f6",
@@ -45,20 +50,24 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
   bgIsLight,
   onInsertText,
   pendingDraftText,
-  onClearPendingDraft
+  onClearPendingDraft,
+  standalone = false,
+  isMaximized = false
 }) => {
   const [snippets, setSnippets] = useState<SnippetItem[]>([]);
+  const [categories, setCategories] = useState<SnippetCategory[]>([...DEFAULT_SNIPPET_CATEGORIES]);
   const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
   const [activeTag, setActiveTag] = useState<string>("all");
-  const [pinnedPanel, setPinnedPanel] = useState(false);
+  const [pinnedPanel, setPinnedPanel] = useState(standalone);
+  const [expandedPanel, setExpandedPanel] = useState(false);
   const [seqMode, setSeqMode] = useState(false);
   const [seqIndex, setSeqIndex] = useState(0);
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Add / Edit form state
+  // Add / Edit snippet form state
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
@@ -67,7 +76,12 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
   const [draftColor, setDraftColor] = useState("#f59e0b");
   const [draftSensitive, setDraftSensitive] = useState(false);
 
-  // Draggable floating position
+  // Category right-click context menu & inline rename/add state
+  const [catMenu, setCatMenu] = useState<{ label: string; color: string; x: number; y: number } | null>(null);
+  const [renamingCat, setRenamingCat] = useState<{ oldLabel: string; newLabel: string } | null>(null);
+  const [addingCat, setAddingCat] = useState<{ label: string; color: string } | null>(null);
+
+  // Draggable floating position (used only in non-standalone fallback mode)
   const [pos, setPos] = useState<{ left: number; top: number }>(() => {
     const vw = typeof window !== "undefined" ? window.innerWidth : 960;
     return { left: Math.max(12, vw - 388), top: 52 };
@@ -75,6 +89,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
   const [dragging, setDragging] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const draftTextareaRef = useRef<HTMLTextAreaElement>(null);
   const selfSavedAtRef = useRef(0);
 
   const flashToast = (msg: string) => {
@@ -84,15 +99,17 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
 
   useEffect(() => {
     let active = true;
-    loadSnippets().then((items) => {
+    loadSnippetStore().then((store) => {
       if (!active) return;
-      setSnippets(items);
+      setSnippets(store.items);
+      setCategories(store.categories);
       setLoaded(true);
     });
     let unlisten: (() => void) | null = null;
-    listenSnippetsChanges((items) => {
+    listenSnippetsChanges((items, cats) => {
       if (Date.now() - selfSavedAtRef.current < 500) return;
       setSnippets(items);
+      if (cats && cats.length > 0) setCategories(cats);
     }).then((fn) => {
       unlisten = fn;
     });
@@ -102,18 +119,18 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     };
   }, []);
 
-  // Clamp into viewport when opened
+  // Clamp into viewport when opened (floating mode only)
   useEffect(() => {
-    if (!open) return;
+    if (!open || standalone) return;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const w = Math.min(372, vw - 16);
+    const w = Math.min(expandedPanel ? 560 : 372, vw - 16);
     setPos((prev) => ({
       left: Math.max(8, Math.min(vw - w - 8, prev.left)),
       top: Math.max(8, Math.min(vh - 120, prev.top))
     }));
     window.requestAnimationFrame(() => searchRef.current?.focus());
-  }, [open]);
+  }, [open, standalone, expandedPanel]);
 
   // Pre-fill creation form when user triggers "Save to Snippets" from editor
   useEffect(() => {
@@ -128,40 +145,56 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     setDraftSensitive(false);
     setFormOpen(true);
     onClearPendingDraft?.();
+    window.requestAnimationFrame(() => draftTextareaRef.current?.focus());
   }, [open, pendingDraftText, onClearPendingDraft]);
 
-  // Close on Escape (when not pinned)
+  // Dismiss category context menu on outside click
+  useEffect(() => {
+    if (!catMenu) return;
+    const close = () => setCatMenu(null);
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [catMenu]);
+
+  // Close on Escape (when not pinned & not standalone)
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (formOpen) {
+        if (catMenu) {
+          setCatMenu(null);
+        } else if (renamingCat) {
+          setRenamingCat(null);
+        } else if (addingCat) {
+          setAddingCat(null);
+        } else if (formOpen) {
           setFormOpen(false);
-        } else if (!pinnedPanel) {
+        } else if (!pinnedPanel && !standalone) {
           onClose();
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, formOpen, pinnedPanel, onClose]);
+  }, [open, formOpen, pinnedPanel, standalone, catMenu, renamingCat, addingCat, onClose]);
 
-  const persistSnippets = (next: SnippetItem[]) => {
-    setSnippets(next);
+  const persistStore = (nextItems: SnippetItem[], nextCats: SnippetCategory[] = categories) => {
+    setSnippets(nextItems);
+    setCategories(nextCats);
     selfSavedAtRef.current = Date.now();
-    void saveSnippets(next);
+    void saveSnippetStore(nextItems, nextCats);
   };
 
   const allTags = useMemo(() => {
     const map = new Map<string, string>();
-    for (const pt of PRESET_TAGS) map.set(pt.label, pt.color);
+    for (const c of categories) map.set(c.label, c.color);
     for (const s of snippets) {
       if (s.category && !map.has(s.category)) {
         map.set(s.category, s.tagColor || "#64748b");
       }
     }
     return Array.from(map.entries()).map(([label, color]) => ({ label, color }));
-  }, [snippets]);
+  }, [categories, snippets]);
 
   const filteredSnippets = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -201,20 +234,29 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     const next = snippets.map((s) =>
       s.id === item.id ? { ...s, useCount: (s.useCount || 0) + 1 } : s
     );
-    persistSnippets(next);
+    persistStore(next);
     if (advanceSeq && filteredSnippets.length > 0) {
       setSeqIndex((prev) => (prev + 1) % filteredSnippets.length);
     }
   };
 
-  const handleInsertItem = (item: SnippetItem) => {
+  const handleInsertItem = async (item: SnippetItem) => {
+    if (standalone) {
+      await emitInsertSnippetText(item.content);
+      flashToast(`已发送到编辑区${item.title ? `「${item.title}」` : ""}`);
+      const next = snippets.map((s) =>
+        s.id === item.id ? { ...s, useCount: (s.useCount || 0) + 1 } : s
+      );
+      persistStore(next);
+      return;
+    }
     if (onInsertText) {
       onInsertText(item.content);
       flashToast(`已插入${item.title ? `「${item.title}」` : ""}`);
       const next = snippets.map((s) =>
         s.id === item.id ? { ...s, useCount: (s.useCount || 0) + 1 } : s
       );
-      persistSnippets(next);
+      persistStore(next);
     } else {
       void handleCopyItem(item);
     }
@@ -230,12 +272,13 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     setEditingId(null);
     setDraftTitle("");
     setDraftText("");
-    const defTag = activeTag !== "all" && activeTag !== "__pinned__" ? activeTag : "常用语";
+    const defTag = activeTag !== "all" && activeTag !== "__pinned__" ? activeTag : categories[0]?.label || "常用语";
     setDraftTag(defTag);
     const match = allTags.find((t) => t.label === defTag);
     setDraftColor(match?.color || "#f59e0b");
     setDraftSensitive(false);
     setFormOpen(true);
+    window.requestAnimationFrame(() => draftTextareaRef.current?.focus());
   };
 
   const openEditForm = (item: SnippetItem) => {
@@ -246,6 +289,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     setDraftColor(item.tagColor || "#f59e0b");
     setDraftSensitive(Boolean(item.masked));
     setFormOpen(true);
+    window.requestAnimationFrame(() => draftTextareaRef.current?.focus());
   };
 
   const handleSaveForm = () => {
@@ -254,7 +298,12 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
       flashToast("片段内容不能为空");
       return;
     }
+    const cleanTag = draftTag.trim() || "常用语";
     const nowIso = new Date().toISOString();
+    let nextCats = categories;
+    if (!categories.some((c) => c.label === cleanTag)) {
+      nextCats = [...categories, { label: cleanTag, color: draftColor }];
+    }
     if (editingId) {
       const next = snippets.map((s) =>
         s.id === editingId
@@ -262,21 +311,21 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
               ...s,
               title: draftTitle.trim() || undefined,
               content: cleanText,
-              category: draftTag.trim() || "常用语",
+              category: cleanTag,
               tagColor: draftColor,
               masked: draftSensitive || undefined,
               updatedAt: nowIso
             }
           : s
       );
-      persistSnippets(next);
+      persistStore(next, nextCats);
       flashToast("已更新片段 ✓");
     } else {
       const created: SnippetItem = {
         id: uid(),
         title: draftTitle.trim() || undefined,
         content: cleanText,
-        category: draftTag.trim() || "常用语",
+        category: cleanTag,
         tagColor: draftColor,
         masked: draftSensitive || undefined,
         pinned: false,
@@ -284,7 +333,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
         createdAt: nowIso,
         updatedAt: nowIso
       };
-      persistSnippets([created, ...snippets]);
+      persistStore([created, ...snippets], nextCats);
       flashToast("已添加常用片段 ✓");
     }
     setFormOpen(false);
@@ -293,15 +342,126 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
 
   const togglePinItem = (id: string) => {
     const next = snippets.map((s) => (s.id === id ? { ...s, pinned: !s.pinned } : s));
-    persistSnippets(next);
+    persistStore(next);
   };
 
   const deleteItem = (id: string) => {
-    persistSnippets(snippets.filter((s) => s.id !== id));
+    persistStore(snippets.filter((s) => s.id !== id));
     flashToast("已删除片段");
   };
 
+  // Category customization handlers (Right-click menu)
+  const handleRecolorCategory = (label: string, color: string) => {
+    const nextCats = categories.some((c) => c.label === label)
+      ? categories.map((c) => (c.label === label ? { ...c, color } : c))
+      : [...categories, { label, color }];
+    const nextItems = snippets.map((s) =>
+      s.category === label ? { ...s, tagColor: color } : s
+    );
+    persistStore(nextItems, nextCats);
+    setCatMenu(null);
+    flashToast(`已更新「${label}」颜色`);
+  };
+
+  const handleConfirmRenameCategory = () => {
+    if (!renamingCat) return;
+    const oldLabel = renamingCat.oldLabel;
+    const newLabel = renamingCat.newLabel.trim();
+    if (!newLabel || newLabel === oldLabel) {
+      setRenamingCat(null);
+      return;
+    }
+    const existingColor = allTags.find((t) => t.label === oldLabel)?.color || "#64748b";
+    const nextCats = categories.some((c) => c.label === oldLabel)
+      ? categories.map((c) => (c.label === oldLabel ? { ...c, label: newLabel } : c))
+      : [...categories, { label: newLabel, color: existingColor }];
+    // Deduplicate if target name already exists
+    const dedupCats: SnippetCategory[] = [];
+    const seen = new Set<string>();
+    for (const c of nextCats) {
+      if (!seen.has(c.label)) {
+        seen.add(c.label);
+        dedupCats.push(c);
+      }
+    }
+    const nextItems = snippets.map((s) =>
+      s.category === oldLabel ? { ...s, category: newLabel } : s
+    );
+    persistStore(nextItems, dedupCats);
+    if (activeTag === oldLabel) setActiveTag(newLabel);
+    setRenamingCat(null);
+    flashToast(`已重命名为「${newLabel}」`);
+  };
+
+  const handleDeleteCategory = (label: string) => {
+    const nextCats = categories.filter((c) => c.label !== label);
+    const fallbackCat = nextCats[0]?.label || "常用语";
+    const fallbackColor = nextCats[0]?.color || "#f59e0b";
+    const nextItems = snippets.map((s) =>
+      s.category === label ? { ...s, category: fallbackCat, tagColor: fallbackColor } : s
+    );
+    persistStore(nextItems, nextCats.length > 0 ? nextCats : [{ label: "常用语", color: "#f59e0b" }]);
+    if (activeTag === label) setActiveTag("all");
+    setCatMenu(null);
+    flashToast(`已删除分类「${label}」`);
+  };
+
+  const handleConfirmAddCategory = () => {
+    if (!addingCat) return;
+    const label = addingCat.label.trim();
+    if (!label) {
+      setAddingCat(null);
+      return;
+    }
+    if (allTags.some((t) => t.label === label)) {
+      flashToast("该分类已存在");
+      return;
+    }
+    const nextCats = [...categories, { label, color: addingCat.color }];
+    persistStore(snippets, nextCats);
+    setActiveTag(label);
+    setAddingCat(null);
+    flashToast(`已新增分类「${label}」`);
+  };
+
+  const handleExportMarkdown = () => {
+    if (snippets.length === 0) {
+      flashToast("暂无片段可导出");
+      return;
+    }
+    const groups = new Map<string, SnippetItem[]>();
+    for (const item of snippets) {
+      const cat = item.category || "未分类";
+      const arr = groups.get(cat) || [];
+      arr.push(item);
+      groups.set(cat, arr);
+    }
+    const lines: string[] = [
+      `# FlowNote 常用片段与剪贴板`,
+      ``,
+      `> 导出时间：${new Date().toLocaleString("zh-CN")} · 共 ${snippets.length} 条（隐私遮罩项已自动脱敏）`,
+      ``
+    ];
+    for (const [cat, items] of groups.entries()) {
+      lines.push(`## ${cat}（${items.length}）`, ``);
+      for (const item of items) {
+        const heading = item.title ? `### ${item.pinned ? "📌 " : ""}${item.title}` : `### ${item.pinned ? "📌 " : ""}未命名片段`;
+        lines.push(heading);
+        if (item.masked) {
+          lines.push(`> *（已开启隐私遮罩，导出已自动脱敏）*`, ``);
+        } else if (item.content.includes("\n")) {
+          lines.push("```text", item.content, "```", ``);
+        } else {
+          lines.push(`\`${item.content}\``, ``);
+        }
+      }
+    }
+    exportMarkdownFile("FlowNote-常用片段库", lines.join("\n"));
+    flashToast("已导出 Markdown ✓");
+  };
+
   const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (standalone) return;
     if (e.button !== 0) return;
     if ((e.target as HTMLElement | null)?.closest("button, input")) return;
     e.preventDefault();
@@ -327,35 +487,62 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     window.addEventListener("pointerup", onUp);
   };
 
+  const handleToggleExpand = () => {
+    if (standalone) {
+      void toggleMaximizeWindow("snippets");
+    } else {
+      setExpandedPanel((v) => !v);
+    }
+  };
+
   const panelNode = (
     <div
       ref={panelRef}
       data-fn-snippet-panel="true"
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed z-[92] w-[23.25rem] max-w-[calc(100vw-16px)] h-[32rem] max-h-[82vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden font-ui text-xs"
-      style={{
-        left: `${pos.left}px`,
-        top: `${pos.top}px`,
-        backgroundColor: bgIsLight ? "rgba(252, 250, 245, 0.96)" : "rgba(24, 27, 33, 0.96)",
-        color: bgIsLight ? "#22252a" : "#eceff4",
-        borderColor: hexToRgba(accentColor, 0.36),
-        backdropFilter: "blur(18px)",
-        WebkitBackdropFilter: "blur(18px)"
-      }}
+      className={
+        standalone
+          ? `w-screen h-screen flex flex-col overflow-hidden font-ui text-xs border ${isMaximized ? "rounded-none" : "rounded-2xl"}`
+          : `fixed z-[92] ${
+              expandedPanel ? "w-[36rem] h-[42rem]" : "w-[23.25rem] h-[32rem]"
+            } max-w-[calc(100vw-16px)] max-h-[88vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden font-ui text-xs transition-[width,height] duration-150`
+      }
+      style={
+        standalone
+          ? {
+              backgroundColor: bgIsLight ? "rgba(252, 250, 245, 0.97)" : "rgba(24, 27, 33, 0.97)",
+              color: bgIsLight ? "#22252a" : "#eceff4",
+              borderColor: hexToRgba(accentColor, 0.36)
+            }
+          : {
+              left: `${pos.left}px`,
+              top: `${pos.top}px`,
+              backgroundColor: bgIsLight ? "rgba(252, 250, 245, 0.96)" : "rgba(24, 27, 33, 0.96)",
+              color: bgIsLight ? "#22252a" : "#eceff4",
+              borderColor: hexToRgba(accentColor, 0.36),
+              backdropFilter: "blur(18px)",
+              WebkitBackdropFilter: "blur(18px)"
+            }
+      }
     >
-      {/* Draggable Header */}
+      {/* Draggable Header (native OS cross-monitor drag in standalone Tauri window) */}
       <div
+        data-tauri-drag-region={standalone ? "" : undefined}
         onPointerDown={startDrag}
-        title="按住标题栏可自由拖动位置"
+        onDoubleClick={handleToggleExpand}
+        title={standalone ? "按住标题栏可跨屏自由拖动 · 双击放大/还原" : "按住标题栏可自由拖动 · 双击放大/还原"}
         className={`px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0 select-none ${
-          dragging ? "cursor-grabbing" : "cursor-grab"
+          standalone ? "cursor-move" : dragging ? "cursor-grabbing" : "cursor-grab"
         }`}
         style={{
           borderColor: bgIsLight ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.1)",
           backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.1 : 0.16)
         }}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div
+          data-tauri-drag-region={standalone ? "" : undefined}
+          className="flex items-center gap-1.5 min-w-0"
+        >
           <span className="opacity-45 text-[0.625rem]">⋮⋮</span>
           <span className="font-semibold text-[0.75rem] truncate">📋 常用片段与剪贴板</span>
           <span className="text-[0.625rem] opacity-60 tabular-nums">({snippets.length})</span>
@@ -363,7 +550,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           {toast && (
             <span
-              className="text-[0.625rem] px-1.5 py-0.5 rounded-full font-medium"
+              className="text-[0.625rem] px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap"
               style={{
                 backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.28),
                 color: bgIsLight ? accentColor : "#fff"
@@ -374,33 +561,64 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
           )}
           <button
             type="button"
-            onClick={() => setPinnedPanel((v) => !v)}
-            title={pinnedPanel ? "已钉住面板（Esc 不关闭）" : "钉住面板，方便连续复制粘贴"}
-            className={`px-1.5 py-0.5 rounded text-[0.65625rem] border cursor-pointer transition-colors ${
-              pinnedPanel ? "font-semibold" : "border-transparent opacity-65 hover:opacity-100"
-            }`}
-            style={
-              pinnedPanel
-                ? {
-                    borderColor: hexToRgba(accentColor, 0.5),
-                    backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.24)
-                  }
-                : undefined
-            }
+            onClick={handleExportMarkdown}
+            title="按分类导出为 Markdown 文件（隐私遮罩项自动脱敏）"
+            className="px-1.5 py-0.5 rounded text-[0.625rem] border border-current/15 opacity-75 hover:opacity-100 hover:bg-current/10 cursor-pointer whitespace-nowrap"
           >
-            📌
+            导出.md
           </button>
           <button
             type="button"
             onClick={openNewForm}
-            className="px-2 py-0.5 rounded-md text-[0.65625rem] font-semibold text-white cursor-pointer"
+            className="px-2 py-0.5 rounded-md text-[0.65625rem] font-semibold text-white cursor-pointer whitespace-nowrap"
             style={{ backgroundColor: accentColor }}
           >
             + 新建
           </button>
+          {standalone && (
+            <button
+              type="button"
+              onClick={() => void minimizeWindow("snippets")}
+              title="最小化到任务栏"
+              className="px-1.5 py-0.5 rounded opacity-65 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+            >
+              —
+            </button>
+          )}
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleToggleExpand}
+            title={(standalone ? isMaximized : expandedPanel) ? "还原窗口大小" : "一键放大窗口"}
+            className="px-1.5 py-0.5 rounded opacity-65 hover:opacity-100 hover:bg-current/10 cursor-pointer"
+          >
+            {(standalone ? isMaximized : expandedPanel) ? "⤡" : "⤢"}
+          </button>
+          {!standalone && (
+            <button
+              type="button"
+              onClick={() => setPinnedPanel((v) => !v)}
+              title={pinnedPanel ? "已钉住面板（Esc 不关闭）" : "钉住面板，方便连续复制粘贴"}
+              className={`px-1.5 py-0.5 rounded text-[0.65625rem] border cursor-pointer transition-colors ${
+                pinnedPanel ? "font-semibold" : "border-transparent opacity-65 hover:opacity-100"
+              }`}
+              style={
+                pinnedPanel
+                  ? {
+                      borderColor: hexToRgba(accentColor, 0.5),
+                      backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.24)
+                    }
+                  : undefined
+              }
+            >
+              📌
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (standalone) void closeSnippetsWindow();
+              else onClose();
+            }}
             title="关闭 (Alt+Shift+C)"
             className="px-1.5 py-0.5 rounded opacity-65 hover:opacity-100 hover:bg-current/10 cursor-pointer"
           >
@@ -420,7 +638,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索路径、命令、常用语或标签…"
+            placeholder="搜索路径、命令、Prompt 或标签…"
             className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-current/15 bg-transparent text-[0.71875rem] outline-none focus:border-current/35"
           />
           <button
@@ -430,7 +648,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
               setSeqIndex(0);
             }}
             title="开启连续复制模式：按列表顺序逐条复制（适合连续粘贴多条登录/提交命令）"
-            className={`px-2 py-1 rounded-lg border text-[0.65625rem] cursor-pointer shrink-0 transition-colors ${
+            className={`px-2 py-1 rounded-lg border text-[0.65625rem] cursor-pointer shrink-0 transition-colors whitespace-nowrap ${
               seqMode ? "font-semibold" : "border-current/15 opacity-70 hover:opacity-100"
             }`}
             style={
@@ -446,7 +664,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
           </button>
         </div>
 
-        {/* Tag Filter Pills with visible horizontal scroll */}
+        {/* Tag Filter Pills (Right-click any category to rename/recolor/delete) */}
         <div className="flex items-center gap-1 overflow-x-auto fn-hscroll pb-0.5 select-none">
           <button
             type="button"
@@ -483,6 +701,17 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
                 key={t.label}
                 type="button"
                 onClick={() => setActiveTag(active ? "all" : t.label)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setCatMenu({
+                    label: t.label,
+                    color: t.color,
+                    x: Math.min(e.clientX, window.innerWidth - 190),
+                    y: Math.min(e.clientY, window.innerHeight - 160)
+                  });
+                }}
+                title="左键筛选 · 右键自定义名称/颜色或删除分类"
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[0.625rem] shrink-0 cursor-pointer ${
                   active ? "font-semibold" : "border-current/15 opacity-75 hover:opacity-100"
                 }`}
@@ -497,7 +726,87 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setAddingCat({ label: "", color: TAG_COLOR_SWATCHES[0] })}
+            title="新建自定义分类"
+            className="px-2 py-0.5 rounded-full border border-dashed border-current/25 text-[0.625rem] shrink-0 opacity-70 hover:opacity-100 cursor-pointer"
+          >
+            + 分类
+          </button>
         </div>
+
+        {/* Inline rename category bar */}
+        {renamingCat && (
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-current/15 text-[0.65625rem]">
+            <span className="opacity-65 shrink-0">重命名：</span>
+            <input
+              autoFocus
+              type="text"
+              value={renamingCat.newLabel}
+              onChange={(e) => setRenamingCat({ ...renamingCat, newLabel: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleConfirmRenameCategory();
+                if (e.key === "Escape") setRenamingCat(null);
+              }}
+              className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-current/20 bg-transparent outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleConfirmRenameCategory}
+              className="px-2 py-0.5 rounded text-white font-semibold cursor-pointer"
+              style={{ backgroundColor: accentColor }}
+            >
+              确定
+            </button>
+            <button
+              type="button"
+              onClick={() => setRenamingCat(null)}
+              className="px-1.5 py-0.5 rounded opacity-65 hover:opacity-100 cursor-pointer"
+            >
+              取消
+            </button>
+          </div>
+        )}
+
+        {/* Inline add category bar */}
+        {addingCat && (
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-current/15 text-[0.65625rem] flex-wrap">
+            <input
+              autoFocus
+              type="text"
+              value={addingCat.label}
+              onChange={(e) => setAddingCat({ ...addingCat, label: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleConfirmAddCategory();
+                if (e.key === "Escape") setAddingCat(null);
+              }}
+              placeholder="输入新分类名称…"
+              className="flex-1 min-w-[7rem] px-1.5 py-0.5 rounded border border-current/20 bg-transparent outline-none"
+            />
+            <div className="flex items-center gap-1">
+              {TAG_COLOR_SWATCHES.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setAddingCat({ ...addingCat, color: c })}
+                  className={`w-3 h-3 rounded-full cursor-pointer ${
+                    addingCat.color === c ? "scale-125 ring-2 ring-current/40" : "opacity-75"
+                  }`}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={handleConfirmAddCategory}
+              className="px-2 py-0.5 rounded text-white font-semibold cursor-pointer"
+              style={{ backgroundColor: accentColor }}
+            >
+              添加
+            </button>
+          </div>
+        )}
 
         {seqMode && filteredSnippets.length > 0 && (
           <div
@@ -543,15 +852,22 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
             type="text"
             value={draftTitle}
             onChange={(e) => setDraftTitle(e.target.value)}
-            placeholder="标题备注（可选，如：超算登录命令 / 常用回复）"
-            className="w-full px-2 py-1 rounded-md border border-current/18 bg-transparent text-[0.71875rem] outline-none"
+            placeholder="标题备注（可选，如：常用 Prompt / 超算登录命令）"
+            className="w-full px-2 py-1 rounded-md border border-current/18 bg-transparent text-[0.71875rem] outline-none focus:border-current/40"
           />
           <textarea
+            ref={draftTextareaRef}
             value={draftText}
             onChange={(e) => setDraftText(e.target.value)}
-            rows={3}
-            placeholder="粘贴命令、路径、脚本、回复模板或参数片段…"
-            className="w-full px-2 py-1.5 rounded-md border border-current/18 bg-transparent text-[0.71875rem] font-mono-code outline-none resize-y fine-scroll"
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                e.preventDefault();
+                handleSaveForm();
+              }
+            }}
+            rows={standalone && isMaximized ? 7 : 4}
+            placeholder="直接输入或粘贴常用 Prompt、命令、路径、脚本或回复模板（Ctrl+Enter 快捷保存）…"
+            className="w-full px-2 py-1.5 rounded-md border border-current/18 bg-transparent text-[0.71875rem] font-mono-code outline-none focus:border-current/40 resize-y fine-scroll"
           />
           <div className="flex items-center gap-1.5 flex-wrap">
             <input
@@ -613,7 +929,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
             <div className="text-sm">📋</div>
             <div className="text-[0.71875rem]">
               {snippets.length === 0
-                ? "还没有保存常用片段，把常用的集群路径、Slurm 脚本、命令或回复存进来，点击即复制或一键插入当前光标处。"
+                ? "还没有保存常用片段，把常用的 Prompt、集群路径、Slurm 脚本或回复存进来，点击即复制或一键插入当前光标处。"
                 : "当前筛选条件下没有匹配的片段"}
             </div>
             {snippets.length === 0 && (
@@ -638,7 +954,11 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
               <div
                 key={item.id}
                 onClick={() => void handleCopyItem(item, seqMode)}
-                title="点击卡片立即复制内容"
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  openEditForm(item);
+                }}
+                title="单击复制 · 双击编辑"
                 className="group rounded-xl border p-2 cursor-pointer transition-all hover:shadow-sm"
                 style={{
                   borderColor: isSeqTarget
@@ -692,10 +1012,10 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
                         ✓ 已复制
                       </span>
                     )}
-                    {onInsertText && (
+                    {(standalone || onInsertText) && (
                       <button
                         type="button"
-                        onClick={() => handleInsertItem(item)}
+                        onClick={() => void handleInsertItem(item)}
                         title="直接插入到当前编辑的光标处"
                         className="px-1.5 py-0.5 rounded border border-current/18 text-[0.625rem] hover:bg-current/10 cursor-pointer"
                       >
@@ -761,12 +1081,64 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
         className="px-3 py-1.5 border-t flex items-center justify-between text-[0.625rem] opacity-60 shrink-0 select-none"
         style={{ borderColor: bgIsLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.08)" }}
       >
-        <span>点击卡片即复制 · 快捷键 Alt+Shift+C</span>
-        <span>本地 .flownote/snippets.json</span>
+        <span>单击复制 · 双击编辑 · 右键分类可改名改色</span>
+        <span>.flownote/snippets.json</span>
       </div>
+
+      {/* Category Right-Click Context Menu */}
+      {catMenu && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed z-[120] w-44 rounded-xl border shadow-xl p-1.5 text-[0.6875rem] space-y-1 font-ui"
+          style={{
+            left: `${catMenu.x}px`,
+            top: `${catMenu.y}px`,
+            backgroundColor: bgIsLight ? "rgba(255,253,248,0.98)" : "rgba(26,30,38,0.98)",
+            borderColor: hexToRgba(accentColor, 0.35),
+            color: bgIsLight ? "#222" : "#eee"
+          }}
+        >
+          <div className="px-2 py-0.5 text-[0.625rem] opacity-55 truncate">分类：{catMenu.label}</div>
+          <button
+            type="button"
+            onClick={() => {
+              setRenamingCat({ oldLabel: catMenu.label, newLabel: catMenu.label });
+              setCatMenu(null);
+            }}
+            className="w-full text-left px-2 py-1 rounded-md hover:bg-current/10 cursor-pointer"
+          >
+            ✎ 重命名分类
+          </button>
+          <div className="px-2 py-1">
+            <div className="text-[0.59375rem] opacity-60 mb-1">标签颜色</div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {TAG_COLOR_SWATCHES.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => handleRecolorCategory(catMenu.label, c)}
+                  className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
+                    catMenu.color === c ? "scale-125 ring-2 ring-current/40" : "hover:scale-110"
+                  }`}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+            </div>
+          </div>
+          <div className="border-t border-current/10 my-0.5" />
+          <button
+            type="button"
+            onClick={() => handleDeleteCategory(catMenu.label)}
+            className="w-full text-left px-2 py-1 rounded-md text-red-500 hover:bg-red-500/12 cursor-pointer"
+          >
+            🗑 删除分类
+          </button>
+        </div>
+      )}
     </div>
   );
 
+  if (standalone) return panelNode;
   return createPortal(panelNode, document.body);
 };
 
@@ -845,4 +1217,3 @@ export function useLastEditableInserter() {
     return false;
   };
 }
-

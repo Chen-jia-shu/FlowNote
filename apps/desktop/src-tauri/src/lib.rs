@@ -3598,6 +3598,85 @@ async fn close_project_window(
 }
 
 #[tauri::command]
+async fn open_snippets_window(
+    app: AppHandle,
+    draft_text: Option<String>,
+) -> Result<(), String> {
+    let label = "snippets";
+    if let Some(win) = app.get_webview_window(label) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        if let Some(txt) = draft_text.filter(|s| !s.trim().is_empty()) {
+            let _ = app.emit("flownote://snippets-draft", txt);
+        }
+        return Ok(());
+    }
+
+    let win = WebviewWindowBuilder::new(&app, label, WebviewUrl::App("index.html?window=snippets".into()))
+        .title("FlowNote 常用片段与剪贴板")
+        .inner_size(400.0, 560.0)
+        .min_inner_size(320.0, 380.0)
+        .resizable(true)
+        .maximizable(true)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .shadow(true)
+        .center()
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let app_handle = app.clone();
+    win.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            if let Some(w) = app_handle.get_webview_window("snippets") {
+                let _ = w.hide();
+            }
+        }
+        WindowEvent::Resized(_) => {
+            if let Some(w) = app_handle.get_webview_window("snippets") {
+                let maximized = w.is_maximized().unwrap_or(false);
+                let _ = app_handle.emit(
+                    "flownote://maximize-changed",
+                    MaximizeChangedPayload {
+                        label: "snippets".to_string(),
+                        maximized,
+                    },
+                );
+            }
+        }
+        _ => {}
+    });
+
+    let _ = win.show();
+    let _ = win.set_focus();
+    if let Some(txt) = draft_text.filter(|s| !s.trim().is_empty()) {
+        let app_clone = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(320));
+            let _ = app_clone.emit("flownote://snippets-draft", txt);
+        });
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn close_snippets_window(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("snippets") {
+        let _ = win.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn emit_insert_snippet_text(app: AppHandle, text: String) -> Result<(), String> {
+    app.emit("flownote://insert-snippet-text", text)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn toggle_maximize_window(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -4503,6 +4582,9 @@ pub fn run() {
             close_appearance_window,
             open_project_window,
             close_project_window,
+            open_snippets_window,
+            close_snippets_window,
+            emit_insert_snippet_text,
             toggle_maximize_window,
             minimize_window,
             hide_to_tray,

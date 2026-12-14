@@ -87,6 +87,8 @@ import {
 } from "./OutlineTreeGuides";
 import { SelectionActionBar } from "./SelectionActionBar";
 import { ProjectNotesEditor } from "./ProjectNotesEditor";
+import { ScopedUndoManager } from "../undoHistory";
+import { UndoRedoToolbar } from "./UndoRedoToolbar";
 import {
   LineMemoBadge,
   LineMemoCard,
@@ -488,18 +490,15 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     });
   };
 
-  const undoStackRef = useRef<NoteLine[][]>([]);
-  const redoStackRef = useRef<NoteLine[][]>([]);
+  const outlineUndoMgrRef = useRef<ScopedUndoManager | null>(null);
+  if (!outlineUndoMgrRef.current) outlineUndoMgrRef.current = new ScopedUndoManager();
+  const [, setOutlineUndoTick] = useState(0);
+  const outlineScope = `outline:${project.id}`;
   const lastStructuralAtRef = useRef<number>(0);
   const lastTypingAtRef = useRef<number>(0);
   const projectLinesRef = useRef<NoteLine[]>(project.lines);
   projectLinesRef.current = project.lines;
   const [undoToast, setUndoToast] = useState<string | null>(null);
-
-  useEffect(() => {
-    undoStackRef.current = [];
-    redoStackRef.current = [];
-  }, [project.id]);
 
   const flashUndoToast = (msg: string) => {
     setUndoToast(msg);
@@ -525,6 +524,48 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     return false;
   };
 
+  const performOutlineUndo = () => {
+    const entry = outlineUndoMgrRef.current!.undo<NoteLine[]>(outlineScope);
+    if (!entry) return;
+    const ver = Date.now();
+    lastStructuralAtRef.current = ver;
+    setOutlineUndoTick((t) => t + 1);
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: nowProjectStamp(),
+      lines: entry.before.map((l) => ({ ...l, syncVersion: ver }))
+    }));
+    flashUndoToast(`已撤回：${entry.actionLabel}`);
+  };
+
+  const performOutlineRedo = () => {
+    const entry = outlineUndoMgrRef.current!.redo<NoteLine[]>(outlineScope);
+    if (!entry) return;
+    const ver = Date.now();
+    lastStructuralAtRef.current = ver;
+    setOutlineUndoTick((t) => t + 1);
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: nowProjectStamp(),
+      lines: entry.after.map((l) => ({ ...l, syncVersion: ver }))
+    }));
+    flashUndoToast(`已反撤回：${entry.actionLabel}`);
+  };
+
+  const performOutlineUndoTo = (entryId: string) => {
+    const entry = outlineUndoMgrRef.current!.undoToEntry<NoteLine[]>(outlineScope, entryId);
+    if (!entry) return;
+    const ver = Date.now();
+    lastStructuralAtRef.current = ver;
+    setOutlineUndoTick((t) => t + 1);
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: nowProjectStamp(),
+      lines: entry.before.map((l) => ({ ...l, syncVersion: ver }))
+    }));
+    flashUndoToast(`已回退至：${entry.actionLabel}`);
+  };
+
   useEffect(() => {
     const onInput = (e: Event) => {
       const target = e.target as HTMLElement | null;
@@ -543,32 +584,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       if (target?.closest(".line-editor") && lastTypingAtRef.current > lastStructuralAtRef.current) {
         return;
       }
-      if (isUndo && undoStackRef.current.length > 0) {
+      if (isUndo && outlineUndoMgrRef.current!.canUndo(outlineScope)) {
         e.preventDefault();
-        const prevSnap = undoStackRef.current.pop()!;
-        redoStackRef.current.push(projectLinesRef.current.map((l) => ({ ...l })));
-        if (redoStackRef.current.length > 40) redoStackRef.current.shift();
-        const ver = Date.now();
-        lastStructuralAtRef.current = ver;
-        onUpdateProject((prev) => ({
-          ...prev,
-          updatedAt: nowProjectStamp(),
-          lines: prevSnap.map((l) => ({ ...l, syncVersion: ver }))
-        }));
-        flashUndoToast("已撤销大纲操作");
-      } else if (isRedo && redoStackRef.current.length > 0) {
+        performOutlineUndo();
+      } else if (isRedo && outlineUndoMgrRef.current!.canRedo(outlineScope)) {
         e.preventDefault();
-        const nextSnap = redoStackRef.current.pop()!;
-        undoStackRef.current.push(projectLinesRef.current.map((l) => ({ ...l })));
-        if (undoStackRef.current.length > 40) undoStackRef.current.shift();
-        const ver = Date.now();
-        lastStructuralAtRef.current = ver;
-        onUpdateProject((prev) => ({
-          ...prev,
-          updatedAt: nowProjectStamp(),
-          lines: nextSnap.map((l) => ({ ...l, syncVersion: ver }))
-        }));
-        flashUndoToast("已重做大纲操作");
+        performOutlineRedo();
       }
     };
     window.addEventListener("input", onInput, true);
@@ -577,7 +598,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       window.removeEventListener("input", onInput, true);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [onUpdateProject]);
+  }, [onUpdateProject, outlineScope]);
 
   const mutateLines = (
     updater: (prev: NoteLine[]) => NoteLine[],
@@ -586,11 +607,20 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     const stamp = nowProjectStamp();
     onUpdateProject((prev) => {
       const nextLines = normalizeLineIndents(updater(prev.lines));
-      if (isStructuralDiff(prev.lines, nextLines)) {
-        undoStackRef.current.push(prev.lines.map((l) => ({ ...l })));
-        if (undoStackRef.current.length > 40) undoStackRef.current.shift();
-        redoStackRef.current = [];
-        lastStructuralAtRef.current = Date.now();
+      const structural = isStructuralDiff(prev.lines, nextLines);
+      const textChanged =
+        !structural &&
+        prev.lines.some((l, idx) => l.html !== nextLines[idx]?.html || l.memo !== nextLines[idx]?.memo);
+      if (structural || textChanged) {
+        outlineUndoMgrRef.current!.push<NoteLine[]>({
+          scope: outlineScope,
+          actionLabel: structural ? "大纲结构/状态调整" : "编辑大纲文字",
+          before: prev.lines.map((l) => ({ ...l })),
+          after: nextLines.map((l) => ({ ...l })),
+          coalesceKey: structural ? undefined : `text:${outlineScope}`
+        });
+        if (structural) lastStructuralAtRef.current = Date.now();
+        window.setTimeout(() => setOutlineUndoTick((t) => t + 1), 0);
       }
       return {
         ...prev,
@@ -2190,6 +2220,18 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   >
                     {focusedLine ? `大纲 · L${(focusedLine.indent ?? 0) + 1}` : "大纲"}
                   </span>
+                  <UndoRedoToolbar
+                    canUndo={outlineUndoMgrRef.current!.canUndo(outlineScope)}
+                    canRedo={outlineUndoMgrRef.current!.canRedo(outlineScope)}
+                    undoLabel={outlineUndoMgrRef.current!.peekUndo(outlineScope)?.actionLabel}
+                    redoLabel={outlineUndoMgrRef.current!.peekRedo(outlineScope)?.actionLabel}
+                    historyItems={outlineUndoMgrRef.current!.getUndoList(outlineScope)}
+                    onUndo={performOutlineUndo}
+                    onRedo={performOutlineRedo}
+                    onUndoToEntry={performOutlineUndoTo}
+                    accentColor={settings.headerColor}
+                    bgIsLight={bgIsLight}
+                  />
                   {undoToast && (
                     <span
                       className="px-1.5 py-0.5 rounded-full text-[0.625rem] font-medium shrink-0 border border-current/20"

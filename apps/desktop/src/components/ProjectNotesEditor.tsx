@@ -3,6 +3,8 @@ import { saveFileAsset, saveImageAsset } from "../storage";
 import { hexToRgba } from "../utils";
 import { exportMarkdownFile, exportNoteAsPdf } from "../exportNoteUtils";
 import { type HoveredLineRange, LiveMarkdownPreview } from "./LiveMarkdownPreview";
+import { ScopedUndoManager } from "../undoHistory";
+import { UndoRedoToolbar } from "./UndoRedoToolbar";
 
 export type NotesViewMode = "edit" | "split" | "preview";
 
@@ -191,7 +193,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   projectId,
   projectTitle,
   value,
-  onChange,
+  onChange: onChangeProp,
   flowNoteDir,
   accentColor,
   bgIsLight,
@@ -209,6 +211,45 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   onSplitRatioChange,
   onSaveSnippet
 }) => {
+  const undoMgrRef = useRef<ScopedUndoManager | null>(null);
+  if (!undoMgrRef.current) undoMgrRef.current = new ScopedUndoManager();
+  const [, setUndoTick] = useState(0);
+  const noteScope = `notes:${projectId}`;
+
+  const onChange = (nextMarkdown: string, actionLabel = "编辑笔记") => {
+    if (nextMarkdown !== value) {
+      undoMgrRef.current!.push<string>({
+        scope: noteScope,
+        actionLabel,
+        before: value,
+        after: nextMarkdown,
+        coalesceKey: actionLabel === "编辑笔记" ? `type:${noteScope}` : undefined
+      });
+      setUndoTick((t) => t + 1);
+    }
+    onChangeProp(nextMarkdown);
+  };
+
+  const handleLocalUndo = () => {
+    const entry = undoMgrRef.current!.undo<string>(noteScope);
+    if (!entry) return;
+    setUndoTick((t) => t + 1);
+    onChangeProp(entry.before);
+  };
+
+  const handleLocalRedo = () => {
+    const entry = undoMgrRef.current!.redo<string>(noteScope);
+    if (!entry) return;
+    setUndoTick((t) => t + 1);
+    onChangeProp(entry.after);
+  };
+
+  const handleLocalUndoTo = (entryId: string) => {
+    const entry = undoMgrRef.current!.undoToEntry<string>(noteScope, entryId);
+    if (!entry) return;
+    setUndoTick((t) => t + 1);
+    onChangeProp(entry.before);
+  };
   const containerRef = useRef<HTMLDivElement>(null);
   const splitBodyRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -476,7 +517,8 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
       const ta = textareaRef.current;
       const pos = ta?.selectionStart ?? value.length;
       const prefix = pos > 0 && value[pos - 1] !== "\n" ? "\n" : "";
-      const snippet = `${prefix}![${label}](${assetPath})\n`;
+      const suffix = pos < value.length && value[pos] !== "\n" ? "\n" : "\n";
+      const snippet = `${prefix}![${label}](${assetPath})${suffix}`;
       const next = value.slice(0, pos) + snippet + value.slice(pos);
       onChange(next);
       focusEditorWithSelection(pos + snippet.length, pos + snippet.length);
@@ -745,6 +787,20 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
         </button>
 
         <div className="flex items-center flex-wrap gap-1 shrink-0">
+          {!isCollapsed && (
+            <UndoRedoToolbar
+              canUndo={undoMgrRef.current!.canUndo(noteScope)}
+              canRedo={undoMgrRef.current!.canRedo(noteScope)}
+              undoLabel={undoMgrRef.current!.peekUndo(noteScope)?.actionLabel}
+              redoLabel={undoMgrRef.current!.peekRedo(noteScope)?.actionLabel}
+              historyItems={undoMgrRef.current!.getUndoList(noteScope)}
+              onUndo={handleLocalUndo}
+              onRedo={handleLocalRedo}
+              onUndoToEntry={handleLocalUndoTo}
+              accentColor={accentColor}
+              bgIsLight={bgIsLight}
+            />
+          )}
           {!isCollapsed && headerExtra}
 
           {!isCollapsed && (

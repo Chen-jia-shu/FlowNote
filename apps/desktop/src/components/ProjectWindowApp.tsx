@@ -27,9 +27,11 @@ import {
   isTauriRuntime,
   listenDataDirChanged,
   listenFootprintsChanges,
+  listenInsertSnippetText,
   listenMaximizeChanged,
   listenProjectChanges,
   listenProjectDeleted,
+  openSnippetsWindow,
   listenSettingsSync,
   listenTaskRunsChanges,
   loadAllProjects,
@@ -247,18 +249,28 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   }, [flushAllPendingSaves]);
 
   useEffect(() => {
+    let unlistenInsert: (() => void) | null = null;
+    listenInsertSnippetText((text) => {
+      insertAtLastEditable(text);
+    }).then((fn) => {
+      unlistenInsert = fn;
+    });
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "F11" && isTauriRuntime()) {
         e.preventDefault();
         toggleMaximizeWindow(windowLabel).then(setIsMaximized).catch(() => {});
       } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
-        setSnippetsOpen((v) => !v);
+        if (isTauriRuntime()) void openSnippetsWindow();
+        else setSnippetsOpen((v) => !v);
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [windowLabel]);
+    return () => {
+      unlistenInsert?.();
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [windowLabel, insertAtLastEditable]);
 
   const scheduleProjectSave = useCallback((next: ProjectTask) => {
     pendingProjectsRef.current.set(next.id, next);
@@ -721,8 +733,11 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           </button>
           <button
             type="button"
-            onClick={() => setSnippetsOpen((v) => !v)}
-            title="常用片段与剪贴板 (Alt+Shift+C)"
+            onClick={() => {
+              if (isTauriRuntime()) void openSnippetsWindow();
+              else setSnippetsOpen((v) => !v);
+            }}
+            title="常用片段与剪贴板 (Alt+Shift+C，独立窗口可跨屏)"
             className="icon-btn w-6 h-6"
             style={{ opacity: snippetsOpen ? 1 : 0.78 }}
           >

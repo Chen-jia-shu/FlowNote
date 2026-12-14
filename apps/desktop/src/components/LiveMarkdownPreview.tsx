@@ -128,7 +128,9 @@ const ResizableImageBlock: React.FC<ResizableImageBlockProps> = ({
           style={{
             width: effectiveWidth,
             maxWidth: "100%",
+            maxHeight: "none",
             height: "auto",
+            objectFit: "contain",
             margin: 0
           }}
           draggable={false}
@@ -137,7 +139,7 @@ const ResizableImageBlock: React.FC<ResizableImageBlockProps> = ({
         {/* Drag width handle on right edge */}
         <div
           onPointerDown={startResizeDrag}
-          title="按住左右拖动自由缩放图片大小"
+          title="按住左右拖动等比例缩放图片大小"
           className="absolute top-1/2 -translate-y-1/2 -right-1.5 w-3 h-12 rounded-full cursor-ew-resize flex items-center justify-center transition-opacity"
           style={{
             opacity: hovered || dragWidthPx !== null ? 0.92 : 0,
@@ -152,7 +154,7 @@ const ResizableImageBlock: React.FC<ResizableImageBlockProps> = ({
         {(hovered || dragWidthPx !== null) && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute top-1.5 left-1.5 z-20 flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg border shadow-lg text-[0.625rem] font-ui backdrop-blur-md"
+            className="absolute top-1.5 left-1.5 z-20 flex items-center flex-nowrap whitespace-nowrap gap-0.5 px-1.5 py-0.5 rounded-lg border shadow-lg text-[0.625rem] font-ui backdrop-blur-md"
             style={{
               backgroundColor: bgIsLight ? "rgba(255,253,248,0.94)" : "rgba(22,25,31,0.92)",
               borderColor: hexToRgba(accentColor, 0.35),
@@ -160,7 +162,7 @@ const ResizableImageBlock: React.FC<ResizableImageBlockProps> = ({
             }}
           >
             {dragWidthPx !== null ? (
-              <span className="px-1 font-mono tabular-nums font-semibold">{dragWidthPx}px</span>
+              <span className="px-1 font-mono tabular-nums font-semibold whitespace-nowrap">{dragWidthPx}px</span>
             ) : (
               <>
                 {(["25%", "50%", "75%", "100%"] as const).map((pct) => (
@@ -168,7 +170,7 @@ const ResizableImageBlock: React.FC<ResizableImageBlockProps> = ({
                     key={pct}
                     type="button"
                     onClick={() => commitMeta({ width: pct === "100%" ? undefined : pct })}
-                    className="px-1 py-0.5 rounded hover:bg-current/12 cursor-pointer"
+                    className="px-1 py-0.5 rounded hover:bg-current/12 cursor-pointer whitespace-nowrap shrink-0"
                     style={
                       (meta.width || "100%") === pct
                         ? { backgroundColor: hexToRgba(accentColor, 0.2), fontWeight: 600 }
@@ -178,11 +180,11 @@ const ResizableImageBlock: React.FC<ResizableImageBlockProps> = ({
                     {pct}
                   </button>
                 ))}
-                <span className="opacity-25 mx-0.5">|</span>
+                <span className="opacity-25 mx-0.5 shrink-0">|</span>
                 <button
                   type="button"
                   onClick={() => commitMeta({ align: align === "center" ? "left" : "center" })}
-                  className="px-1 py-0.5 rounded hover:bg-current/12 cursor-pointer"
+                  className="px-1 py-0.5 rounded hover:bg-current/12 cursor-pointer whitespace-nowrap shrink-0"
                   title="切换左对齐 / 居中"
                 >
                   {align === "center" ? "左对齐" : "居中"}
@@ -190,7 +192,7 @@ const ResizableImageBlock: React.FC<ResizableImageBlockProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenLightbox(resolved, meta.alt)}
-                  className="px-1 py-0.5 rounded hover:bg-current/12 cursor-pointer"
+                  className="px-1 py-0.5 rounded hover:bg-current/12 cursor-pointer whitespace-nowrap shrink-0"
                   title="灯箱放大查看"
                 >
                   🔍
@@ -198,7 +200,7 @@ const ResizableImageBlock: React.FC<ResizableImageBlockProps> = ({
                 <button
                   type="button"
                   onClick={onEnterRawEdit}
-                  className="px-1 py-0.5 rounded hover:bg-current/12 cursor-pointer"
+                  className="px-1 py-0.5 rounded hover:bg-current/12 cursor-pointer whitespace-nowrap shrink-0"
                   title="编辑图片 Markdown 语法"
                 >
                   源码
@@ -682,6 +684,52 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
               }`}
               placeholder="输入内容，键入 / 呼出块菜单，Esc 结束编辑…"
             />
+
+            {/* Keep inline images visually rendered while editing text + offer 1-click split into standalone Notion image blocks */}
+            {(() => {
+              const imgMatches = Array.from(draft.matchAll(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g));
+              if (imgMatches.length === 0) return null;
+              const isMixedWithText = draft.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, "").trim().length > 0;
+              return (
+                <div
+                  onMouseDown={(e) => e.preventDefault()}
+                  className="flex flex-wrap items-center gap-2 pt-1 border-t border-current/10"
+                >
+                  {imgMatches.map((m, idx) => {
+                    const alt = (m[1] || "image").split("|")[0] || "image";
+                    const href = m[2] || "";
+                    const resolved = resolveAssetUrl(href, flowNoteDir);
+                    return (
+                      <img
+                        key={`${href}-${idx}`}
+                        src={resolved}
+                        alt={alt}
+                        onClick={() => onOpenLightbox(resolved, alt)}
+                        title="点击放大查看"
+                        className="max-h-28 w-auto rounded-md border border-current/15 object-contain cursor-zoom-in"
+                      />
+                    );
+                  })}
+                  {isMixedWithText && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const split = draft
+                          .replace(/([^\n])\s*(!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\))/g, "$1\n\n$2")
+                          .replace(/(!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\))\s*([^\n])/g, "$1\n\n$2");
+                        setDraft(split);
+                        onCommitEdit(block, split);
+                        onCancelEdit();
+                      }}
+                      className="px-2 py-1 rounded-md border border-current/18 text-[0.625rem] font-ui hover:bg-current/10 cursor-pointer whitespace-nowrap"
+                      title="把行内图片拆成独立图片块，之后编辑文字时图片不再退回源码"
+                    >
+                      🖼 拆为独立图片块
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Inline / slash menu inside Live Preview block */}
             {slashOpen && (
