@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { SnippetItem } from "../types";
 import {
   DEFAULT_SNIPPET_CATEGORIES,
@@ -59,7 +60,16 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
   const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
   const [activeTag, setActiveTag] = useState<string>("all");
-  const [pinnedPanel, setPinnedPanel] = useState(standalone);
+  const [pinnedPanel, setPinnedPanel] = useState<boolean>(() => {
+    if (!standalone) return false;
+    try {
+      const saved = localStorage.getItem("flownote_snippets_always_on_top_v1");
+      if (saved !== null) return saved === "true";
+    } catch {
+      // ignore
+    }
+    return true;
+  });
   const [expandedPanel, setExpandedPanel] = useState(false);
   const [seqMode, setSeqMode] = useState(false);
   const [seqIndex, setSeqIndex] = useState(0);
@@ -96,6 +106,16 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     setToast(msg);
     window.setTimeout(() => setToast((c) => (c === msg ? null : c)), 1800);
   };
+
+  useEffect(() => {
+    if (!standalone) return;
+    void getCurrentWindow().setAlwaysOnTop(pinnedPanel).catch(() => {});
+    try {
+      localStorage.setItem("flownote_snippets_always_on_top_v1", String(pinnedPanel));
+    } catch {
+      // ignore
+    }
+  }, [standalone, pinnedPanel]);
 
   useEffect(() => {
     let active = true;
@@ -495,11 +515,18 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     }
   };
 
+  const handleHeaderNativeMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!standalone) return;
+    if (e.button !== 0 || e.detail !== 1) return;
+    if ((e.target as HTMLElement | null)?.closest("button, input, textarea, a")) return;
+    void getCurrentWindow().startDragging().catch(() => {});
+  };
+
   const panelNode = (
     <div
       ref={panelRef}
       data-fn-snippet-panel="true"
-      onMouseDown={(e) => e.stopPropagation()}
+      onMouseDown={standalone ? undefined : (e) => e.stopPropagation()}
       className={
         standalone
           ? `w-screen h-screen flex flex-col overflow-hidden font-ui text-xs border ${isMaximized ? "rounded-none" : "rounded-2xl"}`
@@ -528,6 +555,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
       {/* Draggable Header (native OS cross-monitor drag in standalone Tauri window) */}
       <div
         data-tauri-drag-region={standalone ? true : undefined}
+        onMouseDown={handleHeaderNativeMouseDown}
         onPointerDown={startDrag}
         onDoubleClick={handleToggleExpand}
         title={standalone ? "按住标题栏可跨屏自由拖动 · 双击放大/还原" : "按住标题栏可自由拖动 · 双击放大/还原"}
@@ -593,26 +621,38 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
           >
             {(standalone ? isMaximized : expandedPanel) ? "⤡" : "⤢"}
           </button>
-          {!standalone && (
-            <button
-              type="button"
-              onClick={() => setPinnedPanel((v) => !v)}
-              title={pinnedPanel ? "已钉住面板（Esc 不关闭）" : "钉住面板，方便连续复制粘贴"}
-              className={`px-1.5 py-0.5 rounded text-[0.65625rem] border cursor-pointer transition-colors ${
-                pinnedPanel ? "font-semibold" : "border-transparent opacity-65 hover:opacity-100"
-              }`}
-              style={
-                pinnedPanel
-                  ? {
-                      borderColor: hexToRgba(accentColor, 0.5),
-                      backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.24)
-                    }
-                  : undefined
-              }
-            >
-              📌
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setPinnedPanel((v) => {
+                const next = !v;
+                flashToast(standalone ? (next ? "已开启窗口置顶" : "已取消窗口置顶") : next ? "已钉住面板" : "已取消钉住");
+                return next;
+              });
+            }}
+            title={
+              standalone
+                ? pinnedPanel
+                  ? "当前已置顶（点击取消置顶，改为普通窗口）"
+                  : "当前未置顶（点击开启窗口置顶）"
+                : pinnedPanel
+                  ? "已钉住面板（Esc 不关闭）"
+                  : "钉住面板，方便连续复制粘贴"
+            }
+            className={`px-1.5 py-0.5 rounded text-[0.65625rem] border cursor-pointer transition-colors ${
+              pinnedPanel ? "font-semibold" : "border-transparent opacity-60 hover:opacity-100"
+            }`}
+            style={
+              pinnedPanel
+                ? {
+                    borderColor: hexToRgba(accentColor, 0.5),
+                    backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.24)
+                  }
+                : undefined
+            }
+          >
+            📌
+          </button>
           <button
             type="button"
             onClick={() => {

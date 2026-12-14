@@ -96,7 +96,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.8.2");
+  const [appVersion, setAppVersion] = useState<string>("2.8.3");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -1286,6 +1286,31 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       </div>
                     </div>
                   )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-[0.65625rem] ap-muted shrink-0"
+                      title="手动固定：保留你在侧栏和课题看板中拖动的顺序；刚用置顶：自动把刚刚打开的长任务浮到同分类最上方"
+                    >
+                      侧栏任务排序
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 w-[172px]">
+                      {(
+                        [
+                          { id: "manual", label: "手动固定" },
+                          { id: "recent", label: "刚用置顶" }
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onUpdate({ sidebarTaskSortMode: opt.id })}
+                          className={`${btn((settings.sidebarTaskSortMode || "manual") === opt.id)} py-0.5 rounded text-[0.65625rem] cursor-pointer`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   {(settings.navLayoutMode || "auto") !== "sidebar" && (
                     <>
                       <div className="flex items-center justify-between gap-2">

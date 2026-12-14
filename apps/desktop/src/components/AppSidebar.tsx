@@ -4,7 +4,7 @@ import type { TopicActivityMap } from "../topicActivity";
 import type { CuratedThemeTokens } from "../themes";
 import { computeProjectStats, computeTopicAggregateStats, isTopicProject } from "../projectUtils";
 import { shortMD } from "../utils";
-import { getQueueDisplayName, resolveEffectiveTopicQueues } from "../topicQueueUtils";
+import { getQueueDisplayName, moveCategoryTask, resolveEffectiveTopicQueues } from "../topicQueueUtils";
 
 interface AppSidebarProps {
   tokens: CuratedThemeTokens;
@@ -26,6 +26,9 @@ interface AppSidebarProps {
   /** Per-topic swimlane queue layouts so expanded topics list children in queue order */
   topicQueueLayouts?: Record<string, TopicQueueLayout>;
   categoryActivity?: TopicActivityMap;
+  sidebarTaskSortMode?: "manual" | "recent";
+  recentTaskUsedAt?: Record<string, number>;
+  onReorderTopicTask?: (topicId: string, nextLayout: TopicQueueLayout) => void;
 }
 
 export const AppSidebar: React.FC<AppSidebarProps> = ({
@@ -46,9 +49,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onContextMenuProject,
   onCloseDrawer,
   topicQueueLayouts,
-  categoryActivity
+  categoryActivity,
+  sidebarTaskSortMode = "manual",
+  recentTaskUsedAt,
+  onReorderTopicTask
 }) => {
   const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [dragTask, setDragTask] = useState<{ topicId: string; taskId: string } | null>(null);
+  const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null);
   const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>(() => {
     try {
       const raw = localStorage.getItem("flownote:sidebar-collapsed-topics");
@@ -345,36 +353,92 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                   <span className="truncate">{getQueueDisplayName(lane).name}</span>
                                 </div>
                               )}
-                              {lane.tasks.map((child) => {
-                                const cStats = computeProjectStats(child.lines);
-                                const cActive = activePageTab === child.id;
-                                const dot = cardColors[child.id] || (multi ? lane.color : null);
-                                return (
-                                  <div
-                                    key={child.id}
-                                    onContextMenu={(e) => onContextMenuProject(e, child)}
-                                    onClick={() => selectAndClose(child.id)}
-                                    className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-md cursor-pointer text-[0.71875rem] transition-colors hover:bg-current/5"
-                                    style={
-                                      cActive
-                                        ? navItemStyle(true)
-                                        : { color: tokens.muted }
-                                    }
-                                  >
-                                    <span className="flex items-center gap-1.5 min-w-0">
-                                      {dot && (
-                                        <span className="w-[3px] h-3 rounded-full shrink-0" style={{ backgroundColor: dot, opacity: 0.85 }} />
-                                      )}
-                                      <span className="truncate">{child.title || "未命名"}</span>
-                                    </span>
-                                    {cStats.totalTodos > 0 && (
-                                      <span className="text-[0.625rem] tabular-nums opacity-70 shrink-0">
-                                        {cStats.percent}%
+                              {(() => {
+                                const displayTasks =
+                                  sidebarTaskSortMode === "recent" && recentTaskUsedAt
+                                    ? [...lane.tasks].sort(
+                                        (a, b) => (recentTaskUsedAt[b.id] || 0) - (recentTaskUsedAt[a.id] || 0)
+                                      )
+                                    : lane.tasks;
+                                return displayTasks.map((child) => {
+                                  const cStats = computeProjectStats(child.lines);
+                                  const cActive = activePageTab === child.id;
+                                  const dot = cardColors[child.id] || (multi ? lane.color : null);
+                                  const isDropTarget =
+                                    dragTask?.topicId === proj.id &&
+                                    dragTask.taskId !== child.id &&
+                                    dragOverTaskId === child.id;
+                                  return (
+                                    <div
+                                      key={child.id}
+                                      draggable={Boolean(onReorderTopicTask)}
+                                      onDragStart={(e) => {
+                                        if (!onReorderTopicTask) return;
+                                        e.stopPropagation();
+                                        setDragTask({ topicId: proj.id, taskId: child.id });
+                                        try {
+                                          e.dataTransfer.effectAllowed = "move";
+                                          e.dataTransfer.setData("text/plain", child.id);
+                                        } catch {
+                                          // ignore
+                                        }
+                                      }}
+                                      onDragOver={(e) => {
+                                        if (!dragTask || dragTask.topicId !== proj.id || dragTask.taskId === child.id) return;
+                                        e.preventDefault();
+                                        e.dataTransfer.dropEffect = "move";
+                                        if (dragOverTaskId !== child.id) setDragOverTaskId(child.id);
+                                      }}
+                                      onDragLeave={() => {
+                                        if (dragOverTaskId === child.id) setDragOverTaskId(null);
+                                      }}
+                                      onDrop={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        if (dragTask && dragTask.topicId === proj.id && dragTask.taskId !== child.id && onReorderTopicTask) {
+                                          const nextLayout = moveCategoryTask(
+                                            lanes,
+                                            layout,
+                                            dragTask.taskId,
+                                            lane.id,
+                                            child.id,
+                                            false
+                                          );
+                                          if (nextLayout) onReorderTopicTask(proj.id, nextLayout);
+                                        }
+                                        setDragTask(null);
+                                        setDragOverTaskId(null);
+                                      }}
+                                      onDragEnd={() => {
+                                        setDragTask(null);
+                                        setDragOverTaskId(null);
+                                      }}
+                                      onContextMenu={(e) => onContextMenuProject(e, child)}
+                                      onClick={() => selectAndClose(child.id)}
+                                      title={onReorderTopicTask ? "点击打开 · 按住拖动可调整排序或跨分类移动" : undefined}
+                                      className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-md cursor-pointer text-[0.71875rem] transition-colors hover:bg-current/5 ${
+                                        dragTask?.taskId === child.id ? "opacity-45" : ""
+                                      }`}
+                                      style={{
+                                        ...(cActive ? navItemStyle(true) : { color: tokens.muted }),
+                                        ...(isDropTarget ? { boxShadow: `inset 0 2px 0 0 ${tokens.accent}` } : {})
+                                      }}
+                                    >
+                                      <span className="flex items-center gap-1.5 min-w-0">
+                                        {dot && (
+                                          <span className="w-[3px] h-3 rounded-full shrink-0" style={{ backgroundColor: dot, opacity: 0.85 }} />
+                                        )}
+                                        <span className="truncate">{child.title || "未命名"}</span>
                                       </span>
-                                    )}
-                                  </div>
-                                );
-                              })}
+                                      {cStats.totalTodos > 0 && (
+                                        <span className="text-[0.625rem] tabular-nums opacity-70 shrink-0">
+                                          {cStats.percent}%
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                });
+                              })()}
                             </div>
                           );
                         })}

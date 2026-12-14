@@ -226,6 +226,23 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const logInputRef = useRef<HTMLInputElement>(null);
   const draggedManuallyRef = useRef(false);
+  const [popoverSize, setPopoverSize] = useState<{ width: number; height: number }>(() => {
+    try {
+      const raw = localStorage.getItem("flownote_memo_popover_size_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.width === "number" && typeof parsed.height === "number") {
+          return {
+            width: Math.max(280, Math.min(860, parsed.width)),
+            height: Math.max(160, Math.min(680, parsed.height))
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return { width: 360, height: 220 };
+  });
 
   // Anchor floating popover directly beside the clicked `✎ 随记` button (viewport-clamped)
   useLayoutEffect(() => {
@@ -237,8 +254,8 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
     draggedManuallyRef.current = false;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const cardW = Math.min(352, vw - 16);
-    const estH = 230;
+    const cardW = Math.min(popoverSize.width, vw - 16);
+    const estH = Math.min(popoverSize.height, vh - 24);
     const anchor = document.querySelector<HTMLElement>(
       `[data-memo-anchor-id="${CSS.escape(line.id)}"]`
     );
@@ -405,7 +422,9 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
       ref={cardRef}
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
-      className="rounded-xl border p-2.5 space-y-1.5 font-ui"
+      className={`rounded-xl border p-2.5 space-y-1.5 font-ui ${
+        variant === "popover" ? "w-full h-full flex flex-col overflow-hidden" : ""
+      }`}
       style={{
         backgroundColor: surfaceBg,
         borderColor: hexToRgba(accentColor, variant === "popover" ? 0.36 : 0.25),
@@ -488,7 +507,9 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
             }}
             rows={3}
             placeholder="随手记一两句进展、备注或小结… 点右上角「⤢ 专注」开启完整笔记模式"
-            className="w-full bg-transparent resize-y outline-none text-[0.75rem] leading-relaxed placeholder:opacity-45 fine-scroll"
+            className={`w-full bg-transparent outline-none text-[0.75rem] leading-relaxed placeholder:opacity-45 fine-scroll ${
+              variant === "popover" ? "flex-1 min-h-0 resize-none" : "resize-y"
+            }`}
           />
           {logs.length > 0 && (
             <div className="text-[0.65625rem] opacity-60 flex items-center justify-between pt-1 border-t border-current/10">
@@ -591,17 +612,106 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
     </div>
   );
 
+  const startPopoverResize = (
+    dir: "e" | "s" | "se",
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    if (e.button !== 0 || !popoverPos) return;
+    e.preventDefault();
+    e.stopPropagation();
+    draggedManuallyRef.current = true;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const baseW = popoverSize.width;
+    const baseH = popoverSize.height;
+    const ratio = baseW / Math.max(1, baseH);
+    let latestW = baseW;
+    let latestH = baseH;
+    const onMove = (ev: PointerEvent) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const maxW = Math.max(280, vw - popoverPos.left - 8);
+      const maxH = Math.max(160, vh - popoverPos.top - 8);
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      let nextW = baseW;
+      let nextH = baseH;
+      if (dir === "e") {
+        nextW = Math.max(280, Math.min(maxW, Math.round(baseW + dx)));
+        if (ev.shiftKey) {
+          nextH = Math.max(160, Math.min(maxH, Math.round(nextW / ratio)));
+        }
+      } else if (dir === "s") {
+        nextH = Math.max(160, Math.min(maxH, Math.round(baseH + dy)));
+        if (ev.shiftKey) {
+          nextW = Math.max(280, Math.min(maxW, Math.round(nextH * ratio)));
+        }
+      } else {
+        nextW = Math.max(280, Math.min(maxW, Math.round(baseW + dx)));
+        if (ev.shiftKey) {
+          nextH = Math.max(160, Math.min(maxH, Math.round(nextW / ratio)));
+        } else {
+          nextH = Math.max(160, Math.min(maxH, Math.round(baseH + dy)));
+        }
+      }
+      latestW = nextW;
+      latestH = nextH;
+      setPopoverSize({ width: nextW, height: nextH });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      try {
+        localStorage.setItem(
+          "flownote_memo_popover_size_v1",
+          JSON.stringify({ width: latestW, height: latestH })
+        );
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
   if (variant === "popover") {
     if (!popoverPos) return null;
     return createPortal(
       <div
-        className="fixed z-[88] w-[22rem] max-w-[calc(100vw-16px)] rounded-xl shadow-2xl"
+        className="fixed z-[88] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] rounded-xl shadow-2xl"
         style={{
           left: `${popoverPos.left}px`,
-          top: `${popoverPos.top}px`
+          top: `${popoverPos.top}px`,
+          width: `${popoverSize.width}px`,
+          height: `${popoverSize.height}px`
         }}
       >
-        {innerCard}
+        <div className="w-full h-full relative flex flex-col">
+          {innerCard}
+          {/* Right edge width resize handle */}
+          <div
+            onPointerDown={(e) => startPopoverResize("e", e)}
+            title="按住拖动拉宽（按住 Shift 等比例缩放）"
+            className="absolute top-2 bottom-3 -right-1 w-2.5 cursor-ew-resize z-10"
+          />
+          {/* Bottom edge height resize handle */}
+          <div
+            onPointerDown={(e) => startPopoverResize("s", e)}
+            title="按住拖动拉高（按住 Shift 等比例缩放）"
+            className="absolute left-2 right-3 -bottom-1 h-2.5 cursor-ns-resize z-10"
+          />
+          {/* Bottom-right corner diagonal resize grip */}
+          <div
+            onPointerDown={(e) => startPopoverResize("se", e)}
+            title="按住右下角自由放大（按住 Shift 等比例放缩）"
+            className="absolute right-0.5 bottom-0.5 w-4 h-4 cursor-nwse-resize z-20 flex items-end justify-end p-0.5 opacity-45 hover:opacity-90"
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.4">
+              <line x1="3" y1="9" x2="9" y2="3" />
+              <line x1="6.5" y1="9" x2="9" y2="6.5" />
+            </svg>
+          </div>
+        </div>
       </div>,
       document.body
     );

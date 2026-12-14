@@ -8,6 +8,22 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.8.3": {
+    version: "2.8.3",
+    date: "2026-12-14",
+    headline: "侧栏长任务拖动排序与刚用置顶、剪贴板跨屏拖动/置顶开关、随记浮窗自由缩放与小窗光标精修",
+    major: [
+      "左侧边栏长任务支持拖动排序与跨分类移动（与课题看板泳道实时同步），并在「设置 → 外观与排版」新增「侧栏任务排序」开关（手动固定 / 刚用置顶）",
+      "✎ 随记悬浮弹窗支持右边界拉宽、底边界拉高与右下角自由放大（按住 Shift 等比例放缩），并自动记忆窗口尺寸"
+    ],
+    improvements: [
+      "独立剪贴板窗口顶栏新增 📌 置顶开关，支持在「窗口置顶」与「普通窗口」间自由切换并记住偏好"
+    ],
+    fixes: [
+      "彻底修复独立剪贴板窗口因外层 mousedown 事件拦截导致无法拖动的问题（解除拦截并显式调用系统原生 startDragging）",
+      "修复小窗窄行宽下多行笔记平滑光标（SmoothCaret）因镜像测量层边框与中文标点换行差异导致的光标错位问题"
+    ]
+  },
   "2.8.2": {
     version: "2.8.2",
     date: "2026-12-14",

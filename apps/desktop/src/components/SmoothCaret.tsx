@@ -133,25 +133,38 @@ function measureTextareaCaret(ta: HTMLTextAreaElement, mirror: HTMLDivElement): 
   for (const prop of MIRROR_STYLE_PROPS) {
     (mirror.style as any)[prop] = (cs as any)[prop];
   }
+  // ta.clientWidth equals content + padding (excluding borders & scrollbar), so zero mirror borders
+  mirror.style.boxSizing = "border-box";
+  mirror.style.borderWidth = "0px";
   mirror.style.width = `${ta.clientWidth}px`;
   mirror.style.whiteSpace = "pre-wrap";
   mirror.style.wordWrap = "break-word";
   mirror.style.overflowWrap = "break-word";
+  mirror.style.wordBreak = cs.wordBreak;
+  mirror.style.lineBreak = (cs as any).lineBreak || "auto";
+  mirror.style.fontKerning = cs.fontKerning;
 
   const before = ta.value.slice(0, pos);
-  mirror.textContent = before;
+  const after = ta.value.slice(pos, pos + 32);
+  mirror.textContent = "";
+  mirror.appendChild(document.createTextNode(before));
   const marker = document.createElement("span");
   marker.textContent = "\u200b";
   mirror.appendChild(marker);
+  if (after) {
+    // Include trailing chars so CJK punctuation line-breaking (kinsoku) matches the real textarea
+    mirror.appendChild(document.createTextNode(after));
+  }
 
   const fontSize = parseFloat(cs.fontSize) || 15;
   const lineHeight = parseFloat(cs.lineHeight) || fontSize * 1.5;
-  const h = Math.max(12, Math.min(lineHeight, fontSize * 1.3));
+  const h = Math.max(12, Math.min(lineHeight, fontSize * 1.25));
   const borderL = parseFloat(cs.borderLeftWidth) || 0;
   const borderT = parseFloat(cs.borderTopWidth) || 0;
 
   const x = taRect.left + borderL + marker.offsetLeft - ta.scrollLeft;
-  const y = taRect.top + borderT + marker.offsetTop - ta.scrollTop + Math.max(0, (marker.offsetHeight - h) / 2);
+  const markerH = marker.offsetHeight || lineHeight;
+  const y = taRect.top + borderT + marker.offsetTop - ta.scrollTop + Math.max(0, (markerH - h) / 2);
 
   // Hide if caret is scrolled outside the textarea viewport
   if (

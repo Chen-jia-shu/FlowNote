@@ -290,6 +290,10 @@ export interface AppSettings {
   ignoredUpdateVersion?: string;
   /** Last app version whose post-update "What's New" modal the user has seen */
   lastSeenAppVersion?: string;
+  /** Sidebar long-term task sorting mode: "manual" (drag-ordered) or "recent" (float most recently used to top) */
+  sidebarTaskSortMode?: "manual" | "recent";
+  /** Epoch ms timestamps when each project/task was last opened or edited (used when sidebarTaskSortMode === "recent") */
+  recentTaskUsedAt?: Record<string, number>;
 }
 
 export type BuiltInAiProvider =
