@@ -28,6 +28,13 @@ import {
   projectToMarkdown,
   resolveTopicColor
 } from "../projectUtils";
+import {
+  pickPersistedProjectCollapseEntry,
+  readLocalProjectCollapseStore,
+  resolveProjectCollapsedMap,
+  serializeProjectCollapsedMap,
+  writeLocalProjectCollapseEntry
+} from "../projectCollapseMemory";
 import { callAiChatCompletion, isAiApiReady, resolveAssetUrl, saveImageAsset } from "../storage";
 import {
   UNIVERSAL_MEMO_AI_MODES,
@@ -148,6 +155,7 @@ interface ProjectViewProps {
   onFocusLine?: (lineId: string) => void;
   onToggleNotesFirstLineIndent?: () => void;
   onSplitRatioChange?: (ratio: number) => void;
+  onUpdateCollapsedParents?: (projectId: string, map: Record<string, boolean>) => void;
   onSaveSnippet?: (text: string) => void;
   jumpTargetSignal?: { lineId?: string; focusNotes?: boolean; seq: number } | null;
 }
@@ -181,6 +189,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onFocusLine,
   onToggleNotesFirstLineIndent,
   onSplitRatioChange,
+  onUpdateCollapsedParents,
   onSaveSnippet,
   jumpTargetSignal
 }) => {
@@ -190,7 +199,54 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const topicColorsId = React.useId();
   const [logsExpanded, setLogsExpanded] = useState(true);
   const [logDraft, setLogDraft] = useState("");
-  const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
+  const persistedProjectCollapseEntry = useMemo(
+    () =>
+      pickPersistedProjectCollapseEntry(
+        project.id,
+        settings.collapsedProjectParents,
+        readLocalProjectCollapseStore()
+      ),
+    [project.id, settings.collapsedProjectParents]
+  );
+  const persistedProjectCollapseSig = useMemo(
+    () => `${project.id}:${JSON.stringify(persistedProjectCollapseEntry)}`,
+    [project.id, persistedProjectCollapseEntry]
+  );
+  const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>(() =>
+    resolveProjectCollapsedMap(project.lines, persistedProjectCollapseEntry)
+  );
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const collapsedRef = useRef(collapsedParents);
+  collapsedRef.current = collapsedParents;
+  const onUpdateCollapsedParentsRef = useRef(onUpdateCollapsedParents);
+  onUpdateCollapsedParentsRef.current = onUpdateCollapsedParents;
+  const lastHydratedCollapseSigRef = useRef<string>(persistedProjectCollapseSig);
+
+  useEffect(() => {
+    if (lastHydratedCollapseSigRef.current === persistedProjectCollapseSig) return;
+    lastHydratedCollapseSigRef.current = persistedProjectCollapseSig;
+    const next = resolveProjectCollapsedMap(projectRef.current.lines, persistedProjectCollapseEntry);
+    collapsedRef.current = next;
+    setCollapsedParents(next);
+  }, [persistedProjectCollapseSig, persistedProjectCollapseEntry]);
+
+  const updateCollapsedParents = (
+    updater:
+      | Record<string, boolean>
+      | ((prev: Record<string, boolean>) => Record<string, boolean>)
+  ) => {
+    const prev = collapsedRef.current;
+    const next = typeof updater === "function" ? updater(prev) : updater;
+    if (next === prev) return;
+    collapsedRef.current = next;
+    setCollapsedParents(next);
+    const curProj = projectRef.current;
+    const serialized = serializeProjectCollapsedMap(curProj.lines, next);
+    lastHydratedCollapseSigRef.current = `${curProj.id}:${JSON.stringify(serialized)}`;
+    writeLocalProjectCollapseEntry(curProj.id, serialized);
+    onUpdateCollapsedParentsRef.current?.(curProj.id, serialized);
+  };
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [notesFocusMode, setNotesFocusMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -417,7 +473,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           }
         }
         if (unfoldIds.length > 0) {
-          setCollapsedParents((prev) => {
+          updateCollapsedParents((prev) => {
             const next = { ...prev };
             unfoldIds.forEach((uid0) => delete next[uid0]);
             return next;
@@ -447,10 +503,6 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
   // Notion-style 2D Drag & Drop state
   const listRef = useRef<HTMLDivElement>(null);
-  const projectRef = useRef(project);
-  projectRef.current = project;
-  const collapsedRef = useRef(collapsedParents);
-  collapsedRef.current = collapsedParents;
 
   const [activeDrag, setActiveDrag] = useState<{
     rootIdx: number;
@@ -834,7 +886,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     const pIndent = Math.max(0, Math.min(MAX_INDENT, curLines[pIdx].indent ?? 0));
     if (pIndent >= MAX_INDENT) return;
     const createdId = uid();
-    setCollapsedParents((cp) => (cp[parentId] ? { ...cp, [parentId]: false } : cp));
+    updateCollapsedParents((cp) => (cp[parentId] ? { ...cp, [parentId]: false } : cp));
     mutateLines((prev) => {
       const idx = prev.findIndex((l) => l.id === parentId);
       if (idx === -1) return prev;
@@ -978,7 +1030,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       for (let p = idx - 1; p >= 0; p--) {
         if (prev[p].type !== "image" && (prev[p].indent ?? 0) === cur) {
           const pid = prev[p].id;
-          setCollapsedParents((cp) => (cp[pid] ? { ...cp, [pid]: false } : cp));
+          updateCollapsedParents((cp) => (cp[pid] ? { ...cp, [pid]: false } : cp));
           break;
         }
       }
@@ -1285,7 +1337,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           const targetCollapseId = placement.hoverCollapsedLineId;
           lastHoverCollapsedId = targetCollapseId;
           hoverExpandTimer = window.setTimeout(() => {
-            setCollapsedParents((prev) => ({ ...prev, [targetCollapseId]: false }));
+            updateCollapsedParents((prev) => ({ ...prev, [targetCollapseId]: false }));
             window.setTimeout(
               () => recompute(lastPointerX, lastPointerY, currentSingleOnly, currentShiftLocked),
               20
@@ -1386,7 +1438,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
       if (finalPlacement.uncollapseLineId) {
         const uidToOpen = finalPlacement.uncollapseLineId;
-        setCollapsedParents((prev) => ({ ...prev, [uidToOpen]: false }));
+        updateCollapsedParents((prev) => ({ ...prev, [uidToOpen]: false }));
       }
 
       const stamp = nowProjectStamp();
@@ -2264,7 +2316,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             if (allCollapsed) return;
                             const next: Record<string, boolean> = {};
                             for (const id of collapsibleIds) next[id] = true;
-                            setCollapsedParents(next);
+                            updateCollapsedParents(next);
                           }}
                           title={allCollapsed ? "全部父项均已折叠" : "一键折叠全部子任务，仅保留顶层目录"}
                           className={`px-1.5 py-1 transition-colors ${
@@ -2281,7 +2333,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => {
                             if (allExpanded) return;
-                            setCollapsedParents({});
+                            updateCollapsedParents({});
                           }}
                           title={allExpanded ? "全部子任务均已展开" : "一键展开全部嵌套子任务"}
                           className={`px-1.5 py-1 border-l border-current/15 transition-colors ${
@@ -2847,7 +2899,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     hoveredSpineOwnerId={hoveredSpineOwnerId}
                     onHoverSpineOwner={setHoveredSpineOwnerId}
                     onToggleCollapseById={(ownerId) =>
-                      setCollapsedParents((prev) => ({ ...prev, [ownerId]: !prev[ownerId] }))
+                      updateCollapsedParents((prev) => ({ ...prev, [ownerId]: !prev[ownerId] }))
                     }
                   />
 
@@ -2859,7 +2911,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     isCollapsed={isCollapsed}
                     accentColor={settings.headerColor}
                     onToggle={() =>
-                      setCollapsedParents((prev) => ({ ...prev, [line.id]: !prev[line.id] }))
+                      updateCollapsedParents((prev) => ({ ...prev, [line.id]: !prev[line.id] }))
                     }
                   />
 
@@ -3020,7 +3072,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           <button
                             type="button"
                             onClick={() =>
-                              setCollapsedParents((prev) => ({ ...prev, [line.id]: !prev[line.id] }))
+                              updateCollapsedParents((prev) => ({ ...prev, [line.id]: !prev[line.id] }))
                             }
                             title={isCollapsed ? "展开子任务" : "折叠子任务"}
                             className={`inline-flex items-center gap-1 text-[0.65625rem] leading-none px-1.5 py-0.5 rounded-full border font-ui tabular-nums cursor-pointer select-none transition-all hover:bg-current/10 ${

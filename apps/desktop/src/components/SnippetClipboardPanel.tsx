@@ -91,6 +91,31 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
   const [renamingCat, setRenamingCat] = useState<{ oldLabel: string; newLabel: string } | null>(null);
   const [addingCat, setAddingCat] = useState<{ label: string; color: string } | null>(null);
 
+  // Pointer-event drag-reorder for category tabs (except 全部/置顶) and non-pinned snippet cards
+  const [itemDrag, setItemDrag] = useState<{
+    kind: "card" | "cat";
+    id: string;
+    label: string;
+    color: string;
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    active: boolean;
+  } | null>(null);
+  const [itemDrop, setItemDrop] = useState<{
+    kind: "card" | "cat";
+    targetId: string;
+    position: "before" | "after";
+  } | null>(null);
+  const justDraggedAtRef = useRef(0);
+  const latestStoreRef = useRef({ snippets, categories, allTags: [] as SnippetCategory[] });
+  const itemDragRef = useRef(itemDrag);
+  itemDragRef.current = itemDrag;
+  const itemDropRef = useRef(itemDrop);
+  itemDropRef.current = itemDrop;
+  const catStripRef = useRef<HTMLDivElement>(null);
+
   // Draggable floating position (used only in non-standalone fallback mode)
   const [pos, setPos] = useState<{ left: number; top: number }>(() => {
     const vw = typeof window !== "undefined" ? window.innerWidth : 960;
@@ -216,6 +241,8 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     return Array.from(map.entries()).map(([label, color]) => ({ label, color }));
   }, [categories, snippets]);
 
+  latestStoreRef.current = { snippets, categories, allTags };
+
   const filteredSnippets = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = snippets.filter((item) => {
@@ -230,15 +257,133 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
         (item.category || "").toLowerCase().includes(q)
       );
     });
+    // Keep pinned items fixed at the top and preserve exact custom drag order within each group
     return [...list].sort((a, b) => {
       if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-      return (b.updatedAt || "").localeCompare(a.updatedAt || "");
+      return 0;
     });
   }, [snippets, search, activeTag]);
 
   useEffect(() => {
     if (seqIndex >= filteredSnippets.length) setSeqIndex(0);
   }, [filteredSnippets.length, seqIndex]);
+
+  const hasItemDrag = Boolean(itemDrag);
+  useEffect(() => {
+    if (!hasItemDrag) return;
+    const onMove = (ev: PointerEvent) => {
+      const cur = itemDragRef.current;
+      if (!cur) return;
+      const dist = Math.hypot(ev.clientX - cur.startX, ev.clientY - cur.startY);
+      const nextActive = cur.active || dist >= 5;
+      if (!cur.active && nextActive) {
+        document.body.style.userSelect = "none";
+      }
+      if (nextActive) {
+        const updated = { ...cur, active: true, x: ev.clientX, y: ev.clientY };
+        itemDragRef.current = updated;
+        setItemDrag(updated);
+
+        if (cur.kind === "cat") {
+          const strip = catStripRef.current;
+          if (strip) {
+            const sr = strip.getBoundingClientRect();
+            if (ev.clientX < sr.left + 28) strip.scrollLeft -= 14;
+            else if (ev.clientX > sr.right - 28) strip.scrollLeft += 14;
+          }
+          const els = document.elementsFromPoint(ev.clientX, ev.clientY);
+          const hit = els.find((el) => el instanceof HTMLElement && el.hasAttribute("data-snip-cat-label")) as
+            | HTMLElement
+            | undefined;
+          const targetLabel = hit?.getAttribute("data-snip-cat-label") || null;
+          if (hit && targetLabel && targetLabel !== cur.id) {
+            const rect = hit.getBoundingClientRect();
+            const position: "before" | "after" = ev.clientX < rect.left + rect.width / 2 ? "before" : "after";
+            const nextDrop = { kind: "cat" as const, targetId: targetLabel, position };
+            itemDropRef.current = nextDrop;
+            setItemDrop(nextDrop);
+          } else {
+            itemDropRef.current = null;
+            setItemDrop(null);
+          }
+        } else {
+          const els = document.elementsFromPoint(ev.clientX, ev.clientY);
+          const hit = els.find(
+            (el) =>
+              el instanceof HTMLElement &&
+              el.hasAttribute("data-snip-card-id") &&
+              el.getAttribute("data-snip-card-pinned") === "0"
+          ) as HTMLElement | undefined;
+          const targetId = hit?.getAttribute("data-snip-card-id") || null;
+          if (hit && targetId && targetId !== cur.id) {
+            const rect = hit.getBoundingClientRect();
+            const position: "before" | "after" = ev.clientY < rect.top + rect.height / 2 ? "before" : "after";
+            const nextDrop = { kind: "card" as const, targetId, position };
+            itemDropRef.current = nextDrop;
+            setItemDrop(nextDrop);
+          } else {
+            itemDropRef.current = null;
+            setItemDrop(null);
+          }
+        }
+      }
+    };
+
+    const finishDrag = (cancelled: boolean) => {
+      document.body.style.userSelect = "";
+      const cur = itemDragRef.current;
+      const drop = itemDropRef.current;
+      if (cur?.active) {
+        justDraggedAtRef.current = Date.now();
+        if (!cancelled && drop && drop.kind === cur.kind && drop.targetId !== cur.id) {
+          const store = latestStoreRef.current;
+          if (cur.kind === "cat") {
+            const list = [...store.allTags];
+            const fromIdx = list.findIndex((c) => c.label === cur.id);
+            if (fromIdx >= 0) {
+              const [moved] = list.splice(fromIdx, 1);
+              const targetIdx = list.findIndex((c) => c.label === drop.targetId);
+              if (targetIdx >= 0) {
+                const insertIdx = drop.position === "before" ? targetIdx : targetIdx + 1;
+                list.splice(insertIdx, 0, moved);
+                persistStore(store.snippets, list);
+                flashToast("已调整分类顺序");
+              }
+            }
+          } else {
+            const list = [...store.snippets];
+            const fromIdx = list.findIndex((s) => s.id === cur.id && !s.pinned);
+            if (fromIdx >= 0) {
+              const [moved] = list.splice(fromIdx, 1);
+              const targetIdx = list.findIndex((s) => s.id === drop.targetId && !s.pinned);
+              if (targetIdx >= 0) {
+                const insertIdx = drop.position === "before" ? targetIdx : targetIdx + 1;
+                list.splice(insertIdx, 0, moved);
+                persistStore(list, store.categories);
+                flashToast("已调整片段顺序");
+              }
+            }
+          }
+        }
+      }
+      itemDragRef.current = null;
+      itemDropRef.current = null;
+      setItemDrag(null);
+      setItemDrop(null);
+    };
+
+    const onUp = () => finishDrag(false);
+    const onCancel = () => finishDrag(true);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    return () => {
+      document.body.style.userSelect = "";
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
+  }, [hasItemDrag]);
 
   if (!open) return null;
 
@@ -439,9 +584,15 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     }
     const nextCats = [...categories, { label, color: addingCat.color }];
     persistStore(snippets, nextCats);
-    setActiveTag(label);
+    if (formOpen) {
+      setDraftTag(label);
+      setDraftColor(addingCat.color);
+      flashToast(`已新增并归类到「${label}」`);
+    } else {
+      setActiveTag(label);
+      flashToast(`已新增分类「${label}」`);
+    }
     setAddingCat(null);
-    flashToast(`已新增分类「${label}」`);
   };
 
   const handleExportMarkdown = () => {
@@ -704,8 +855,11 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
           </button>
         </div>
 
-        {/* Tag Filter Pills (Right-click any category to rename/recolor/delete) */}
-        <div className="flex items-center gap-1 overflow-x-auto fn-hscroll pb-0.5 select-none">
+        {/* Tag Filter Pills (Drag to reorder · Click to auto-classify while editing · Right-click to edit) */}
+        <div
+          ref={catStripRef}
+          className="flex items-center gap-1 overflow-x-auto fn-hscroll pb-0.5 select-none"
+        >
           <button
             type="button"
             onClick={() => setActiveTag("all")}
@@ -736,11 +890,41 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
           </button>
           {allTags.map((t) => {
             const active = activeTag === t.label;
+            const isEditingTarget = formOpen && draftTag.trim() === t.label;
+            const isDraggingThis = itemDrag?.active && itemDrag.kind === "cat" && itemDrag.id === t.label;
+            const dropPos = itemDrop?.kind === "cat" && itemDrop.targetId === t.label ? itemDrop.position : null;
+            const highlighted = formOpen ? isEditingTarget : active;
             return (
               <button
                 key={t.label}
                 type="button"
-                onClick={() => setActiveTag(active ? "all" : t.label)}
+                data-snip-cat-label={t.label}
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  const next = {
+                    kind: "cat" as const,
+                    id: t.label,
+                    label: t.label,
+                    color: t.color,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    x: e.clientX,
+                    y: e.clientY,
+                    active: false
+                  };
+                  itemDragRef.current = next;
+                  setItemDrag(next);
+                }}
+                onClick={() => {
+                  if (Date.now() - justDraggedAtRef.current < 260) return;
+                  if (formOpen) {
+                    setDraftTag(t.label);
+                    setDraftColor(t.color);
+                    flashToast(`已归类到「${t.label}」`);
+                    return;
+                  }
+                  setActiveTag(active ? "all" : t.label);
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -751,18 +935,35 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
                     y: Math.min(e.clientY, window.innerHeight - 160)
                   });
                 }}
-                title="左键筛选 · 右键自定义名称/颜色或删除分类"
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[0.625rem] shrink-0 cursor-pointer ${
-                  active ? "font-semibold" : "border-current/15 opacity-75 hover:opacity-100"
-                }`}
+                title={
+                  formOpen
+                    ? `点击自动归类到「${t.label}」· 按住左右拖动可排序`
+                    : "左键筛选 · 按住左右拖动排序 · 右键自定义名称/颜色或删除分类"
+                }
+                className={`relative inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[0.625rem] shrink-0 cursor-pointer transition-opacity ${
+                  highlighted ? "font-semibold" : "border-current/15 opacity-75 hover:opacity-100"
+                } ${isDraggingThis ? "opacity-35" : ""}`}
                 style={
-                  active
-                    ? { borderColor: t.color, backgroundColor: hexToRgba(t.color, 0.18) }
+                  highlighted
+                    ? { borderColor: t.color, backgroundColor: hexToRgba(t.color, 0.2) }
                     : undefined
                 }
               >
+                {dropPos === "before" && (
+                  <span
+                    className="pointer-events-none absolute -left-1 top-0.5 bottom-0.5 w-0.5 rounded-full"
+                    style={{ backgroundColor: accentColor }}
+                  />
+                )}
+                {dropPos === "after" && (
+                  <span
+                    className="pointer-events-none absolute -right-1 top-0.5 bottom-0.5 w-0.5 rounded-full"
+                    style={{ backgroundColor: accentColor }}
+                  />
+                )}
                 <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: t.color }} />
                 <span>{t.label}</span>
+                {isEditingTarget && <span className="text-[0.5625rem] leading-none">✓</span>}
               </button>
             );
           })}
@@ -878,12 +1079,23 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
             backgroundColor: bgIsLight ? "rgba(0,0,0,0.025)" : "rgba(255,255,255,0.035)"
           }}
         >
-          <div className="flex items-center justify-between text-[0.6875rem] font-semibold">
-            <span>{editingId ? "编辑常用片段" : "新建常用片段"}</span>
+          <div className="flex items-center justify-between gap-2 text-[0.6875rem] font-semibold">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="shrink-0">{editingId ? "编辑常用片段" : "新建常用片段"}</span>
+              <span
+                className="text-[0.59375rem] font-normal px-1.5 py-0.5 rounded-full truncate"
+                style={{
+                  backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.12 : 0.2),
+                  color: bgIsLight ? accentColor : "#f0f4f8"
+                }}
+              >
+                点上方分类标签即可自动归类
+              </span>
+            </div>
             <button
               type="button"
               onClick={() => setFormOpen(false)}
-              className="opacity-60 hover:opacity-100 cursor-pointer text-[0.65625rem]"
+              className="opacity-60 hover:opacity-100 cursor-pointer text-[0.65625rem] shrink-0"
             >
               取消
             </button>
@@ -989,17 +1201,48 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
             const isMasked = Boolean(item.masked) && !revealedIds[item.id];
             const isJustCopied = copiedId === item.id;
             const tagColor = item.tagColor || accentColor;
+            const isDraggingThisCard = itemDrag?.active && itemDrag.kind === "card" && itemDrag.id === item.id;
+            const cardDropPos = itemDrop?.kind === "card" && itemDrop.targetId === item.id ? itemDrop.position : null;
 
             return (
               <div
                 key={item.id}
-                onClick={() => void handleCopyItem(item, seqMode)}
+                data-snip-card-id={item.id}
+                data-snip-card-pinned={item.pinned ? "1" : "0"}
+                onPointerDown={(e) => {
+                  if (item.pinned || e.button !== 0) return;
+                  const target = e.target as HTMLElement | null;
+                  if (target?.closest("button, input, textarea, a")) return;
+                  const next = {
+                    kind: "card" as const,
+                    id: item.id,
+                    label: item.title || item.content.split("\n")[0].slice(0, 26),
+                    color: tagColor,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    x: e.clientX,
+                    y: e.clientY,
+                    active: false
+                  };
+                  itemDragRef.current = next;
+                  setItemDrag(next);
+                }}
+                onClick={() => {
+                  if (Date.now() - justDraggedAtRef.current < 260) return;
+                  void handleCopyItem(item, seqMode);
+                }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
                   openEditForm(item);
                 }}
-                title="单击复制 · 双击编辑"
-                className="group rounded-xl border p-2 cursor-pointer transition-all hover:shadow-sm"
+                title={
+                  item.pinned
+                    ? "单击复制 · 双击编辑（置顶片段固定在顶部）"
+                    : "单击复制 · 双击编辑 · 按住上下拖动排序"
+                }
+                className={`relative group rounded-xl border p-2 cursor-pointer transition-all hover:shadow-sm ${
+                  isDraggingThisCard ? "opacity-35" : ""
+                }`}
                 style={{
                   borderColor: isSeqTarget
                     ? accentColor
@@ -1015,6 +1258,18 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
                       : "rgba(255,255,255,0.035)"
                 }}
               >
+                {cardDropPos === "before" && (
+                  <div
+                    className="pointer-events-none absolute left-2 right-2 -top-1 h-0.5 rounded-full"
+                    style={{ backgroundColor: accentColor }}
+                  />
+                )}
+                {cardDropPos === "after" && (
+                  <div
+                    className="pointer-events-none absolute left-2 right-2 -bottom-1 h-0.5 rounded-full"
+                    style={{ backgroundColor: accentColor }}
+                  />
+                )}
                 <div className="flex items-center justify-between gap-1.5 mb-1">
                   <div className="flex items-center gap-1.5 min-w-0">
                     {item.pinned && <span className="text-[0.625rem] shrink-0">📌</span>}
@@ -1121,7 +1376,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
         className="px-3 py-1.5 border-t flex items-center justify-between text-[0.625rem] opacity-60 shrink-0 select-none"
         style={{ borderColor: bgIsLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.08)" }}
       >
-        <span>单击复制 · 双击编辑 · 右键分类可改名改色</span>
+        <span>单击复制 · 双击编辑 · 拖动排序 · 右键分类改名改色</span>
         <span>.flownote/snippets.json</span>
       </div>
 
@@ -1175,6 +1430,28 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
           </button>
         </div>
       )}
+
+      {/* Floating drag ghost for category pill or snippet card */}
+      {itemDrag?.active &&
+        createPortal(
+          <div
+            className="fixed z-[140] pointer-events-none inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border shadow-xl text-[0.6875rem] font-semibold font-ui max-w-[16rem]"
+            style={{
+              left: `${itemDrag.x + 12}px`,
+              top: `${itemDrag.y + 10}px`,
+              backgroundColor: bgIsLight ? "rgba(255,253,248,0.96)" : "rgba(26,30,38,0.96)",
+              borderColor: itemDrag.color || accentColor,
+              color: bgIsLight ? "#222" : "#eee"
+            }}
+          >
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: itemDrag.color || accentColor }}
+            />
+            <span className="truncate">{itemDrag.label}</span>
+          </div>,
+          document.body
+        )}
     </div>
   );
 

@@ -261,9 +261,14 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
     const [slashOpen, setSlashOpen] = useState(false);
     const [selRange, setSelRange] = useState<{ start: number; end: number } | null>(null);
     const taRef = useRef<HTMLTextAreaElement>(null);
+    const wasEditingRef = useRef(false);
+    const lastCommittedRef = useRef<string | null>(null);
 
     useEffect(() => {
-      if (isEditing) {
+      if (isEditing && !wasEditingRef.current) {
+        // Just entered edit mode: hydrate draft and focus once
+        wasEditingRef.current = true;
+        lastCommittedRef.current = block.raw;
         setDraft(block.raw);
         setSlashOpen(false);
         setSelRange(null);
@@ -274,6 +279,20 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
             ta.style.height = "auto";
             ta.style.height = `${Math.max(32, ta.scrollHeight)}px`;
             ta.setSelectionRange(ta.value.length, ta.value.length);
+          }
+        });
+      } else if (!isEditing && wasEditingRef.current) {
+        wasEditingRef.current = false;
+        lastCommittedRef.current = null;
+      } else if (isEditing && lastCommittedRef.current !== block.raw) {
+        // External update (e.g. Undo/Redo button) while editing: sync draft without forcing caret jump on normal typing
+        lastCommittedRef.current = block.raw;
+        setDraft(block.raw);
+        window.requestAnimationFrame(() => {
+          const ta = taRef.current;
+          if (ta) {
+            ta.style.height = "auto";
+            ta.style.height = `${Math.max(32, ta.scrollHeight)}px`;
           }
         });
       }
@@ -303,6 +322,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
       const end = ta.selectionEnd ?? 0;
       const sel = draft.slice(start, end) || "内容";
       const next = draft.slice(0, start) + before + sel + after + draft.slice(end);
+      lastCommittedRef.current = next;
       setDraft(next);
       onCommitEdit(block, next);
       window.requestAnimationFrame(() => {
@@ -629,7 +649,10 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
               onChange={(e) => {
                 const next = e.target.value;
                 setDraft(next);
-                onCommitEdit(block, next);
+                if (next.trim().length > 0) {
+                  lastCommittedRef.current = next;
+                  onCommitEdit(block, next);
+                }
                 autoSizeTa();
                 setSlashOpen(next.trim() === "/");
               }}
@@ -645,12 +668,18 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
                 if (e.key === "Escape") {
                   e.preventDefault();
                   e.stopPropagation();
+                  if (draft.trim().length === 0) {
+                    onCommitEdit(block, "");
+                  }
                   onCancelEdit();
                   return;
                 }
                 // Ctrl/Cmd+Enter finishes editing block & opens next
                 if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
                   e.preventDefault();
+                  if (draft.trim().length === 0) {
+                    onCommitEdit(block, "");
+                  }
                   onCancelEdit();
                   return;
                 }
@@ -670,6 +699,9 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
                 // Short delay allows clicking floating toolbar / slash menu buttons cleanly
                 window.setTimeout(() => {
                   if (document.activeElement !== taRef.current) {
+                    if (draft.trim().length === 0 && block.raw.trim().length > 0) {
+                      onCommitEdit(block, "");
+                    }
                     onCancelEdit();
                   }
                 }, 140);
@@ -717,6 +749,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
                         const split = draft
                           .replace(/([^\n])\s*(!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\))/g, "$1\n\n$2")
                           .replace(/(!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\))\s*([^\n])/g, "$1\n\n$2");
+                        lastCommittedRef.current = split;
                         setDraft(split);
                         onCommitEdit(block, split);
                         onCancelEdit();
@@ -746,6 +779,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
                     key={item.id}
                     type="button"
                     onClick={() => {
+                      lastCommittedRef.current = item.text;
                       setDraft(item.text);
                       onCommitEdit(block, item.text);
                       setSlashOpen(false);
@@ -914,7 +948,7 @@ export const LiveMarkdownPreview: React.FC<LiveMarkdownPreviewProps> = ({
           <div className="space-y-0.5">
             {blocks.map((blk) => (
               <PreviewBlockRow
-                key={`${blk.index}_${blk.startLine}`}
+                key={blk.index}
                 block={blk}
                 isEditing={editingIndex === blk.index}
                 isSplitMode={isSplitMode}

@@ -826,6 +826,16 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
               setSettings((prev) => ({ ...prev, notesSplitRatio: ratio }));
               emitSettingsPatch({ notesSplitRatio: ratio });
             }}
+            onUpdateCollapsedParents={(pid, serializedMap) => {
+              const nextAll = { ...(settings.collapsedProjectParents || {}) };
+              if (Object.keys(serializedMap).length === 0) {
+                delete nextAll[pid];
+              } else {
+                nextAll[pid] = serializedMap;
+              }
+              setSettings((prev) => ({ ...prev, collapsedProjectParents: nextAll }));
+              emitSettingsPatch({ collapsedProjectParents: nextAll });
+            }}
             onSaveSnippet={(text) => {
               setPendingSnippetDraft(text);
               setSnippetsOpen(true);

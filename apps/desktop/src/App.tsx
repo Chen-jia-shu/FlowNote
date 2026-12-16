@@ -6492,6 +6492,15 @@ export default function App() {
               updateSettings({ notesFirstLineIndent: !settings.notesFirstLineIndent })
             }
             onSplitRatioChange={(ratio) => updateSettings({ notesSplitRatio: ratio })}
+            onUpdateCollapsedParents={(pid, serializedMap) => {
+              const nextAll = { ...(settingsRef.current.collapsedProjectParents || {}) };
+              if (Object.keys(serializedMap).length === 0) {
+                delete nextAll[pid];
+              } else {
+                nextAll[pid] = serializedMap;
+              }
+              updateSettings({ collapsedProjectParents: nextAll });
+            }}
             onSaveSnippet={(text) => {
               openSnippets(text);
             }}

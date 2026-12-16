@@ -294,6 +294,8 @@ export interface AppSettings {
   sidebarTaskSortMode?: "manual" | "recent";
   /** Epoch ms timestamps when each project/task was last opened or edited (used when sidebarTaskSortMode === "recent") */
   recentTaskUsedAt?: Record<string, number>;
+  /** Persisted collapsed parent outline nodes per Long-Term Task (`projectId -> key -> true`) */
+  collapsedProjectParents?: Record<string, Record<string, boolean>>;
 }
 
 export type BuiltInAiProvider =

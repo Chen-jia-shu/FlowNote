@@ -17,6 +17,7 @@ const aiApi = await server.ssrLoadModule("/src/aiApiUtils.ts");
 const mdBlocks = await server.ssrLoadModule("/src/markdownBlocks.ts");
 const mdRender = await server.ssrLoadModule("/src/markdownRender.ts");
 const footprints = await server.ssrLoadModule("/src/projectFootprints.ts");
+const collapseMem = await server.ssrLoadModule("/src/projectCollapseMemory.ts");
 
 test("Multi-API memory: switching providers remembers each API key and never leaks keys across providers", () => {
   let state = {
@@ -207,3 +208,46 @@ test("Desktop buildDayProjectFootprintGroups rejects bare chapter numbers (3.1, 
   assert.equal(dec10.length, 1);
   assert.equal(dec10[0].noteUpdate?.heading, "中文日期记录");
 });
+
+test("Long-term task outline collapse memory: dual-key restore across restarts, ID regeneration, and empty unfold", () => {
+  const lines = [
+    { id: "ln_1", type: "numbered", done: false, html: "结构0: WSe2-MoSe2-WSe2 | Guo", indent: 0 },
+    { id: "ln_2", type: "todo", done: true, html: "GW+BSE01: 99451", indent: 1 },
+    { id: "ln_3", type: "numbered", done: false, html: "结构1: WSe2-MoS2-WSe2 | 华东B", indent: 0 },
+    { id: "ln_4", type: "todo", done: false, html: "BSE03: 9344169", indent: 1 }
+  ];
+
+  // Fold first section only, keep second section open
+  const persisted = collapseMem.serializeProjectCollapsedMap(lines, { ln_1: true, ln_3: false });
+  assert.equal(persisted["id:ln_1"], true);
+  assert.equal(persisted["txt:0:结构0: WSe2-MoSe2-WSe2 | Guo"], true);
+  assert.equal(persisted["id:ln_3"], undefined);
+
+  // 1. Reopen with same IDs (even if title text was edited later)
+  const renamedLines = [
+    { ...lines[0], html: "结构0: 已改名" },
+    lines[1],
+    lines[2],
+    lines[3]
+  ];
+  const restoredById = collapseMem.resolveProjectCollapsedMap(renamedLines, persisted);
+  assert.deepEqual(restoredById, { ln_1: true });
+
+  // 2. Reopen after external Markdown edit regenerated all line IDs -> text fallback still restores!
+  const regeneratedLines = lines.map((l, i) => ({ ...l, id: `fresh_${i}` }));
+  const restoredByTxt = collapseMem.resolveProjectCollapsedMap(regeneratedLines, persisted);
+  assert.deepEqual(restoredByTxt, { fresh_0: true });
+
+  // 3. Authoritative settings empty entry overrides stale localStorage fallback
+  const picked = collapseMem.pickPersistedProjectCollapseEntry(
+    "proj_a",
+    { proj_a: {} },
+    { proj_a: persisted }
+  );
+  assert.deepEqual(picked, {});
+  assert.deepEqual(
+    collapseMem.pickPersistedProjectCollapseEntry("proj_a", {}, { proj_a: persisted }),
+    persisted
+  );
+});
+
