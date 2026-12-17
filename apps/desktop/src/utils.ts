@@ -1,4 +1,4 @@
-import type { ArchivedWeekGroup, LineMemoLogEntry, NoteLine, NumberStyle, WeekMode } from "./types";
+import type { ArchivedWeekGroup, LineMemoLogEntry, NoteLine, NumberStyle, TaskStatusKey, WeekMode } from "./types";
 import { htmlToInlineMarkdown, inlineMarkdownToHtml } from "./inlineFormat";
 import { computeOrderedLineNumbers } from "./numberStyles";
 
@@ -98,7 +98,7 @@ export function normalizeLineIndents(lines: NoteLine[]): NoteLine[] {
 }
 
 const TRAILING_META_COMMENT_RE =
-  /\s*<!--\s*(?:(origin|created|updated|doing|done):(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)|(id):([A-Za-z0-9_-]{2,64})|(from):([A-Za-z0-9_.:-]{2,80})|(nomove)|(num):(arabic|chinese|circled|paren|roman|alpha))\s*-->\s*$/;
+  /\s*<!--\s*(?:(origin|created|updated|doing|done):(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)|(id):([A-Za-z0-9_-]{2,64})|(from):([A-Za-z0-9_.:-]{2,80})|(nomove)|(num):(arabic|chinese|circled|paren|roman|alpha)|(status):(not_started|queued|running|succeeded|failed|canceled))\s*-->\s*$/;
 
 const MEMO_META_LINE_RE = /^<!--\s*memo:([^>]+?)\s*-->$/;
 const MEMO_LOG_META_LINE_RE = /^<!--\s*memo-log:([^>]+?)\s*-->$/;
@@ -143,18 +143,28 @@ export function linesToMarkdown(
       const createdMeta = l.createdAt ? ` <!-- created:${l.createdAt} -->` : "";
       const updatedMeta =
         l.updatedAt && l.updatedAt !== l.createdAt ? ` <!-- updated:${l.updatedAt} -->` : "";
+      const hasTrackedStatus = l.type === "todo" || Boolean(l.taskStatus && l.taskStatus !== "not_started");
       const doingMeta =
-        l.type === "todo" && l.doing && !l.done && l.doingAt
+        hasTrackedStatus && l.doing && !l.done && l.doingAt
           ? ` <!-- doing:${l.doingAt} -->`
           : "";
-      const doneMeta = l.type === "todo" && l.done && l.doneAt ? ` <!-- done:${l.doneAt} -->` : "";
+      const doneMeta =
+        hasTrackedStatus && l.done && l.doneAt ? ` <!-- done:${l.doneAt} -->` : "";
+      const statusMeta =
+        l.type === "todo"
+          ? l.taskStatus === "queued" || l.taskStatus === "failed" || l.taskStatus === "canceled"
+            ? ` <!-- status:${l.taskStatus} -->`
+            : ""
+          : l.taskStatus && l.taskStatus !== "not_started"
+            ? ` <!-- status:${l.taskStatus} -->`
+            : "";
       const numMeta =
         (l.type === "numbered" && l.numberStyle && l.numberStyle !== "arabic") ||
         (l.type === "todo" && l.numberStyle)
           ? ` <!-- num:${l.numberStyle} -->`
           : "";
       const noMoveMeta = l.moveDismissed ? " <!-- nomove -->" : "";
-      tailMeta = `${idMeta}${fromMeta}${originMeta}${createdMeta}${updatedMeta}${doingMeta}${doneMeta}${numMeta}${noMoveMeta}`;
+      tailMeta = `${idMeta}${fromMeta}${originMeta}${createdMeta}${updatedMeta}${doingMeta}${doneMeta}${statusMeta}${numMeta}${noMoveMeta}`;
     }
 
     let mainLine: string;
@@ -330,6 +340,7 @@ export function markdownToLines(md: string): NoteLine[] {
     let doingAt: string | undefined;
     let doneAt: string | undefined;
     let parsedNumStyle: NumberStyle | undefined;
+    let parsedStatus: TaskStatusKey | undefined;
     let moveDismissed = false;
     while (true) {
       const metaMatch = trimmed.match(TRAILING_META_COMMENT_RE);
@@ -338,6 +349,8 @@ export function markdownToLines(md: string): NoteLine[] {
         moveDismissed = true;
       } else if (metaMatch[8] === "num" && metaMatch[9]) {
         if (!parsedNumStyle) parsedNumStyle = metaMatch[9].trim() as NumberStyle;
+      } else if (metaMatch[10] === "status" && metaMatch[11]) {
+        if (!parsedStatus) parsedStatus = metaMatch[11].trim() as TaskStatusKey;
       } else if (metaMatch[3] === "id" && metaMatch[4]) {
         if (!parsedId) parsedId = metaMatch[4].trim();
       } else if (metaMatch[5] === "from" && metaMatch[6]) {
@@ -382,11 +395,21 @@ export function markdownToLines(md: string): NoteLine[] {
       const ch = todoMatch[1].toLowerCase();
       const done = ch === "x";
       const doing = !done && (ch === "-" || ch === "~");
+      const resolvedTodoStatus: TaskStatusKey | undefined = done
+        ? undefined
+        : doing
+          ? parsedStatus === "queued" || parsedStatus === "failed"
+            ? parsedStatus
+            : undefined
+          : parsedStatus === "canceled"
+            ? "canceled"
+            : undefined;
       out.push({
         id: resolvedId,
         type: "todo",
         done,
         doing,
+        ...(resolvedTodoStatus ? { taskStatus: resolvedTodoStatus } : {}),
         numberStyle: parsedNumStyle,
         html: inlineMarkdownToHtml(todoMatch[2]),
         indent,
@@ -400,12 +423,21 @@ export function markdownToLines(md: string): NoteLine[] {
       });
       continue;
     }
+    const nonTodoStatus: TaskStatusKey | undefined =
+      parsedStatus && parsedStatus !== "not_started" ? parsedStatus : undefined;
+    const nonTodoDone = nonTodoStatus === "succeeded";
+    const nonTodoDoing =
+      nonTodoStatus === "queued" || nonTodoStatus === "running" || nonTodoStatus === "failed";
     const numMatch = trimmed.match(/^\d+\.\s+(.*)$/);
     if (numMatch) {
       out.push({
         id: resolvedId,
         type: "numbered",
-        done: false,
+        done: nonTodoDone,
+        ...(nonTodoDoing ? { doing: true } : {}),
+        ...(nonTodoStatus ? { taskStatus: nonTodoStatus } : {}),
+        ...(nonTodoDoing && doingAt ? { doingAt } : {}),
+        ...(nonTodoDone && doneAt ? { doneAt } : {}),
         numberStyle: parsedNumStyle,
         html: inlineMarkdownToHtml(numMatch[1]),
         indent,
@@ -422,7 +454,11 @@ export function markdownToLines(md: string): NoteLine[] {
       out.push({
         id: resolvedId,
         type: "bullet",
-        done: false,
+        done: nonTodoDone,
+        ...(nonTodoDoing ? { doing: true } : {}),
+        ...(nonTodoStatus ? { taskStatus: nonTodoStatus } : {}),
+        ...(nonTodoDoing && doingAt ? { doingAt } : {}),
+        ...(nonTodoDone && doneAt ? { doneAt } : {}),
         html: inlineMarkdownToHtml(bulletMatch[1]),
         indent,
         migratedFrom,
@@ -436,7 +472,11 @@ export function markdownToLines(md: string): NoteLine[] {
     out.push({
       id: resolvedId,
       type: "plain",
-      done: false,
+      done: nonTodoDone,
+      ...(nonTodoDoing ? { doing: true } : {}),
+      ...(nonTodoStatus ? { taskStatus: nonTodoStatus } : {}),
+      ...(nonTodoDoing && doingAt ? { doingAt } : {}),
+      ...(nonTodoDone && doneAt ? { doneAt } : {}),
       html: inlineMarkdownToHtml(trimmed),
       indent,
       migratedFrom,

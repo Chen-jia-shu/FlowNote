@@ -2576,6 +2576,43 @@ test("v2.8.6 Module C: get_changes_since aligns events[] with persisted footprin
   }
 });
 
+test("v2.8.7: MCP preserves <!-- status:... --> on text edits and supports not_started in recordTaskRun", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-v287-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const created = store.createProject({ title: "v287 6态测试" });
+    const projPath = path.join(tmpDir, "projects", `${created.id}.md`);
+    fs.writeFileSync(
+      projPath,
+      [
+        "# v287 6态测试",
+        "<!-- project-meta: created=2026-12-17T10:00 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [-] S3 排队计算 <!-- id:l_q --> <!-- created:2026-12-17 10:00 --> <!-- doing:2026-12-17 10:05 --> <!-- status:queued -->",
+        "1. 纯有序实验阶段 <!-- id:l_num --> <!-- created:2026-12-17 10:00 --> <!-- doing:2026-12-17 10:06 --> <!-- status:running -->"
+      ].join("\n") + "\n",
+      "utf8"
+    );
+
+    store.updateProjectItem(created.id, { lineId: "l_q", newText: "S3 排队计算（补注节点）" });
+    store.updateProjectItem(created.id, { lineId: "l_num", newText: "纯有序实验阶段（更新）" });
+    const afterRaw = fs.readFileSync(projPath, "utf8");
+    assert.ok(afterRaw.includes("<!-- status:queued -->"), "status:queued must be preserved on text-only edit");
+    assert.ok(afterRaw.includes("<!-- status:running -->"), "numbered line status:running must be preserved");
+
+    const resetRun = store.recordTaskRun(created.id, {
+      lineId: "l_q",
+      status: "not_started",
+      summary: "重置为未开始（空白）"
+    });
+    assert.equal(resetRun.attempt.status, "not_started");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

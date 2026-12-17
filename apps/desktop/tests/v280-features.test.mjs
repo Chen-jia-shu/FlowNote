@@ -19,6 +19,9 @@ const mdRender = await server.ssrLoadModule("/src/markdownRender.ts");
 const footprints = await server.ssrLoadModule("/src/projectFootprints.ts");
 const collapseMem = await server.ssrLoadModule("/src/projectCollapseMemory.ts");
 const caretUtils = await server.ssrLoadModule("/src/caretUtils.ts");
+const taskStatusUtils = await server.ssrLoadModule("/src/taskStatusUtils.ts");
+const utils = await server.ssrLoadModule("/src/utils.ts");
+const projectUtils = await server.ssrLoadModule("/src/projectUtils.ts");
 
 test("Multi-API memory: switching providers remembers each API key and never leaks keys across providers", () => {
   let state = {
@@ -428,6 +431,84 @@ test("v2.8.6 Module B: noteUpdate heading picks newly added body/version instead
   });
   assert.equal(rBody.heading, "2.8.6 更新要点 · 支持拖动本地文件直接生成附件");
 });
+
+test("v2.8.7: unified 6-state status roundtrips losslessly in Markdown for both todo and pure-ordered lines", () => {
+  const stamp = "2026-12-17 14:20";
+  const baseTodo = (id, text) => ({ id, type: "todo", done: false, doing: false, html: text, indent: 0 });
+  const baseNum = (id, text) => ({ id, type: "numbered", done: false, html: text, indent: 0, numberStyle: "chinese" });
+
+  const lines = [
+    taskStatusUtils.applyLineTaskStatus(baseTodo("t_ns", "未开始项"), "not_started", stamp),
+    taskStatusUtils.applyLineTaskStatus(baseTodo("t_q", "排队项"), "queued", stamp),
+    taskStatusUtils.applyLineTaskStatus(baseTodo("t_r", "进行中项"), "running", stamp),
+    taskStatusUtils.applyLineTaskStatus(baseTodo("t_ok", "已完成项"), "succeeded", stamp),
+    taskStatusUtils.applyLineTaskStatus(baseTodo("t_f", "阻塞项"), "failed", stamp),
+    taskStatusUtils.applyLineTaskStatus(baseTodo("t_c", "取消项"), "canceled", stamp),
+    taskStatusUtils.applyLineTaskStatus(baseNum("n_r", "纯有序进行中"), "running", stamp),
+    taskStatusUtils.applyLineTaskStatus(baseNum("n_ok", "纯有序已完成"), "succeeded", stamp),
+    taskStatusUtils.applyLineTaskStatus(baseNum("n_c", "纯有序已取消"), "canceled", stamp)
+  ];
+
+  const md = utils.linesToMarkdown(lines);
+  assert.ok(md.includes("<!-- status:queued -->"));
+  assert.ok(md.includes("<!-- status:failed -->"));
+  assert.ok(md.includes("<!-- status:canceled -->"));
+  assert.ok(md.includes("1. 纯有序进行中") && md.includes("<!-- status:running -->"));
+
+  const reparsed = utils.markdownToLines(md);
+  const byId = Object.fromEntries(reparsed.map((l) => [l.id, l]));
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(byId.t_ns), "not_started");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(byId.t_q), "queued");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(byId.t_r), "running");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(byId.t_ok), "succeeded");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(byId.t_f), "failed");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(byId.t_c), "canceled");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(byId.n_r), "running");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(byId.n_ok), "succeeded");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(byId.n_c), "canceled");
+  assert.equal(byId.n_ok.type, "numbered");
+});
+
+test("v2.8.7: computeProjectStats excludes canceled from denominator and tracks multi-status & pure-ordered projects", () => {
+  const stamp = "2026-12-17 14:30";
+  const mkTodo = (id, status) =>
+    taskStatusUtils.applyLineTaskStatus(
+      { id, type: "todo", done: false, doing: false, html: `任务 ${id}`, indent: 0 },
+      status,
+      stamp
+    );
+
+  // 5 todos: 1 succeeded, 1 running, 1 queued, 1 failed, 1 canceled -> denom MUST be 4 (25%)
+  const mixed = [
+    mkTodo("a", "succeeded"),
+    mkTodo("b", "running"),
+    mkTodo("c", "queued"),
+    mkTodo("d", "failed"),
+    mkTodo("e", "canceled")
+  ];
+  const st = projectUtils.computeProjectStats(mixed);
+  assert.equal(st.totalTodos, 4);
+  assert.equal(st.doneCount, 1);
+  assert.equal(st.runningCount, 1);
+  assert.equal(st.queuedCount, 1);
+  assert.equal(st.failedCount, 1);
+  assert.equal(st.doingCount, 3);
+  assert.equal(st.canceledCount, 1);
+  assert.equal(st.percent, 25);
+
+  // Pure-ordered project (zero todo lines): 3 numbered items (1 done, 1 not_started, 1 canceled) -> denom=2, 50%
+  const pureOrdered = [
+    taskStatusUtils.applyLineTaskStatus({ id: "o1", type: "numbered", done: false, html: "一、完成", indent: 0 }, "succeeded", stamp),
+    { id: "o2", type: "numbered", done: false, html: "二、待启动", indent: 0 },
+    taskStatusUtils.applyLineTaskStatus({ id: "o3", type: "numbered", done: false, html: "三、取消", indent: 0 }, "canceled", stamp)
+  ];
+  const po = projectUtils.computeProjectStats(pureOrdered);
+  assert.equal(po.totalTodos, 2);
+  assert.equal(po.doneCount, 1);
+  assert.equal(po.canceledCount, 1);
+  assert.equal(po.percent, 50);
+});
+
 
 
 

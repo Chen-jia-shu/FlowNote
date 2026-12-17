@@ -60,9 +60,20 @@ function getEffectiveLineState(line?: NoteLine): FootprintBaselineState {
   if (!line || line.type === "image") return "absent";
   const txt = cleanLineText(line.html);
   if (!txt) return "absent";
-  if (line.type !== "todo") return "todo";
-  if (line.done) return "done";
-  if (line.doing) return "doing";
+  if (line.taskStatus === "canceled") return "todo";
+  if (line.type === "todo") {
+    if (line.done) return "done";
+    if (line.doing) return "doing";
+    return "todo";
+  }
+  if (line.taskStatus === "succeeded") return "done";
+  if (
+    line.taskStatus === "queued" ||
+    line.taskStatus === "running" ||
+    line.taskStatus === "failed"
+  ) {
+    return "doing";
+  }
   return "todo";
 }
 

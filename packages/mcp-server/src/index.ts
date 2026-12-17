@@ -13,7 +13,7 @@ import {
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.8.6";
+const MCP_VERSION = "2.8.7";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -959,7 +959,7 @@ if (!readOnly) {
       started_at: z.string().optional().describe("Start timestamp 'YYYY-MM-DD HH:mm'"),
       ended_at: z.string().optional().describe("End timestamp 'YYYY-MM-DD HH:mm'"),
       occurred_date: z.string().optional().describe("Calendar date YYYY-MM-DD this run event belongs to"),
-      status: z.enum(["queued", "running", "succeeded", "failed", "canceled", "unknown"]).optional(),
+      status: z.enum(["not_started", "queued", "running", "succeeded", "failed", "canceled", "unknown"]).optional(),
       artifact_status: z.enum(["complete", "partial", "missing", "unknown"]).optional(),
       summary: z.string().optional().describe("Concise outcome / artifact summary"),
       failure_reason: z.string().optional().describe("Failure cause when status is failed"),
@@ -971,7 +971,7 @@ if (!readOnly) {
       previous_run_update: z
         .object({
           attempt_id: z.string().optional(),
-          status: z.enum(["queued", "running", "succeeded", "failed", "canceled", "unknown"]).optional(),
+          status: z.enum(["not_started", "queued", "running", "succeeded", "failed", "canceled", "unknown"]).optional(),
           artifact_status: z.enum(["complete", "partial", "missing", "unknown"]).optional(),
           ended_at: z.string().optional(),
           failure_reason: z.string().optional(),

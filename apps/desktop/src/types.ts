@@ -32,8 +32,10 @@ export interface NoteLine {
   id: string;
   type: LineType;
   done: boolean;
-  /** Tri-state middle state: true when checkbox is clicked once ("运行中" [-]) */
+  /** Tri-state middle state: true when actively queued/running/failed ([-]) */
   doing?: boolean;
+  /** Unified 6-state task status (synchronized with checkbox/ordered marker & task-runs.json) */
+  taskStatus?: TaskStatusKey;
   /** Optional numbering format when `type === "numbered"` (falls back to project rootNumberStyle or "arabic") */
   numberStyle?: NumberStyle;
   html: string;
@@ -343,7 +345,14 @@ export interface SnippetItem {
   updatedAt: string;
 }
 
-export type TaskRunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled" | "unknown";
+export type TaskStatusKey =
+  | "not_started"
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "canceled";
+export type TaskRunStatus = TaskStatusKey | "unknown";
 export type TaskArtifactStatus = "complete" | "partial" | "missing" | "unknown";
 
 export interface TaskRunAttempt {

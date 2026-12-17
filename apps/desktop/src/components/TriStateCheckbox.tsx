@@ -1,5 +1,6 @@
 import React from "react";
-import type { NoteLine } from "../types";
+import type { NoteLine, TaskStatusKey } from "../types";
+import { TASK_STATUS_SPECS, resolveLineTaskStatus } from "../taskStatusUtils";
 
 interface TriStateCheckboxProps {
   line: NoteLine;
@@ -7,14 +8,25 @@ interface TriStateCheckboxProps {
   accentColor: string;
   accentIsLight: boolean;
   bgIsLight: boolean;
-  onCycle: () => void;
+  /** Optional explicit 6-state status (synced with task-runs.json) */
+  resolvedStatus?: TaskStatusKey;
+  /** Highlight subtly while radial status fan is open over this checkbox */
+  radialActive?: boolean;
+  /** When true, clicking opens the radial status fan instead of cycling */
+  radialMode?: boolean;
+  onCycle: (e?: React.MouseEvent<HTMLButtonElement>) => void;
+  onMouseEnter?: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  onMouseLeave?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
 /**
- * Tri-state Todo Checkbox:
- * - State 0 (未开始 [ ]): empty rounded square -> click once -> 运行中
- * - State 1 (运行中 [-]): warm amber badge with pulsing/solid core -> click again -> 已完成
- * - State 2 (已完成 [x]): accent-filled checkmark -> click again -> 取消回未开始
+ * Unified 6-State Todo Checkbox:
+ * - not_started: blank rounded square (未开始)
+ * - queued: indigo three-dot badge (排队中)
+ * - running: amber pulsing-dot badge (进行中)
+ * - succeeded: jade-emerald checkmark (已完成)
+ * - failed: coral alert badge (失败/阻塞)
+ * - canceled: misty-gray dash badge (已取消)
  */
 export const TriStateCheckbox: React.FC<TriStateCheckboxProps> = ({
   line,
@@ -22,23 +34,50 @@ export const TriStateCheckbox: React.FC<TriStateCheckboxProps> = ({
   accentColor,
   accentIsLight,
   bgIsLight,
-  onCycle
+  resolvedStatus,
+  radialActive = false,
+  radialMode = false,
+  onCycle,
+  onMouseEnter,
+  onMouseLeave
 }) => {
-  const sizeClass = isChild
-    ? "w-[13.5px] h-[13.5px] rounded-[3.5px]"
-    : "w-[15px] h-[15px] rounded-[4px]";
+  const status: TaskStatusKey = resolvedStatus ?? resolveLineTaskStatus(line);
+  const spec = TASK_STATUS_SPECS[status];
 
-  if (line.done) {
+  const sizeClass = isChild
+    ? "w-[14px] h-[14px] rounded-[4px]"
+    : "w-[16px] h-[16px] rounded-[4.5px]";
+  const activeClass = radialActive ? "fn-radial-anchor-active" : "";
+
+  const commonProps = {
+    type: "button" as const,
+    onMouseDown: radialMode
+      ? (e: React.MouseEvent<HTMLButtonElement>) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      : undefined,
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+      if (radialMode) e.stopPropagation();
+      onCycle(e);
+    },
+    onMouseEnter,
+    onMouseLeave
+  };
+
+  if (status === "succeeded") {
+    const fill = radialMode ? spec.color : accentColor;
+    const fg = radialMode ? "#ffffff" : accentIsLight ? "#151916" : "#ffffff";
     return (
       <button
-        type="button"
-        onClick={onCycle}
-        title="已完成（再次点击可取消重置）"
-        className={`${sizeClass} border flex items-center justify-center shrink-0 cursor-pointer transition-all`}
+        {...commonProps}
+        title={radialMode ? "已完成（悬停或单击切换 6 态）" : "已完成（再次点击可取消重置）"}
+        className={`${sizeClass} ${activeClass} flex items-center justify-center shrink-0 cursor-pointer transition-all duration-150`}
         style={{
-          backgroundColor: accentColor,
-          borderColor: accentColor,
-          color: accentIsLight ? "#151916" : "#ffffff"
+          backgroundColor: fill,
+          border: `1px solid ${fill}`,
+          color: fg,
+          boxShadow: radialMode ? `0 2px 6px ${spec.glow}` : undefined
         }}
       >
         <svg
@@ -57,36 +96,105 @@ export const TriStateCheckbox: React.FC<TriStateCheckboxProps> = ({
     );
   }
 
-  if (line.doing) {
-    const amber = bgIsLight ? "#c67a12" : "#f0ad4e";
-    const amberBg = bgIsLight ? "rgba(198, 122, 18, 0.16)" : "rgba(240, 173, 78, 0.22)";
+  if (status === "running") {
+    const bg = bgIsLight ? spec.bgLight : spec.bgDark;
     return (
       <button
-        type="button"
-        onClick={onCycle}
-        title="推进中（再点一下标记为已完成）"
-        className={`${sizeClass} border flex items-center justify-center shrink-0 cursor-pointer transition-all`}
+        {...commonProps}
+        title={radialMode ? "进行中（悬停或单击切换 6 态）" : "推进中（再点一下标记为已完成）"}
+        className={`${sizeClass} ${activeClass} flex items-center justify-center shrink-0 cursor-pointer transition-all duration-150`}
         style={{
-          backgroundColor: amberBg,
-          borderColor: amber,
-          color: amber
+          backgroundColor: bg,
+          boxShadow: `inset 0 0 0 1.3px ${spec.color}`,
+          color: spec.color
         }}
       >
         <span
-          className={`${isChild ? "w-[5.5px] h-[5.5px]" : "w-[6.5px] h-[6.5px]"} rounded-full animate-pulse`}
-          style={{ backgroundColor: amber }}
+          className={`${isChild ? "w-[5.5px] h-[5.5px]" : "w-[6.5px] h-[6.5px]"} rounded-full fn-radial-pulse-dot`}
+          style={{ backgroundColor: spec.color }}
         />
       </button>
     );
   }
 
+  if (status === "queued") {
+    const bg = bgIsLight ? spec.bgLight : spec.bgDark;
+    return (
+      <button
+        {...commonProps}
+        title="排队中（悬停或单击切换 6 态）"
+        className={`${sizeClass} ${activeClass} flex items-center justify-center gap-[1.5px] shrink-0 cursor-pointer transition-all duration-150`}
+        style={{
+          backgroundColor: bg,
+          boxShadow: `inset 0 0 0 1.3px ${spec.color}`,
+          color: spec.color
+        }}
+      >
+        <span className="w-[2.2px] h-[2.2px] rounded-full" style={{ backgroundColor: spec.color }} />
+        <span className="w-[2.2px] h-[2.2px] rounded-full" style={{ backgroundColor: spec.color }} />
+        <span className="w-[2.2px] h-[2.2px] rounded-full" style={{ backgroundColor: spec.color }} />
+      </button>
+    );
+  }
+
+  if (status === "failed") {
+    const bg = bgIsLight ? spec.bgLight : spec.bgDark;
+    return (
+      <button
+        {...commonProps}
+        title="失败/阻塞（悬停或单击切换 6 态）"
+        className={`${sizeClass} ${activeClass} flex items-center justify-center shrink-0 cursor-pointer font-bold leading-none transition-all duration-150`}
+        style={{
+          backgroundColor: bg,
+          boxShadow: `inset 0 0 0 1.3px ${spec.color}`,
+          color: spec.color,
+          fontSize: isChild ? "9.5px" : "10.5px"
+        }}
+      >
+        !
+      </button>
+    );
+  }
+
+  if (status === "canceled") {
+    const bg = bgIsLight ? spec.bgLight : spec.bgDark;
+    return (
+      <button
+        {...commonProps}
+        title="已取消（不计入进度分母 · 悬停或单击切换 6 态）"
+        className={`${sizeClass} ${activeClass} flex items-center justify-center shrink-0 cursor-pointer transition-all duration-150`}
+        style={{
+          backgroundColor: bg,
+          boxShadow: `inset 0 0 0 1.3px ${spec.color}`,
+          color: spec.color
+        }}
+      >
+        <svg
+          width={isChild ? "8" : "9"}
+          height={isChild ? "8" : "9"}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="3"
+          strokeLinecap="round"
+        >
+          <line x1="5" y1="12" x2="19" y2="12" />
+        </svg>
+      </button>
+    );
+  }
+
+  // not_started (blank)
   return (
     <button
-      type="button"
-      onClick={onCycle}
-      title="未开始（点第1下：推进中 · 点第2下：已完成）"
-      className={`${sizeClass} border flex items-center justify-center shrink-0 cursor-pointer transition-all hover:opacity-85`}
-      style={{ borderColor: "currentColor", opacity: 0.48 }}
+      {...commonProps}
+      title={
+        radialMode
+          ? "未开始（悬停或单击弹出 6 态扇形选择器）"
+          : "未开始（点第1下：推进中 · 点第2下：已完成）"
+      }
+      className={`${sizeClass} ${activeClass} border-[1.4px] flex items-center justify-center shrink-0 cursor-pointer transition-all duration-150 hover:opacity-90`}
+      style={{ borderColor: "currentColor", opacity: radialActive ? 0.85 : 0.48 }}
     />
   );
 };

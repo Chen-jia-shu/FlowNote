@@ -19,7 +19,6 @@ import {
   buildAutoMatrix,
   computeProjectStats,
   computeTopicAggregateStats,
-  cycleTodoLineState,
   formatProjectHeaderTimeline,
   formatProjectItemTimeline,
   isMeaningfulUpdate,
@@ -77,6 +76,7 @@ import {
 } from "../utils";
 import { EditableLine } from "./EditableLine";
 import { TriStateCheckbox } from "./TriStateCheckbox";
+import { RadialStatusPicker, type RadialStatusAnchor } from "./RadialStatusPicker";
 import { TopicColorChoices, TopicColorToggle } from "./TopicColorPicker";
 import { DoneStamp, DoneTimeStamp } from "./DoneStamp";
 import { OriginStamp } from "./OriginStamp";
@@ -112,7 +112,19 @@ import {
   getQueueDisplayName,
   resolveEffectiveTopicQueues
 } from "../topicQueueUtils";
-import type { TaskLineRunRecord, TaskRunAttempt, TaskRunStatus, TopicQueueLayout } from "../types";
+import {
+  TASK_STATUS_OPTIONS,
+  applyLineTaskStatus,
+  getTaskStatusSpec,
+  resolveLineTaskStatus
+} from "../taskStatusUtils";
+import type {
+  TaskLineRunRecord,
+  TaskRunAttempt,
+  TaskRunStatus,
+  TaskStatusKey,
+  TopicQueueLayout
+} from "../types";
 import type { TopicActivityMap } from "../topicActivity";
 
 interface ProjectViewProps {
@@ -276,33 +288,15 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [memoToast, setMemoToast] = useState<string | null>(null);
   const [notesUndoStack, setNotesUndoStack] = useState<string[]>([]);
   const [expandedRunLineId, setExpandedRunLineId] = useState<string | null>(null);
-  const [runDraftStatus, setRunDraftStatus] = useState<TaskRunStatus>("running");
+  const [runDraftStatus, setRunDraftStatus] = useState<TaskStatusKey>("running");
   const [runDraftJobId, setRunDraftJobId] = useState("");
   const [runDraftSummary, setRunDraftSummary] = useState("");
+  const [radialAnchor, setRadialAnchor] = useState<RadialStatusAnchor | null>(null);
+  const [radialClosing, setRadialClosing] = useState(false);
+  const radialOpenTimerRef = useRef<number | null>(null);
+  const radialCloseTimerRef = useRef<number | null>(null);
+  const radialFadeTimerRef = useRef<number | null>(null);
   const memoToastTimerRef = useRef<number | null>(null);
-
-  const TASK_STATUS_OPTIONS: Array<{
-    id: TaskRunStatus;
-    label: string;
-    dot: string;
-    bgLight: string;
-    bgDark: string;
-  }> = [
-    { id: "queued", label: "排队中", dot: "#6366f1", bgLight: "rgba(99,102,241,0.12)", bgDark: "rgba(99,102,241,0.22)" },
-    { id: "running", label: "进行中", dot: "#d97706", bgLight: "rgba(217,119,6,0.12)", bgDark: "rgba(217,119,6,0.22)" },
-    { id: "succeeded", label: "已完成", dot: "#16a34a", bgLight: "rgba(22,163,74,0.12)", bgDark: "rgba(22,163,74,0.22)" },
-    { id: "failed", label: "失败/阻塞", dot: "#dc2626", bgLight: "rgba(220,38,38,0.12)", bgDark: "rgba(220,38,38,0.22)" },
-    { id: "canceled", label: "已取消", dot: "#6b7280", bgLight: "rgba(107,114,128,0.14)", bgDark: "rgba(107,114,128,0.26)" }
-  ];
-
-  const getTaskStatusMeta = (status: TaskRunStatus) =>
-    TASK_STATUS_OPTIONS.find((o) => o.id === status) || {
-      id: status,
-      label: status === "unknown" ? "未知" : status,
-      dot: "#64748b",
-      bgLight: "rgba(100,116,139,0.12)",
-      bgDark: "rgba(100,116,139,0.22)"
-    };
 
   const runsByLineId = useMemo(() => {
     const map = new Map<string, TaskRunAttempt[]>();
@@ -314,27 +308,111 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     return map;
   }, [taskRunsByLine, project.id]);
 
+  const latestRunByLineId = useMemo(() => {
+    const map = new Map<string, TaskRunAttempt>();
+    runsByLineId.forEach((attempts, lid) => {
+      if (attempts.length > 0) map.set(lid, attempts[attempts.length - 1]);
+    });
+    return map;
+  }, [runsByLineId]);
+
+  const clearRadialTimers = () => {
+    if (radialOpenTimerRef.current !== null) {
+      window.clearTimeout(radialOpenTimerRef.current);
+      radialOpenTimerRef.current = null;
+    }
+    if (radialCloseTimerRef.current !== null) {
+      window.clearTimeout(radialCloseTimerRef.current);
+      radialCloseTimerRef.current = null;
+    }
+    if (radialFadeTimerRef.current !== null) {
+      window.clearTimeout(radialFadeTimerRef.current);
+      radialFadeTimerRef.current = null;
+    }
+  };
+
+  const closeRadial = (immediate = false) => {
+    clearRadialTimers();
+    if (immediate) {
+      setRadialClosing(false);
+      setRadialAnchor(null);
+      return;
+    }
+    setRadialClosing(true);
+    radialFadeTimerRef.current = window.setTimeout(() => {
+      radialFadeTimerRef.current = null;
+      setRadialClosing(false);
+      setRadialAnchor(null);
+    }, 150);
+  };
+
+  const keepRadialOpen = () => {
+    if (radialCloseTimerRef.current !== null) {
+      window.clearTimeout(radialCloseTimerRef.current);
+      radialCloseTimerRef.current = null;
+    }
+    if (radialFadeTimerRef.current !== null) {
+      window.clearTimeout(radialFadeTimerRef.current);
+      radialFadeTimerRef.current = null;
+    }
+    setRadialClosing(false);
+  };
+
+  const scheduleCloseRadial = () => {
+    if (radialOpenTimerRef.current !== null) {
+      window.clearTimeout(radialOpenTimerRef.current);
+      radialOpenTimerRef.current = null;
+    }
+    if (radialCloseTimerRef.current !== null) {
+      window.clearTimeout(radialCloseTimerRef.current);
+    }
+    radialCloseTimerRef.current = window.setTimeout(() => {
+      radialCloseTimerRef.current = null;
+      closeRadial(false);
+    }, 190);
+  };
+
+  const openRadialForLine = (targetLine: NoteLine, anchorEl: HTMLElement) => {
+    clearRadialTimers();
+    const rect = anchorEl.getBoundingClientRect();
+    const currentStatus = resolveLineTaskStatus(targetLine, latestRunByLineId.get(targetLine.id));
+    setRadialClosing(false);
+    setRadialAnchor({
+      lineId: targetLine.id,
+      cx: rect.left + rect.width / 2,
+      cy: rect.top + rect.height / 2,
+      width: rect.width,
+      currentStatus
+    });
+  };
+
+  const scheduleOpenRadial = (targetLine: NoteLine, anchorEl: HTMLElement) => {
+    keepRadialOpen();
+    if (radialOpenTimerRef.current !== null) {
+      window.clearTimeout(radialOpenTimerRef.current);
+    }
+    radialOpenTimerRef.current = window.setTimeout(() => {
+      radialOpenTimerRef.current = null;
+      openRadialForLine(targetLine, anchorEl);
+    }, 85);
+  };
+
+  useEffect(() => {
+    return () => clearRadialTimers();
+  }, []);
+
   const openTaskStatusDrawer = (targetLine: NoteLine) => {
     if (expandedRunLineId === targetLine.id) {
       setExpandedRunLineId(null);
       return;
     }
-    const existing = runsByLineId.get(targetLine.id) || [];
-    const latest = existing[existing.length - 1];
-    const defaultStatus: TaskRunStatus = latest
-      ? latest.status === "queued"
-        ? "running"
-        : latest.status === "unknown"
-          ? "running"
-          : latest.status
-      : targetLine.done
-        ? "succeeded"
-        : "running";
+    const latest = latestRunByLineId.get(targetLine.id);
+    const currentStatus = resolveLineTaskStatus(targetLine, latest);
     const plain = stripHtml(targetLine.html);
     const idCandidates = plain.match(/\b\d{5,8}\b/g);
     const suggestedId =
       latest?.jobId || (idCandidates && idCandidates.length === 1 ? idCandidates[0] : "");
-    setRunDraftStatus(defaultStatus);
+    setRunDraftStatus(currentStatus);
     setRunDraftJobId(suggestedId);
     setRunDraftSummary("");
     setExpandedRunLineId(targetLine.id);
@@ -358,6 +436,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     setMemoDirectMenuOpen(false);
     setMemoAiMenuOpen(false);
     setMemoAiError(null);
+    closeRadial(true);
     setNotesUndoStack([]);
   }, [project.id]);
 
@@ -561,7 +640,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     visual: ActiveDragVisualState;
   } | null>(null);
 
-  const stats = useMemo(() => computeProjectStats(project.lines), [project.lines]);
+  const stats = useMemo(
+    () => computeProjectStats(project.lines, latestRunByLineId),
+    [project.lines, latestRunByLineId]
+  );
   const matrix = useMemo(() => buildAutoMatrix(project.lines), [project.lines]);
   const headerTimeline = useMemo(() => formatProjectHeaderTimeline(project), [project]);
   const orderedNumbers = useMemo(() => computeOrderedLineNumbers(project.lines), [project.lines]);
@@ -625,6 +707,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         a.type !== b.type ||
         a.done !== b.done ||
         Boolean(a.doing) !== Boolean(b.doing) ||
+        a.taskStatus !== b.taskStatus ||
         a.numberStyle !== b.numberStyle
       ) {
         return true;
@@ -970,19 +1053,76 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     focusLineEl(createdId, false);
   };
 
-  const handleCycleLine = (lineId: string) => {
+  const handleSelectLineTaskStatus = (
+    lineId: string,
+    nextStatus: TaskStatusKey,
+    opts?: { jobId?: string; summary?: string; source?: "fan" | "drawer" | "matrix" }
+  ) => {
+    const targetLine = projectRef.current.lines.find((l) => l.id === lineId);
+    if (!targetLine) return;
+    const latestRun = latestRunByLineId.get(lineId);
+    const prevStatus = resolveLineTaskStatus(targetLine, latestRun);
+    const spec = getTaskStatusSpec(nextStatus);
+    const source = opts?.source || "fan";
+
+    closeRadial(true);
+
+    if (source === "fan" && nextStatus === prevStatus && !opts?.summary && !opts?.jobId) {
+      showMemoToast(`当前已是「${spec.label}」`);
+      return;
+    }
+
     const nowStamp = nowProjectStamp();
     mutateLines((prev) =>
       prev.map((l) =>
         l.id === lineId
-          ? cycleTodoLineState(
-              { ...l, createdAt: l.createdAt || l.origin || project.createdAt || nowStamp },
+          ? applyLineTaskStatus(
+              { ...l, createdAt: l.createdAt || l.origin || projectRef.current.createdAt || nowStamp },
+              nextStatus,
               nowStamp,
               true
             )
           : l
       )
     );
+
+    if (onRecordTaskRun) {
+      const plain = stripHtml(targetLine.html);
+      const idCandidates = plain.match(/\b\d{5,8}\b/g);
+      const autoJobId =
+        opts?.jobId !== undefined
+          ? opts.jobId
+          : latestRun?.jobId || (idCandidates && idCandidates.length === 1 ? idCandidates[0] : undefined);
+      const defaultSummary =
+        opts?.summary !== undefined
+          ? opts.summary
+          : nextStatus === "not_started"
+            ? "重置为未开始（空白）"
+            : undefined;
+      onRecordTaskRun(lineId, {
+        jobId: autoJobId || undefined,
+        status: nextStatus,
+        summary: defaultSummary || undefined
+      });
+    }
+
+    if (expandedRunLineId === lineId) {
+      setRunDraftStatus(nextStatus);
+    }
+    showMemoToast(`✓ 已同步状态：${spec.label}`);
+  };
+
+  const handleCycleLine = (lineId: string) => {
+    const targetLine = projectRef.current.lines.find((l) => l.id === lineId);
+    if (!targetLine) return;
+    const curStatus = resolveLineTaskStatus(targetLine, latestRunByLineId.get(lineId));
+    const nextStatus: TaskStatusKey =
+      curStatus === "not_started"
+        ? "running"
+        : curStatus === "succeeded"
+          ? "not_started"
+          : "succeeded";
+    handleSelectLineTaskStatus(lineId, nextStatus, { source: "matrix" });
   };
 
   const outdentSubtreeSafely = (
@@ -1794,10 +1934,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
   const effectiveStats = useMemo(() => {
     if (isTopic) {
-      return computeTopicAggregateStats(project, topicChildTasks);
+      return computeTopicAggregateStats(project, topicChildTasks, taskRunsByLine);
     }
     return { ...stats, taskCount: 0 };
-  }, [isTopic, project, topicChildTasks, stats]);
+  }, [isTopic, project, topicChildTasks, taskRunsByLine, stats]);
 
   const stripeAccent = isTopic
     ? resolveTopicColor(project, settings.headerColor)
@@ -1908,6 +2048,15 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         dragState={activeDrag?.visual || null}
         accentColor={settings.headerColor}
         bgIsLight={bgIsLight}
+      />
+      <RadialStatusPicker
+        anchor={radialAnchor}
+        closing={radialClosing}
+        bgIsLight={bgIsLight}
+        onSelect={(lid, st) => handleSelectLineTaskStatus(lid, st, { source: "fan" })}
+        onKeepOpen={keepRadialOpen}
+        onScheduleClose={scheduleCloseRadial}
+        onCloseImmediate={() => closeRadial(true)}
       />
 
       {!notesFocusMode && (
@@ -2170,28 +2319,66 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               <span>
                 · {isTopic ? "汇总已完成" : "已完成"} {effectiveStats.doneCount}/{effectiveStats.totalTodos}
               </span>
-              {effectiveStats.doingCount > 0 && (
+              {effectiveStats.runningCount > 0 && (
                 <span style={{ color: runningAmber }} className="font-medium">
-                  · ● 推进中 {effectiveStats.doingCount}
+                  · ● 进行中 {effectiveStats.runningCount}
+                </span>
+              )}
+              {effectiveStats.queuedCount > 0 && (
+                <span style={{ color: bgIsLight ? "#5b6ee1" : "#8b9bf5" }} className="font-medium">
+                  · ● 排队 {effectiveStats.queuedCount}
+                </span>
+              )}
+              {effectiveStats.failedCount > 0 && (
+                <span style={{ color: bgIsLight ? "#d64545" : "#f07878" }} className="font-medium">
+                  · ● 阻塞 {effectiveStats.failedCount}
+                </span>
+              )}
+              {effectiveStats.canceledCount > 0 && (
+                <span
+                  style={{ color: bgIsLight ? "#76808d" : "#9ca3af" }}
+                  title="已取消任务不计入进度分母"
+                >
+                  · 已取消 {effectiveStats.canceledCount}
                 </span>
               )}
             </span>
             <span className="font-semibold">{effectiveStats.percent}%</span>
           </div>
           <div className="h-1.5 rounded-full overflow-hidden bg-current/12 flex">
-            <div
-              className="h-full transition-all duration-300"
-              style={{
-                width: `${effectiveStats.percent}%`,
-                backgroundColor: isTopic ? stripeAccent : progressGreen
-              }}
-            />
-            {effectiveStats.totalTodos > 0 && effectiveStats.doingCount > 0 && (
+            {effectiveStats.totalTodos > 0 && effectiveStats.doneCount > 0 && (
               <div
-                className="h-full transition-all duration-300 opacity-80"
+                className="h-full transition-all duration-300"
                 style={{
-                  width: `${Math.round((effectiveStats.doingCount / effectiveStats.totalTodos) * 100)}%`,
-                  backgroundColor: runningAmber
+                  width: `${(effectiveStats.doneCount / effectiveStats.totalTodos) * 100}%`,
+                  backgroundColor: isTopic ? stripeAccent : "#1f9d55"
+                }}
+              />
+            )}
+            {effectiveStats.totalTodos > 0 && effectiveStats.runningCount > 0 && (
+              <div
+                className="h-full transition-all duration-300"
+                style={{
+                  width: `${(effectiveStats.runningCount / effectiveStats.totalTodos) * 100}%`,
+                  backgroundColor: "#d98218"
+                }}
+              />
+            )}
+            {effectiveStats.totalTodos > 0 && effectiveStats.queuedCount > 0 && (
+              <div
+                className="h-full transition-all duration-300"
+                style={{
+                  width: `${(effectiveStats.queuedCount / effectiveStats.totalTodos) * 100}%`,
+                  backgroundColor: "#5b6ee1"
+                }}
+              />
+            )}
+            {effectiveStats.totalTodos > 0 && effectiveStats.failedCount > 0 && (
+              <div
+                className="h-full transition-all duration-300"
+                style={{
+                  width: `${(effectiveStats.failedCount / effectiveStats.totalTodos) * 100}%`,
+                  backgroundColor: "#d64545"
                 }}
               />
             )}
@@ -2903,8 +3090,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               const markerLeftPx = getMarkerLeftPx(depth);
               const gripLeftPx = 0;
               const itemTimeline = formatProjectItemTimeline(line, project.createdAt);
+              const lineRuns = runsByLineId.get(line.id) || [];
+              const latestRun = lineRuns.length > 0 ? lineRuns[lineRuns.length - 1] : undefined;
+              const lineStatus = resolveLineTaskStatus(line, latestRun);
+              const lineStatusSpec = getTaskStatusSpec(lineStatus);
+              const isRadialTarget = radialAnchor?.lineId === line.id;
               const hasRightBadges = Boolean(
-                itemTimeline || (line.type === "todo" && (line.doing || line.done))
+                itemTimeline || (line.type === "todo" && line.done)
               );
 
               return (
@@ -2989,21 +3181,53 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         ? "min-w-[15px]"
                         : line.type === "todo" && line.numberStyle
                           ? "inline-flex items-center gap-1 shrink-0"
-                          : "w-[15px]"
+                          : "w-[16px]"
                     } shrink-0 inline-flex items-center justify-center`}
                     style={{ height: `${settings.lineHeight}em` }}
                   >
                     {line.type === "numbered" ? (
                       <button
                         type="button"
-                        onClick={(e) => handleRowContextMenu(e, line.id)}
-                        title="有序标题（自动编号）· 点击切换序号样式或转为待办"
-                        className={`tabular-nums whitespace-nowrap select-none cursor-pointer rounded px-0.5 -mx-0.5 hover:bg-current/10 transition-colors leading-none ${
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                        }}
+                        onMouseEnter={(e) => scheduleOpenRadial(line, e.currentTarget)}
+                        onMouseLeave={() => scheduleCloseRadial()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (radialAnchor?.lineId === line.id) {
+                            closeRadial(false);
+                          } else {
+                            openRadialForLine(line, e.currentTarget);
+                          }
+                        }}
+                        onContextMenu={(e) => handleRowContextMenu(e, line.id)}
+                        title="悬停或单击弹出 6 态同心扇形选择进度 · 右键切换序号样式或转为待办"
+                        className={`inline-flex items-center gap-1 tabular-nums whitespace-nowrap select-none cursor-pointer rounded px-0.5 -mx-0.5 hover:bg-current/10 transition-all duration-150 leading-none ${
                           isChild ? "font-medium text-[0.95em]" : "font-semibold text-[1em]"
-                        }`}
-                        style={{ color: settings.headerColor }}
+                        } ${isRadialTarget ? "fn-radial-anchor-active" : ""}`}
+                        style={{
+                          color:
+                            lineStatus !== "not_started"
+                              ? lineStatusSpec.color
+                              : settings.headerColor
+                        }}
                       >
-                        {formatOrderedMarker(orderedNumbers.get(line.id) ?? 1, line.numberStyle || rootNumStyle)}
+                        {lineStatus !== "not_started" && (
+                          <span
+                            className={`w-[6.5px] h-[6.5px] rounded-full shrink-0 ${
+                              lineStatus === "running" ? "fn-radial-pulse-dot" : ""
+                            }`}
+                            style={{ backgroundColor: lineStatusSpec.color }}
+                          />
+                        )}
+                        <span>
+                          {formatOrderedMarker(
+                            orderedNumbers.get(line.id) ?? 1,
+                            line.numberStyle || rootNumStyle
+                          )}
+                        </span>
                       </button>
                     ) : line.type === "todo" ? (
                       <>
@@ -3026,7 +3250,18 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           accentColor={settings.headerColor}
                           accentIsLight={headerIsLight}
                           bgIsLight={bgIsLight}
-                          onCycle={() => handleCycleLine(line.id)}
+                          resolvedStatus={lineStatus}
+                          radialMode={true}
+                          radialActive={isRadialTarget}
+                          onMouseEnter={(e) => scheduleOpenRadial(line, e.currentTarget)}
+                          onMouseLeave={() => scheduleCloseRadial()}
+                          onCycle={(e) => {
+                            if (radialAnchor?.lineId === line.id) {
+                              closeRadial(false);
+                            } else if (e?.currentTarget) {
+                              openRadialForLine(line, e.currentTarget);
+                            }
+                          }}
                         />
                       </>
                     ) : line.type === "bullet" ? (
@@ -3036,7 +3271,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             prev.map((l) => (l.id === line.id ? { ...l, type: "todo" } : l))
                           )
                         }
-                        title="点击可转为三态待办勾选框"
+                        title="点击可转为 6 态待办勾选框"
                         className={`${
                           isChild
                             ? "w-[4px] h-[4px] opacity-40"
@@ -3050,7 +3285,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
                   <div className="flex-1 min-w-0">
                     <div
-                      className="flex flex-wrap items-start justify-between gap-x-2 gap-y-0.5 cursor-text"
+                      className={`flex flex-wrap items-start justify-between gap-x-2 gap-y-0.5 cursor-text ${
+                        lineStatus === "canceled" ? "opacity-60" : ""
+                      }`}
                       onClick={(e) => {
                         if (e.target === e.currentTarget && !window.getSelection()?.toString()) {
                           focusLineEl(line.id, true);
@@ -3205,10 +3442,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         />
 
                         {(() => {
-                          const lineRuns = runsByLineId.get(line.id);
-                          if (!lineRuns || lineRuns.length === 0) return null;
-                          const latestRun = lineRuns[lineRuns.length - 1];
-                          const statusMeta = getTaskStatusMeta(latestRun.status);
+                          if (lineStatus === "not_started" && lineRuns.length === 0) return null;
                           const isRunsOpen = expandedRunLineId === line.id;
                           return (
                             <button
@@ -3218,23 +3452,32 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                 e.stopPropagation();
                                 openTaskStatusDrawer(line);
                               }}
-                              title={`查看或追加任务状态（共 ${lineRuns.length} 条 · 最新：${statusMeta.label}${latestRun.jobId ? ` #${latestRun.jobId}` : ""}）`}
+                              title={`查看或追加任务状态（当前：${lineStatusSpec.label}${latestRun?.jobId ? ` #${latestRun.jobId}` : ""}${lineRuns.length > 0 ? ` · 共 ${lineRuns.length} 条记录` : ""}）`}
                               className="inline-flex items-center gap-1 text-[0.625rem] leading-none px-1.5 py-0.5 rounded-md border font-ui tabular-nums cursor-pointer select-none transition-colors"
                               style={{
-                                borderColor: hexToRgba(statusMeta.dot, isRunsOpen ? 0.65 : 0.38),
-                                backgroundColor: bgIsLight ? statusMeta.bgLight : statusMeta.bgDark
+                                borderColor: hexToRgba(lineStatusSpec.color, isRunsOpen ? 0.68 : 0.36),
+                                backgroundColor: bgIsLight
+                                  ? lineStatusSpec.bgLight
+                                  : lineStatusSpec.bgDark,
+                                color: lineStatusSpec.color
                               }}
                             >
-                              <span
-                                className="w-1.5 h-1.5 rounded-full shrink-0"
-                                style={{ backgroundColor: statusMeta.dot }}
-                              />
-                              <span className="font-medium">{statusMeta.label}</span>
-                              {latestRun.jobId && (
+                              {lineStatus === "not_started" ? (
+                                <span className="w-2 h-2 rounded-[2px] border border-current shrink-0" />
+                              ) : (
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    lineStatus === "running" ? "fn-radial-pulse-dot" : ""
+                                  }`}
+                                  style={{ backgroundColor: lineStatusSpec.color }}
+                                />
+                              )}
+                              <span className="font-medium">{lineStatusSpec.label}</span>
+                              {latestRun?.jobId && (
                                 <span className="font-mono-code opacity-80">#{latestRun.jobId}</span>
                               )}
                               {lineRuns.length > 1 && (
-                                <span className="opacity-65">· {lineRuns.length}次</span>
+                                <span className="opacity-65">· {lineRuns.length}条</span>
                               )}
                             </button>
                           );
@@ -3262,7 +3505,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                     e.stopPropagation();
                                     openTaskStatusDrawer(line);
                                   }}
-                                  title="标记或追加本行任务状态（排队中 / 进行中 / 已完成 / 失败/阻塞 / 已取消，历史自动留档）"
+                                  title="查看/追加任务状态与推进历史（6 态与左侧待办框/序号实时同步）"
                                   className={`text-[0.625rem] leading-none px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
                                     isStatusOpen
                                       ? "font-semibold opacity-100"
@@ -3545,20 +3788,6 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               bgIsLight={bgIsLight}
                             />
                           )}
-                          {line.type === "todo" && line.doing && !line.done && (
-                            <span
-                              className="inline-flex items-center gap-1 px-1.5 min-h-[1.125rem] py-0.5 rounded-full text-[0.625rem] font-medium leading-none"
-                              style={{
-                                color: runningAmber,
-                                backgroundColor: bgIsLight
-                                  ? "rgba(198, 122, 18, 0.13)"
-                                  : "rgba(240, 173, 78, 0.18)"
-                              }}
-                            >
-                              <span>●</span>
-                              <span>推进中</span>
-                            </span>
-                          )}
                           {line.type === "todo" && line.done && (
                             <DoneStamp
                               styleType={settings.doneStampStyle}
@@ -3612,18 +3841,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     />
 
                     {expandedRunLineId === line.id && (() => {
-                      const lineRuns = runsByLineId.get(line.id) || [];
                       if (lineRuns.length === 0 && !onRecordTaskRun) return null;
                       const submitStatus = () => {
-                        if (!onRecordTaskRun) return;
-                        const statusLabel = getTaskStatusMeta(runDraftStatus).label;
-                        onRecordTaskRun(line.id, {
+                        handleSelectLineTaskStatus(line.id, runDraftStatus, {
                           jobId: runDraftJobId.trim() || undefined,
-                          status: runDraftStatus,
-                          summary: runDraftSummary.trim() || undefined
+                          summary: runDraftSummary.trim() || undefined,
+                          source: "drawer"
                         });
                         setRunDraftSummary("");
-                        showMemoToast(`已记录任务状态：${statusLabel}`);
                       };
                       return (
                         <div
@@ -3638,7 +3863,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         >
                           <div className="flex items-center justify-between gap-2 select-none">
                             <span className="font-semibold">
-                              📌 任务状态与推进历史（{lineRuns.length > 0 ? `共 ${lineRuns.length} 条，历史不可覆写` : "尚未记录，选择状态即可归档"}）
+                              📌 任务状态与推进历史（{lineRuns.length > 0 ? `共 ${lineRuns.length} 条 · 与左侧待办框双向同步` : "空白未开始 · 选择状态与左侧同步归档"}）
                             </span>
                             <button
                               type="button"
@@ -3651,7 +3876,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           {lineRuns.length > 0 && (
                             <div className="space-y-1">
                               {lineRuns.map((r, rIdx) => {
-                                const st = getTaskStatusMeta(r.status);
+                                const st = getTaskStatusSpec(r.status);
                                 return (
                                   <div
                                     key={r.attemptId}
@@ -3661,14 +3886,19 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                     <span
                                       className="inline-flex items-center gap-1 px-1.5 py-[0.5px] rounded-full border font-medium"
                                       style={{
-                                        borderColor: hexToRgba(st.dot, 0.45),
-                                        backgroundColor: bgIsLight ? st.bgLight : st.bgDark
+                                        borderColor: hexToRgba(st.color, 0.45),
+                                        backgroundColor: bgIsLight ? st.bgLight : st.bgDark,
+                                        color: st.color
                                       }}
                                     >
-                                      <span
-                                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                                        style={{ backgroundColor: st.dot }}
-                                      />
+                                      {r.status === "not_started" ? (
+                                        <span className="w-2 h-2 rounded-[2px] border border-current shrink-0" />
+                                      ) : (
+                                        <span
+                                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                                          style={{ backgroundColor: st.color }}
+                                        />
+                                      )}
                                       {st.label}
                                     </span>
                                     {r.jobId && (
@@ -3710,16 +3940,24 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                       style={
                                         selected
                                           ? {
-                                              borderColor: hexToRgba(opt.dot, 0.7),
-                                              backgroundColor: bgIsLight ? opt.bgLight : opt.bgDark
+                                              borderColor: hexToRgba(opt.color, 0.7),
+                                              backgroundColor: bgIsLight ? opt.bgLight : opt.bgDark,
+                                              color: opt.color
                                             }
                                           : undefined
                                       }
                                     >
-                                      <span
-                                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                                        style={{ backgroundColor: opt.dot }}
-                                      />
+                                      {opt.id === "not_started" ? (
+                                        <span
+                                          className="w-2 h-2 rounded-[2px] border shrink-0"
+                                          style={{ borderColor: opt.color }}
+                                        />
+                                      ) : (
+                                        <span
+                                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                                          style={{ backgroundColor: opt.color }}
+                                        />
+                                      )}
                                       <span>{opt.label}</span>
                                     </button>
                                   );
@@ -3758,7 +3996,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                   className="px-2.5 py-0.5 rounded text-white text-[0.625rem] font-semibold cursor-pointer shrink-0"
                                   style={{ backgroundColor: settings.headerColor }}
                                 >
-                                  + 记录状态
+                                  + 同步状态
                                 </button>
                               </div>
                             </div>

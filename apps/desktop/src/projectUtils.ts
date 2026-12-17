@@ -4,8 +4,11 @@ import type {
   ProjectLogEntry,
   ProjectRootLineMode,
   ProjectTask,
+  TaskLineRunRecord,
+  TaskRunAttempt,
   TodoStatus
 } from "./types";
+import { resolveLineTaskStatus } from "./taskStatusUtils";
 import {
   WEEKDAYS_SHORT,
   formatYMD,
@@ -188,6 +191,7 @@ export function cycleTodoLineState(
       ...lifecyclePatch,
       doing: true,
       done: false,
+      taskStatus: "running",
       doingAt: nowStamp,
       doneAt: undefined
     };
@@ -198,6 +202,7 @@ export function cycleTodoLineState(
       ...lifecyclePatch,
       doing: false,
       done: true,
+      taskStatus: "succeeded",
       doingAt: undefined,
       doneAt: nowStamp
     };
@@ -207,29 +212,80 @@ export function cycleTodoLineState(
     ...lifecyclePatch,
     doing: false,
     done: false,
+    taskStatus: undefined,
     doingAt: undefined,
     doneAt: undefined
   };
 }
 
-export function computeProjectStats(lines: NoteLine[]): {
+export interface ProjectProgressStats {
   totalTodos: number;
   doingCount: number;
   doneCount: number;
+  runningCount: number;
+  queuedCount: number;
+  failedCount: number;
+  canceledCount: number;
   percent: number;
-} {
+}
+
+export function computeProjectStats(
+  lines: NoteLine[],
+  latestRunByLineId?: Map<string, TaskRunAttempt>
+): ProjectProgressStats {
   let totalTodos = 0;
-  let doingCount = 0;
   let doneCount = 0;
+  let runningCount = 0;
+  let queuedCount = 0;
+  let failedCount = 0;
+  let canceledCount = 0;
+
+  let hasAnyTodo = false;
+  let hasTrackedNumbered = false;
   for (const l of lines) {
-    if (l.type === "todo" && stripHtml(l.html) !== "") {
-      totalTodos += 1;
-      if (l.done) doneCount += 1;
-      else if (l.doing) doingCount += 1;
+    if (l.type === "image" || stripHtml(l.html) === "") continue;
+    if (l.type === "todo") {
+      hasAnyTodo = true;
+    } else if (l.type === "numbered") {
+      const st = resolveLineTaskStatus(l, latestRunByLineId?.get(l.id));
+      if (st !== "not_started") hasTrackedNumbered = true;
     }
   }
+
+  for (const l of lines) {
+    if (l.type === "image" || stripHtml(l.html) === "") continue;
+    const latestRun = latestRunByLineId?.get(l.id);
+    const status = resolveLineTaskStatus(l, latestRun);
+
+    const shouldCount =
+      l.type === "todo" ||
+      (l.type === "numbered" && (status !== "not_started" || (!hasAnyTodo && hasTrackedNumbered)));
+    if (!shouldCount) continue;
+
+    if (status === "canceled") {
+      canceledCount += 1;
+      continue;
+    }
+
+    totalTodos += 1;
+    if (status === "succeeded") doneCount += 1;
+    else if (status === "running") runningCount += 1;
+    else if (status === "queued") queuedCount += 1;
+    else if (status === "failed") failedCount += 1;
+  }
+
+  const doingCount = runningCount + queuedCount + failedCount;
   const percent = totalTodos > 0 ? Math.round((doneCount / totalTodos) * 100) : 0;
-  return { totalTodos, doingCount, doneCount, percent };
+  return {
+    totalTodos,
+    doingCount,
+    doneCount,
+    runningCount,
+    queuedCount,
+    failedCount,
+    canceledCount,
+    percent
+  };
 }
 
 export const TOPIC_COLOR_PALETTE: Array<{ id: string; hex: string; label: string }> = [
@@ -257,28 +313,60 @@ export function resolveTopicColor(topic?: ProjectTask | null, fallbackHex = "#3f
   return (topic?.color && /^#[0-9a-fA-F]{6}$/.test(topic.color) ? topic.color : null) || fallbackHex;
 }
 
+function buildLatestRunMapForProject(
+  projectId: string,
+  taskRunsByLine?: Record<string, TaskLineRunRecord>
+): Map<string, TaskRunAttempt> | undefined {
+  if (!taskRunsByLine) return undefined;
+  const map = new Map<string, TaskRunAttempt>();
+  for (const rec of Object.values(taskRunsByLine)) {
+    if (rec.projectId !== projectId || !rec.lineId || !rec.attempts?.length) continue;
+    map.set(rec.lineId, rec.attempts[rec.attempts.length - 1]);
+  }
+  return map.size > 0 ? map : undefined;
+}
+
 export function computeTopicAggregateStats(
   topic: ProjectTask,
-  childTasks: ProjectTask[]
-): {
-  totalTodos: number;
-  doingCount: number;
-  doneCount: number;
-  percent: number;
-  taskCount: number;
-} {
-  const own = computeProjectStats(topic.lines);
+  childTasks: ProjectTask[],
+  taskRunsByLine?: Record<string, TaskLineRunRecord>
+): ProjectProgressStats & { taskCount: number } {
+  const own = computeProjectStats(
+    topic.lines,
+    buildLatestRunMapForProject(topic.id, taskRunsByLine)
+  );
   let totalTodos = own.totalTodos;
   let doingCount = own.doingCount;
   let doneCount = own.doneCount;
+  let runningCount = own.runningCount;
+  let queuedCount = own.queuedCount;
+  let failedCount = own.failedCount;
+  let canceledCount = own.canceledCount;
   for (const child of childTasks) {
-    const cs = computeProjectStats(child.lines);
+    const cs = computeProjectStats(
+      child.lines,
+      buildLatestRunMapForProject(child.id, taskRunsByLine)
+    );
     totalTodos += cs.totalTodos;
     doingCount += cs.doingCount;
     doneCount += cs.doneCount;
+    runningCount += cs.runningCount;
+    queuedCount += cs.queuedCount;
+    failedCount += cs.failedCount;
+    canceledCount += cs.canceledCount;
   }
   const percent = totalTodos > 0 ? Math.round((doneCount / totalTodos) * 100) : 0;
-  return { totalTodos, doingCount, doneCount, percent, taskCount: childTasks.length };
+  return {
+    totalTodos,
+    doingCount,
+    doneCount,
+    runningCount,
+    queuedCount,
+    failedCount,
+    canceledCount,
+    percent,
+    taskCount: childTasks.length
+  };
 }
 
 const PROJ_META_LINE_RE = /^<!--\s*project-meta:([^>]*)-->$/;

@@ -6,7 +6,14 @@ import { extractDatedNoteHeadings } from "./dateHeadingParser.js";
 
 export type WeekMode = "rolling" | "natural";
 
-export type TaskRunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled" | "unknown";
+export type TaskRunStatus =
+  | "not_started"
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "canceled"
+  | "unknown";
 export type TaskArtifactStatus = "complete" | "partial" | "missing" | "unknown";
 
 export interface TaskRunAttempt {
@@ -3356,6 +3363,7 @@ export class FlowNoteStore {
     const createdMatch = trimmed.match(/<!--\s*created:([^>]+?)\s*-->/);
     const doingMatch = trimmed.match(/<!--\s*doing:([^>]+?)\s*-->/);
     const doneMatch = trimmed.match(/<!--\s*done:([^>]+?)\s*-->/);
+    const statusMatch = trimmed.match(/<!--\s*status:(not_started|queued|running|succeeded|failed|canceled)\s*-->/);
     const numMatch = trimmed.match(/<!--\s*num:(arabic|chinese|circled|paren|roman|alpha)\s*-->/);
     const hasNomove = /<!--\s*nomove\s*-->/.test(trimmed);
 
@@ -3424,6 +3432,13 @@ export class FlowNoteStore {
           : doneMatch?.[1]?.trim() || stamp;
         metaParts.push(`<!-- done:${doneTs} -->`);
       }
+      if (statusMatch?.[1] && opts.status === undefined) {
+        metaParts.push(`<!-- status:${statusMatch[1]} -->`);
+      }
+    } else if (statusMatch?.[1]) {
+      if (doingMatch?.[1]) metaParts.push(`<!-- doing:${doingMatch[1].trim()} -->`);
+      if (doneMatch?.[1]) metaParts.push(`<!-- done:${doneMatch[1].trim()} -->`);
+      metaParts.push(`<!-- status:${statusMatch[1]} -->`);
     }
     if (numMatch?.[1]) metaParts.push(`<!-- num:${numMatch[1]} -->`);
     if (hasNomove) metaParts.push(`<!-- nomove -->`);

@@ -129,9 +129,20 @@ export function computeOutlineTree(
       };
       st.total += 1;
       if (line.type === "todo") {
+        if (line.taskStatus !== "canceled") {
+          st.todoTotal += 1;
+          if (line.done) st.todoDone += 1;
+          else if (line.doing) st.todoDoing += 1;
+        }
+      } else if (
+        line.type === "numbered" &&
+        line.taskStatus &&
+        line.taskStatus !== "not_started" &&
+        line.taskStatus !== "canceled"
+      ) {
         st.todoTotal += 1;
-        if (line.done) st.todoDone += 1;
-        else if (line.doing) st.todoDoing += 1;
+        if (line.taskStatus === "succeeded") st.todoDone += 1;
+        else st.todoDoing += 1;
       }
       parentStats.set(anc.id, st);
     }
