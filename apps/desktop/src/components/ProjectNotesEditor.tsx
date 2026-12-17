@@ -1,5 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { saveFileAsset, saveImageAsset } from "../storage";
+import {
+  importFileAssetFromPath,
+  listenNativeFileDrop,
+  saveFileAsset,
+  saveImageAsset
+} from "../storage";
 import { hexToRgba } from "../utils";
 import { exportMarkdownFile, exportNoteAsPdf } from "../exportNoteUtils";
 import { type HoveredLineRange, LiveMarkdownPreview } from "./LiveMarkdownPreview";
@@ -278,6 +283,25 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   const [hoveredRange, setHoveredRange] = useState<HoveredLineRange | null>(null);
   const [editorScrollTop, setEditorScrollTop] = useState(0);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [nativeDragCount, setNativeDragCount] = useState(0);
+  const [webDragOver, setWebDragOver] = useState(false);
+  const [dropNotice, setDropNotice] = useState<{ text: string; isError?: boolean } | null>(null);
+  const dropNoticeTimerRef = useRef<number | null>(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
+  const flashDropNotice = useCallback((text: string, isError = false) => {
+    setDropNotice({ text, isError });
+    if (dropNoticeTimerRef.current !== null) window.clearTimeout(dropNoticeTimerRef.current);
+    dropNoticeTimerRef.current = window.setTimeout(() => {
+      setDropNotice(null);
+      dropNoticeTimerRef.current = null;
+    }, 3200);
+  }, []);
   const [slashState, setSlashState] = useState<{
     open: boolean;
     startPos: number;
@@ -678,30 +702,157 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     }
   };
 
-  const insertFileAttachmentIntoNotes = async (file: File) => {
-    if (file.type.startsWith("image/")) {
-      await insertImageAssetIntoNotes(file);
-      return;
-    }
-    setUploadingFile(true);
-    try {
-      const relPath = await saveFileAsset(file);
-      const displayName = file.name || relPath.split("/").pop() || "附件";
-      const snippet = `[📎 ${displayName}](${relPath})\n`;
-      const ta = textareaRef.current;
-      const start = ta?.selectionStart ?? value.length;
-      const end = ta?.selectionEnd ?? value.length;
-      const needLeadingNl = start > 0 && value[start - 1] !== "\n" ? "\n" : "";
-      const next = value.slice(0, start) + needLeadingNl + snippet + value.slice(end);
-      onChange(next);
-      const pos = start + needLeadingNl.length + snippet.length;
-      focusEditorWithSelection(pos, pos);
-    } catch (err) {
-      console.error("Failed to save file attachment:", err);
-    } finally {
-      setUploadingFile(false);
-    }
-  };
+  const insertImportedAssetsBatch = useCallback(
+    (items: Array<{ relPath: string; fileName: string; isImage: boolean }>) => {
+      if (items.length === 0) return;
+      const lines = items.map((it) => {
+        const cleanName = (it.fileName || it.relPath.split("/").pop() || "附件")
+          .replace(/[\[\]\r\n]/g, "")
+          .trim() || "附件";
+        return it.isImage ? `![${cleanName}](${it.relPath})` : `[📎 ${cleanName}](${it.relPath})`;
+      });
+      const snippet = `${lines.join("\n")}\n`;
+      const curVal = valueRef.current;
+      const ta = modeRef.current !== "preview" ? textareaRef.current : null;
+      const start = ta ? ta.selectionStart ?? curVal.length : curVal.length;
+      const end = ta ? ta.selectionEnd ?? curVal.length : curVal.length;
+      const needLeadingNl =
+        start > 0 && curVal[start - 1] !== "\n"
+          ? modeRef.current === "preview"
+            ? "\n\n"
+            : "\n"
+          : "";
+      const next = curVal.slice(0, start) + needLeadingNl + snippet + curVal.slice(end);
+      setCollapsed(false);
+      onChangeRef.current(next, items.length > 1 ? `插入 ${items.length} 个附件` : "插入附件");
+      if (ta) {
+        const pos = start + needLeadingNl.length + snippet.length;
+        window.requestAnimationFrame(() => {
+          ta.focus();
+          ta.setSelectionRange(pos, pos);
+        });
+      } else {
+        window.requestAnimationFrame(() => {
+          containerRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        });
+      }
+    },
+    []
+  );
+
+  const insertFilesBatchIntoNotes = useCallback(
+    async (fileList: File[]) => {
+      if (fileList.length === 0) return;
+      setUploadingFile(true);
+      const imported: Array<{ relPath: string; fileName: string; isImage: boolean }> = [];
+      const errors: string[] = [];
+      try {
+        for (const file of fileList) {
+          try {
+            const isImg =
+              file.type.startsWith("image/") ||
+              /\.(?:png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(file.name || "");
+            const relPath = isImg ? await saveImageAsset(file) : await saveFileAsset(file);
+            imported.push({
+              relPath,
+              fileName: file.name || relPath.split("/").pop() || "附件",
+              isImage: isImg
+            });
+          } catch (err) {
+            errors.push(String(err instanceof Error ? err.message : err));
+          }
+        }
+        if (imported.length > 0) {
+          insertImportedAssetsBatch(imported);
+          flashDropNotice(
+            errors.length > 0
+              ? `已添加 ${imported.length} 个附件（${errors.length} 个跳过：${errors[0]}）`
+              : imported.length === 1
+                ? `已添加${imported[0].isImage ? "图片" : "附件"}：${imported[0].fileName}`
+                : `已批量添加 ${imported.length} 个附件`
+          );
+        } else if (errors.length > 0) {
+          flashDropNotice(errors[0], true);
+        }
+      } finally {
+        setUploadingFile(false);
+      }
+    },
+    [insertImportedAssetsBatch, flashDropNotice]
+  );
+
+  const importDroppedFilePaths = useCallback(
+    async (paths: string[]) => {
+      if (!paths || paths.length === 0) return;
+      setUploadingFile(true);
+      const imported: Array<{ relPath: string; fileName: string; isImage: boolean }> = [];
+      const errors: string[] = [];
+      try {
+        for (const p of paths) {
+          try {
+            const res = await importFileAssetFromPath(p);
+            imported.push({
+              relPath: res.relPath,
+              fileName: res.fileName,
+              isImage: res.isImage
+            });
+          } catch (err) {
+            errors.push(String(err instanceof Error ? err.message : err));
+          }
+        }
+        if (imported.length > 0) {
+          insertImportedAssetsBatch(imported);
+          flashDropNotice(
+            errors.length > 0
+              ? `已添加 ${imported.length} 个附件（${errors.length} 个跳过：${errors[0]}）`
+              : imported.length === 1
+                ? `已拖入${imported[0].isImage ? "图片" : "附件"}：${imported[0].fileName}`
+                : `已批量拖入 ${imported.length} 个附件`
+          );
+        } else if (errors.length > 0) {
+          flashDropNotice(errors[0], true);
+        }
+      } finally {
+        setUploadingFile(false);
+      }
+    },
+    [insertImportedAssetsBatch, flashDropNotice]
+  );
+
+  // Native Tauri v2 OS drag-and-drop listener (Windows WebView2 intercepts HTML5 drop events when dragDropEnabled is active)
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    listenNativeFileDrop((ev) => {
+      if (!active) return;
+      if (ev.type === "enter") {
+        setNativeDragCount(Math.max(1, ev.paths?.length || 1));
+      } else if (ev.type === "over") {
+        setNativeDragCount((c) => Math.max(1, c));
+      } else if (ev.type === "leave") {
+        setNativeDragCount(0);
+      } else if (ev.type === "drop") {
+        setNativeDragCount(0);
+        if (ev.paths && ev.paths.length > 0) {
+          void importDroppedFilePaths(ev.paths);
+        }
+      }
+    }).then((fn) => {
+      if (!active) {
+        fn?.();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+      setNativeDragCount(0);
+      if (dropNoticeTimerRef.current !== null) {
+        window.clearTimeout(dropNoticeTimerRef.current);
+      }
+    };
+  }, [importDroppedFilePaths]);
 
   const handleTextareaPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.items;
@@ -719,14 +870,12 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   };
 
   const handleDropFiles = (e: React.DragEvent<HTMLDivElement>) => {
+    setWebDragOver(false);
     const files = e.dataTransfer?.files;
     if (!files || files.length === 0) return;
     e.preventDefault();
     e.stopPropagation();
-    const f = files[0];
-    if (f) {
-      insertFileAttachmentIntoNotes(f);
-    }
+    void insertFilesBatchIntoNotes(Array.from(files));
   };
 
   // Compute approximate highlight band in the left textarea when hovering a block in right Preview
@@ -965,6 +1114,12 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
           onDragOver={(e) => {
             if (e.dataTransfer?.types?.includes("Files")) {
               e.preventDefault();
+              setWebDragOver(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setWebDragOver(false);
             }
           }}
           onDrop={handleDropFiles}
@@ -1112,10 +1267,11 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
             <input
               ref={attachInputRef}
               type="file"
+              multiple
               className="hidden"
               onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) insertFileAttachmentIntoNotes(f);
+                const list = e.target.files ? Array.from(e.target.files) : [];
+                if (list.length > 0) void insertFilesBatchIntoNotes(list);
                 e.target.value = "";
               }}
             />
@@ -1263,6 +1419,57 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
               />
             )}
           </div>
+        </div>
+      )}
+
+      {/* Frosted OS file drag-and-drop overlay (works across Edit / Split / Preview & scrolled views) */}
+      {(nativeDragCount > 0 || webDragOver) && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-3 z-[125] pointer-events-none rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-2 font-ui shadow-2xl"
+          style={{
+            borderColor: accentColor,
+            backgroundColor: bgIsLight ? "rgba(252,250,245,0.88)" : "rgba(20,24,31,0.86)",
+            backdropFilter: "blur(14px)",
+            WebkitBackdropFilter: "blur(14px)",
+            color: bgIsLight ? "#222" : "#f1f5f9"
+          }}
+        >
+          <div
+            className="w-12 h-12 rounded-2xl flex items-center justify-center text-2xl shadow-sm"
+            style={{ backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.14 : 0.24) }}
+          >
+            📎
+          </div>
+          <div className="text-sm font-semibold">
+            {nativeDragCount > 1
+              ? `松开鼠标，批量插入这 ${nativeDragCount} 个文件作为附件`
+              : "松开鼠标即可作为附件插入当前笔记"}
+          </div>
+          <div className="text-[0.6875rem] opacity-70">
+            图片自动渲染预览 · 脚本/PDF/表格/文档自动存入 assets/files/（单文件上限 50 MB）
+          </div>
+        </div>
+      )}
+
+      {/* Brief toast feedback after dropping attachments */}
+      {dropNotice && (
+        <div
+          className="fixed bottom-4 right-4 z-[130] px-3 py-1.5 rounded-xl border shadow-xl text-xs font-ui font-medium"
+          style={{
+            backgroundColor: dropNotice.isError
+              ? bgIsLight
+                ? "rgba(254,242,242,0.97)"
+                : "rgba(69,10,10,0.95)"
+              : bgIsLight
+                ? "rgba(255,253,248,0.97)"
+                : "rgba(24,28,36,0.96)",
+            borderColor: dropNotice.isError ? "rgba(220,38,38,0.45)" : hexToRgba(accentColor, 0.45),
+            color: dropNotice.isError ? (bgIsLight ? "#b91c1c" : "#fecaca") : bgIsLight ? "#222" : "#f1f5f9"
+          }}
+        >
+          {dropNotice.isError ? "⚠ " : "📎 "}
+          {dropNotice.text}
         </div>
       )}
     </div>

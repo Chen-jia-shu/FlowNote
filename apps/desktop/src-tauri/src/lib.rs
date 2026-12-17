@@ -562,6 +562,120 @@ fn save_file_asset(
     Ok(format!("assets/files/{}", final_name))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportedFileAsset {
+    rel_path: String,
+    file_name: String,
+    is_image: bool,
+    size_bytes: u64,
+}
+
+#[tauri::command]
+fn import_file_asset_from_path(
+    state: State<'_, AppState>,
+    file_path: String,
+) -> Result<ImportedFileAsset, String> {
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() {
+        return Err("文件路径为空".to_string());
+    }
+    let src_path = PathBuf::from(trimmed);
+    if !src_path.exists() {
+        return Err(format!("文件不存在：{}", trimmed));
+    }
+    let meta = fs::metadata(&src_path).map_err(|e| e.to_string())?;
+    if meta.is_dir() {
+        return Err("暂不支持直接拖入文件夹，请拖入单个或多个文件".to_string());
+    }
+    let size_bytes = meta.len();
+    if size_bytes == 0 {
+        return Err("不能添加空文件".to_string());
+    }
+    if size_bytes > 50 * 1024 * 1024 {
+        return Err("单个附件超过 50 MB 上限".to_string());
+    }
+
+    let base_dir = current_base_dir(&state);
+    ensure_layout(&base_dir)?;
+
+    let raw_name = src_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("attachment.bin")
+        .to_string();
+    let safe_name = sanitize_attachment_filename(&raw_name);
+    let path_obj = Path::new(&safe_name);
+    let ext_lower = path_obj
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let is_image = matches!(
+        ext_lower.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "avif"
+    );
+
+    if is_image {
+        let assets_dir = base_dir.join("assets");
+        fs::create_dir_all(&assets_dir).map_err(|e| e.to_string())?;
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let mut seq: u32 = 0;
+        let final_name = loop {
+            let cand = if seq == 0 {
+                format!("img_{}.{}", ts, ext_lower)
+            } else {
+                format!("img_{}_{}.{}", ts, seq, ext_lower)
+            };
+            if !assets_dir.join(&cand).exists() {
+                break cand;
+            }
+            seq += 1;
+        };
+        let target = assets_dir.join(&final_name);
+        fs::copy(&src_path, &target).map_err(|e| e.to_string())?;
+        return Ok(ImportedFileAsset {
+            rel_path: format!("assets/{}", final_name),
+            file_name: raw_name,
+            is_image: true,
+            size_bytes,
+        });
+    }
+
+    let files_dir = base_dir.join("assets").join("files");
+    fs::create_dir_all(&files_dir).map_err(|e| e.to_string())?;
+    let stem = path_obj
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+    let ext = path_obj.extension().and_then(|s| s.to_str()).unwrap_or("");
+    let mut seq: u32 = 0;
+    let final_name = loop {
+        let cand = if seq == 0 {
+            safe_name.clone()
+        } else if ext.is_empty() {
+            format!("{}_{}", stem, seq)
+        } else {
+            format!("{}_{}.{}", stem, seq, ext)
+        };
+        if !files_dir.join(&cand).exists() {
+            break cand;
+        }
+        seq += 1;
+    };
+    let target = files_dir.join(&final_name);
+    fs::copy(&src_path, &target).map_err(|e| e.to_string())?;
+    Ok(ImportedFileAsset {
+        rel_path: format!("assets/files/{}", final_name),
+        file_name: raw_name,
+        is_image: false,
+        size_bytes,
+    })
+}
+
 #[tauri::command]
 fn open_asset_file(state: State<'_, AppState>, rel_path: String) -> Result<(), String> {
     let base_dir = current_base_dir(&state);
@@ -4537,6 +4651,7 @@ pub fn run() {
             get_flownote_dir,
             save_image_asset,
             save_file_asset,
+            import_file_asset_from_path,
             open_asset_file,
             reveal_asset_file,
             read_text_asset,

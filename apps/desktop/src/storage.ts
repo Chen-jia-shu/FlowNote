@@ -1,5 +1,6 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   AppSettings,
@@ -834,7 +835,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.8.5";
+  return "2.8.6";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -849,7 +850,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.8.5");
+  const current = await getAppVersion().catch(() => "2.8.6");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");
@@ -1123,6 +1124,33 @@ export async function saveFileAsset(file: File): Promise<string> {
     });
   }
   return dataUrl;
+}
+
+export interface ImportedFileAsset {
+  relPath: string;
+  fileName: string;
+  isImage: boolean;
+  sizeBytes: number;
+}
+
+export async function importFileAssetFromPath(filePath: string): Promise<ImportedFileAsset> {
+  if (!isTauriRuntime()) {
+    throw new Error("仅桌面端支持直接拖入本地文件路径");
+  }
+  return invoke<ImportedFileAsset>("import_file_asset_from_path", { filePath });
+}
+
+export async function listenNativeFileDrop(
+  handler: (ev: DragDropEvent) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await getCurrentWebview().onDragDropEvent((event) => {
+      handler(event.payload);
+    });
+  } catch {
+    return null;
+  }
 }
 
 export async function openAssetFile(relPath: string): Promise<void> {

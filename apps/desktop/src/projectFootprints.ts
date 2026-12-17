@@ -5,7 +5,8 @@ import type {
   ProjectDayFootprintEntry,
   ProjectFootprintsMap,
   ProjectLineFootprint,
-  ProjectTask
+  ProjectTask,
+  TaskRunLedger
 } from "./types";
 import { stripOriginTag } from "./dateParser";
 import { computeOrderedLineNumbers, formatOrderedMarker } from "./numberStyles";
@@ -65,7 +66,29 @@ function getEffectiveLineState(line?: NoteLine): FootprintBaselineState {
   return "todo";
 }
 
-function extractLatestNoteHeading(prevNotes: string, nextNotes: string): string | undefined {
+function cleanNotePreviewSnippet(ln: string): string {
+  const imgM = ln.match(/^!\[([^\]]*)\]\([^)]+\)$/);
+  if (imgM) {
+    const alt = (imgM[1] || "").split("|")[0].trim();
+    return alt && alt !== "image" ? `[图片] ${alt}` : "[图片]";
+  }
+  const attM = ln.match(/^\[📎\s*([^\]]+)\]\([^)]+\)$/);
+  if (attM) {
+    return `附件：${attM[1].trim()}`;
+  }
+  return ln
+    .replace(/^#{1,4}\s+/, "")
+    .replace(/^[>\-*•\s]+/, "")
+    .replace(/\*+/g, "")
+    .replace(/`+/g, "")
+    .trim();
+}
+
+export function extractLatestNoteHeading(
+  prevNotes: string,
+  nextNotes: string,
+  prevNoteUpdate?: ProjectDayFootprintEntry["noteUpdate"]
+): { heading?: string; fromNewHeading?: boolean } {
   const prevLines = new Set(
     prevNotes
       .split(/\r?\n/)
@@ -74,35 +97,72 @@ function extractLatestNoteHeading(prevNotes: string, nextNotes: string): string 
   );
   const nextLines = nextNotes.split(/\r?\n/).map((l) => l.trim());
 
-  // 1. Prefer a newly added/modified Markdown heading or timestamped title line
+  // 1. Prefer a newly added/modified Markdown heading or explicit dated/versioned title line
   for (let i = nextLines.length - 1; i >= 0; i--) {
     const ln = nextLines[i];
     if (!ln || prevLines.has(ln)) continue;
     const hMatch = ln.match(/^#{1,4}\s+(.+)$/);
     if (hMatch) {
-      return hMatch[1].replace(/\*+/g, "").trim().slice(0, 48);
+      return {
+        heading: hMatch[1].replace(/\*+/g, "").trim().slice(0, 48),
+        fromNewHeading: true
+      };
     }
-    if (/^\*{0,2}20\d{2}[-./]\d{1,2}[-./]\d{1,2}/.test(ln)) {
-      return ln.replace(/\*+/g, "").trim().slice(0, 48);
+    if (/^\*{0,2}(?:20\d{2}[-./]\d{1,2}[-./]\d{1,2}|v?\d+\.\d+\.\d+)/i.test(ln)) {
+      return {
+        heading: cleanNotePreviewSnippet(ln).slice(0, 48),
+        fromNewHeading: true
+      };
     }
   }
 
-  // 2. Fallback to the last Markdown heading anywhere in `nextNotes`
+  // 2. Next prefer the actual newly added/modified body snippet so new notes under an older heading
+  //    (e.g. adding 2.8.5 details at the bottom when # 2.8.4 is above) NEVER misreport the old heading!
+  for (let i = nextLines.length - 1; i >= 0; i--) {
+    const ln = nextLines[i];
+    if (
+      !ln ||
+      prevLines.has(ln) ||
+      ln.startsWith("```") ||
+      ln.startsWith("~~~") ||
+      ln.startsWith("<!--") ||
+      /^(?:---+|\*\*\*+|___+)$/.test(ln)
+    ) {
+      continue;
+    }
+    const snippet = cleanNotePreviewSnippet(ln);
+    if (!snippet) continue;
+    if (prevNoteUpdate?.fromNewHeading && prevNoteUpdate.heading) {
+      const baseHeading = prevNoteUpdate.heading.split(" · ")[0].trim();
+      if (baseHeading && baseHeading !== snippet) {
+        return {
+          heading: `${baseHeading} · ${snippet}`.slice(0, 56),
+          fromNewHeading: true
+        };
+      }
+      return { heading: baseHeading.slice(0, 48), fromNewHeading: true };
+    }
+    return { heading: snippet.slice(0, 48), fromNewHeading: false };
+  }
+
+  // 3. Only when there are no added/modified lines (e.g. pure deletion), preserve existing or last heading
+  if (prevNoteUpdate?.heading) {
+    return { heading: prevNoteUpdate.heading, fromNewHeading: prevNoteUpdate.fromNewHeading };
+  }
   for (let i = nextLines.length - 1; i >= 0; i--) {
     const hMatch = nextLines[i].match(/^#{1,4}\s+(.+)$/);
     if (hMatch) {
-      return hMatch[1].replace(/\*+/g, "").trim().slice(0, 48);
+      return { heading: hMatch[1].replace(/\*+/g, "").trim().slice(0, 48), fromNewHeading: false };
     }
   }
-
-  // 3. Fallback to short preview of newly added non-empty text
   for (let i = nextLines.length - 1; i >= 0; i--) {
     const ln = nextLines[i];
-    if (ln && !prevLines.has(ln) && !ln.startsWith("```") && !ln.startsWith("<!--")) {
-      return ln.replace(/^[>\-*•\s]+/, "").trim().slice(0, 38);
+    if (ln && !ln.startsWith("```") && !ln.startsWith("~~~") && !ln.startsWith("<!--")) {
+      const snippet = cleanNotePreviewSnippet(ln);
+      if (snippet) return { heading: snippet.slice(0, 48), fromNewHeading: false };
     }
   }
-  return undefined;
+  return {};
 }
 
 function extractStampYmd(stamp: string | undefined, fallbackYear: string): string | null {
@@ -123,7 +183,8 @@ function extractStampYmd(stamp: string | undefined, fallbackYear: string): strin
  * Pure diff engine: compares `prevProj` -> `nextProj` on `ymd` and updates `prevMap`
  * with automatic same-day net-zero cancelation (accidental clicks reverting to `baselineState`
  * vanish cleanly) while preserving previous days' entries untouched!
- * Pure typo edits (`prevState === nextState`) do NOT create noisy entries.
+ * Cross-day text progress updates on an already-`doing` task (e.g. "排队中" -> "运行中")
+ * also record a footprint on `ymd` (with same-day revert cancelation via `prevLeafText`).
  */
 export function recordProjectDiffFootprints(
   prevProj: ProjectTask | undefined,
@@ -153,8 +214,9 @@ export function recordProjectDiffFootprints(
   const nextSeenIds = new Set<string>();
   nextProj.lines.forEach((line, idx) => {
     nextSeenIds.add(line.id);
+    const prevLine = prevProj ? prevById.get(line.id) : undefined;
     const nextState = getEffectiveLineState(line);
-    const prevState = prevProj ? getEffectiveLineState(prevById.get(line.id)) : "absent";
+    const prevState = prevProj ? getEffectiveLineState(prevLine) : "absent";
     const existing = nextItems[line.id];
 
     if (nextState === "absent") {
@@ -178,7 +240,7 @@ export function recordProjectDiffFootprints(
           ? existing.isReentered
           : Boolean(baseline === "absent" && createdYmd && createdYmd < ymd);
       // Same-day net-zero check: if user cycled back to the exact baseline state at start of day, cancel!
-      if (baseline !== "absent" && nextState === baseline) {
+      if (baseline !== "absent" && nextState === baseline && !existing?.prevLeafText) {
         if (existing) {
           delete nextItems[line.id];
           mutated = true;
@@ -199,6 +261,18 @@ export function recordProjectDiffFootprints(
         mutated = true;
       }
     } else if (existing) {
+      // If this entry was created solely by a cross-day doing text update and the user reverted
+      // the text back to start-of-day `prevLeafText`, net-zero cancel cleanly!
+      if (
+        existing.baselineState === "doing" &&
+        existing.state === "doing" &&
+        existing.prevLeafText !== undefined &&
+        leafText === existing.prevLeafText
+      ) {
+        delete nextItems[line.id];
+        mutated = true;
+        return;
+      }
       // Status unchanged, but refresh label if text or parent breadcrumb was refined
       const nextIsReentered =
         typeof existing.isReentered === "boolean"
@@ -224,6 +298,25 @@ export function recordProjectDiffFootprints(
         };
         mutated = true;
       }
+    } else if (prevState === "doing" && nextState === "doing" && prevLine) {
+      // Cross-day progress text update on a task already in `doing` state (e.g. "排队中" -> "运行中"):
+      // preserve today's progress snapshot even though checkbox remained `doing [-]`!
+      const prevLeaf = cleanLineText(prevLine.html).replace(/^[•\-*\s]+/, "").trim();
+      if (prevLeaf && leafText && prevLeaf !== leafText) {
+        nextItems[line.id] = {
+          lineId: line.id,
+          baselineState: "doing",
+          state: "doing",
+          label: fullLabel,
+          leafText,
+          prevLeafText: prevLeaf,
+          ancestorPath,
+          ts: nowStamp,
+          ...(origCreatedAt ? { createdAt: origCreatedAt } : {}),
+          updatedAtMs: nowMs
+        };
+        mutated = true;
+      }
     }
   });
 
@@ -245,10 +338,11 @@ export function recordProjectDiffFootprints(
         mutated = true;
       }
     } else {
-      const heading = extractLatestNoteHeading(prevNotes, nextNotes);
+      const extracted = extractLatestNoteHeading(prevNotes, nextNotes, nextNoteUpdate);
       nextNoteUpdate = {
         ts: nowStamp,
-        heading,
+        heading: extracted.heading,
+        ...(extracted.fromNewHeading ? { fromNewHeading: true } : {}),
         updatedAtMs: nowMs
       };
       mutated = true;
@@ -285,6 +379,75 @@ export function recordProjectDiffFootprints(
     delete nextMap[ymd];
   }
   return nextMap;
+}
+
+/**
+ * Capture pre-overwrite historical text revisions into `task-runs.json` whenever a task line
+ * originating from an earlier calendar date has its text edited on Desktop.
+ * Stores at most one pre-edit snapshot per `(projectId:lineId, prevDate)` so historical
+ * day views can never be silently overwritten by later job-ID / status text edits.
+ */
+export function recordCrossDayLineRevisions(
+  prevProj: ProjectTask | undefined,
+  nextProj: ProjectTask,
+  prevLedger: TaskRunLedger,
+  todayYmd: string
+): TaskRunLedger {
+  if (!prevProj) return prevLedger;
+  const prevById = new Map<string, NoteLine>();
+  for (const l of prevProj.lines) {
+    if (l.type !== "image") prevById.set(l.id, l);
+  }
+  const yearStr = todayYmd.slice(0, 4);
+  let nextByLine: TaskRunLedger["byLine"] | null = null;
+  const nowMs = Date.now();
+
+  for (const nextLine of nextProj.lines) {
+    if (nextLine.type === "image") continue;
+    const prevLine = prevById.get(nextLine.id);
+    if (!prevLine) continue;
+    const prevText = cleanLineText(prevLine.html).replace(/^[•\-*\s]+/, "").trim();
+    const nextText = cleanLineText(nextLine.html).replace(/^[•\-*\s]+/, "").trim();
+    if (!prevText || !nextText || prevText === nextText) continue;
+
+    const prevStamp =
+      prevLine.updatedAt ||
+      prevLine.doneAt ||
+      prevLine.doingAt ||
+      prevLine.createdAt ||
+      prevLine.origin ||
+      prevProj.createdAt;
+    const prevDate = extractStampYmd(prevStamp, yearStr);
+    if (!prevDate || prevDate >= todayYmd) continue;
+
+    const key = `${nextProj.id}:${nextLine.id}`;
+    const existing = (nextByLine || prevLedger.byLine)[key];
+    const existingRevs = existing?.revisions || [];
+    if (existingRevs.some((r) => r.date === prevDate)) continue;
+
+    if (!nextByLine) nextByLine = { ...prevLedger.byLine };
+    nextByLine[key] = {
+      projectId: nextProj.id,
+      lineId: nextLine.id,
+      ...(existing?.currentAttemptId ? { currentAttemptId: existing.currentAttemptId } : {}),
+      attempts: existing?.attempts || [],
+      revisions: [
+        ...existingRevs,
+        {
+          date: prevDate,
+          ts: (prevStamp || prevDate).trim(),
+          text: prevText,
+          recordedAtMs: nowMs
+        }
+      ]
+    };
+  }
+
+  if (!nextByLine) return prevLedger;
+  return {
+    schemaVersion: 1,
+    byLine: nextByLine
+  };
 }
 
 export function matchesDayStamp(stamp: string | undefined, ymd: string): boolean {
@@ -790,7 +953,7 @@ export function buildDayProjectFootprintGroups(
         displayItems.length === 0 &&
         logsToday.length === 0
       ) {
-        const fallbackH = extractLatestNoteHeading("", proj.notes);
+        const fallbackH = extractLatestNoteHeading("", proj.notes).heading;
         noteUpdate = {
           ts: proj.updatedAt || ymd,
           timeHHMM: extractTimeHHMM(proj.updatedAt),

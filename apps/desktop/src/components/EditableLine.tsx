@@ -1,5 +1,10 @@
 import React, { useEffect, useRef } from "react";
 import type { NoteLine, NumberStyle } from "../types";
+import {
+  captureVerticalGoalX,
+  getCollapsedRangeClientRect,
+  resetVerticalGoalX
+} from "../caretUtils";
 
 interface EditableLineProps {
   ymd: string;
@@ -17,7 +22,7 @@ interface EditableLineProps {
   onIndentChange: (ymd: string, lineId: string, delta: 1 | -1) => void;
   onSplitEnter: (ymd: string, lineId: string, beforeHtml: string, afterHtml: string) => void;
   onBackspaceEmptyOrStart: (ymd: string, lineId: string, isEmpty: boolean, remainingHtml: string) => void;
-  onNavigateArrow: (ymd: string, lineId: string, dir: "up" | "down") => void;
+  onNavigateArrow: (ymd: string, lineId: string, dir: "up" | "down", preferredX?: number | null) => void;
   onPasteImage: (ymd: string, file: File) => void;
   onMoveBlock?: (ymd: string, lineId: string, dir: "up" | "down") => void;
 }
@@ -151,18 +156,21 @@ export const EditableLine: React.FC<EditableLineProps> = ({
       data-ymd={ymd}
       data-line-id={line.id}
       data-placeholder={placeholder || ((line.indent ?? 0) > 0 ? "写一条子待办…" : "随手记点什么…")}
+      onPointerDown={() => resetVerticalGoalX()}
       onFocus={() => onFocusLine(ymd, line.id)}
       onCompositionStart={() => {
         isComposingRef.current = true;
       }}
       onCompositionEnd={(e) => {
         isComposingRef.current = false;
+        resetVerticalGoalX();
         flushInput(e.currentTarget);
       }}
       onInput={(e) => {
         if (isComposingRef.current || (e.nativeEvent as InputEvent).isComposing) {
           return;
         }
+        resetVerticalGoalX();
         flushInput(e.currentTarget);
       }}
       onBlur={(e) => {
@@ -173,6 +181,16 @@ export const EditableLine: React.FC<EditableLineProps> = ({
         // NEVER hijack Enter, Tab, or Backspace while Chinese IME composition window is open!
         if (isComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
           return;
+        }
+        if (
+          e.key !== "ArrowUp" &&
+          e.key !== "ArrowDown" &&
+          e.key !== "Shift" &&
+          e.key !== "Control" &&
+          e.key !== "Alt" &&
+          e.key !== "Meta"
+        ) {
+          resetVerticalGoalX();
         }
         const el = e.currentTarget;
 
@@ -234,12 +252,11 @@ export const EditableLine: React.FC<EditableLineProps> = ({
             // Single-line item: jump immediately on first ArrowUp / ArrowDown!
             if (elRect.height <= lh * 1.45) return true;
             const range = sel.getRangeAt(0);
-            const rects = range.getClientRects();
-            if (rects.length > 0) {
-              const r = rects[0];
+            const caretRect = getCollapsedRangeClientRect(el, range);
+            if (caretRect) {
               return edge === "first"
-                ? r.top - elRect.top < lh * 0.65
-                : elRect.bottom - r.bottom < lh * 0.65;
+                ? caretRect.top - elRect.top < lh * 0.65
+                : elRect.bottom - caretRect.bottom < lh * 0.65;
             }
             if (edge === "first") return isCaretAtStart(el);
             const postRange = document.createRange();
@@ -250,12 +267,14 @@ export const EditableLine: React.FC<EditableLineProps> = ({
 
           if (e.key === "ArrowUp" && isEdgeVisualLine("first")) {
             e.preventDefault();
-            onNavigateArrow(ymd, line.id, "up");
+            const goalX = captureVerticalGoalX(el);
+            onNavigateArrow(ymd, line.id, "up", goalX);
             return;
           }
           if (e.key === "ArrowDown" && isEdgeVisualLine("last")) {
             e.preventDefault();
-            onNavigateArrow(ymd, line.id, "down");
+            const goalX = captureVerticalGoalX(el);
+            onNavigateArrow(ymd, line.id, "down", goalX);
             return;
           }
         }

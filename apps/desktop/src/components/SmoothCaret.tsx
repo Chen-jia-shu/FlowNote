@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import { getCollapsedRangeClientRect } from "../caretUtils";
 
 interface SmoothCaretControllerProps {
   enabled: boolean;
@@ -63,32 +64,7 @@ function measureContentEditableCaret(el: HTMLElement): CaretBox | null {
   const fallbackHeight = Math.round(fontSize * 1.24);
   const color = cs.color || "currentColor";
 
-  let rect: DOMRect | null = null;
-  const rects = range.getClientRects();
-  if (rects.length > 0 && rects[0].height > 0) {
-    rect = rects[0];
-  } else {
-    const bRect = range.getBoundingClientRect();
-    if (bRect.height > 0 && (bRect.left !== 0 || bRect.top !== 0)) {
-      rect = bRect;
-    } else if (
-      range.startContainer.nodeType === Node.TEXT_NODE &&
-      range.startOffset > 0
-    ) {
-      try {
-        const probe = document.createRange();
-        probe.setStart(range.startContainer, range.startOffset - 1);
-        probe.setEnd(range.startContainer, range.startOffset);
-        const pRects = probe.getClientRects();
-        if (pRects.length > 0 && pRects[pRects.length - 1].height > 0) {
-          const last = pRects[pRects.length - 1];
-          rect = new DOMRect(last.right, last.top, 0, last.height);
-        }
-      } catch {
-        // ignore
-      }
-    }
-  }
+  const rect = getCollapsedRangeClientRect(el, range);
 
   const elRect = el.getBoundingClientRect();
   if (!rect) {

@@ -35,6 +35,7 @@ import {
   serializeProjectCollapsedMap,
   writeLocalProjectCollapseEntry
 } from "../projectCollapseMemory";
+import { type CaretPlacementOptions, placeCaretInEditable } from "../caretUtils";
 import { callAiChatCompletion, isAiApiReady, resolveAssetUrl, saveImageAsset } from "../storage";
 import {
   UNIVERSAL_MEMO_AI_MODES,
@@ -275,9 +276,33 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [memoToast, setMemoToast] = useState<string | null>(null);
   const [notesUndoStack, setNotesUndoStack] = useState<string[]>([]);
   const [expandedRunLineId, setExpandedRunLineId] = useState<string | null>(null);
+  const [runDraftStatus, setRunDraftStatus] = useState<TaskRunStatus>("running");
   const [runDraftJobId, setRunDraftJobId] = useState("");
   const [runDraftSummary, setRunDraftSummary] = useState("");
   const memoToastTimerRef = useRef<number | null>(null);
+
+  const TASK_STATUS_OPTIONS: Array<{
+    id: TaskRunStatus;
+    label: string;
+    dot: string;
+    bgLight: string;
+    bgDark: string;
+  }> = [
+    { id: "queued", label: "排队中", dot: "#6366f1", bgLight: "rgba(99,102,241,0.12)", bgDark: "rgba(99,102,241,0.22)" },
+    { id: "running", label: "进行中", dot: "#d97706", bgLight: "rgba(217,119,6,0.12)", bgDark: "rgba(217,119,6,0.22)" },
+    { id: "succeeded", label: "已完成", dot: "#16a34a", bgLight: "rgba(22,163,74,0.12)", bgDark: "rgba(22,163,74,0.22)" },
+    { id: "failed", label: "失败/阻塞", dot: "#dc2626", bgLight: "rgba(220,38,38,0.12)", bgDark: "rgba(220,38,38,0.22)" },
+    { id: "canceled", label: "已取消", dot: "#6b7280", bgLight: "rgba(107,114,128,0.14)", bgDark: "rgba(107,114,128,0.26)" }
+  ];
+
+  const getTaskStatusMeta = (status: TaskRunStatus) =>
+    TASK_STATUS_OPTIONS.find((o) => o.id === status) || {
+      id: status,
+      label: status === "unknown" ? "未知" : status,
+      dot: "#64748b",
+      bgLight: "rgba(100,116,139,0.12)",
+      bgDark: "rgba(100,116,139,0.22)"
+    };
 
   const runsByLineId = useMemo(() => {
     const map = new Map<string, TaskRunAttempt[]>();
@@ -288,6 +313,32 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     }
     return map;
   }, [taskRunsByLine, project.id]);
+
+  const openTaskStatusDrawer = (targetLine: NoteLine) => {
+    if (expandedRunLineId === targetLine.id) {
+      setExpandedRunLineId(null);
+      return;
+    }
+    const existing = runsByLineId.get(targetLine.id) || [];
+    const latest = existing[existing.length - 1];
+    const defaultStatus: TaskRunStatus = latest
+      ? latest.status === "queued"
+        ? "running"
+        : latest.status === "unknown"
+          ? "running"
+          : latest.status
+      : targetLine.done
+        ? "succeeded"
+        : "running";
+    const plain = stripHtml(targetLine.html);
+    const idCandidates = plain.match(/\b\d{5,8}\b/g);
+    const suggestedId =
+      latest?.jobId || (idCandidates && idCandidates.length === 1 ? idCandidates[0] : "");
+    setRunDraftStatus(defaultStatus);
+    setRunDraftJobId(suggestedId);
+    setRunDraftSummary("");
+    setExpandedRunLineId(targetLine.id);
+  };
 
   const memoOpenMode = settings.memoOpenMode ?? "inline";
   const memoCollapsedStyle = settings.memoCollapsedStyle ?? "badge";
@@ -517,26 +568,32 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const rootMode: ProjectRootLineMode = project.rootLineMode ?? "todo";
   const rootNumStyle: NumberStyle = project.rootNumberStyle ?? "arabic";
 
-  const focusLineEl = (lineId: string, toEnd = true) => {
+  const focusLineEl = (lineId: string, toEndOrOpts: boolean | CaretPlacementOptions = true) => {
+    const opts: CaretPlacementOptions =
+      typeof toEndOrOpts === "boolean"
+        ? { position: toEndOrOpts ? "end" : "start" }
+        : toEndOrOpts;
     const placeCaret = (el: HTMLDivElement) => {
-      el.scrollIntoView({ block: "nearest" });
-      el.focus();
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      range.collapse(!toEnd);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
+      placeCaretInEditable(el, opts);
       onFocusLine?.(lineId);
     };
+    const queryEl = () =>
+      (listRef.current || document).querySelector<HTMLDivElement>(`[data-line-id="${lineId}"]`);
+    if (opts.immediate) {
+      const existing = queryEl();
+      if (existing) {
+        placeCaret(existing);
+        return;
+      }
+    }
     window.requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLDivElement>(`[data-line-id="${lineId}"]`);
+      const el = queryEl();
       if (el) {
         placeCaret(el);
         return;
       }
       window.setTimeout(() => {
-        const retryEl = document.querySelector<HTMLDivElement>(`[data-line-id="${lineId}"]`);
+        const retryEl = queryEl();
         if (retryEl) placeCaret(retryEl);
       }, 24);
     });
@@ -1223,13 +1280,23 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     if (focusTarget) focusLineEl(focusTarget, focusToEnd);
   };
 
-  const handleNavigateArrow = (_ymd: string, lineId: string, dir: "up" | "down") => {
+  const handleNavigateArrow = (
+    _ymd: string,
+    lineId: string,
+    dir: "up" | "down",
+    preferredX?: number | null
+  ) => {
     const visible = project.lines.filter((l, i) => l.type !== "image" && !hiddenIndices.has(i));
     const idx = visible.findIndex((l) => l.id === lineId);
     if (idx === -1) return;
     const target = visible[dir === "up" ? idx - 1 : idx + 1];
     if (target) {
-      focusLineEl(target.id, dir === "up");
+      focusLineEl(target.id, {
+        position: dir === "up" ? "end" : "start",
+        preferredX,
+        edge: dir === "up" ? "bottom" : "top",
+        immediate: true
+      });
     }
   };
 
@@ -3141,6 +3208,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           const lineRuns = runsByLineId.get(line.id);
                           if (!lineRuns || lineRuns.length === 0) return null;
                           const latestRun = lineRuns[lineRuns.length - 1];
+                          const statusMeta = getTaskStatusMeta(latestRun.status);
                           const isRunsOpen = expandedRunLineId === line.id;
                           return (
                             <button
@@ -3148,23 +3216,26 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               onMouseDown={(e) => e.preventDefault()}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setExpandedRunLineId(isRunsOpen ? null : line.id);
+                                openTaskStatusDrawer(line);
                               }}
-                              title={`查看该条目的 ${lineRuns.length} 次运行/重算历史（最新：${latestRun.jobId ? `#${latestRun.jobId}` : latestRun.attemptId} · ${latestRun.status}）`}
+                              title={`查看或追加任务状态（共 ${lineRuns.length} 条 · 最新：${statusMeta.label}${latestRun.jobId ? ` #${latestRun.jobId}` : ""}）`}
                               className="inline-flex items-center gap-1 text-[0.625rem] leading-none px-1.5 py-0.5 rounded-md border font-ui tabular-nums cursor-pointer select-none transition-colors"
                               style={{
-                                borderColor: hexToRgba(settings.headerColor, isRunsOpen ? 0.55 : 0.28),
-                                backgroundColor: hexToRgba(
-                                  settings.headerColor,
-                                  isRunsOpen ? (bgIsLight ? 0.16 : 0.24) : bgIsLight ? 0.07 : 0.12
-                                )
+                                borderColor: hexToRgba(statusMeta.dot, isRunsOpen ? 0.65 : 0.38),
+                                backgroundColor: bgIsLight ? statusMeta.bgLight : statusMeta.bgDark
                               }}
                             >
-                              <span>⚙</span>
-                              <span>
-                                {latestRun.jobId ? `#${latestRun.jobId}` : `第${lineRuns.length}次`}
-                                {lineRuns.length > 1 ? ` · ${lineRuns.length}次` : ""}
-                              </span>
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: statusMeta.dot }}
+                              />
+                              <span className="font-medium">{statusMeta.label}</span>
+                              {latestRun.jobId && (
+                                <span className="font-mono-code opacity-80">#{latestRun.jobId}</span>
+                              )}
+                              {lineRuns.length > 1 && (
+                                <span className="opacity-65">· {lineRuns.length}次</span>
+                              )}
                             </button>
                           );
                         })()}
@@ -3173,15 +3244,42 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           const plainText = stripHtml(line.html);
                           const hasCopyable = plainText.length > 0;
                           const isJustCopied = copiedRowId === line.id;
-                          if (!hasCopyable && !canOutdent && !canIndent && !canAddSubtask) return null;
+                          const isStatusOpen = expandedRunLineId === line.id;
+                          if (!hasCopyable && !canOutdent && !canIndent && !canAddSubtask && !onRecordTaskRun) return null;
                           return (
                             <span
                               className={`inline-flex items-center gap-1 transition-opacity font-ui select-none cursor-default ${
-                                isJustCopied
+                                isJustCopied || isStatusOpen
                                   ? "opacity-100"
                                   : "opacity-0 group-hover/line:opacity-100"
                               }`}
                             >
+                              {onRecordTaskRun && (
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openTaskStatusDrawer(line);
+                                  }}
+                                  title="标记或追加本行任务状态（排队中 / 进行中 / 已完成 / 失败/阻塞 / 已取消，历史自动留档）"
+                                  className={`text-[0.625rem] leading-none px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+                                    isStatusOpen
+                                      ? "font-semibold opacity-100"
+                                      : "border-current/20 opacity-75 hover:opacity-100 hover:bg-current/10"
+                                  }`}
+                                  style={
+                                    isStatusOpen
+                                      ? {
+                                          borderColor: hexToRgba(settings.headerColor, 0.55),
+                                          backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.12 : 0.2)
+                                        }
+                                      : undefined
+                                  }
+                                >
+                                  任务状态
+                                </button>
+                              )}
                               {hasCopyable && (
                                 <button
                                   type="button"
@@ -3515,21 +3613,32 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
                     {expandedRunLineId === line.id && (() => {
                       const lineRuns = runsByLineId.get(line.id) || [];
-                      if (lineRuns.length === 0) return null;
+                      if (lineRuns.length === 0 && !onRecordTaskRun) return null;
+                      const submitStatus = () => {
+                        if (!onRecordTaskRun) return;
+                        const statusLabel = getTaskStatusMeta(runDraftStatus).label;
+                        onRecordTaskRun(line.id, {
+                          jobId: runDraftJobId.trim() || undefined,
+                          status: runDraftStatus,
+                          summary: runDraftSummary.trim() || undefined
+                        });
+                        setRunDraftSummary("");
+                        showMemoToast(`已记录任务状态：${statusLabel}`);
+                      };
                       return (
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className="mt-1.5 mb-1 mr-1 rounded-xl border p-2 space-y-1.5 font-ui text-[0.6875rem]"
+                          className="mt-1.5 mb-1 mr-1 rounded-xl border p-2.5 space-y-2 font-ui text-[0.6875rem]"
                           style={{
                             borderColor: hexToRgba(settings.headerColor, 0.28),
                             backgroundColor: bgIsLight
-                              ? hexToRgba(settings.headerColor, 0.05)
+                              ? hexToRgba(settings.headerColor, 0.045)
                               : "rgba(255,255,255,0.04)"
                           }}
                         >
                           <div className="flex items-center justify-between gap-2 select-none">
                             <span className="font-semibold">
-                              ⚙ 运行 / 重算台账（共 {lineRuns.length} 次，历史不可覆写）
+                              📌 任务状态与推进历史（{lineRuns.length > 0 ? `共 ${lineRuns.length} 条，历史不可覆写` : "尚未记录，选择状态即可归档"}）
                             </span>
                             <button
                               type="button"
@@ -3539,69 +3648,119 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               收起
                             </button>
                           </div>
-                          <div className="space-y-1">
-                            {lineRuns.map((r, rIdx) => (
-                              <div
-                                key={r.attemptId}
-                                className="flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-lg bg-current/[0.04] text-[0.65625rem]"
-                              >
-                                <span className="font-mono-code opacity-60">#{rIdx + 1}</span>
-                                {r.jobId && (
-                                  <span className="font-mono-code font-semibold px-1 py-[0.5px] rounded bg-current/10">
-                                    Job {r.jobId}
-                                  </span>
-                                )}
-                                <span className="px-1.5 py-[0.5px] rounded-full border border-current/20">
-                                  {r.status}
-                                </span>
-                                {r.artifactStatus && r.artifactStatus !== "unknown" && (
-                                  <span className="text-[0.59375rem] opacity-70">
-                                    产物:{r.artifactStatus}
-                                  </span>
-                                )}
-                                {(r.summary || r.failureReason) && (
-                                  <span className="opacity-80 break-words">
-                                    · {r.summary || r.failureReason}
-                                  </span>
-                                )}
-                                <span className="ml-auto opacity-50 font-mono-code text-[0.59375rem]">
-                                  {(r.startedAt || r.recordedAt || r.occurredDate).slice(0, 16)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
+                          {lineRuns.length > 0 && (
+                            <div className="space-y-1">
+                              {lineRuns.map((r, rIdx) => {
+                                const st = getTaskStatusMeta(r.status);
+                                return (
+                                  <div
+                                    key={r.attemptId}
+                                    className="flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-lg bg-current/[0.04] text-[0.65625rem]"
+                                  >
+                                    <span className="font-mono-code opacity-55">#{rIdx + 1}</span>
+                                    <span
+                                      className="inline-flex items-center gap-1 px-1.5 py-[0.5px] rounded-full border font-medium"
+                                      style={{
+                                        borderColor: hexToRgba(st.dot, 0.45),
+                                        backgroundColor: bgIsLight ? st.bgLight : st.bgDark
+                                      }}
+                                    >
+                                      <span
+                                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                                        style={{ backgroundColor: st.dot }}
+                                      />
+                                      {st.label}
+                                    </span>
+                                    {r.jobId && (
+                                      <span className="font-mono-code font-semibold px-1 py-[0.5px] rounded bg-current/10">
+                                        #{r.jobId}
+                                      </span>
+                                    )}
+                                    {r.artifactStatus && r.artifactStatus !== "unknown" && (
+                                      <span className="text-[0.59375rem] opacity-70">
+                                        产物:{r.artifactStatus}
+                                      </span>
+                                    )}
+                                    {(r.summary || r.failureReason) && (
+                                      <span className="opacity-80 break-words">
+                                        · {r.summary || r.failureReason}
+                                      </span>
+                                    )}
+                                    <span className="ml-auto opacity-50 font-mono-code text-[0.59375rem]">
+                                      {(r.startedAt || r.recordedAt || r.occurredDate).slice(0, 16)}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                           {onRecordTaskRun && (
-                            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-current/10">
-                              <input
-                                type="text"
-                                value={runDraftJobId}
-                                onChange={(e) => setRunDraftJobId(e.target.value)}
-                                placeholder="新作业号（如 107038）"
-                                className="w-32 px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.65625rem] font-mono-code outline-none"
-                              />
-                              <input
-                                type="text"
-                                value={runDraftSummary}
-                                onChange={(e) => setRunDraftSummary(e.target.value)}
-                                placeholder="本次重算/续算说明（可选）"
-                                className="flex-1 min-w-[120px] px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.65625rem] outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onRecordTaskRun(line.id, {
-                                    jobId: runDraftJobId.trim() || undefined,
-                                    status: "running",
-                                    summary: runDraftSummary.trim() || undefined
-                                  });
-                                  setRunDraftJobId("");
-                                  setRunDraftSummary("");
-                                }}
-                                className="px-2 py-0.5 rounded text-white text-[0.625rem] font-semibold cursor-pointer shrink-0"
-                                style={{ backgroundColor: settings.headerColor }}
-                              >
-                                + 记一次运行
-                              </button>
+                            <div className="space-y-1.5 pt-1 border-t border-current/10">
+                              <div className="flex flex-wrap items-center gap-1">
+                                {TASK_STATUS_OPTIONS.map((opt) => {
+                                  const selected = runDraftStatus === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => setRunDraftStatus(opt.id)}
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[0.625rem] cursor-pointer transition-all ${
+                                        selected ? "font-semibold" : "border-current/15 opacity-70 hover:opacity-100"
+                                      }`}
+                                      style={
+                                        selected
+                                          ? {
+                                              borderColor: hexToRgba(opt.dot, 0.7),
+                                              backgroundColor: bgIsLight ? opt.bgLight : opt.bgDark
+                                            }
+                                          : undefined
+                                      }
+                                    >
+                                      <span
+                                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                                        style={{ backgroundColor: opt.dot }}
+                                      />
+                                      <span>{opt.label}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={runDraftJobId}
+                                  onChange={(e) => setRunDraftJobId(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      submitStatus();
+                                    }
+                                  }}
+                                  placeholder="编号/标识（可选，如 108568）"
+                                  className="w-36 px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.65625rem] font-mono-code outline-none"
+                                />
+                                <input
+                                  type="text"
+                                  value={runDraftSummary}
+                                  onChange={(e) => setRunDraftSummary(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      submitStatus();
+                                    }
+                                  }}
+                                  placeholder="状态说明（可选，如：改投新态故取消 / 达 92%）"
+                                  className="flex-1 min-w-[130px] px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.65625rem] outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={submitStatus}
+                                  className="px-2.5 py-0.5 rounded text-white text-[0.625rem] font-semibold cursor-pointer shrink-0"
+                                  style={{ backgroundColor: settings.headerColor }}
+                                >
+                                  + 记录状态
+                                </button>
+                              </div>
                             </div>
                           )}
                         </div>

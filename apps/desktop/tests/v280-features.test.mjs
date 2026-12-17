@@ -18,6 +18,7 @@ const mdBlocks = await server.ssrLoadModule("/src/markdownBlocks.ts");
 const mdRender = await server.ssrLoadModule("/src/markdownRender.ts");
 const footprints = await server.ssrLoadModule("/src/projectFootprints.ts");
 const collapseMem = await server.ssrLoadModule("/src/projectCollapseMemory.ts");
+const caretUtils = await server.ssrLoadModule("/src/caretUtils.ts");
 
 test("Multi-API memory: switching providers remembers each API key and never leaks keys across providers", () => {
   let state = {
@@ -250,4 +251,183 @@ test("Long-term task outline collapse memory: dual-key restore across restarts, 
     persisted
   );
 });
+
+test("ArrowUp/ArrowDown caret column matching: preserves horizontal X and respects top/bottom wrapped rows", () => {
+  const txt = { nodeType: 3 };
+  // Simulate "3：108562" on single line (x: 100..180, each char 10px wide)
+  const singleLine = Array.from({ length: 8 }, (_, i) => ({
+    node: txt,
+    startOffset: i,
+    endOffset: i + 1,
+    left: 100 + i * 10,
+    right: 110 + i * 10,
+    top: 40,
+    bottom: 60
+  }));
+
+  // Moving up from "4：10|8563" (x=140) lands cleanly at offset 4 ("3：10|8562")
+  assert.deepEqual(caretUtils.pickClosestBoundaryOnVisualLine(singleLine, 140, "bottom"), {
+    node: txt,
+    offset: 4
+  });
+  // Clamps cleanly to start (0) when targetX is far left
+  assert.deepEqual(caretUtils.pickClosestBoundaryOnVisualLine(singleLine, 20, "top"), {
+    node: txt,
+    offset: 0
+  });
+  // Clamps cleanly to end (8) when targetX is past right edge
+  assert.deepEqual(caretUtils.pickClosestBoundaryOnVisualLine(singleLine, 420, "bottom"), {
+    node: txt,
+    offset: 8
+  });
+
+  // Two wrapped visual lines: top row offsets 0..4 (top=40), bottom row offsets 4..8 (top=64)
+  const wrapped = [
+    ...Array.from({ length: 4 }, (_, i) => ({
+      node: txt,
+      startOffset: i,
+      endOffset: i + 1,
+      left: 100 + i * 10,
+      right: 110 + i * 10,
+      top: 40,
+      bottom: 60
+    })),
+    ...Array.from({ length: 4 }, (_, i) => ({
+      node: txt,
+      startOffset: 4 + i,
+      endOffset: 5 + i,
+      left: 100 + i * 10,
+      right: 110 + i * 10,
+      top: 64,
+      bottom: 84
+    }))
+  ];
+
+  // ArrowUp enters the bottom visual row; ArrowDown enters the top visual row
+  assert.deepEqual(caretUtils.pickClosestBoundaryOnVisualLine(wrapped, 120, "bottom"), {
+    node: txt,
+    offset: 6
+  });
+  assert.deepEqual(caretUtils.pickClosestBoundaryOnVisualLine(wrapped, 120, "top"), {
+    node: txt,
+    offset: 2
+  });
+});
+
+test("v2.8.6 Module A: cross-day doing text progress (排队中 -> 运行中 -> 已完成) and cross-day revisions preserve every day's snapshot", () => {
+  const mkProj = (html, opts = {}) => ({
+    id: "p_108005",
+    title: "Rebuild 计算",
+    kind: "task",
+    archived: false,
+    createdAt: "2026-12-10 09:00",
+    updatedAt: opts.updatedAt || "2026-12-14 10:00",
+    lines: [
+      {
+        id: "l_108005",
+        type: "todo",
+        done: Boolean(opts.done),
+        doing: Boolean(opts.doing),
+        html,
+        indent: 0,
+        createdAt: "2026-12-14 09:30",
+        doingAt: opts.doingAt,
+        doneAt: opts.doneAt,
+        updatedAt: opts.lineUpdatedAt || "2026-12-14 10:00"
+      }
+    ],
+    logs: [],
+    notes: ""
+  });
+
+  let fpMap = {};
+  let ledger = { schemaVersion: 1, byLine: {} };
+
+  // Day 1 (12-14): mark doing with "108005 排队中"
+  const d1Before = mkProj("108005 排队中", { doing: false, done: false });
+  const d1After = mkProj("108005 排队中", {
+    doing: true,
+    doingAt: "2026-12-14 10:05",
+    lineUpdatedAt: "2026-12-14 10:05"
+  });
+  fpMap = footprints.recordProjectDiffFootprints(d1Before, d1After, fpMap, "2026-12-14", "2026-12-14 10:05");
+  assert.equal(fpMap["2026-12-14"].p_108005.items.l_108005.state, "doing");
+  assert.equal(fpMap["2026-12-14"].p_108005.items.l_108005.leafText, "108005 排队中");
+
+  // Day 2 (12-15): stays `doing`, text edited from "排队中" -> "运行中" -> MUST record Dec 15 progress + Dec 14 revision!
+  const d2After = mkProj("108005 运行中", {
+    doing: true,
+    doingAt: "2026-12-14 10:05",
+    lineUpdatedAt: "2026-12-15 09:20"
+  });
+  fpMap = footprints.recordProjectDiffFootprints(d1After, d2After, fpMap, "2026-12-15", "2026-12-15 09:20");
+  ledger = footprints.recordCrossDayLineRevisions(d1After, d2After, ledger, "2026-12-15");
+  assert.equal(fpMap["2026-12-15"].p_108005.items.l_108005.state, "doing");
+  assert.equal(fpMap["2026-12-15"].p_108005.items.l_108005.leafText, "108005 运行中");
+  assert.equal(ledger.byLine["p_108005:l_108005"].revisions?.[0]?.date, "2026-12-14");
+  assert.equal(ledger.byLine["p_108005:l_108005"].revisions?.[0]?.text, "108005 排队中");
+
+  // Same-day revert on Day 2 back to "108005 排队中" cancels cleanly (net-zero)
+  const reverted = footprints.recordProjectDiffFootprints(d2After, d1After, fpMap, "2026-12-15", "2026-12-15 09:25");
+  assert.equal(reverted["2026-12-15"]?.p_108005?.items?.l_108005, undefined);
+
+  // Day 3 (12-16): mark done with "108005 已完成"
+  const d3After = mkProj("108005 已完成", {
+    doing: false,
+    done: true,
+    doneAt: "2026-12-16 14:00",
+    lineUpdatedAt: "2026-12-16 14:00"
+  });
+  fpMap = footprints.recordProjectDiffFootprints(d2After, d3After, fpMap, "2026-12-16", "2026-12-16 14:00");
+  ledger = footprints.recordCrossDayLineRevisions(d2After, d3After, ledger, "2026-12-16");
+
+  // Day 4 (12-17): title edited -> Days 1, 2, 3 historical snapshots remain intact!
+  const d4After = mkProj("108005 最终验收归档", {
+    doing: false,
+    done: true,
+    doneAt: "2026-12-16 14:00",
+    lineUpdatedAt: "2026-12-17 11:00"
+  });
+  fpMap = footprints.recordProjectDiffFootprints(d3After, d4After, fpMap, "2026-12-17", "2026-12-17 11:00");
+
+  const day14 = footprints.buildDayProjectFootprintGroups("2026-12-14", [d4After], fpMap["2026-12-14"]);
+  const day15 = footprints.buildDayProjectFootprintGroups("2026-12-15", [d4After], fpMap["2026-12-15"]);
+  const day16 = footprints.buildDayProjectFootprintGroups("2026-12-16", [d4After], fpMap["2026-12-16"]);
+  assert.equal(day14[0].items[0].recordedState, "doing");
+  assert.equal(day14[0].items[0].leafText, "108005 排队中");
+  assert.equal(day15[0].items[0].recordedState, "doing");
+  assert.equal(day15[0].items[0].leafText, "108005 运行中");
+  assert.equal(day16[0].items[0].recordedState, "done");
+  assert.equal(day16[0].items[0].leafText, "108005 已完成");
+});
+
+test("v2.8.6 Module B: noteUpdate heading picks newly added body/version instead of stale earlier heading", () => {
+  const prevNotes = "# 2.8.4 问题记录\n- 小窗光标已修复\n";
+  // User appends plain paragraph about 2.8.5 without '#' prefix
+  const nextNotes1 = `${prevNotes}\n2.8.5 相邻待办行方向键移动异常`;
+  const res1 = footprints.extractLatestNoteHeading(prevNotes, nextNotes1);
+  assert.equal(res1.heading, "2.8.5 相邻待办行方向键移动异常");
+
+  // User appends a plain Chinese line under old # 2.8.4 without version/date prefix
+  const nextNotes2 = `${prevNotes}\n今天新增：拖入本地文件自动存附件`;
+  const res2 = footprints.extractLatestNoteHeading(prevNotes, nextNotes2);
+  assert.equal(res2.heading, "今天新增：拖入本地文件自动存附件");
+  assert.ok(!res2.heading.includes("2.8.4"));
+
+  // User adds a new heading # 2.8.6 today, then types a body bullet underneath -> keeps new heading + snippet
+  const withNewHdr = `${prevNotes}\n# 2.8.6 更新要点`;
+  const rHdr = footprints.extractLatestNoteHeading(prevNotes, withNewHdr);
+  assert.equal(rHdr.heading, "2.8.6 更新要点");
+  assert.equal(rHdr.fromNewHeading, true);
+
+  const withBodyUnderNewHdr = `${withNewHdr}\n- 支持拖动本地文件直接生成附件`;
+  const rBody = footprints.extractLatestNoteHeading(withNewHdr, withBodyUnderNewHdr, {
+    ts: "2026-12-17 12:00",
+    heading: rHdr.heading,
+    fromNewHeading: rHdr.fromNewHeading
+  });
+  assert.equal(rBody.heading, "2.8.6 更新要点 · 支持拖动本地文件直接生成附件");
+});
+
+
 

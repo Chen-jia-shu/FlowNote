@@ -57,7 +57,11 @@ import {
   projectToMarkdown,
   resolveTopicColor
 } from "../projectUtils";
-import { extractProjectFootprintSlice, recordProjectDiffFootprints } from "../projectFootprints";
+import {
+  extractProjectFootprintSlice,
+  recordCrossDayLineRevisions,
+  recordProjectDiffFootprints
+} from "../projectFootprints";
 import { getTopicActivity } from "../topicActivity";
 import { pinNewCategoryTask } from "../topicQueueUtils";
 import { DoneStampFilterDefs } from "./DoneStamp";
@@ -92,6 +96,8 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   const footprintsRef = useRef<ProjectFootprintsMap>({});
   const footprintsDirtyRef = useRef<boolean>(false);
   const selfFootprintAtRef = useRef<number>(0);
+  const taskRunLedgerRef = useRef<TaskRunLedger>(taskRunLedger);
+  taskRunLedgerRef.current = taskRunLedger;
   const selfRunsAtRef = useRef<number>(0);
   const allProjectsRef = useRef<Record<string, ProjectTask>>({});
   allProjectsRef.current = allProjects;
@@ -300,17 +306,30 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
         const prev = prevMap[targetId];
         if (!prev) return prevMap;
         const next = updater(prev);
+        const today = getTodayYMD();
         const nextFp = recordProjectDiffFootprints(
           prev,
           next,
           footprintsRef.current,
-          getTodayYMD(),
+          today,
           nowProjectStamp()
         );
         if (nextFp !== footprintsRef.current) {
           footprintsRef.current = nextFp;
           footprintsDirtyRef.current = true;
           setFootprints(nextFp);
+        }
+        const nextLedger = recordCrossDayLineRevisions(
+          prev,
+          next,
+          taskRunLedgerRef.current,
+          today
+        );
+        if (nextLedger !== taskRunLedgerRef.current) {
+          taskRunLedgerRef.current = nextLedger;
+          setTaskRunLedger(nextLedger);
+          selfRunsAtRef.current = Date.now();
+          void saveTaskRuns(nextLedger);
         }
         scheduleProjectSave(next);
         return { ...prevMap, [targetId]: next };

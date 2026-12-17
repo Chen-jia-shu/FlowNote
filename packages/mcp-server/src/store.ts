@@ -2057,13 +2057,75 @@ export class FlowNoteStore {
         });
       }
 
+      // 1. Include persisted event-time snapshots from `footprints.json` first so historical days
+      //    never lose events when a task later advances to `done` on a subsequent date (aligning
+      //    `get_changes_since.events` 1-to-1 with `get_day_full`!).
+      const coveredFpLinesByDate = new Map<string, Set<string>>();
+      const coveredFpNoteDates = new Set<string>();
+      for (const [fpDate, dayProjMap] of Object.entries(fpMap)) {
+        if (!DATE_RE.test(fpDate) || !dayProjMap || typeof dayProjMap !== "object") continue;
+        const entry = dayProjMap[id];
+        if (!entry || typeof entry !== "object") continue;
+        if (entry.items && typeof entry.items === "object") {
+          let seenSet = coveredFpLinesByDate.get(fpDate);
+          if (!seenSet) {
+            seenSet = new Set<string>();
+            coveredFpLinesByDate.set(fpDate, seenSet);
+          }
+          for (const fp of Object.values<any>(entry.items)) {
+            if (!fp || !fp.lineId) continue;
+            const lid = String(fp.lineId);
+            seenSet.add(lid);
+            const state = fp.state === "done" ? "done" : fp.state === "doing" ? "doing" : "todo";
+            const rawTs = String(fp.ts || fpDate);
+            const eff = extractStampYmdAndHm(rawTs);
+            const occurredAt = eff?.normalized || rawTs;
+            const snapLeaf = String(fp.leafText || fp.label || "").trim();
+            const recMs = Number.isFinite(fp.updatedAtMs)
+              ? Number(fp.updatedAtMs)
+              : Number.isFinite(entry.updatedAtMs)
+                ? Number(entry.updatedAtMs)
+                : undefined;
+            recordFact(fpDate, eff?.hhmm || "", {
+              eventId: `task:${id}:${lid}`,
+              kind: "task",
+              lineId: lid,
+              state,
+              occurredAt,
+              ...(recMs !== undefined ? { recordedAtMs: recMs } : {}),
+              factSig: `task|${lid}|${state}|${occurredAt}|${snapLeaf}`
+            });
+          }
+        }
+        if (entry.noteUpdate && typeof entry.noteUpdate === "object") {
+          coveredFpNoteDates.add(fpDate);
+          const rawTs = String(entry.noteUpdate.ts || fpDate);
+          const eff = extractStampYmdAndHm(rawTs);
+          const occurredAt = eff?.normalized || rawTs;
+          const heading = String(entry.noteUpdate.heading || "").trim();
+          const recMs = Number.isFinite(entry.noteUpdate.updatedAtMs)
+            ? Number(entry.noteUpdate.updatedAtMs)
+            : Number.isFinite(entry.updatedAtMs)
+              ? Number(entry.updatedAtMs)
+              : undefined;
+          recordFact(fpDate, eff?.hhmm || "", {
+            eventId: `note_heading:${id}:${fpDate}`,
+            kind: "note_heading",
+            occurredAt,
+            ...(recMs !== undefined ? { recordedAtMs: recMs } : {}),
+            factSig: `note_heading|${occurredAt}|${heading}`
+          });
+        }
+      }
+
+      // 2. Fallback scan of live Markdown outline rows (for lines not yet covered by `footprints.json` on that date).
       // Fact signatures are strictly decoupled from parent headings (ancestorPath), project title,
       // and sibling display order so renaming a section or reordering never re-emits old days!
       parsedRows.forEach((row) => {
         const stableId = row.lineId || `anon_${sha256Hex(row.text).slice(0, 10)}`;
         if (row.box === "x") {
           const eff = extractStampYmdAndHm(row.doneStamp ? row.doneStamp : row.updStamp);
-          if (eff) {
+          if (eff && !coveredFpLinesByDate.get(eff.ymd)?.has(stableId)) {
             const leafOnDate =
               this.resolveHistoricalLineText(taskRunsLedger, id, row.lineId, eff.ymd) || row.text;
             recordFact(eff.ymd, eff.hhmm, {
@@ -2077,7 +2139,7 @@ export class FlowNoteStore {
           }
         } else if (row.box === "-" || row.box === "~") {
           const eff = extractStampYmdAndHm(row.doingStamp || row.updStamp || row.creStamp);
-          if (eff) {
+          if (eff && !coveredFpLinesByDate.get(eff.ymd)?.has(stableId)) {
             const leafOnDate =
               this.resolveHistoricalLineText(taskRunsLedger, id, row.lineId, eff.ymd) || row.text;
             recordFact(eff.ymd, eff.hhmm, {
@@ -2091,7 +2153,7 @@ export class FlowNoteStore {
           }
         } else if (row.creStamp) {
           const eff = extractStampYmdAndHm(row.creStamp);
-          if (eff && eff.ymd !== projectCreatedYmd) {
+          if (eff && eff.ymd !== projectCreatedYmd && !coveredFpLinesByDate.get(eff.ymd)?.has(stableId)) {
             const leafOnDate =
               this.resolveHistoricalLineText(taskRunsLedger, id, row.lineId, eff.ymd) || row.text;
             recordFact(eff.ymd, eff.hhmm, {
@@ -2152,6 +2214,7 @@ export class FlowNoteStore {
           projectCreatedYmd
         });
         for (const [hYmd, info] of headingMap.entries()) {
+          if (coveredFpNoteDates.has(hYmd)) continue;
           const occurredAt = info.hhmm ? `${hYmd} ${info.hhmm}` : hYmd;
           recordFact(hYmd, info.hhmm, {
             eventId: `note_heading:${id}:${hYmd}`,
@@ -2183,7 +2246,7 @@ export class FlowNoteStore {
           if (!prevEv) {
             const isFresh =
               !isColdStartBucket &&
-              (contentChanged || Boolean(ev.recordedAtMs && ev.recordedAtMs >= sinceMs));
+              (ev.recordedAtMs !== undefined ? ev.recordedAtMs >= sinceMs : contentChanged);
             const detectedAtMs = isFresh
               ? Math.max(nowMs, stat.mtimeMs, ev.recordedAtMs ?? 0)
               : Math.max(ev.stampMs, ev.recordedAtMs ?? 0);

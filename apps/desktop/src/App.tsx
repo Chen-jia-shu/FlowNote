@@ -16,6 +16,7 @@ import {
   type TaskRunStatus
 } from "./types";
 import { computeOrderedLineNumbers, formatOrderedMarker, inferSiblingTemplate } from "./numberStyles";
+import { type CaretPlacementOptions, placeCaretInEditable } from "./caretUtils";
 import {
   BUILTIN_FONTS,
   TEXT_SWATCHES,
@@ -116,6 +117,7 @@ import {
 import {
   buildDayProjectFootprintGroups,
   extractProjectFootprintSlice,
+  recordCrossDayLineRevisions,
   recordProjectDiffFootprints,
   removeProjectFromFootprints
 } from "./projectFootprints";
@@ -254,6 +256,8 @@ export default function App() {
   if (!weeklyUndoMgrRef.current) weeklyUndoMgrRef.current = new ScopedUndoManager();
   const [, setWeeklyUndoTick] = useState(0);
   const [taskRunLedger, setTaskRunLedger] = useState<TaskRunLedger>({ schemaVersion: 1, byLine: {} });
+  const taskRunLedgerRef = useRef<TaskRunLedger>(taskRunLedger);
+  taskRunLedgerRef.current = taskRunLedger;
   const selfRunsAtRef = useRef<number>(0);
   const insertAtLastEditable = useLastEditableInserter();
 
@@ -1195,17 +1199,30 @@ export default function App() {
 
   const commitProjectFootprintDiff = useCallback(
     (prevProj: ProjectTask | undefined, nextProj: ProjectTask) => {
+      const today = getTodayYMD();
       const nextFp = recordProjectDiffFootprints(
         prevProj,
         nextProj,
         footprintsRef.current,
-        getTodayYMD(),
+        today,
         nowProjectStamp()
       );
       if (nextFp !== footprintsRef.current) {
         footprintsRef.current = nextFp;
         setFootprints(nextFp);
         scheduleFootprintsSave(nextFp);
+      }
+      const nextLedger = recordCrossDayLineRevisions(
+        prevProj,
+        nextProj,
+        taskRunLedgerRef.current,
+        today
+      );
+      if (nextLedger !== taskRunLedgerRef.current) {
+        taskRunLedgerRef.current = nextLedger;
+        setTaskRunLedger(nextLedger);
+        selfRunsAtRef.current = Date.now();
+        void saveTaskRuns(nextLedger);
       }
     },
     [scheduleFootprintsSave]
@@ -2055,29 +2072,36 @@ export default function App() {
     scrollDayFlushTop(todayYMD, false);
   }, [loaded, activePageTab, todayYMD, scrollDayFlushTop, updateSettings]);
 
-  const focusLineEl = useCallback((lineId: string, position: "end" | "start" = "end") => {
-    const placeCaret = (el: HTMLElement) => {
-      el.scrollIntoView({ block: "nearest" });
-      el.focus();
-      const range = document.createRange();
-      const sel = window.getSelection();
-      range.selectNodeContents(el);
-      range.collapse(position === "start");
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-    };
-    window.requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLElement>(`[data-line-id="${lineId}"]`);
-      if (el) {
-        placeCaret(el);
-        return;
+  const focusLineEl = useCallback(
+    (lineId: string, positionOrOpts: "end" | "start" | CaretPlacementOptions = "end") => {
+      const opts: CaretPlacementOptions =
+        typeof positionOrOpts === "string"
+          ? { position: positionOrOpts }
+          : positionOrOpts;
+      const placeCaret = (el: HTMLElement) => {
+        placeCaretInEditable(el, opts);
+      };
+      if (opts.immediate) {
+        const existing = document.querySelector<HTMLElement>(`[data-line-id="${lineId}"]`);
+        if (existing) {
+          placeCaret(existing);
+          return;
+        }
       }
-      window.setTimeout(() => {
-        const retryEl = document.querySelector<HTMLElement>(`[data-line-id="${lineId}"]`);
-        if (retryEl) placeCaret(retryEl);
-      }, 24);
-    });
-  }, []);
+      window.requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLElement>(`[data-line-id="${lineId}"]`);
+        if (el) {
+          placeCaret(el);
+          return;
+        }
+        window.setTimeout(() => {
+          const retryEl = document.querySelector<HTMLElement>(`[data-line-id="${lineId}"]`);
+          if (retryEl) placeCaret(retryEl);
+        }, 24);
+      });
+    },
+    []
+  );
 
   const activateDay = (ymd: string) => {
     setActiveDay(ymd);
@@ -2620,7 +2644,7 @@ export default function App() {
   );
 
   const handleNavigateArrow = useCallback(
-    (ymd: string, lineId: string, dir: "up" | "down") => {
+    (ymd: string, lineId: string, dir: "up" | "down", preferredX?: number | null) => {
       const raw = notes[ymd] || [];
       const visible: NoteLine[] = [];
       const stack: Array<{ id: string; indent: number; collapsed: boolean }> = [];
@@ -2641,7 +2665,12 @@ export default function App() {
       const target = dir === "up" ? visible[idx - 1] : visible[idx + 1];
       if (target) {
         setActiveLineId(target.id);
-        focusLineEl(target.id, dir === "up" ? "end" : "start");
+        focusLineEl(target.id, {
+          position: dir === "up" ? "end" : "start",
+          preferredX,
+          edge: dir === "up" ? "bottom" : "top",
+          immediate: true
+        });
       }
     },
     [notes, collapsedParents, focusLineEl]

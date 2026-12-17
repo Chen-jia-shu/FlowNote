@@ -399,6 +399,8 @@ export interface ProjectLineFootprint {
   label: string;
   /** Leaf task text without ancestor prefix */
   leafText: string;
+  /** Start-of-day leaf text when a cross-day doing item's text was updated on this date (supports same-day net-zero revert) */
+  prevLeafText?: string;
   /** Ancestor path joined with " › ", if nested */
   ancestorPath?: string;
   /** Timestamp "YYYY-MM-DD HH:mm" when this state was recorded on that day */
@@ -418,6 +420,8 @@ export interface ProjectDayFootprintEntry {
   noteUpdate?: {
     ts: string;
     heading?: string;
+    /** True when `heading` originated from a heading newly added/edited on this day */
+    fromNewHeading?: boolean;
     updatedAtMs?: number;
   };
   /** Epoch milliseconds when this project's day footprint entry was last mutated (including net-zero clears) */

@@ -2452,5 +2452,130 @@ test("v2.8.0 Issue 3: job resubmission preserves prior run attempt (106713 -> 10
   }
 });
 
+test("v2.8.6 Module C: get_changes_since aligns events[] with persisted footprints.json even after later-day completion and never re-emits untouched old days", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-v286-c-"));
+  try {
+    const store = new FlowNoteStore(tmpDir);
+    const projId = "p_align_fp";
+    const projPath = path.join(store.projectsDir, `${projId}.md`);
+    const dec10Ms = Date.parse("2026-12-10T10:00:00+08:00");
+    const sinceIso = "2026-12-15T19:20:00+08:00";
+    const dec16Ms = Date.parse("2026-12-16T16:30:00+08:00");
+    const dec17Ms = Date.parse("2026-12-17T10:15:00+08:00");
+
+    // Live project file on Dec 17: l_a completed on Dec 17 (overwriting its Dec 16 doing stamp), l_b still doing from Dec 16
+    fs.writeFileSync(
+      projPath,
+      [
+        "# 对齐测试课题",
+        "<!-- project-meta: created=2026-12-09T09:00 updated=2026-12-17T10:15 archived=false -->",
+        "",
+        "## 任务大纲",
+        "- [x] 旧已完成任务 <!-- id:l_old --> <!-- created:2026-12-10 09:00 --> <!-- done:2026-12-10 10:00 -->",
+        "- [x] S3 #2 作业 108568 <!-- id:l_a --> <!-- created:2026-12-16 14:00 --> <!-- done:2026-12-17 10:15 -->",
+        "- [-] 9421276 宽能带计算 <!-- id:l_b --> <!-- created:2026-12-16 14:05 --> <!-- doing:2026-12-16 16:30 -->",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    fs.utimesSync(projPath, new Date(dec17Ms), new Date(dec17Ms));
+
+    // footprints.json holds untouched Dec 10 + BOTH l_a and l_b on Dec 16 + l_a done on Dec 17
+    fs.writeFileSync(
+      store.footprintsPath,
+      JSON.stringify(
+        {
+          "2026-12-10": {
+            [projId]: {
+              projectId: projId,
+              projectTitle: "对齐测试课题",
+              items: {
+                l_old: {
+                  lineId: "l_old",
+                  baselineState: "todo",
+                  state: "done",
+                  label: "旧已完成任务",
+                  leafText: "旧已完成任务",
+                  ts: "2026-12-10 10:00",
+                  updatedAtMs: dec10Ms
+                }
+              },
+              updatedAtMs: dec10Ms
+            }
+          },
+          "2026-12-16": {
+            [projId]: {
+              projectId: projId,
+              projectTitle: "对齐测试课题",
+              items: {
+                l_a: {
+                  lineId: "l_a",
+                  baselineState: "todo",
+                  state: "doing",
+                  label: "S3 #2 作业 108568",
+                  leafText: "S3 #2 作业 108568",
+                  ts: "2026-12-16 16:20",
+                  updatedAtMs: dec16Ms
+                },
+                l_b: {
+                  lineId: "l_b",
+                  baselineState: "todo",
+                  state: "doing",
+                  label: "9421276 宽能带计算",
+                  leafText: "9421276 宽能带计算",
+                  ts: "2026-12-16 16:30",
+                  updatedAtMs: dec16Ms
+                }
+              },
+              updatedAtMs: dec16Ms
+            }
+          },
+          "2026-12-17": {
+            [projId]: {
+              projectId: projId,
+              projectTitle: "对齐测试课题",
+              items: {
+                l_a: {
+                  lineId: "l_a",
+                  baselineState: "doing",
+                  state: "done",
+                  label: "S3 #2 作业 108568",
+                  leafText: "S3 #2 作业 108568",
+                  ts: "2026-12-17 10:15",
+                  updatedAtMs: dec17Ms
+                }
+              },
+              updatedAtMs: dec17Ms
+            }
+          }
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+
+    const report = store.getChangesReportSince(sinceIso);
+    const dec10Entry = report.items.find((x) => x.kind === "daily" && x.id === "2026-12-10");
+    assert.equal(dec10Entry, undefined, "Untouched Dec 10 persisted footprint MUST NOT be emitted");
+
+    const dec16Entry = report.items.find((x) => x.kind === "daily" && x.id === "2026-12-16");
+    assert.ok(dec16Entry, "Dec 16 must be emitted");
+    const dec16FullItems = store.getDayProjectFootprints("2026-12-16")[0]?.items || [];
+    const dec16TaskEvents = (dec16Entry.events || []).filter((e) => e.kind === "task");
+    assert.equal(dec16FullItems.length, 2);
+    assert.equal(
+      dec16TaskEvents.length,
+      2,
+      "Dec 16 incremental events[] MUST include l_a even after l_a completed on Dec 17"
+    );
+    assert.ok(dec16TaskEvents.some((e) => e.lineId === "l_a" && e.state === "doing"));
+    assert.ok(dec16TaskEvents.some((e) => e.lineId === "l_b" && e.state === "doing"));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 

@@ -13,7 +13,7 @@ import {
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.8.5";
+const MCP_VERSION = "2.8.6";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -84,7 +84,7 @@ function formatProjectFootprintsBlock(footprints?: ProjectDayFootprintSummary[])
         item.state === "done"
           ? "[x] 已完成"
           : item.state === "doing"
-            ? "[-] 运行中"
+            ? "[-] 进行中"
             : item.isNewlyAdded
               ? "[+] 当日新增"
               : "[ ] 待办";
@@ -94,13 +94,22 @@ function formatProjectFootprintsBlock(footprints?: ProjectDayFootprintSummary[])
       const idSuffix = item.lineId ? ` <!-- ref:project:${fp.projectId}#${item.lineId} -->` : "";
       lines.push(`  - ${stateTag} ${item.label} (${tsMeta})${idSuffix}`);
       if (item.runs && item.runs.length > 0) {
+        const statusZh: Record<string, string> = {
+          queued: "排队中",
+          running: "进行中",
+          succeeded: "已完成",
+          failed: "失败/阻塞",
+          canceled: "已取消",
+          unknown: "未知"
+        };
         for (const r of item.runs) {
           const jobPart = r.jobId ? `作业 ${r.jobId}` : r.attemptId;
+          const statusLabel = statusZh[r.status] ? `${r.status}(${statusZh[r.status]})` : r.status;
           const reasonPart = r.failureReason ? ` · 原因=${r.failureReason}` : "";
           const artPart = r.artifactStatus && r.artifactStatus !== "unknown" ? ` · 产物=${r.artifactStatus}` : "";
           const contPart = r.continuedFromAttemptId ? ` · 接续自=${r.continuedFromAttemptId}` : "";
           const summaryPart = r.summary ? ` · ${r.summary}` : "";
-          lines.push(`    - [运行 ${r.attemptId}] ${jobPart} · 状态=${r.status}${artPart}${reasonPart}${contPart}${summaryPart}`);
+          lines.push(`    - [状态 ${r.attemptId}] ${jobPart} · 状态=${statusLabel}${artPart}${reasonPart}${contPart}${summaryPart}`);
         }
       }
     }
@@ -1041,7 +1050,7 @@ server.tool(
         (p) =>
           `- [${p.id}]${p.kind === "topic" ? " [课题]" : ""}${p.archived ? " [已归档]" : ""} ${p.title}${
             p.topicId ? `（所属课题: ${p.topicId}）` : ""
-          }（立项 ${p.createdAt}）| 已完成 ${p.doneCount}/${p.totalTodos} · 运行中 ${p.doingCount} · 进展日志 ${p.logCount} 条 · ${
+          }（立项 ${p.createdAt}）| 已完成 ${p.doneCount}/${p.totalTodos} · 进行中 ${p.doingCount} · 进展日志 ${p.logCount} 条 · ${
             p.hasNotes ? `项目笔记 ${p.notesChars}字` : "项目笔记 空"
           }`
       )
