@@ -509,6 +509,94 @@ test("v2.8.7: computeProjectStats excludes canceled from denominator and tracks 
   assert.equal(po.percent, 50);
 });
 
+test("v2.8.8: editing & deleting task status history records updates ledger and resolves latest sync status", () => {
+  let ledger = {
+    schemaVersion: 1,
+    byLine: {
+      "p1:l1": {
+        projectId: "p1",
+        lineId: "l1",
+        currentAttemptId: "r2",
+        attempts: [
+          {
+            attemptId: "r1",
+            jobId: "9421276",
+            startedAt: "2026-12-17 20:54",
+            occurredDate: "2026-12-17",
+            status: "failed",
+            artifactStatus: "unknown",
+            failureReason: "旧原因",
+            recordedAt: "2026-12-17 20:54",
+            recordedAtMs: 1000
+          },
+          {
+            attemptId: "r2",
+            jobId: "9421276",
+            startedAt: "2026-12-18 09:39",
+            occurredDate: "2026-12-18",
+            status: "running",
+            artifactStatus: "unknown",
+            summary: "算了18天才算完GW",
+            recordedAt: "2026-12-18 09:39",
+            recordedAtMs: 2000
+          }
+        ]
+      }
+    }
+  };
+
+  // 1. Edit historical entry #1 (failed -> canceled, fix summary & date) -> isLatest=false
+  const editOld = taskStatusUtils.updateTaskRunAttemptInLedger(
+    ledger,
+    "p1",
+    "l1",
+    "r1",
+    { status: "canceled", jobId: "9421276", summary: "计算量太大暂时取消", startedAt: "2026-12-16 18:00" },
+    "2026-12-18 10:00",
+    3000
+  );
+  assert.equal(editOld.changed, true);
+  assert.equal(editOld.isLatest, false);
+  assert.equal(editOld.nextLatestStatus, "running");
+  ledger = editOld.nextLedger;
+  assert.equal(ledger.byLine["p1:l1"].attempts[0].status, "canceled");
+  assert.equal(ledger.byLine["p1:l1"].attempts[0].summary, "计算量太大暂时取消");
+  assert.equal(ledger.byLine["p1:l1"].attempts[0].failureReason, undefined);
+  assert.equal(ledger.byLine["p1:l1"].attempts[0].occurredDate, "2026-12-16");
+
+  // 2. Edit latest entry #2 (running -> succeeded) -> isLatest=true, artifactStatus becomes complete
+  const editLatest = taskStatusUtils.updateTaskRunAttemptInLedger(
+    ledger,
+    "p1",
+    "l1",
+    "r2",
+    { status: "succeeded", jobId: "9421276", summary: "GW 验收完成" },
+    "2026-12-18 10:05",
+    4000
+  );
+  assert.equal(editLatest.isLatest, true);
+  assert.equal(editLatest.nextLatestStatus, "succeeded");
+  ledger = editLatest.nextLedger;
+  assert.equal(ledger.byLine["p1:l1"].attempts[1].artifactStatus, "complete");
+
+  // 3. Delete latest entry #2 -> rolls back currentAttemptId & nextLatestStatus to #1 (canceled)
+  const delLatest = taskStatusUtils.deleteTaskRunAttemptFromLedger(ledger, "p1", "l1", "r2");
+  assert.equal(delLatest.changed, true);
+  assert.equal(delLatest.wasLatest, true);
+  assert.equal(delLatest.nextLatestStatus, "canceled");
+  assert.equal(delLatest.remainingCount, 1);
+  ledger = delLatest.nextLedger;
+  assert.equal(ledger.byLine["p1:l1"].currentAttemptId, "r1");
+
+  // 4. Delete final remaining entry #1 -> resets to not_started and cleans empty key
+  const delLast = taskStatusUtils.deleteTaskRunAttemptFromLedger(ledger, "p1", "l1", "r1");
+  assert.equal(delLast.wasLatest, true);
+  assert.equal(delLast.nextLatestStatus, "not_started");
+  assert.equal(delLast.remainingCount, 0);
+  assert.equal(delLast.nextLedger.byLine["p1:l1"], undefined);
+});
+
+
 
 
 

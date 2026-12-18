@@ -1,4 +1,4 @@
-import type { NoteLine, TaskRunAttempt, TaskRunStatus, TaskStatusKey } from "./types";
+import type { NoteLine, TaskLineRunRecord, TaskRunAttempt, TaskRunLedger, TaskRunStatus, TaskStatusKey } from "./types";
 
 export interface TaskStatusSpec {
   id: TaskStatusKey;
@@ -220,3 +220,182 @@ export function applyLineTaskStatus(
     doneAt: undefined
   };
 }
+
+export interface TaskRunAttemptEditPatch {
+  status: TaskStatusKey;
+  jobId?: string;
+  summary?: string;
+  startedAt?: string;
+}
+
+export function findTaskRunLedgerKey(
+  ledger: TaskRunLedger,
+  projectId: string,
+  lineId: string
+): string | null {
+  const directKey = `${projectId}:${lineId}`;
+  if (ledger.byLine[directKey]) return directKey;
+  for (const [k, rec] of Object.entries(ledger.byLine)) {
+    if (rec && rec.projectId === projectId && rec.lineId === lineId) {
+      return k;
+    }
+  }
+  return null;
+}
+
+function normalizeEditedStamp(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.trim().replace("T", " ").replace(/\s+/g, " ");
+  if (/^\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?$/.test(cleaned)) {
+    return cleaned;
+  }
+  return undefined;
+}
+
+export function updateTaskRunAttemptInLedger(
+  ledger: TaskRunLedger,
+  projectId: string,
+  lineId: string,
+  attemptId: string,
+  patch: TaskRunAttemptEditPatch,
+  nowStamp: string,
+  nowMs: number = Date.now()
+): {
+  nextLedger: TaskRunLedger;
+  changed: boolean;
+  isLatest: boolean;
+  nextLatestStatus: TaskStatusKey | null;
+} {
+  const key = findTaskRunLedgerKey(ledger, projectId, lineId);
+  if (!key) return { nextLedger: ledger, changed: false, isLatest: false, nextLatestStatus: null };
+  const rec = ledger.byLine[key];
+  const idx = rec.attempts.findIndex((a) => a.attemptId === attemptId);
+  if (idx < 0) return { nextLedger: ledger, changed: false, isLatest: false, nextLatestStatus: null };
+
+  const target = rec.attempts[idx];
+  const validStamp = normalizeEditedStamp(patch.startedAt);
+  const nextStartedAt = validStamp ?? target.startedAt;
+  const nextOccurredDate = validStamp ? validStamp.slice(0, 10) : target.occurredDate;
+  const isTerminal =
+    patch.status === "succeeded" || patch.status === "failed" || patch.status === "canceled";
+  const nextEndedAt = isTerminal ? target.endedAt || nextStartedAt || nowStamp : undefined;
+  const nextArtifactStatus =
+    patch.status === "succeeded"
+      ? target.artifactStatus === "unknown"
+        ? "complete"
+        : target.artifactStatus
+      : target.artifactStatus === "complete"
+        ? "unknown"
+        : target.artifactStatus;
+
+  const cleanJobId = patch.jobId !== undefined ? patch.jobId.trim() || undefined : target.jobId;
+  const cleanSummary =
+    patch.summary !== undefined ? patch.summary.trim() || undefined : target.summary;
+
+  const updatedAttempt: TaskRunAttempt = {
+    ...target,
+    status: patch.status,
+    jobId: cleanJobId,
+    summary: cleanSummary,
+    failureReason: patch.summary !== undefined ? undefined : target.failureReason,
+    startedAt: nextStartedAt,
+    occurredDate: nextOccurredDate,
+    endedAt: nextEndedAt,
+    artifactStatus: nextArtifactStatus,
+    recordedAtMs: nowMs
+  };
+
+  const nextAttempts = [...rec.attempts];
+  nextAttempts[idx] = updatedAttempt;
+  const isLatest = idx === nextAttempts.length - 1;
+  const lastStatus = nextAttempts[nextAttempts.length - 1]?.status;
+  const nextLatestStatus: TaskStatusKey = isTaskStatusKey(lastStatus) ? lastStatus : "not_started";
+
+  const nextRec: TaskLineRunRecord = {
+    ...rec,
+    attempts: nextAttempts
+  };
+
+  return {
+    nextLedger: {
+      schemaVersion: 1,
+      byLine: {
+        ...ledger.byLine,
+        [key]: nextRec
+      }
+    },
+    changed: true,
+    isLatest,
+    nextLatestStatus
+  };
+}
+
+export function deleteTaskRunAttemptFromLedger(
+  ledger: TaskRunLedger,
+  projectId: string,
+  lineId: string,
+  attemptId: string
+): {
+  nextLedger: TaskRunLedger;
+  changed: boolean;
+  wasLatest: boolean;
+  nextLatestStatus: TaskStatusKey;
+  remainingCount: number;
+} {
+  const key = findTaskRunLedgerKey(ledger, projectId, lineId);
+  if (!key) {
+    return {
+      nextLedger: ledger,
+      changed: false,
+      wasLatest: false,
+      nextLatestStatus: "not_started",
+      remainingCount: 0
+    };
+  }
+  const rec = ledger.byLine[key];
+  const idx = rec.attempts.findIndex((a) => a.attemptId === attemptId);
+  if (idx < 0) {
+    return {
+      nextLedger: ledger,
+      changed: false,
+      wasLatest: false,
+      nextLatestStatus: "not_started",
+      remainingCount: rec.attempts.length
+    };
+  }
+
+  const wasLatest = idx === rec.attempts.length - 1;
+  const nextAttempts = rec.attempts.filter((a) => a.attemptId !== attemptId);
+  const nextByLine = { ...ledger.byLine };
+
+  let nextLatestStatus: TaskStatusKey = "not_started";
+  if (nextAttempts.length > 0) {
+    const last = nextAttempts[nextAttempts.length - 1];
+    nextLatestStatus = isTaskStatusKey(last.status) ? last.status : "not_started";
+    nextByLine[key] = {
+      ...rec,
+      currentAttemptId: last.attemptId,
+      attempts: nextAttempts
+    };
+  } else if (rec.revisions && rec.revisions.length > 0) {
+    nextByLine[key] = {
+      ...rec,
+      currentAttemptId: undefined,
+      attempts: []
+    };
+  } else {
+    delete nextByLine[key];
+  }
+
+  return {
+    nextLedger: {
+      schemaVersion: 1,
+      byLine: nextByLine
+    },
+    changed: true,
+    wasLatest,
+    nextLatestStatus,
+    remainingCount: nextAttempts.length
+  };
+}
+

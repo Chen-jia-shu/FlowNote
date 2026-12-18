@@ -116,7 +116,9 @@ import {
   TASK_STATUS_OPTIONS,
   applyLineTaskStatus,
   getTaskStatusSpec,
-  resolveLineTaskStatus
+  isTaskStatusKey,
+  resolveLineTaskStatus,
+  type TaskRunAttemptEditPatch
 } from "../taskStatusUtils";
 import type {
   TaskLineRunRecord,
@@ -150,6 +152,12 @@ interface ProjectViewProps {
       receipt?: string;
     }
   ) => void;
+  onUpdateTaskRun?: (
+    lineId: string,
+    attemptId: string,
+    patch: TaskRunAttemptEditPatch
+  ) => void;
+  onDeleteTaskRun?: (lineId: string, attemptId: string) => void;
   onToggleKeepOriginal?: (next: boolean) => void;
   onTransferToDate?: (selectedLines: NoteLine[], targetYmd: string, keepOriginal: boolean) => void;
   onTransferToProject?: (
@@ -188,6 +196,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   keepOriginal,
   taskRunsByLine,
   onRecordTaskRun,
+  onUpdateTaskRun,
+  onDeleteTaskRun,
   onToggleKeepOriginal,
   onTransferToDate,
   onTransferToProject,
@@ -291,6 +301,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [runDraftStatus, setRunDraftStatus] = useState<TaskStatusKey>("running");
   const [runDraftJobId, setRunDraftJobId] = useState("");
   const [runDraftSummary, setRunDraftSummary] = useState("");
+  const [editingRunKey, setEditingRunKey] = useState<string | null>(null);
+  const [editRunStatus, setEditRunStatus] = useState<TaskStatusKey>("running");
+  const [editRunJobId, setEditRunJobId] = useState("");
+  const [editRunSummary, setEditRunSummary] = useState("");
+  const [editRunTime, setEditRunTime] = useState("");
+  const [confirmDeleteRunKey, setConfirmDeleteRunKey] = useState<string | null>(null);
   const [radialAnchor, setRadialAnchor] = useState<RadialStatusAnchor | null>(null);
   const [radialClosing, setRadialClosing] = useState(false);
   const radialOpenTimerRef = useRef<number | null>(null);
@@ -402,6 +418,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   }, []);
 
   const openTaskStatusDrawer = (targetLine: NoteLine) => {
+    setEditingRunKey(null);
+    setConfirmDeleteRunKey(null);
     if (expandedRunLineId === targetLine.id) {
       setExpandedRunLineId(null);
       return;
@@ -436,6 +454,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     setMemoDirectMenuOpen(false);
     setMemoAiMenuOpen(false);
     setMemoAiError(null);
+    setEditingRunKey(null);
+    setConfirmDeleteRunKey(null);
     closeRadial(true);
     setNotesUndoStack([]);
   }, [project.id]);
@@ -3850,6 +3870,96 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         });
                         setRunDraftSummary("");
                       };
+                      const startEditingAttempt = (attempt: TaskRunAttempt) => {
+                        setConfirmDeleteRunKey(null);
+                        setEditingRunKey(`${line.id}:${attempt.attemptId}`);
+                        setEditRunStatus(
+                          isTaskStatusKey(attempt.status) ? attempt.status : "running"
+                        );
+                        setEditRunJobId(attempt.jobId || "");
+                        setEditRunSummary(attempt.summary || attempt.failureReason || "");
+                        setEditRunTime(
+                          (attempt.startedAt || attempt.recordedAt || attempt.occurredDate).slice(0, 16)
+                        );
+                      };
+                      const saveEditingAttempt = (attempt: TaskRunAttempt, isLatest: boolean) => {
+                        if (!onUpdateTaskRun) return;
+                        onUpdateTaskRun(line.id, attempt.attemptId, {
+                          status: editRunStatus,
+                          jobId: editRunJobId.trim(),
+                          summary: editRunSummary.trim(),
+                          startedAt: editRunTime.trim() || undefined
+                        });
+                        if (isLatest) {
+                          const nowStamp = nowProjectStamp();
+                          mutateLines((prev) =>
+                            prev.map((l) =>
+                              l.id === line.id
+                                ? applyLineTaskStatus(
+                                    {
+                                      ...l,
+                                      createdAt:
+                                        l.createdAt || l.origin || projectRef.current.createdAt || nowStamp
+                                    },
+                                    editRunStatus,
+                                    nowStamp,
+                                    true
+                                  )
+                                : l
+                            )
+                          );
+                          setRunDraftStatus(editRunStatus);
+                        }
+                        setEditingRunKey(null);
+                        const spec = getTaskStatusSpec(editRunStatus);
+                        showMemoToast(
+                          isLatest
+                            ? `✓ 已更新最新记录并同步为「${spec.label}」`
+                            : `✓ 已更新历史记录（${spec.label}）`
+                        );
+                      };
+                      const confirmDeleteAttempt = (attempt: TaskRunAttempt, rIdx: number) => {
+                        if (!onDeleteTaskRun) return;
+                        const wasLatest = rIdx === lineRuns.length - 1;
+                        onDeleteTaskRun(line.id, attempt.attemptId);
+                        setConfirmDeleteRunKey(null);
+                        if (editingRunKey === `${line.id}:${attempt.attemptId}`) {
+                          setEditingRunKey(null);
+                        }
+                        if (wasLatest) {
+                          const prevAttempt = lineRuns.length > 1 ? lineRuns[lineRuns.length - 2] : undefined;
+                          const fallbackStatus: TaskStatusKey =
+                            prevAttempt && isTaskStatusKey(prevAttempt.status)
+                              ? prevAttempt.status
+                              : "not_started";
+                          const nowStamp = nowProjectStamp();
+                          mutateLines((prev) =>
+                            prev.map((l) =>
+                              l.id === line.id
+                                ? applyLineTaskStatus(
+                                    {
+                                      ...l,
+                                      createdAt:
+                                        l.createdAt || l.origin || projectRef.current.createdAt || nowStamp
+                                    },
+                                    fallbackStatus,
+                                    nowStamp,
+                                    true
+                                  )
+                                : l
+                            )
+                          );
+                          setRunDraftStatus(fallbackStatus);
+                          const fbSpec = getTaskStatusSpec(fallbackStatus);
+                          showMemoToast(
+                            prevAttempt
+                              ? `已删除最新记录，状态回退为「${fbSpec.label}」`
+                              : "已删除记录，状态已重置为未开始"
+                          );
+                        } else {
+                          showMemoToast("已删除该条历史记录");
+                        }
+                      };
                       return (
                         <div
                           onClick={(e) => e.stopPropagation()}
@@ -3867,7 +3977,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             </span>
                             <button
                               type="button"
-                              onClick={() => setExpandedRunLineId(null)}
+                              onClick={() => {
+                                setEditingRunKey(null);
+                                setConfirmDeleteRunKey(null);
+                                setExpandedRunLineId(null);
+                              }}
                               className="opacity-65 hover:opacity-100 cursor-pointer text-[0.625rem]"
                             >
                               收起
@@ -3877,10 +3991,136 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             <div className="space-y-1">
                               {lineRuns.map((r, rIdx) => {
                                 const st = getTaskStatusSpec(r.status);
+                                const rowRunKey = `${line.id}:${r.attemptId}`;
+                                const isEditingThis = editingRunKey === rowRunKey;
+                                const isConfirmingDelete = confirmDeleteRunKey === rowRunKey;
+                                const isLatestRow = rIdx === lineRuns.length - 1;
+
+                                if (isEditingThis) {
+                                  return (
+                                    <div
+                                      key={r.attemptId}
+                                      className="rounded-lg border p-2 space-y-1.5 bg-current/[0.045]"
+                                      style={{ borderColor: hexToRgba(settings.headerColor, 0.42) }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Escape") {
+                                          e.stopPropagation();
+                                          setEditingRunKey(null);
+                                        }
+                                      }}
+                                    >
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        <span className="font-mono-code opacity-60 text-[0.625rem] mr-0.5">
+                                          编辑 #{rIdx + 1}
+                                        </span>
+                                        {TASK_STATUS_OPTIONS.map((opt) => {
+                                          const sel = editRunStatus === opt.id;
+                                          return (
+                                            <button
+                                              key={opt.id}
+                                              type="button"
+                                              onClick={() => setEditRunStatus(opt.id)}
+                                              className={`inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full border text-[0.6rem] cursor-pointer transition-all ${
+                                                sel ? "font-semibold" : "border-current/15 opacity-70 hover:opacity-100"
+                                              }`}
+                                              style={
+                                                sel
+                                                  ? {
+                                                      borderColor: hexToRgba(opt.color, 0.72),
+                                                      backgroundColor: bgIsLight ? opt.bgLight : opt.bgDark,
+                                                      color: opt.color
+                                                    }
+                                                  : undefined
+                                              }
+                                            >
+                                              {opt.id === "not_started" ? (
+                                                <span
+                                                  className="w-1.5 h-1.5 rounded-[2px] border shrink-0"
+                                                  style={{ borderColor: opt.color }}
+                                                />
+                                              ) : (
+                                                <span
+                                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                                  style={{ backgroundColor: opt.color }}
+                                                />
+                                              )}
+                                              <span>{opt.label}</span>
+                                            </button>
+                                          );
+                                        })}
+                                        <span className="ml-auto inline-flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            onClick={() => saveEditingAttempt(r, isLatestRow)}
+                                            className="px-2 py-0.5 rounded text-white text-[0.6rem] font-semibold cursor-pointer"
+                                            style={{ backgroundColor: settings.headerColor }}
+                                          >
+                                            保存
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setEditingRunKey(null)}
+                                            className="px-1.5 py-0.5 rounded border border-current/20 text-[0.6rem] opacity-75 hover:opacity-100 cursor-pointer"
+                                          >
+                                            取消
+                                          </button>
+                                        </span>
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <input
+                                          type="text"
+                                          value={editRunJobId}
+                                          onChange={(e) => setEditRunJobId(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Enter") {
+                                              e.preventDefault();
+                                              saveEditingAttempt(r, isLatestRow);
+                                            }
+                                          }}
+                                          placeholder="编号（可选）"
+                                          className="w-28 px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.625rem] font-mono-code outline-none"
+                                        />
+                                        <input
+                                          type="text"
+                                          value={editRunSummary}
+                                          onChange={(e) => setEditRunSummary(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Enter") {
+                                              e.preventDefault();
+                                              saveEditingAttempt(r, isLatestRow);
+                                            }
+                                          }}
+                                          placeholder="状态说明（可选）"
+                                          className="flex-1 min-w-[140px] px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.625rem] outline-none"
+                                          autoFocus
+                                        />
+                                        <input
+                                          type="text"
+                                          value={editRunTime}
+                                          onChange={(e) => setEditRunTime(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Enter") {
+                                              e.preventDefault();
+                                              saveEditingAttempt(r, isLatestRow);
+                                            }
+                                          }}
+                                          title="记录时间（格式：YYYY-MM-DD HH:mm）"
+                                          placeholder="YYYY-MM-DD HH:mm"
+                                          className="w-32 px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.6rem] font-mono-code outline-none"
+                                        />
+                                      </div>
+                                    </div>
+                                  );
+                                }
+
                                 return (
                                   <div
                                     key={r.attemptId}
-                                    className="flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-lg bg-current/[0.04] text-[0.65625rem]"
+                                    onDoubleClick={() => {
+                                      if (onUpdateTaskRun) startEditingAttempt(r);
+                                    }}
+                                    title={onUpdateTaskRun ? "双击或点击右侧「编辑」可修改本条历史记录" : undefined}
+                                    className="group/run flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-lg bg-current/[0.04] hover:bg-current/[0.065] transition-colors text-[0.65625rem]"
                                   >
                                     <span className="font-mono-code opacity-55">#{rIdx + 1}</span>
                                     <span
@@ -3916,8 +4156,65 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                         · {r.summary || r.failureReason}
                                       </span>
                                     )}
-                                    <span className="ml-auto opacity-50 font-mono-code text-[0.59375rem]">
-                                      {(r.startedAt || r.recordedAt || r.occurredDate).slice(0, 16)}
+                                    <span className="ml-auto inline-flex items-center gap-1.5 shrink-0">
+                                      {(onUpdateTaskRun || onDeleteTaskRun) && (
+                                        <span
+                                          className={`inline-flex items-center gap-1 transition-opacity select-none ${
+                                            isConfirmingDelete
+                                              ? "opacity-100"
+                                              : "opacity-0 group-hover/run:opacity-100"
+                                          }`}
+                                        >
+                                          {isConfirmingDelete ? (
+                                            <>
+                                              <button
+                                                type="button"
+                                                onClick={() => confirmDeleteAttempt(r, rIdx)}
+                                                className="px-1.5 py-[1px] rounded text-[0.59375rem] font-semibold cursor-pointer"
+                                                style={{
+                                                  backgroundColor: bgIsLight
+                                                    ? "rgba(214,69,69,0.14)"
+                                                    : "rgba(214,69,69,0.28)",
+                                                  color: bgIsLight ? "#c53030" : "#fca5a5"
+                                                }}
+                                              >
+                                                确认删除
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => setConfirmDeleteRunKey(null)}
+                                                className="px-1 py-[1px] rounded text-[0.59375rem] opacity-70 hover:opacity-100 cursor-pointer"
+                                              >
+                                                取消
+                                              </button>
+                                            </>
+                                          ) : (
+                                            <>
+                                              {onUpdateTaskRun && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => startEditingAttempt(r)}
+                                                  className="px-1.5 py-[1px] rounded text-[0.59375rem] opacity-70 hover:opacity-100 hover:bg-current/10 cursor-pointer transition-colors"
+                                                >
+                                                  编辑
+                                                </button>
+                                              )}
+                                              {onDeleteTaskRun && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setConfirmDeleteRunKey(rowRunKey)}
+                                                  className="px-1.5 py-[1px] rounded text-[0.59375rem] opacity-70 hover:opacity-100 hover:text-[#d64545] hover:bg-[#d64545]/10 cursor-pointer transition-colors"
+                                                >
+                                                  删除
+                                                </button>
+                                              )}
+                                            </>
+                                          )}
+                                        </span>
+                                      )}
+                                      <span className="opacity-50 font-mono-code text-[0.59375rem]">
+                                        {(r.startedAt || r.recordedAt || r.occurredDate).slice(0, 16)}
+                                      </span>
                                     </span>
                                   </div>
                                 );

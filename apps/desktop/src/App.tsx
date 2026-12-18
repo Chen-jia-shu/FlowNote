@@ -121,6 +121,11 @@ import {
   recordProjectDiffFootprints,
   removeProjectFromFootprints
 } from "./projectFootprints";
+import {
+  deleteTaskRunAttemptFromLedger,
+  updateTaskRunAttemptInLedger,
+  type TaskRunAttemptEditPatch
+} from "./taskStatusUtils";
 import { getTopicActivity } from "./topicActivity";
 import { pinNewCategoryTask } from "./topicQueueUtils";
 import { DEMO_PROJECT_IDS, buildDemoWorkspace, hasDemoWorkspace } from "./demoWorkspace";
@@ -1359,6 +1364,42 @@ export default function App() {
         selfRunsAtRef.current = Date.now();
         void saveTaskRuns(nextLedger);
         return nextLedger;
+      });
+    },
+    []
+  );
+
+  const handleUpdateTaskRun = useCallback(
+    (projectId: string, lineId: string, attemptId: string, patch: TaskRunAttemptEditPatch) => {
+      const nowStamp = nowProjectStamp();
+      const nowMs = Date.now();
+      setTaskRunLedger((prev) => {
+        const res = updateTaskRunAttemptInLedger(
+          prev,
+          projectId,
+          lineId,
+          attemptId,
+          patch,
+          nowStamp,
+          nowMs
+        );
+        if (!res.changed) return prev;
+        selfRunsAtRef.current = Date.now();
+        void saveTaskRuns(res.nextLedger);
+        return res.nextLedger;
+      });
+    },
+    []
+  );
+
+  const handleDeleteTaskRun = useCallback(
+    (projectId: string, lineId: string, attemptId: string) => {
+      setTaskRunLedger((prev) => {
+        const res = deleteTaskRunAttemptFromLedger(prev, projectId, lineId, attemptId);
+        if (!res.changed) return prev;
+        selfRunsAtRef.current = Date.now();
+        void saveTaskRuns(res.nextLedger);
+        return res.nextLedger;
       });
     },
     []
@@ -6483,6 +6524,12 @@ export default function App() {
             taskRunsByLine={taskRunLedger.byLine}
             onRecordTaskRun={(lineId, patch) =>
               handleRecordTaskRun(activePageTab, lineId, patch)
+            }
+            onUpdateTaskRun={(lineId, attemptId, patch) =>
+              handleUpdateTaskRun(activePageTab, lineId, attemptId, patch)
+            }
+            onDeleteTaskRun={(lineId, attemptId) =>
+              handleDeleteTaskRun(activePageTab, lineId, attemptId)
             }
             onToggleKeepOriginal={setKeepOriginalOnTransfer}
             onTransferToDate={(selLines, targetYmd, keepOrig) =>

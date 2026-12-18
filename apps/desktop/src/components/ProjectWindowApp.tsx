@@ -62,6 +62,11 @@ import {
   recordCrossDayLineRevisions,
   recordProjectDiffFootprints
 } from "../projectFootprints";
+import {
+  deleteTaskRunAttemptFromLedger,
+  updateTaskRunAttemptInLedger,
+  type TaskRunAttemptEditPatch
+} from "../taskStatusUtils";
 import { getTopicActivity } from "../topicActivity";
 import { pinNewCategoryTask } from "../topicQueueUtils";
 import { DoneStampFilterDefs } from "./DoneStamp";
@@ -501,6 +506,47 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
     []
   );
 
+  const handleUpdateTaskRun = useCallback(
+    (
+      targetProjectId: string,
+      lineId: string,
+      attemptId: string,
+      patch: TaskRunAttemptEditPatch
+    ) => {
+      const nowStamp = nowProjectStamp();
+      const nowMs = Date.now();
+      setTaskRunLedger((prev) => {
+        const res = updateTaskRunAttemptInLedger(
+          prev,
+          targetProjectId,
+          lineId,
+          attemptId,
+          patch,
+          nowStamp,
+          nowMs
+        );
+        if (!res.changed) return prev;
+        selfRunsAtRef.current = Date.now();
+        void saveTaskRuns(res.nextLedger);
+        return res.nextLedger;
+      });
+    },
+    []
+  );
+
+  const handleDeleteTaskRun = useCallback(
+    (targetProjectId: string, lineId: string, attemptId: string) => {
+      setTaskRunLedger((prev) => {
+        const res = deleteTaskRunAttemptFromLedger(prev, targetProjectId, lineId, attemptId);
+        if (!res.changed) return prev;
+        selfRunsAtRef.current = Date.now();
+        void saveTaskRuns(res.nextLedger);
+        return res.nextLedger;
+      });
+    },
+    []
+  );
+
   const handleCloseWindow = async (focusInMain: boolean) => {
     await flushAllPendingSaves();
     await closeProjectWindow(projectId, focusInMain);
@@ -826,6 +872,12 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
             taskRunsByLine={taskRunLedger.byLine}
             onRecordTaskRun={(lineId, patch) =>
               handleRecordTaskRun(activeProject.id, lineId, patch)
+            }
+            onUpdateTaskRun={(lineId, attemptId, patch) =>
+              handleUpdateTaskRun(activeProject.id, lineId, attemptId, patch)
+            }
+            onDeleteTaskRun={(lineId, attemptId) =>
+              handleDeleteTaskRun(activeProject.id, lineId, attemptId)
             }
             onUpdateProject={handleUpdateActiveProject}
             onOpenProject={handleOpenProjectInWindow}
