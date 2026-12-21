@@ -171,9 +171,9 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
               : "0 10px 28px rgba(0,0,0,0.5)"
           }}
         >
-          <div className="flex items-center justify-between gap-2 text-[0.65625rem] opacity-75 px-1">
-            <span>
-              将已选 {selectedCount} 条{keepOriginal ? "复制并保留原处" : "一键转移"}至长任务
+          <div className="flex items-center justify-between gap-2 text-[0.65625rem] px-1">
+            <span className="opacity-80 font-medium">
+              已选 {selectedCount} 条 → 目标长任务
             </span>
             <button
               type="button"
@@ -181,6 +181,43 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
               className="opacity-70 hover:opacity-100 cursor-pointer px-1"
             >
               ✕
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 text-[0.65625rem]">
+            <button
+              type="button"
+              onClick={() => onToggleKeepOriginal(false)}
+              className="px-2 py-1 rounded-lg border cursor-pointer transition-colors text-center"
+              style={
+                !keepOriginal
+                  ? {
+                      borderColor: hexToRgba(accentColor, 0.6),
+                      backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.28),
+                      color: bgIsLight ? accentColor : "#fff",
+                      fontWeight: 600
+                    }
+                  : { borderColor: surfaceBorder, opacity: 0.72 }
+              }
+            >
+              ↗ 转移（不保留原位置）
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleKeepOriginal(true)}
+              className="px-2 py-1 rounded-lg border cursor-pointer transition-colors text-center"
+              style={
+                keepOriginal
+                  ? {
+                      borderColor: hexToRgba(accentColor, 0.6),
+                      backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.28),
+                      color: bgIsLight ? accentColor : "#fff",
+                      fontWeight: 600
+                    }
+                  : { borderColor: surfaceBorder, opacity: 0.72 }
+              }
+            >
+              📋 复制（保留原位置）
             </button>
           </div>
 

@@ -206,13 +206,14 @@ input[type="range"].slim-range::-webkit-slider-thumb {
   margin: 0.48em 0;
 }
 .flownote-md-prose.fn-prose-indent > p,
-.fn-md-preview.fn-first-line-indent .flownote-md-prose > p {
+.fn-md-preview.fn-first-line-indent .fn-block-body > p,
+.fn-md-preview.fn-first-line-indent textarea.fn-block-paragraph-ta {
   text-indent: 2em;
 }
 .flownote-md-prose.fn-prose-indent > p:has(> img.fn-md-img:only-child),
 .flownote-md-prose.fn-prose-indent > p:has(> .fn-math-block:only-child),
-.fn-md-preview.fn-first-line-indent .flownote-md-prose > p:has(> img.fn-md-img:only-child),
-.fn-md-preview.fn-first-line-indent .flownote-md-prose > p:has(> .fn-math-block:only-child) {
+.fn-md-preview.fn-first-line-indent .fn-block-body > p:has(> img.fn-md-img:only-child),
+.fn-md-preview.fn-first-line-indent .fn-block-body > p:has(> .fn-math-block:only-child) {
   text-indent: 0;
 }
 .flownote-md-prose ul,

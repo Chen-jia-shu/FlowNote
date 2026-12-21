@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional GitHub Release tag to upload built assets to (e.g. v1.2.2)"
+        description: "Optional GitHub Release tag to upload built assets to (e.g. v2.9.1-rc.1). Leave empty to build test artifacts only without publishing a Release."
         required: false
         default: ""
+      prerelease:
+        description: "Mark GitHub Release as pre-release (will not trigger stable auto-update)"
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -37,6 +42,9 @@ jobs:
       - name: Build & test Codex MCP server
         run: npm run test:mcp
 
+      - name: Run Desktop unit & standalone-window guard tests
+        run: npm run test:desktop
+
       - name: Build FlowNote Windows installer (NSIS + MSI)
         run: npm run tauri:build
 
@@ -48,7 +56,7 @@ jobs:
         run: |
           $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } elseif ("${{ inputs.release_tag }}") { "${{ inputs.release_tag }}" } else {
             $conf = Get-Content "apps/desktop/src-tauri/tauri.conf.json" | ConvertFrom-Json
-            "v$($conf.version)"
+            "v$($conf.version)-test"
           }
           echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
 
@@ -94,10 +102,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:RELEASE_TAG
+          $isPre = ("${{ github.ref_type }}" -ne "tag" -and "${{ inputs.prerelease }}" -eq "true") -or ($tag -match "-")
           $files = Get-ChildItem "release-stage/assets" | ForEach-Object { $_.FullName }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag @files --title "FlowNote $tag" --generate-notes
+            if ($isPre) {
+              gh release create $tag @files --title "FlowNote $tag (测试预发布)" --prerelease --generate-notes
+            } else {
+              gh release create $tag @files --title "FlowNote $tag" --generate-notes
+            }
           } else {
             gh release upload $tag @files --clobber
           }

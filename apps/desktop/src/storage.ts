@@ -841,7 +841,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.9.0";
+  return "2.9.1";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -856,7 +856,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.9.0");
+  const current = await getAppVersion().catch(() => "2.9.1");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");
@@ -1106,7 +1106,7 @@ export async function callAiChatCompletion(params: {
 export async function minimizeWindow(windowLabel?: string): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
-    await invoke("minimize_window", { windowLabel: windowLabel || "main" });
+    await invoke("minimize_window", { windowLabel: windowLabel ?? null });
   } catch {
     try {
       await getCurrentWindow().minimize();

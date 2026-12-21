@@ -2943,12 +2943,20 @@ foreach ($cand in $candidates) {
 }
 
 #[tauri::command]
-fn set_always_on_top(app: AppHandle, pinned: bool) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("main") {
-        win.set_always_on_top(pinned).map_err(|e| e.to_string())?;
-    }
-    if let Some(app_win) = app.get_webview_window("appearance") {
-        let _ = app_win.set_always_on_top(pinned);
+fn set_always_on_top(
+    app: AppHandle,
+    caller: tauri::WebviewWindow,
+    pinned: bool,
+) -> Result<(), String> {
+    if caller.label() == "main" {
+        if let Some(win) = app.get_webview_window("main") {
+            win.set_always_on_top(pinned).map_err(|e| e.to_string())?;
+        }
+        if let Some(app_win) = app.get_webview_window("appearance") {
+            let _ = app_win.set_always_on_top(pinned);
+        }
+    } else {
+        caller.set_always_on_top(pinned).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -3910,10 +3918,11 @@ fn emit_focus_project(app: AppHandle, project_id: String, line_id: Option<String
 #[tauri::command]
 fn toggle_maximize_window(
     app: AppHandle,
+    caller: tauri::WebviewWindow,
     state: State<'_, AppState>,
     window_label: Option<String>,
 ) -> Result<bool, String> {
-    let label = window_label.unwrap_or_else(|| "main".to_string());
+    let label = window_label.unwrap_or_else(|| caller.label().to_string());
     let Some(win) = app.get_webview_window(&label) else {
         return Err(format!("Window not found: {}", label));
     };
@@ -3977,10 +3986,11 @@ fn toggle_maximize_window(
 #[tauri::command]
 fn minimize_window(
     app: AppHandle,
+    caller: tauri::WebviewWindow,
     state: State<'_, AppState>,
     window_label: Option<String>,
 ) -> Result<(), String> {
-    let label = window_label.unwrap_or_else(|| "main".to_string());
+    let label = window_label.unwrap_or_else(|| caller.label().to_string());
     let Some(win) = app.get_webview_window(&label) else {
         return Err(format!("Window not found: {}", label));
     };

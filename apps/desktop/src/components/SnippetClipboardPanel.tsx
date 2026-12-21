@@ -6,10 +6,12 @@ import {
   DEFAULT_SNIPPET_CATEGORIES,
   closeSnippetsWindow,
   emitInsertSnippetText,
+  isTauriRuntime,
   listenSnippetsChanges,
   loadSnippetStore,
   minimizeWindow,
   saveSnippetStore,
+  startNativeResize,
   toggleMaximizeWindow
 } from "../storage";
 import { copyTextToClipboard, hexToRgba, uid } from "../utils";
@@ -673,6 +675,16 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     void getCurrentWindow().startDragging().catch(() => {});
   };
 
+  const handleNativeResizeMouseDown = (
+    e: React.MouseEvent<HTMLDivElement>,
+    dir: "North" | "South" | "East" | "West" | "NorthWest" | "NorthEast" | "SouthWest" | "SouthEast"
+  ) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void startNativeResize(dir).catch(() => {});
+  };
+
   const panelNode = (
     <div
       ref={panelRef}
@@ -680,7 +692,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
       onMouseDown={standalone ? undefined : (e) => e.stopPropagation()}
       className={
         standalone
-          ? `w-screen h-screen flex flex-col overflow-hidden font-ui text-xs border ${isMaximized ? "rounded-none" : "rounded-2xl"}`
+          ? `relative w-screen h-screen flex flex-col overflow-hidden font-ui text-xs border ${isMaximized ? "rounded-none" : "rounded-2xl"}`
           : `fixed z-[92] ${
               expandedPanel ? "w-[36rem] h-[42rem]" : "w-[23.25rem] h-[32rem]"
             } max-w-[calc(100vw-16px)] max-h-[88vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden font-ui text-xs transition-[width,height] duration-150`
@@ -688,7 +700,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
       style={
         standalone
           ? {
-              backgroundColor: bgIsLight ? "rgba(252, 250, 245, 0.97)" : "rgba(24, 27, 33, 0.97)",
+              backgroundColor: bgIsLight ? "rgba(252, 250, 245, 0.985)" : "rgba(24, 27, 33, 0.985)",
               color: bgIsLight ? "#22252a" : "#eceff4",
               borderColor: hexToRgba(accentColor, 0.36)
             }
@@ -703,6 +715,20 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
             }
       }
     >
+      {/* 8-way Native Resize Handles for standalone window */}
+      {standalone && isTauriRuntime() && !isMaximized && (
+        <>
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "North")} className="absolute top-0 left-3 right-3 h-1.5 z-50 cursor-ns-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "South")} className="absolute bottom-0 left-3 right-3 h-1.5 z-50 cursor-ns-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "West")} className="absolute top-3 bottom-3 left-0 w-1.5 z-50 cursor-ew-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "East")} className="absolute top-3 bottom-3 right-0 w-1.5 z-50 cursor-ew-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "NorthWest")} className="absolute top-0 left-0 w-3.5 h-3.5 z-50 cursor-nwse-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "NorthEast")} className="absolute top-0 right-0 w-3.5 h-3.5 z-50 cursor-nesw-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "SouthWest")} className="absolute bottom-0 left-0 w-3.5 h-3.5 z-50 cursor-nesw-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "SouthEast")} className="absolute bottom-0 right-0 w-3.5 h-3.5 z-50 cursor-nwse-resize" />
+        </>
+      )}
+
       {/* Draggable Header (native OS cross-monitor drag in standalone Tauri window) */}
       <div
         data-tauri-drag-region={standalone ? true : undefined}

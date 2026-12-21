@@ -13,7 +13,9 @@ import {
   formatShortMemoStamp,
   getLineMemoFullMarkdown,
   getLineMemoPreviewText,
-  hasLineMemo
+  hasLineMemo,
+  shouldAllowMemoPopoverAutoClose,
+  shouldAutoFocusMemoOnOpen
 } from "../lineMemoUtils";
 import { renderResearchMarkdown } from "../markdownRender";
 import { ProjectNotesEditor } from "./ProjectNotesEditor";
@@ -229,6 +231,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
   );
   const [draggingPopover, setDraggingPopover] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+  const [isEditingFocused, setIsEditingFocused] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const portalRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -236,9 +239,10 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
   const draggedManuallyRef = useRef(false);
   const leaveTimerRef = useRef<number | null>(null);
   const closeAnimTimerRef = useRef<number | null>(null);
-  const lastTypedAtRef = useRef<number>(0);
+  const isEditingFocusedRef = useRef<boolean>(false);
   const isComposingRef = useRef<boolean>(false);
   const isClosingRef = useRef<boolean>(false);
+  const pointerInsideRef = useRef<boolean>(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -355,7 +359,9 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
         if (draggedManuallyRef.current || isClosingRef.current) return;
         const pos = computeAnchorPosition(popoverSize.width, popoverSize.height);
         if (pos.outOfView) {
-          triggerClose();
+          if (!isEditingFocusedRef.current && !isComposingRef.current) {
+            triggerClose();
+          }
           return;
         }
         setPopoverPos((prev) =>
@@ -392,7 +398,15 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
     return () => window.cancelAnimationFrame(raf);
   }, [variant, popoverPos]);
 
+  // Plan A: Only auto-focus when creating a brand-new empty memo (or inline mode);
+  // existing popover memos open in browsing mode so quick peeking auto-collapses smoothly.
   useEffect(() => {
+    const shouldFocus = shouldAutoFocusMemoOnOpen(variant, line);
+    if (!shouldFocus) {
+      isEditingFocusedRef.current = false;
+      setIsEditingFocused(false);
+      return;
+    }
     window.requestAnimationFrame(() => {
       if (contentStyle === "freeform") {
         textareaRef.current?.focus();
@@ -400,7 +414,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
         logInputRef.current?.focus();
       }
     });
-  }, [contentStyle, line.id]);
+  }, [contentStyle, line.id, variant]);
 
   // Close popover on outside click or Escape (with Q-bouncy exit)
   useEffect(() => {
@@ -425,25 +439,65 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
     };
   }, [variant, line.id]);
 
+  const isEditorActivelyFocused = (): boolean => {
+    if (isEditingFocusedRef.current || isComposingRef.current) return true;
+    const ae = document.activeElement;
+    if (
+      ae &&
+      portalRef.current &&
+      portalRef.current.contains(ae) &&
+      (ae instanceof HTMLTextAreaElement || ae instanceof HTMLInputElement)
+    ) {
+      return true;
+    }
+    return false;
+  };
+
   const scheduleAutoCloseOnLeave = () => {
-    if (variant !== "popover" || !autoCloseOnLeave || draggingPopover || isClosingRef.current) {
+    pointerInsideRef.current = false;
+    const canClose = shouldAllowMemoPopoverAutoClose({
+      variant,
+      autoCloseOnLeave,
+      draggingPopover,
+      isClosing: isClosingRef.current,
+      isEditingFocused: isEditorActivelyFocused(),
+      isComposing: isComposingRef.current
+    });
+    if (!canClose) {
+      cancelLeaveTimer();
       return;
     }
     cancelLeaveTimer();
     const delay = Math.max(600, Math.min(10000, autoCloseDelayMs));
-    const arm = (ms: number) => {
-      leaveTimerRef.current = window.setTimeout(() => {
-        leaveTimerRef.current = null;
-        if (isClosingRef.current) return;
-        // Pause auto-close while actively typing or composing Chinese IME
-        if (isComposingRef.current || Date.now() - lastTypedAtRef.current < 1600) {
-          arm(1000);
-          return;
-        }
-        triggerClose();
-      }, ms);
-    };
-    arm(delay);
+    leaveTimerRef.current = window.setTimeout(() => {
+      leaveTimerRef.current = null;
+      if (pointerInsideRef.current) return;
+      const stillCanClose = shouldAllowMemoPopoverAutoClose({
+        variant,
+        autoCloseOnLeave,
+        draggingPopover,
+        isClosing: isClosingRef.current,
+        isEditingFocused: isEditorActivelyFocused(),
+        isComposing: isComposingRef.current
+      });
+      if (!stillCanClose) return;
+      triggerClose();
+    }, delay);
+  };
+
+  const handleEditableFocus = () => {
+    isEditingFocusedRef.current = true;
+    setIsEditingFocused(true);
+    cancelLeaveTimer();
+  };
+
+  const handleEditableBlur = () => {
+    isEditingFocusedRef.current = false;
+    setIsEditingFocused(false);
+    // If pointer already left the popover and user blurred the input, re-evaluate browsing auto-close
+    if (!pointerInsideRef.current) {
+      scheduleAutoCloseOnLeave();
+    }
   };
 
   const handleStartPopoverDrag = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -539,7 +593,10 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
       }`}
       style={{
         backgroundColor: surfaceBg,
-        borderColor: hexToRgba(accentColor, variant === "popover" ? 0.36 : 0.25),
+        borderColor: hexToRgba(
+          accentColor,
+          variant === "popover" ? (isEditingFocused ? 0.62 : 0.36) : 0.25
+        ),
         borderLeftWidth: "3px",
         borderLeftColor: accentColor,
         color: bgIsLight ? "#2b2926" : "#e6e3dc"
@@ -556,6 +613,18 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
           {variant === "popover" && <span className="opacity-45 text-[0.625rem]">⋮⋮</span>}
           <span>✎</span>
           <span>{contentStyle === "timeline" ? `随记（${logs.length} 条）` : "随记"}</span>
+          {variant === "popover" && isEditingFocused && (
+            <span
+              className="text-[0.5875rem] px-1.5 py-[1px] rounded-full font-normal"
+              style={{
+                backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.14 : 0.24),
+                color: bgIsLight ? accentColor : "#fff"
+              }}
+              title="当前处于编辑态，鼠标移出不会自动收起（点空白处、按 Esc 或点「收起」可关闭）"
+            >
+              编辑中
+            </span>
+          )}
         </span>
         <div className="flex items-center gap-1.5">
           <button
@@ -610,19 +679,19 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
           <textarea
             ref={textareaRef}
             value={freeText}
+            onFocus={handleEditableFocus}
+            onBlur={handleEditableBlur}
             onCompositionStart={() => {
               isComposingRef.current = true;
+              cancelLeaveTimer();
             }}
             onCompositionEnd={() => {
               isComposingRef.current = false;
-              lastTypedAtRef.current = Date.now();
             }}
             onChange={(e) => {
-              lastTypedAtRef.current = Date.now();
               handleFreeChange(e.target.value);
             }}
             onKeyDown={(e) => {
-              lastTypedAtRef.current = Date.now();
               if (e.key === "Escape") {
                 e.stopPropagation();
                 triggerClose();
@@ -708,19 +777,19 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
               ref={logInputRef}
               type="text"
               value={draftLog}
+              onFocus={handleEditableFocus}
+              onBlur={handleEditableBlur}
               onCompositionStart={() => {
                 isComposingRef.current = true;
+                cancelLeaveTimer();
               }}
               onCompositionEnd={() => {
                 isComposingRef.current = false;
-                lastTypedAtRef.current = Date.now();
               }}
               onChange={(e) => {
-                lastTypedAtRef.current = Date.now();
                 setDraftLog(e.target.value);
               }}
               onKeyDown={(e) => {
-                lastTypedAtRef.current = Date.now();
                 if (e.key === "Enter") {
                   e.preventDefault();
                   handleAddLog();
@@ -831,7 +900,10 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
     return createPortal(
       <div
         ref={portalRef}
-        onMouseEnter={cancelLeaveTimer}
+        onMouseEnter={() => {
+          pointerInsideRef.current = true;
+          cancelLeaveTimer();
+        }}
         onMouseLeave={scheduleAutoCloseOnLeave}
         onWheel={handlePopoverWheel}
         className={`fixed z-[88] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] rounded-xl shadow-2xl overscroll-contain ${

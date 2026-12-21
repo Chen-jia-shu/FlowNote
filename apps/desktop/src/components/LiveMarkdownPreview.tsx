@@ -2,10 +2,13 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "
 import { renderResearchMarkdown } from "../markdownRender";
 import {
   type MarkdownBlock,
+  backspaceAtBlockStart,
+  deleteAtBlockEnd,
   formatImageMarkdown,
   insertBlockAfterLine,
   moveMarkdownBlock,
   replaceMarkdownLineRange,
+  splitBlockAtCaret,
   splitMarkdownIntoBlocks
 } from "../markdownBlocks";
 import {
@@ -217,14 +220,19 @@ const ResizableImageBlock: React.FC<ResizableImageBlockProps> = ({
 interface BlockRowProps {
   block: MarkdownBlock;
   isEditing: boolean;
+  caretRequest: { offset: number | "start" | "end"; seq: number } | null;
   isSplitMode: boolean;
   totalBlocks: number;
   flowNoteDir?: string;
   accentColor: string;
   bgIsLight: boolean;
-  onStartEdit: (blockIndex: number) => void;
+  onStartEdit: (blockIndex: number, caret?: number | "start" | "end") => void;
   onCommitEdit: (block: MarkdownBlock, nextRaw: string) => void;
   onCancelEdit: () => void;
+  onBackspaceAtStart: (block: MarkdownBlock, currentDraft: string) => void;
+  onDeleteAtEnd: (block: MarkdownBlock, currentDraft: string) => void;
+  onSplitAtCaret: (block: MarkdownBlock, currentDraft: string, caretPos: number) => void;
+  onFocusAdjacentBlock: (targetIndex: number, caret: "start" | "end") => void;
   onInsertBelow: (block: MarkdownBlock, template?: string) => void;
   onDeleteBlock: (block: MarkdownBlock) => void;
   onMoveBlock: (blockIndex: number, dir: "up" | "down") => void;
@@ -239,6 +247,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
   ({
     block,
     isEditing,
+    caretRequest,
     isSplitMode,
     totalBlocks,
     flowNoteDir,
@@ -247,6 +256,10 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
     onStartEdit,
     onCommitEdit,
     onCancelEdit,
+    onBackspaceAtStart,
+    onDeleteAtEnd,
+    onSplitAtCaret,
+    onFocusAdjacentBlock,
     onInsertBelow,
     onDeleteBlock,
     onMoveBlock,
@@ -256,47 +269,88 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
     onPreviewAttachment,
     onSaveSnippet
   }) => {
-    const [draft, setDraft] = useState(block.raw);
+    const initialDraft = block.raw === " " ? "" : block.raw;
+    const [draft, setDraft] = useState(initialDraft);
     const [menuOpen, setMenuOpen] = useState(false);
     const [slashOpen, setSlashOpen] = useState(false);
     const [selRange, setSelRange] = useState<{ start: number; end: number } | null>(null);
     const taRef = useRef<HTMLTextAreaElement>(null);
     const wasEditingRef = useRef(false);
     const lastCommittedRef = useRef<string | null>(null);
+    const lastCaretSeqRef = useRef<number>(-1);
+    const blurTimerRef = useRef<number | null>(null);
+
+    const resolveCaretPos = (text: string, req: { offset: number | "start" | "end"; seq: number } | null) => {
+      if (!req || req.offset === "end") return text.length;
+      if (req.offset === "start") return 0;
+      return Math.max(0, Math.min(text.length, req.offset));
+    };
 
     useEffect(() => {
+      return () => {
+        if (blurTimerRef.current !== null) {
+          window.clearTimeout(blurTimerRef.current);
+        }
+      };
+    }, []);
+
+    useEffect(() => {
+      const normalizedRaw = block.raw === " " ? "" : block.raw;
       if (isEditing && !wasEditingRef.current) {
-        // Just entered edit mode: hydrate draft and focus once
+        // Just entered edit mode: hydrate draft and focus at requested caret offset
+        if (blurTimerRef.current !== null) {
+          window.clearTimeout(blurTimerRef.current);
+          blurTimerRef.current = null;
+        }
         wasEditingRef.current = true;
         lastCommittedRef.current = block.raw;
-        setDraft(block.raw);
+        setDraft(normalizedRaw);
         setSlashOpen(false);
         setSelRange(null);
+        if (caretRequest) lastCaretSeqRef.current = caretRequest.seq;
+        const targetPos = resolveCaretPos(normalizedRaw, caretRequest);
         window.requestAnimationFrame(() => {
           const ta = taRef.current;
           if (ta) {
             ta.focus();
             ta.style.height = "auto";
             ta.style.height = `${Math.max(32, ta.scrollHeight)}px`;
-            ta.setSelectionRange(ta.value.length, ta.value.length);
+            ta.setSelectionRange(targetPos, targetPos);
           }
         });
       } else if (!isEditing && wasEditingRef.current) {
+        if (blurTimerRef.current !== null) {
+          window.clearTimeout(blurTimerRef.current);
+          blurTimerRef.current = null;
+        }
         wasEditingRef.current = false;
         lastCommittedRef.current = null;
-      } else if (isEditing && lastCommittedRef.current !== block.raw) {
-        // External update (e.g. Undo/Redo button) while editing: sync draft without forcing caret jump on normal typing
-        lastCommittedRef.current = block.raw;
-        setDraft(block.raw);
-        window.requestAnimationFrame(() => {
-          const ta = taRef.current;
-          if (ta) {
-            ta.style.height = "auto";
-            ta.style.height = `${Math.max(32, ta.scrollHeight)}px`;
-          }
-        });
+      } else if (isEditing) {
+        const rawChangedExternally = lastCommittedRef.current !== block.raw;
+        const newCaretRequested = Boolean(caretRequest && caretRequest.seq !== lastCaretSeqRef.current);
+        if (rawChangedExternally) {
+          lastCommittedRef.current = block.raw;
+          setDraft(normalizedRaw);
+        }
+        if (newCaretRequested && caretRequest) {
+          lastCaretSeqRef.current = caretRequest.seq;
+        }
+        if (rawChangedExternally || newCaretRequested) {
+          const targetPos = newCaretRequested ? resolveCaretPos(normalizedRaw, caretRequest) : null;
+          window.requestAnimationFrame(() => {
+            const ta = taRef.current;
+            if (ta) {
+              ta.style.height = "auto";
+              ta.style.height = `${Math.max(32, ta.scrollHeight)}px`;
+              if (targetPos !== null) {
+                ta.focus();
+                ta.setSelectionRange(targetPos, targetPos);
+              }
+            }
+          });
+        }
       }
-    }, [isEditing, block.raw]);
+    }, [isEditing, block.raw, caretRequest]);
 
     const renderedHtml = useMemo(() => {
       if (block.kind === "image" && block.imageMeta) return "";
@@ -439,8 +493,29 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
         return;
       }
 
-      // 8. Normal click -> enter Notion-style live in-place edit!
-      onStartEdit(block.index);
+      // 8. Normal click -> enter Notion-style live in-place edit near clicked character!
+      let clickOffset: number | "end" = "end";
+      try {
+        const container = e.currentTarget;
+        const docAny = document as Document & {
+          caretRangeFromPoint?: (x: number, y: number) => Range | null;
+        };
+        const range = docAny.caretRangeFromPoint?.(e.clientX, e.clientY);
+        if (range && container.contains(range.startContainer)) {
+          const preRange = document.createRange();
+          preRange.selectNodeContents(container);
+          preRange.setEnd(range.startContainer, range.startOffset);
+          const beforeLen = preRange.toString().length;
+          if (beforeLen >= 0) {
+            // Adjust for optional leading heading/quote/list prefix in raw Markdown
+            const prefixLen = block.raw.match(/^(?:#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+\.\s+)/)?.[0].length ?? 0;
+            clickOffset = Math.min(block.raw.length, beforeLen + prefixLen);
+          }
+        }
+      } catch {
+        clickOffset = "end";
+      }
+      onStartEdit(block.index, clickOffset);
     };
 
     return (
@@ -448,6 +523,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
         data-start-line={block.startLine}
         data-end-line={block.endLine}
         data-block-index={block.index}
+        data-block-kind={block.kind}
         onMouseEnter={() => onHoverChange(block)}
         onMouseLeave={() => {
           onHoverChange(null);
@@ -665,6 +741,11 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
                 }
               }}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                const ta = e.currentTarget;
+                const selStart = ta.selectionStart ?? 0;
+                const selEnd = ta.selectionEnd ?? 0;
+
                 if (e.key === "Escape") {
                   e.preventDefault();
                   e.stopPropagation();
@@ -674,7 +755,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
                   onCancelEdit();
                   return;
                 }
-                // Ctrl/Cmd+Enter finishes editing block & opens next
+                // Ctrl/Cmd+Enter finishes editing block
                 if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
                   e.preventDefault();
                   if (draft.trim().length === 0) {
@@ -683,27 +764,104 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
                   onCancelEdit();
                   return;
                 }
-                // Heading single-line Enter: commit and create paragraph below (Notion feel!)
+                // Notion-style Backspace at start of block: strip prefix, delete empty block, or merge into previous block
+                if (e.key === "Backspace" && selStart === 0 && selEnd === 0) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (blurTimerRef.current !== null) {
+                    window.clearTimeout(blurTimerRef.current);
+                    blurTimerRef.current = null;
+                  }
+                  onBackspaceAtStart(block, draft);
+                  return;
+                }
+                // Notion-style Delete at end of block: merge next block into current block
+                if (e.key === "Delete" && selStart === draft.length && selEnd === draft.length) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (blurTimerRef.current !== null) {
+                    window.clearTimeout(blurTimerRef.current);
+                    blurTimerRef.current = null;
+                  }
+                  onDeleteAtEnd(block, draft);
+                  return;
+                }
+                // Notion-style Enter inside paragraph or heading: split into two blocks (Shift+Enter stays soft newline)
                 if (
-                  block.kind === "heading" &&
+                  (block.kind === "paragraph" || block.kind === "heading") &&
                   e.key === "Enter" &&
                   !e.shiftKey &&
-                  !e.nativeEvent.isComposing
+                  !e.ctrlKey &&
+                  !e.metaKey
                 ) {
                   e.preventDefault();
-                  onCommitEdit(block, draft);
-                  onInsertBelow(block, "");
+                  e.stopPropagation();
+                  if (blurTimerRef.current !== null) {
+                    window.clearTimeout(blurTimerRef.current);
+                    blurTimerRef.current = null;
+                  }
+                  onSplitAtCaret(block, draft, selStart);
+                  return;
+                }
+                // Seamless ArrowUp from first line to previous block end
+                if (e.key === "ArrowUp" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && block.index > 0) {
+                  const beforeCaret = draft.slice(0, selStart);
+                  if (!beforeCaret.includes("\n")) {
+                    e.preventDefault();
+                    if (blurTimerRef.current !== null) {
+                      window.clearTimeout(blurTimerRef.current);
+                      blurTimerRef.current = null;
+                    }
+                    if (draft !== block.raw && draft.trim().length > 0) {
+                      lastCommittedRef.current = draft;
+                      onCommitEdit(block, draft);
+                    }
+                    onFocusAdjacentBlock(block.index - 1, "end");
+                    return;
+                  }
+                }
+                // Seamless ArrowDown from last line to next block start
+                if (
+                  e.key === "ArrowDown" &&
+                  !e.shiftKey &&
+                  !e.altKey &&
+                  !e.ctrlKey &&
+                  !e.metaKey &&
+                  block.index < totalBlocks - 1
+                ) {
+                  const afterCaret = draft.slice(selEnd);
+                  if (!afterCaret.includes("\n")) {
+                    e.preventDefault();
+                    if (blurTimerRef.current !== null) {
+                      window.clearTimeout(blurTimerRef.current);
+                      blurTimerRef.current = null;
+                    }
+                    if (draft !== block.raw && draft.trim().length > 0) {
+                      lastCommittedRef.current = draft;
+                      onCommitEdit(block, draft);
+                    }
+                    onFocusAdjacentBlock(block.index + 1, "start");
+                    return;
+                  }
                 }
               }}
               onBlur={() => {
-                // Short delay allows clicking floating toolbar / slash menu buttons cleanly
-                window.setTimeout(() => {
-                  if (document.activeElement !== taRef.current) {
-                    if (draft.trim().length === 0 && block.raw.trim().length > 0) {
-                      onCommitEdit(block, "");
-                    }
-                    onCancelEdit();
+                // Short delay allows clicking floating toolbar / slash menu buttons or switching blocks cleanly
+                if (blurTimerRef.current !== null) {
+                  window.clearTimeout(blurTimerRef.current);
+                }
+                blurTimerRef.current = window.setTimeout(() => {
+                  blurTimerRef.current = null;
+                  const active = document.activeElement;
+                  if (active === taRef.current) return;
+                  // If focus moved directly to another block's textarea inside the same preview, don't cancel editing!
+                  if (active instanceof HTMLTextAreaElement && active.closest(".fn-live-block")) {
+                    return;
                   }
+                  if (draft.trim().length === 0 && block.raw.trim().length > 0) {
+                    onCommitEdit(block, "");
+                  }
+                  onCancelEdit();
                 }, 140);
               }}
               rows={Math.max(1, draft.split("\n").length)}
@@ -712,7 +870,9 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
                   ? "font-mono-code text-[0.875em]"
                   : block.kind === "heading"
                     ? "font-bold text-[1.12em]"
-                    : ""
+                    : block.kind === "paragraph"
+                      ? "fn-block-paragraph-ta"
+                      : ""
               }`}
               placeholder="输入内容，键入 / 呼出块菜单，Esc 结束编辑…"
             />
@@ -815,7 +975,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
         ) : (
           <div
             onClick={handlePreviewClick}
-            className="cursor-text min-h-[1.25rem]"
+            className="fn-block-body cursor-text min-h-[1.25rem]"
             dangerouslySetInnerHTML={{ __html: renderedHtml }}
           />
         )}
@@ -828,6 +988,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
     prev.block.startLine === next.block.startLine &&
     prev.block.endLine === next.block.endLine &&
     prev.isEditing === next.isEditing &&
+    prev.caretRequest === next.caretRequest &&
     prev.isSplitMode === next.isSplitMode &&
     prev.totalBlocks === next.totalBlocks &&
     prev.flowNoteDir === next.flowNoteDir &&
@@ -854,6 +1015,8 @@ export const LiveMarkdownPreview: React.FC<LiveMarkdownPreviewProps> = ({
 }) => {
   const blocks = useMemo(() => splitMarkdownIntoBlocks(value), [value]);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [caretRequest, setCaretRequest] = useState<{ offset: number | "start" | "end"; seq: number } | null>(null);
+  const caretSeqRef = useRef(0);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
   const [scriptModal, setScriptModal] = useState<{
     path: string;
@@ -863,6 +1026,18 @@ export const LiveMarkdownPreview: React.FC<LiveMarkdownPreviewProps> = ({
   } | null>(null);
   const valueRef = useRef(value);
   valueRef.current = value;
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+
+  const focusBlock = useCallback((idx: number | null, caret: number | "start" | "end" = "end") => {
+    setEditingIndex(idx);
+    if (idx !== null) {
+      caretSeqRef.current += 1;
+      setCaretRequest({ offset: caret, seq: caretSeqRef.current });
+    } else {
+      setCaretRequest(null);
+    }
+  }, []);
 
   const handleCommitEdit = useCallback(
     (block: MarkdownBlock, nextRaw: string) => {
@@ -877,31 +1052,88 @@ export const LiveMarkdownPreview: React.FC<LiveMarkdownPreviewProps> = ({
     [onChange]
   );
 
+  const handleBackspaceAtStart = useCallback(
+    (block: MarkdownBlock, currentDraft: string) => {
+      const res = backspaceAtBlockStart(
+        valueRef.current,
+        blocksRef.current,
+        block.index,
+        currentDraft
+      );
+      if (res.changed) {
+        onChange(res.markdown);
+      }
+      focusBlock(res.focusBlockIndex, res.caretOffset);
+    },
+    [onChange, focusBlock]
+  );
+
+  const handleDeleteAtEnd = useCallback(
+    (block: MarkdownBlock, currentDraft: string) => {
+      const res = deleteAtBlockEnd(
+        valueRef.current,
+        blocksRef.current,
+        block.index,
+        currentDraft
+      );
+      if (res.changed) {
+        onChange(res.markdown);
+      }
+      focusBlock(res.focusBlockIndex, res.caretOffset);
+    },
+    [onChange, focusBlock]
+  );
+
+  const handleSplitAtCaret = useCallback(
+    (block: MarkdownBlock, currentDraft: string, caretPos: number) => {
+      const res = splitBlockAtCaret(
+        valueRef.current,
+        blocksRef.current,
+        block.index,
+        currentDraft,
+        caretPos
+      );
+      if (res.changed) {
+        onChange(res.markdown);
+      }
+      focusBlock(res.focusBlockIndex, res.caretOffset);
+    },
+    [onChange, focusBlock]
+  );
+
+  const handleFocusAdjacentBlock = useCallback(
+    (targetIndex: number, caret: "start" | "end") => {
+      if (targetIndex < 0 || targetIndex >= blocksRef.current.length) return;
+      focusBlock(targetIndex, caret);
+    },
+    [focusBlock]
+  );
+
   const handleInsertBelow = useCallback(
     (block: MarkdownBlock, template = "") => {
       const next = insertBlockAfterLine(valueRef.current, block.endLine, template || " ");
       onChange(next);
-      setEditingIndex(block.index + 1);
+      focusBlock(block.index + 1, "start");
     },
-    [onChange]
+    [onChange, focusBlock]
   );
 
   const handleDeleteBlock = useCallback(
     (block: MarkdownBlock) => {
       const next = replaceMarkdownLineRange(valueRef.current, block.startLine, block.endLine, null);
-      setEditingIndex(null);
+      focusBlock(null);
       onChange(next);
     },
-    [onChange]
+    [onChange, focusBlock]
   );
 
   const handleMoveBlock = useCallback(
     (blockIdx: number, dir: "up" | "down") => {
       const next = moveMarkdownBlock(valueRef.current, blocks, blockIdx, dir);
-      setEditingIndex(null);
+      focusBlock(null);
       onChange(next);
     },
-    [blocks, onChange]
+    [blocks, onChange, focusBlock]
   );
 
   const handleHoverChange = useCallback(
@@ -916,7 +1148,7 @@ export const LiveMarkdownPreview: React.FC<LiveMarkdownPreviewProps> = ({
     const cur = valueRef.current;
     const next = cur.trim().length === 0 ? " " : `${cur.replace(/\s+$/, "")}\n\n `;
     onChange(next);
-    setEditingIndex(blocks.length);
+    focusBlock(blocks.length, "start");
   };
 
   const handlePreviewAttachment = useCallback(async (relPath: string) => {
@@ -951,14 +1183,19 @@ export const LiveMarkdownPreview: React.FC<LiveMarkdownPreviewProps> = ({
                 key={blk.index}
                 block={blk}
                 isEditing={editingIndex === blk.index}
+                caretRequest={editingIndex === blk.index ? caretRequest : null}
                 isSplitMode={isSplitMode}
                 totalBlocks={blocks.length}
                 flowNoteDir={flowNoteDir}
                 accentColor={accentColor}
                 bgIsLight={bgIsLight}
-                onStartEdit={(idx) => setEditingIndex(idx)}
+                onStartEdit={(idx, caret) => focusBlock(idx, caret ?? "end")}
                 onCommitEdit={handleCommitEdit}
-                onCancelEdit={() => setEditingIndex(null)}
+                onCancelEdit={() => focusBlock(null)}
+                onBackspaceAtStart={handleBackspaceAtStart}
+                onDeleteAtEnd={handleDeleteAtEnd}
+                onSplitAtCaret={handleSplitAtCaret}
+                onFocusAdjacentBlock={handleFocusAdjacentBlock}
                 onInsertBelow={handleInsertBelow}
                 onDeleteBlock={handleDeleteBlock}
                 onMoveBlock={handleMoveBlock}

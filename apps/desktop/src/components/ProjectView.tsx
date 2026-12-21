@@ -77,6 +77,7 @@ import {
 import { EditableLine } from "./EditableLine";
 import { TriStateCheckbox } from "./TriStateCheckbox";
 import { RadialStatusPicker, type RadialStatusAnchor } from "./RadialStatusPicker";
+import { RowTransferButton } from "./RowTransferButton";
 import { TopicColorChoices, TopicColorToggle } from "./TopicColorPicker";
 import { DoneStamp, DoneTimeStamp } from "./DoneStamp";
 import { OriginStamp } from "./OriginStamp";
@@ -3569,6 +3570,39 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                 >
                                   {isJustCopied ? "✓ 已复制" : "复制"}
                                 </button>
+                              )}
+                              {onTransferToProject && (
+                                <RowTransferButton
+                                  descendantCount={Math.max(
+                                    0,
+                                    getSubtreeEndIndex(project.lines, idx) - idx - 1
+                                  )}
+                                  allProjects={allProjects}
+                                  currentProjectId={project.id}
+                                  accentColor={settings.headerColor}
+                                  bgIsLight={bgIsLight}
+                                  onExecuteTransfer={(targetPid, keepOrig, includeSubtree) => {
+                                    const subEnd = getSubtreeEndIndex(project.lines, idx);
+                                    const slice = includeSubtree
+                                      ? project.lines.slice(idx, subEnd)
+                                      : [line];
+                                    onTransferToProject(slice, targetPid, keepOrig);
+                                    if (!keepOrig) {
+                                      const rm = new Set(slice.map((x) => x.id));
+                                      mutateLines((prev) => prev.filter((l) => !rm.has(l.id)));
+                                    }
+                                    const targetTitle =
+                                      targetPid === "__new__"
+                                        ? "新建长任务页"
+                                        : allProjects.find((p) => p.id === targetPid)?.title ||
+                                          "目标长任务";
+                                    showMemoToast(
+                                      keepOrig
+                                        ? `✓ 已复制 ${slice.length} 项到「${targetTitle}」（已保留原位置）`
+                                        : `✓ 已转移 ${slice.length} 项到「${targetTitle}」`
+                                    );
+                                  }}
+                                />
                               )}
                               {canOutdent && (
                                 <button

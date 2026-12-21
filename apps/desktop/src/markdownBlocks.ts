@@ -323,3 +323,193 @@ export function moveMarkdownBlock(
   lines.splice(b1.startLine, b2.endLine - b1.startLine + 1, ...swapped);
   return lines.join("\n");
 }
+
+export interface BlockEditTransition {
+  markdown: string;
+  focusBlockIndex: number | null;
+  caretOffset: number;
+  changed: boolean;
+}
+
+const MERGEABLE_TEXT_KINDS = new Set<MarkdownBlockKind>([
+  "paragraph",
+  "heading",
+  "blockquote",
+  "list"
+]);
+
+const STRIPPABLE_PREFIX_RE = /^(?:#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+\.\s+)/;
+
+/**
+ * Notion-style Backspace when caret is at index 0 of a preview block:
+ * 1. If the block starts with a Markdown prefix (`# `, `> `, `- `, `- [ ] `, `1. `), strip it first.
+ * 2. If the block is empty, delete it and move caret to the end of the previous block.
+ * 3. If the previous block is mergeable text, merge this block directly onto the end of the previous block,
+ *    placing the caret cleanly at the join offset.
+ * 4. If the previous block is non-text (image/code/math/table/hr), move focus up without destroying it.
+ */
+export function backspaceAtBlockStart(
+  source: string,
+  blocks: MarkdownBlock[],
+  blockIndex: number,
+  currentDraft: string
+): BlockEditTransition {
+  const cur = blocks[blockIndex];
+  if (!cur) {
+    return { markdown: source, focusBlockIndex: blockIndex, caretOffset: 0, changed: false };
+  }
+
+  // First sync currentDraft into source if it differs from cur.raw
+  const syncedSource =
+    currentDraft !== cur.raw
+      ? replaceMarkdownLineRange(source, cur.startLine, cur.endLine, currentDraft)
+      : source;
+
+  // 1. Strip block-level Markdown prefix on the first line (Notion behavior)
+  const prefixMatch = currentDraft.match(STRIPPABLE_PREFIX_RE);
+  if (prefixMatch) {
+    const stripped = currentDraft.slice(prefixMatch[0].length);
+    const nextMd = replaceMarkdownLineRange(source, cur.startLine, cur.endLine, stripped);
+    return {
+      markdown: nextMd,
+      focusBlockIndex: blockIndex,
+      caretOffset: 0,
+      changed: true
+    };
+  }
+
+  // 2. Empty block: remove it and jump to end of previous block
+  if (currentDraft.trim().length === 0) {
+    const nextMd = replaceMarkdownLineRange(source, cur.startLine, cur.endLine, null);
+    if (blockIndex > 0) {
+      const prev = blocks[blockIndex - 1];
+      return {
+        markdown: nextMd,
+        focusBlockIndex: blockIndex - 1,
+        caretOffset: prev.raw.length,
+        changed: true
+      };
+    }
+    const nextBlocks = splitMarkdownIntoBlocks(nextMd);
+    return {
+      markdown: nextMd,
+      focusBlockIndex: nextBlocks.length > 0 ? 0 : null,
+      caretOffset: 0,
+      changed: true
+    };
+  }
+
+  // 3. First block with non-empty plain text: nothing above to merge into
+  if (blockIndex === 0) {
+    return { markdown: syncedSource, focusBlockIndex: 0, caretOffset: 0, changed: false };
+  }
+
+  const prev = blocks[blockIndex - 1];
+  // 4. Non-text block above: focus it instead of corrupting image/code/math/table
+  if (!MERGEABLE_TEXT_KINDS.has(prev.kind) || !MERGEABLE_TEXT_KINDS.has(cur.kind)) {
+    return {
+      markdown: syncedSource,
+      focusBlockIndex: blockIndex - 1,
+      caretOffset: prev.raw.length,
+      changed: syncedSource !== source
+    };
+  }
+
+  // 5. Merge current text block directly onto the end of previous block
+  const lines = source.replace(/\r\n/g, "\n").split("\n");
+  const prevLines = prev.raw.split("\n");
+  const curLines = currentDraft.replace(/\r\n/g, "\n").split("\n");
+  const joinCaret = prev.raw.length;
+  const mergedLines = [
+    ...prevLines.slice(0, -1),
+    prevLines[prevLines.length - 1] + curLines[0],
+    ...curLines.slice(1)
+  ];
+  lines.splice(prev.startLine, cur.endLine - prev.startLine + 1, ...mergedLines);
+  return {
+    markdown: lines.join("\n"),
+    focusBlockIndex: blockIndex - 1,
+    caretOffset: joinCaret,
+    changed: true
+  };
+}
+
+/**
+ * Notion-style Delete when caret is at the end of a preview block:
+ * merges the next mergeable text block onto the end of the current block.
+ */
+export function deleteAtBlockEnd(
+  source: string,
+  blocks: MarkdownBlock[],
+  blockIndex: number,
+  currentDraft: string
+): BlockEditTransition {
+  const cur = blocks[blockIndex];
+  const next = blocks[blockIndex + 1];
+  if (!cur || !next) {
+    return {
+      markdown: source,
+      focusBlockIndex: blockIndex,
+      caretOffset: currentDraft.length,
+      changed: false
+    };
+  }
+  if (!MERGEABLE_TEXT_KINDS.has(cur.kind) || !MERGEABLE_TEXT_KINDS.has(next.kind)) {
+    return {
+      markdown: source,
+      focusBlockIndex: blockIndex + 1,
+      caretOffset: 0,
+      changed: false
+    };
+  }
+  const lines = source.replace(/\r\n/g, "\n").split("\n");
+  const curLines = currentDraft.replace(/\r\n/g, "\n").split("\n");
+  const nextLines = next.raw.split("\n");
+  const joinCaret = currentDraft.length;
+  const mergedLines = [
+    ...curLines.slice(0, -1),
+    curLines[curLines.length - 1] + nextLines[0],
+    ...nextLines.slice(1)
+  ];
+  lines.splice(cur.startLine, next.endLine - cur.startLine + 1, ...mergedLines);
+  return {
+    markdown: lines.join("\n"),
+    focusBlockIndex: blockIndex,
+    caretOffset: joinCaret,
+    changed: true
+  };
+}
+
+/**
+ * Notion-style Enter inside a paragraph or heading block:
+ * splits the block at `caretPos` into two separate Markdown blocks separated by a blank line,
+ * moving focus cleanly to the start of the newly created lower block.
+ */
+export function splitBlockAtCaret(
+  source: string,
+  blocks: MarkdownBlock[],
+  blockIndex: number,
+  currentDraft: string,
+  caretPos: number
+): BlockEditTransition {
+  const cur = blocks[blockIndex];
+  if (!cur) {
+    return { markdown: source, focusBlockIndex: blockIndex, caretOffset: caretPos, changed: false };
+  }
+  const safePos = Math.max(0, Math.min(currentDraft.length, caretPos));
+  const before = currentDraft.slice(0, safePos);
+  const after = currentDraft.slice(safePos);
+
+  // If splitting at the very start of a non-empty block, insert a placeholder empty block above or keep clean
+  const topRaw = before.length > 0 ? before : " ";
+  const bottomRaw = after.length > 0 ? after : " ";
+  const replacement = `${topRaw}\n\n${bottomRaw}`;
+  const nextMd = replaceMarkdownLineRange(source, cur.startLine, cur.endLine, replacement);
+  return {
+    markdown: nextMd,
+    focusBlockIndex: blockIndex + 1,
+    caretOffset: 0,
+    changed: true
+  };
+}
+

@@ -10,6 +10,8 @@
     "build:web": "npm --workspace apps/desktop run build",
     "build:mcp": "npm --workspace packages/mcp-server run build",
     "test:mcp": "npm --workspace packages/mcp-server run test",
+    "test:desktop": "node --test apps/desktop/tests/*.test.mjs",
+    "test:all": "npm run test:mcp && npm run build:web && npm run test:desktop",
     "tauri:dev": "npm --workspace apps/desktop run tauri dev",
     "tauri:build": "npm --workspace apps/desktop run tauri build"
   }

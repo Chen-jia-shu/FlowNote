@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { InspirationItem, NoteLine, ProjectTask } from "../types";
 import {
   computeInspirationDigest,
@@ -16,11 +17,11 @@ import {
   resolveTopicColor
 } from "../projectUtils";
 import {
+  closeInspirationWindow,
   emitFocusProject,
   isTauriRuntime,
   minimizeWindow,
   saveProject,
-  setWindowAlwaysOnTop,
   startNativeResize,
   toggleMaximizeWindow
 } from "../storage";
@@ -77,7 +78,16 @@ export const InspirationPoolPanel: React.FC<InspirationPoolPanelProps> = ({
   const [customRemindInput, setCustomRemindInput] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
-  const [pinned, setPinned] = useState(true);
+  const [pinned, setPinned] = useState<boolean>(() => {
+    if (!standaloneWindow) return false;
+    try {
+      const saved = localStorage.getItem("flownote_inspiration_always_on_top_v1");
+      if (saved !== null) return saved === "true";
+    } catch {
+      // ignore
+    }
+    return true;
+  });
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const draftRef = useRef<HTMLTextAreaElement>(null);
@@ -93,6 +103,16 @@ export const InspirationPoolPanel: React.FC<InspirationPoolPanelProps> = ({
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!standaloneWindow || !isTauriRuntime()) return;
+    void getCurrentWindow().setAlwaysOnTop(pinned).catch(() => {});
+    try {
+      localStorage.setItem("flownote_inspiration_always_on_top_v1", String(pinned));
+    } catch {
+      // ignore
+    }
+  }, [standaloneWindow, pinned]);
 
   useEffect(() => {
     if (initialDraft && initialDraft.trim()) {
@@ -424,68 +444,128 @@ export const InspirationPoolPanel: React.FC<InspirationPoolPanelProps> = ({
     }
   };
 
-  const surfaceBg = bgIsLight ? "rgba(252, 250, 245, 0.97)" : "rgba(24, 28, 35, 0.97)";
-  const cardBg = bgIsLight ? "rgba(255, 255, 255, 0.78)" : "rgba(255, 255, 255, 0.05)";
-  const borderCol = bgIsLight ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.12)";
+  const surfaceBg = bgIsLight
+    ? standaloneWindow
+      ? "rgba(252, 250, 245, 0.988)"
+      : "rgba(252, 250, 245, 0.97)"
+    : standaloneWindow
+      ? "rgba(24, 28, 35, 0.988)"
+      : "rgba(24, 28, 35, 0.97)";
+  const cardBg = bgIsLight ? "rgba(255, 255, 255, 0.84)" : "rgba(255, 255, 255, 0.05)";
+  const borderCol = bgIsLight ? "rgba(0,0,0,0.11)" : "rgba(255,255,255,0.13)";
   const textCol = bgIsLight ? "#222428" : "#ebe9e4";
+
+  const handleHeaderNativeMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    if (!standaloneWindow || !isTauriRuntime()) return;
+    if (e.button !== 0 || e.detail !== 1) return;
+    if ((e.target as HTMLElement | null)?.closest("button, input, textarea, a")) return;
+    void getCurrentWindow().startDragging().catch(() => {});
+  };
+
+  const handleNativeResizeMouseDown = (
+    e: React.MouseEvent<HTMLDivElement>,
+    dir: "North" | "South" | "East" | "West" | "NorthWest" | "NorthEast" | "SouthWest" | "SouthEast"
+  ) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void startNativeResize(dir).catch(() => {});
+  };
+
+  const handleClosePanel = () => {
+    if (standaloneWindow && isTauriRuntime()) {
+      void closeInspirationWindow().catch(() => {
+        void getCurrentWindow().hide().catch(() => {});
+      });
+    } else {
+      onClose();
+    }
+  };
 
   const panelInner = (
     <div
       className={`flex flex-col overflow-hidden font-ui select-text ${
         standaloneWindow
-          ? isMaximized
-            ? "relative w-full h-full rounded-none"
-            : "absolute inset-2 rounded-[18px]"
+          ? `relative w-screen h-screen ${isMaximized ? "rounded-none" : "rounded-2xl"}`
           : "w-[440px] max-w-[calc(100vw-24px)] h-[580px] max-h-[calc(100vh-36px)] rounded-2xl shadow-2xl"
       }`}
-      style={{
-        backgroundColor: surfaceBg,
-        color: textCol,
-        border: standaloneWindow && isMaximized ? "none" : `1px solid ${borderCol}`,
-        boxShadow:
-          standaloneWindow && isMaximized
-            ? "none"
-            : bgIsLight
-              ? "0 14px 36px rgba(15,23,42,0.18)"
-              : "0 18px 44px rgba(0,0,0,0.55)",
-        backdropFilter: "blur(22px)",
-        WebkitBackdropFilter: "blur(22px)"
-      }}
+      style={
+        standaloneWindow
+          ? {
+              backgroundColor: surfaceBg,
+              color: textCol,
+              border: isMaximized ? "none" : `1px solid ${hexToRgba(accentColor, 0.36)}`
+            }
+          : {
+              backgroundColor: surfaceBg,
+              color: textCol,
+              border: `1px solid ${borderCol}`,
+              boxShadow: bgIsLight
+                ? "0 14px 36px rgba(15,23,42,0.18)"
+                : "0 18px 44px rgba(0,0,0,0.55)",
+              backdropFilter: "blur(22px)",
+              WebkitBackdropFilter: "blur(22px)"
+            }
+      }
     >
-      {/* Native Resize Handles for standalone window */}
+      {/* 8-way Native Resize Handles for standalone window */}
       {standaloneWindow && isTauriRuntime() && !isMaximized && (
         <>
-          <div onMouseDown={() => startNativeResize("West")} className="absolute top-10 bottom-3 left-0 w-1.5 z-40 cursor-ew-resize" />
-          <div onMouseDown={() => startNativeResize("East")} className="absolute top-10 bottom-3 right-0 w-1.5 z-40 cursor-ew-resize" />
-          <div onMouseDown={() => startNativeResize("South")} className="absolute left-3 right-3 bottom-0 h-1.5 z-40 cursor-ns-resize" />
-          <div onMouseDown={() => startNativeResize("SouthEast")} className="absolute bottom-0 right-0 w-3.5 h-3.5 z-50 cursor-nwse-resize" />
-          <div onMouseDown={() => startNativeResize("SouthWest")} className="absolute bottom-0 left-0 w-3.5 h-3.5 z-50 cursor-nesw-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "North")} className="absolute top-0 left-3 right-3 h-1.5 z-50 cursor-ns-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "South")} className="absolute bottom-0 left-3 right-3 h-1.5 z-50 cursor-ns-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "West")} className="absolute top-3 bottom-3 left-0 w-1.5 z-50 cursor-ew-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "East")} className="absolute top-3 bottom-3 right-0 w-1.5 z-50 cursor-ew-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "NorthWest")} className="absolute top-0 left-0 w-3.5 h-3.5 z-50 cursor-nwse-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "NorthEast")} className="absolute top-0 right-0 w-3.5 h-3.5 z-50 cursor-nesw-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "SouthWest")} className="absolute bottom-0 left-0 w-3.5 h-3.5 z-50 cursor-nesw-resize" />
+          <div onMouseDown={(e) => handleNativeResizeMouseDown(e, "SouthEast")} className="absolute bottom-0 right-0 w-3.5 h-3.5 z-50 cursor-nwse-resize" />
         </>
       )}
 
       {/* Draggable Header */}
       <header
-        data-tauri-drag-region={standaloneWindow ? "" : undefined}
-        onDoubleClick={standaloneWindow && isTauriRuntime() ? () => void toggleMaximizeWindow() : undefined}
-        className="h-9 px-3 flex items-center justify-between gap-2 shrink-0 select-none border-b"
+        data-tauri-drag-region={standaloneWindow ? true : undefined}
+        onMouseDown={handleHeaderNativeMouseDown}
+        onDoubleClick={
+          standaloneWindow && isTauriRuntime()
+            ? () => void toggleMaximizeWindow("inspiration")
+            : undefined
+        }
+        title={standaloneWindow ? "按住标题栏可跨屏自由拖动 · 双击放大/还原" : undefined}
+        className={`h-9 px-3 flex items-center justify-between gap-2 shrink-0 select-none border-b ${
+          standaloneWindow ? "cursor-move" : ""
+        }`}
         style={{
           background: `linear-gradient(135deg, ${hexToRgba(accentColor, bgIsLight ? 0.14 : 0.28)}, ${hexToRgba(accentColor, bgIsLight ? 0.05 : 0.14)})`,
           borderColor: borderCol
         }}
       >
         <div
-          data-tauri-drag-region={standaloneWindow ? "" : undefined}
-          className="flex items-center gap-1.5 min-w-0"
+          data-tauri-drag-region={standaloneWindow ? true : undefined}
+          className="flex items-center gap-1.5 min-w-0 flex-1"
         >
-          <span className="text-sm" style={{ color: accentColor }}>✦</span>
           <span
-            data-tauri-drag-region={standaloneWindow ? "" : undefined}
+            data-tauri-drag-region={standaloneWindow ? true : undefined}
+            className="opacity-45 text-[0.625rem]"
+          >
+            ⋮⋮
+          </span>
+          <span
+            data-tauri-drag-region={standaloneWindow ? true : undefined}
+            className="text-sm"
+            style={{ color: accentColor }}
+          >
+            ✦
+          </span>
+          <span
+            data-tauri-drag-region={standaloneWindow ? true : undefined}
             className="text-xs font-semibold truncate"
           >
             灵感池 Inspiration Pool
           </span>
           {digest.totalActiveCount > 0 && (
             <span
+              data-tauri-drag-region={standaloneWindow ? true : undefined}
               className="text-[0.625rem] px-1.5 py-[1px] rounded-full font-semibold tabular-nums"
               style={{
                 backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.3),
@@ -502,11 +582,13 @@ export const InspirationPoolPanel: React.FC<InspirationPoolPanelProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const next = !pinned;
-                  setPinned(next);
-                  void setWindowAlwaysOnTop(next);
+                  setPinned((v) => {
+                    const next = !v;
+                    flashToast(next ? "已开启窗口置顶" : "已取消窗口置顶");
+                    return next;
+                  });
                 }}
-                title={pinned ? "当前：始终置顶" : "当前：未置顶"}
+                title={pinned ? "当前：始终置顶（点击取消）" : "当前：未置顶（点击置顶）"}
                 className="icon-btn w-6 h-6"
                 style={{ opacity: pinned ? 1 : 0.45 }}
               >
@@ -514,16 +596,16 @@ export const InspirationPoolPanel: React.FC<InspirationPoolPanelProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => void minimizeWindow()}
-                title="最小化"
+                onClick={() => void minimizeWindow("inspiration")}
+                title="最小化灵感池"
                 className="icon-btn w-6 h-6"
               >
                 <MinimizeIcon size={11} />
               </button>
               <button
                 type="button"
-                onClick={() => void toggleMaximizeWindow()}
-                title={isMaximized ? "还原" : "最大化"}
+                onClick={() => void toggleMaximizeWindow("inspiration")}
+                title={isMaximized ? "还原窗口大小" : "最大化灵感池"}
                 className="icon-btn w-6 h-6"
               >
                 {isMaximized ? <RestoreIcon size={11} /> : <MaximizeIcon size={11} />}
@@ -532,7 +614,7 @@ export const InspirationPoolPanel: React.FC<InspirationPoolPanelProps> = ({
           )}
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClosePanel}
             title="关闭灵感池（数据已自动保存）"
             className="icon-btn w-6 h-6"
           >
@@ -608,13 +690,13 @@ export const InspirationPoolPanel: React.FC<InspirationPoolPanelProps> = ({
 
       {/* Filter Tabs + Search */}
       <div className="px-2.5 pt-2 pb-1.5 space-y-1.5 shrink-0 border-b" style={{ borderColor: borderCol }}>
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-[0.65625rem]">
+        <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar text-[0.65625rem]">
           {(
             [
-              { id: "active", label: `全部待办 (${digest.totalActiveCount})` },
-              { id: "inbox", label: `未确认 (${digest.inboxItems.length + digest.dueItems.length})` },
+              { id: "active", label: `全部待办(${digest.totalActiveCount})` },
+              { id: "inbox", label: `未确认(${digest.inboxItems.length + digest.dueItems.length})` },
               { id: "snoozed", label: "定时备忘" },
-              { id: "tracked", label: `近期追踪 (${digest.trackedLinkedItems.length})` },
+              { id: "tracked", label: `近期追踪(${digest.trackedLinkedItems.length})` },
               { id: "done", label: "已消化" }
             ] as const
           ).map((t) => (
@@ -625,7 +707,7 @@ export const InspirationPoolPanel: React.FC<InspirationPoolPanelProps> = ({
                 setTab(t.id);
                 setSelectedIds([]);
               }}
-              className="px-2 py-1 rounded-lg whitespace-nowrap cursor-pointer transition-colors"
+              className="px-1.5 py-1 rounded-lg whitespace-nowrap cursor-pointer transition-colors"
               style={
                 tab === t.id
                   ? {

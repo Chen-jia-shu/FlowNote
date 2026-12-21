@@ -149,22 +149,20 @@ export const InspirationWindowApp: React.FC = () => {
   };
 
   return (
-    <div className="w-full h-full bg-transparent overflow-hidden">
-      <InspirationPoolPanel
-        open
-        standaloneWindow
-        isMaximized={isMaximized}
-        items={items}
-        projects={Object.values(projects)}
-        accentColor={settings.headerColor}
-        bgIsLight={bgIsLight}
-        initialDraft={draftText}
-        onConsumeInitialDraft={() => setDraftText(null)}
-        onChangeItems={handleChangeItems}
-        onMutateProject={handleMutateProject}
-        onCreateProject={handleCreateProject}
-        onClose={() => void closeInspirationWindow()}
-      />
-    </div>
+    <InspirationPoolPanel
+      open
+      standaloneWindow
+      isMaximized={isMaximized}
+      items={items}
+      projects={Object.values(projects)}
+      accentColor={settings.headerColor}
+      bgIsLight={bgIsLight}
+      initialDraft={draftText}
+      onConsumeInitialDraft={() => setDraftText(null)}
+      onChangeItems={handleChangeItems}
+      onMutateProject={handleMutateProject}
+      onCreateProject={handleCreateProject}
+      onClose={() => void closeInspirationWindow()}
+    />
   );
 };

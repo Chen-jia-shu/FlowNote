@@ -53,6 +53,36 @@ export function hasLineMemo(line: NoteLine): boolean {
   return false;
 }
 
+/**
+ * Plan A browsing vs editing distinction for floating memo popovers:
+ * - Opening an existing memo popover starts in browsing mode (do NOT auto-focus input),
+ *   so quick peeking auto-collapses smoothly on mouse leave.
+ * - Opening a brand-new empty memo (or inline card) auto-focuses so the user can type right away
+ *   and is immediately protected from auto-collapse while editing.
+ */
+export function shouldAutoFocusMemoOnOpen(
+  variant: "inline" | "popover",
+  line: NoteLine
+): boolean {
+  if (variant !== "popover") return true;
+  return !hasLineMemo(line);
+}
+
+export function shouldAllowMemoPopoverAutoClose(state: {
+  variant: "inline" | "popover";
+  autoCloseOnLeave: boolean;
+  draggingPopover: boolean;
+  isClosing: boolean;
+  isEditingFocused: boolean;
+  isComposing: boolean;
+}): boolean {
+  if (state.variant !== "popover") return false;
+  if (!state.autoCloseOnLeave) return false;
+  if (state.draggingPopover || state.isClosing) return false;
+  if (state.isEditingFocused || state.isComposing) return false;
+  return true;
+}
+
 export function countLineMemoEntries(line: NoteLine, style: MemoContentStyle): number {
   const logsCount = (line.memoLogs || []).filter((lg) => (lg.text || "").trim().length > 0).length;
   const hasFree = (line.memo || "").trim().length > 0;

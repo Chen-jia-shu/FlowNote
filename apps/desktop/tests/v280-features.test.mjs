@@ -1,6 +1,8 @@
 // From the repository root: node --test apps/desktop/tests/v280-features.test.mjs
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
+import fs from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
@@ -23,6 +25,8 @@ const taskStatusUtils = await server.ssrLoadModule("/src/taskStatusUtils.ts");
 const utils = await server.ssrLoadModule("/src/utils.ts");
 const projectUtils = await server.ssrLoadModule("/src/projectUtils.ts");
 const inspirationUtils = await server.ssrLoadModule("/src/inspirationUtils.ts");
+const outlineDrag = await server.ssrLoadModule("/src/outlineDrag.ts");
+const lineMemoUtils = await server.ssrLoadModule("/src/lineMemoUtils.ts");
 
 test("Multi-API memory: switching providers remembers each API key and never leaks keys across providers", () => {
   let state = {
@@ -668,6 +672,170 @@ test("v2.9.0: Inspiration Pool digest tracks linked items until dismissed or tar
     null
   );
 });
+
+test("v2.9.1: LiveMarkdownPreview Notion-style Backspace merge, prefix strip, Delete merge, and Enter split", () => {
+  // 1. Exact user scenario: Backspace at start of second paragraph merges cleanly onto end of previous block
+  const md = "最新问题：\n\n随记弹开之后，滚动鼠标";
+  const blocks = mdBlocks.splitMarkdownIntoBlocks(md);
+  assert.equal(blocks.length, 2);
+  const merged = mdBlocks.backspaceAtBlockStart(md, blocks, 1, blocks[1].raw);
+  assert.equal(merged.changed, true);
+  assert.equal(merged.markdown, "最新问题：随记弹开之后，滚动鼠标");
+  assert.equal(merged.focusBlockIndex, 0);
+  assert.equal(merged.caretOffset, "最新问题：".length);
+
+  // 2. Backspace at start of heading strips "# " prefix first instead of merging prematurely
+  const mdHead = "上一段\n\n## 二级标题";
+  const headBlocks = mdBlocks.splitMarkdownIntoBlocks(mdHead);
+  const stripped = mdBlocks.backspaceAtBlockStart(mdHead, headBlocks, 1, headBlocks[1].raw);
+  assert.equal(stripped.changed, true);
+  assert.equal(stripped.markdown, "上一段\n\n二级标题");
+  assert.equal(stripped.focusBlockIndex, 1);
+  assert.equal(stripped.caretOffset, 0);
+
+  // 3. Backspace on empty block deletes it and focuses previous block end
+  const mdEmpty = "第一段\n\n ";
+  const emptyBlocks = mdBlocks.splitMarkdownIntoBlocks(mdEmpty);
+  // Note: splitMarkdownIntoBlocks skips whitespace-only lines, so simulate a live cleared draft on block 1
+  const mdTwo = "第一段\n\n待清空";
+  const twoBlocks = mdBlocks.splitMarkdownIntoBlocks(mdTwo);
+  const deletedEmpty = mdBlocks.backspaceAtBlockStart(mdTwo, twoBlocks, 1, "");
+  assert.equal(deletedEmpty.changed, true);
+  assert.equal(deletedEmpty.markdown, "第一段");
+  assert.equal(deletedEmpty.focusBlockIndex, 0);
+  assert.equal(deletedEmpty.caretOffset, "第一段".length);
+
+  // 4. Backspace below an image block does NOT corrupt the image block
+  const mdImg = "![result](assets/fig1.png)\n\n图注说明";
+  const imgBlocks = mdBlocks.splitMarkdownIntoBlocks(mdImg);
+  const safeImg = mdBlocks.backspaceAtBlockStart(mdImg, imgBlocks, 1, imgBlocks[1].raw);
+  assert.equal(safeImg.markdown, mdImg);
+  assert.equal(safeImg.focusBlockIndex, 0);
+
+  // 5. Enter splits paragraph at caret into two blocks and places caret at 0 of lower block
+  const splitRes = mdBlocks.splitBlockAtCaret(
+    "前半句后半句",
+    mdBlocks.splitMarkdownIntoBlocks("前半句后半句"),
+    0,
+    "前半句后半句",
+    3
+  );
+  assert.equal(splitRes.changed, true);
+  assert.equal(splitRes.markdown, "前半句\n\n后半句");
+  assert.equal(splitRes.focusBlockIndex, 1);
+  assert.equal(splitRes.caretOffset, 0);
+
+  // 6. Delete at end of block merges next paragraph cleanly
+  const delRes = mdBlocks.deleteAtBlockEnd(
+    "第一段\n\n第二段",
+    mdBlocks.splitMarkdownIntoBlocks("第一段\n\n第二段"),
+    0,
+    "第一段"
+  );
+  assert.equal(delRes.changed, true);
+  assert.equal(delRes.markdown, "第一段第二段");
+  assert.equal(delRes.focusBlockIndex, 0);
+  assert.equal(delRes.caretOffset, "第一段".length);
+});
+
+test("v2.9.1: first-line indent CSS selectors match actual LiveMarkdownPreview DOM classes", () => {
+  const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
+  const css = fs.readFileSync(path.join(desktopRoot, "src", "index.css"), "utf8");
+  const previewTsx = fs.readFileSync(
+    path.join(desktopRoot, "src", "components", "LiveMarkdownPreview.tsx"),
+    "utf8"
+  );
+  assert.ok(previewTsx.includes("fn-first-line-indent"), "LiveMarkdownPreview must attach fn-first-line-indent");
+  assert.ok(previewTsx.includes("fn-block-body"), "LiveMarkdownPreview must attach fn-block-body on rendered blocks");
+  assert.ok(previewTsx.includes("fn-block-paragraph-ta"), "LiveMarkdownPreview must attach fn-block-paragraph-ta on editing paragraphs");
+  assert.ok(
+    css.includes(".fn-md-preview.fn-first-line-indent .fn-block-body > p"),
+    "index.css must indent rendered preview paragraphs via .fn-block-body > p"
+  );
+  assert.ok(
+    css.includes(".fn-md-preview.fn-first-line-indent textarea.fn-block-paragraph-ta"),
+    "index.css must indent live-editing paragraph textareas"
+  );
+});
+
+test("v2.9.1: row transfer slice supports optional subtree inclusion and copy (keepOriginal) vs move", () => {
+  const lines = [
+    { id: "p1", type: "numbered", done: false, html: "结构4：MoS2-WSe2", indent: 0 },
+    { id: "c1", type: "todo", done: true, html: "子项A", indent: 1 },
+    { id: "c2", type: "todo", done: false, html: "子项A-1", indent: 2 },
+    { id: "p2", type: "numbered", done: false, html: "结构5：其他", indent: 0 }
+  ];
+  const subEnd = outlineDrag.getSubtreeEndIndex(lines, 0);
+  assert.equal(subEnd, 3);
+
+  // Include subtree + copy (keepOriginal = true): preserves relative indents and regenerates IDs
+  const withSubCopy = outlineDrag.normalizeSelectionSlice(lines.slice(0, subEnd), true);
+  assert.equal(withSubCopy.length, 3);
+  assert.deepEqual(withSubCopy.map((l) => l.indent), [0, 1, 2]);
+  assert.notEqual(withSubCopy[0].id, "p1");
+  assert.notEqual(withSubCopy[1].id, "c1");
+
+  // Exclude subtree + move (keepOriginal = false): transfers only the parent row and normalizes remaining children
+  const parentOnlyMove = outlineDrag.normalizeSelectionSlice([lines[0]], false);
+  assert.equal(parentOnlyMove.length, 1);
+  assert.equal(parentOnlyMove[0].id, "p1");
+  const remainingAfterMove = utils.normalizeLineIndents(lines.filter((l) => l.id !== "p1"));
+  assert.equal(remainingAfterMove.length, 3);
+  assert.equal(remainingAfterMove[0].id, "c1");
+  assert.equal(remainingAfterMove[0].indent, 0);
+  assert.equal(remainingAfterMove[1].indent, 1);
+});
+
+test("v2.9.1: memo popover Plan A opens existing memo in browsing mode and never auto-closes while editing input is focused", () => {
+  const existingLine = { id: "m1", type: "todo", done: false, html: "任务", indent: 0, memo: "已有随记内容" };
+  const emptyLine = { id: "m2", type: "todo", done: false, html: "任务", indent: 0 };
+
+  // Existing popover opens in browsing mode (not auto-focused); empty popover auto-focuses immediately
+  assert.equal(lineMemoUtils.shouldAutoFocusMemoOnOpen("popover", existingLine), false);
+  assert.equal(lineMemoUtils.shouldAutoFocusMemoOnOpen("popover", emptyLine), true);
+  assert.equal(lineMemoUtils.shouldAutoFocusMemoOnOpen("inline", existingLine), true);
+
+  // Browsing mode allows auto-close on mouse leave
+  assert.equal(
+    lineMemoUtils.shouldAllowMemoPopoverAutoClose({
+      variant: "popover",
+      autoCloseOnLeave: true,
+      draggingPopover: false,
+      isClosing: false,
+      isEditingFocused: false,
+      isComposing: false
+    }),
+    true
+  );
+
+  // Editing focused NEVER auto-closes regardless of mouse leave or long pause
+  assert.equal(
+    lineMemoUtils.shouldAllowMemoPopoverAutoClose({
+      variant: "popover",
+      autoCloseOnLeave: true,
+      draggingPopover: false,
+      isClosing: false,
+      isEditingFocused: true,
+      isComposing: false
+    }),
+    false
+  );
+
+  // IME composing NEVER auto-closes
+  assert.equal(
+    lineMemoUtils.shouldAllowMemoPopoverAutoClose({
+      variant: "popover",
+      autoCloseOnLeave: true,
+      draggingPopover: false,
+      isClosing: false,
+      isEditingFocused: false,
+      isComposing: true
+    }),
+    false
+  );
+});
+
+
 
 
 
