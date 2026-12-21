@@ -119,6 +119,7 @@ import {
   getTaskStatusSpec,
   isTaskStatusKey,
   resolveLineTaskStatus,
+  rollupParentTaskStatuses,
   type TaskRunAttemptEditPatch
 } from "../taskStatusUtils";
 import type {
@@ -816,12 +817,21 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
   const mutateLines = (
     updater: (prev: NoteLine[]) => NoteLine[],
-    touchProjectUpdated = true
+    touchProjectUpdated = true,
+    opts?: { skipRollupLineId?: string | null }
   ) => {
     const stamp = nowProjectStamp();
     onUpdateProject((prev) => {
-      const nextLines = normalizeLineIndents(updater(prev.lines));
-      const structural = isStructuralDiff(prev.lines, nextLines);
+      const normalized = normalizeLineIndents(updater(prev.lines));
+      const preStructural = isStructuralDiff(prev.lines, normalized);
+      const nextLines = preStructural
+        ? rollupParentTaskStatuses(normalized, stamp, {
+            prevLines: prev.lines,
+            skipLineId: opts?.skipRollupLineId ?? null,
+            defaultCreatedAt: prev.createdAt || stamp
+          })
+        : normalized;
+      const structural = preStructural || isStructuralDiff(prev.lines, nextLines);
       const textChanged =
         !structural &&
         prev.lines.some((l, idx) => l.html !== nextLines[idx]?.html || l.memo !== nextLines[idx]?.memo);
@@ -1095,17 +1105,20 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     }
 
     const nowStamp = nowProjectStamp();
-    mutateLines((prev) =>
-      prev.map((l) =>
-        l.id === lineId
-          ? applyLineTaskStatus(
-              { ...l, createdAt: l.createdAt || l.origin || projectRef.current.createdAt || nowStamp },
-              nextStatus,
-              nowStamp,
-              true
-            )
-          : l
-      )
+    mutateLines(
+      (prev) =>
+        prev.map((l) =>
+          l.id === lineId
+            ? applyLineTaskStatus(
+                { ...l, createdAt: l.createdAt || l.origin || projectRef.current.createdAt || nowStamp },
+                nextStatus,
+                nowStamp,
+                true
+              )
+            : l
+        ),
+      true,
+      { skipRollupLineId: lineId }
     );
 
     if (onRecordTaskRun) {

@@ -221,6 +221,180 @@ export function applyLineTaskStatus(
   };
 }
 
+function findDirectChildIndices(lines: NoteLine[], parentIdx: number): number[] {
+  const parent = lines[parentIdx];
+  if (!parent || parent.type === "image") return [];
+  const parentIndent = parent.indent ?? 0;
+  const children: number[] = [];
+  for (let i = parentIdx + 1; i < lines.length; i++) {
+    const cur = lines[i];
+    if (cur.type === "image") continue;
+    const ind = cur.indent ?? 0;
+    if (ind <= parentIndent) break;
+    if (ind === parentIndent + 1) {
+      children.push(i);
+    }
+  }
+  return children;
+}
+
+function findParentIndex(lines: NoteLine[], childIdx: number): number {
+  const child = lines[childIdx];
+  if (!child || child.type === "image") return -1;
+  const childIndent = child.indent ?? 0;
+  if (childIndent <= 0) return -1;
+  for (let i = childIdx - 1; i >= 0; i--) {
+    const cur = lines[i];
+    if (cur.type === "image") continue;
+    if ((cur.indent ?? 0) < childIndent) return i;
+  }
+  return -1;
+}
+
+/**
+ * Bottom-up parent-child task status rollup for multi-level outlines:
+ * 1. If any active (non-canceled) direct child is `running`, parent automatically becomes `running`.
+ * 2. If all active (non-canceled) direct children are `succeeded`, parent automatically becomes `succeeded`.
+ * 3. If a parent is currently `succeeded` and gains/has any non-succeeded active child (e.g. a newly added subtask),
+ *    parent automatically reverts to `running`.
+ *
+ * When `prevLines` is provided, rollup scopes strictly to ancestors of lines whose existence,
+ * indentation, or status changed in this edit so untouched historical sections never get noisy timestamps.
+ */
+export function rollupParentTaskStatuses(
+  nextLines: NoteLine[],
+  nowStamp: string,
+  opts?: {
+    prevLines?: NoteLine[];
+    skipLineId?: string | null;
+    defaultCreatedAt?: string;
+  }
+): NoteLine[] {
+  if (nextLines.length === 0) return nextLines;
+  const skipLineId = opts?.skipLineId || null;
+
+  // Determine which parent indices need re-evaluation
+  let affectedParents: Set<number> | null = null;
+  if (opts?.prevLines) {
+    affectedParents = new Set<number>();
+    const prevById = new Map<string, { line: NoteLine; idx: number; parentId: string | null }>();
+    opts.prevLines.forEach((l, i) => {
+      const pIdx = findParentIndex(opts.prevLines!, i);
+      prevById.set(l.id, { line: l, idx: i, parentId: pIdx >= 0 ? opts.prevLines![pIdx].id : null });
+    });
+
+    const nextIndexById = new Map<string, number>();
+    nextLines.forEach((l, i) => nextIndexById.set(l.id, i));
+
+    const markAncestors = (startIdx: number) => {
+      let cur = startIdx;
+      while (cur >= 0) {
+        affectedParents!.add(cur);
+        cur = findParentIndex(nextLines, cur);
+      }
+    };
+
+    // Lines that were added, moved under a new parent, changed indent, or changed status
+    nextLines.forEach((cur, i) => {
+      if (cur.type === "image") return;
+      const prevInfo = prevById.get(cur.id);
+      const curParentIdx = findParentIndex(nextLines, i);
+      const curParentId = curParentIdx >= 0 ? nextLines[curParentIdx].id : null;
+      const changed =
+        !prevInfo ||
+        prevInfo.parentId !== curParentId ||
+        (prevInfo.line.indent ?? 0) !== (cur.indent ?? 0) ||
+        prevInfo.line.type !== cur.type ||
+        prevInfo.line.done !== cur.done ||
+        Boolean(prevInfo.line.doing) !== Boolean(cur.doing) ||
+        prevInfo.line.taskStatus !== cur.taskStatus;
+
+      if (changed) {
+        if (curParentIdx >= 0) markAncestors(curParentIdx);
+        if (prevInfo?.parentId) {
+          const oldPIdx = nextIndexById.get(prevInfo.parentId);
+          if (oldPIdx !== undefined) markAncestors(oldPIdx);
+        }
+      }
+    });
+
+    // Lines that were deleted -> mark their former parents if still present
+    for (const [id, prevInfo] of prevById.entries()) {
+      if (!nextIndexById.has(id) && prevInfo.parentId) {
+        const oldPIdx = nextIndexById.get(prevInfo.parentId);
+        if (oldPIdx !== undefined) markAncestors(oldPIdx);
+      }
+    }
+
+    if (affectedParents.size === 0) return nextLines;
+  }
+
+  let result = nextLines;
+  let mutated = false;
+
+  // Sweep bottom-up so child rollups propagate cleanly to grandparents and root headings
+  for (let i = result.length - 1; i >= 0; i--) {
+    if (affectedParents && !affectedParents.has(i)) continue;
+    const parent = result[i];
+    if (!parent || parent.type === "image") continue;
+    if (skipLineId && parent.id === skipLineId) continue;
+
+    const childIndices = findDirectChildIndices(result, i);
+    if (childIndices.length === 0) continue;
+
+    const activeChildStatuses: TaskStatusKey[] = [];
+    for (const cIdx of childIndices) {
+      const st = resolveLineTaskStatus(result[cIdx]);
+      if (st !== "canceled") {
+        activeChildStatuses.push(st);
+      }
+    }
+    if (activeChildStatuses.length === 0) continue;
+
+    const curParentStatus = resolveLineTaskStatus(parent);
+    let desiredStatus: TaskStatusKey | null = null;
+
+    if (activeChildStatuses.every((st) => st === "succeeded")) {
+      if (curParentStatus !== "succeeded" && curParentStatus !== "canceled") {
+        desiredStatus = "succeeded";
+      }
+    } else if (activeChildStatuses.some((st) => st === "running")) {
+      if (curParentStatus !== "running") {
+        desiredStatus = "running";
+      }
+    } else if (curParentStatus === "succeeded") {
+      // A completed parent now has at least one incomplete active child (e.g. newly added task)
+      desiredStatus = "running";
+    }
+
+    if (desiredStatus && desiredStatus !== curParentStatus) {
+      if (!mutated) {
+        result = result.slice();
+        mutated = true;
+      }
+      result[i] = applyLineTaskStatus(
+        {
+          ...parent,
+          createdAt: parent.createdAt || parent.origin || opts?.defaultCreatedAt || nowStamp
+        },
+        desiredStatus,
+        nowStamp,
+        true
+      );
+      // Ensure ancestors of this newly updated parent are also evaluated as we continue upward
+      if (affectedParents) {
+        let anc = findParentIndex(result, i);
+        while (anc >= 0) {
+          affectedParents.add(anc);
+          anc = findParentIndex(result, anc);
+        }
+      }
+    }
+  }
+
+  return result;
+}
+
 export interface TaskRunAttemptEditPatch {
   status: TaskStatusKey;
   jobId?: string;

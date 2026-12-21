@@ -835,6 +835,69 @@ test("v2.9.1: memo popover Plan A opens existing memo in browsing mode and never
   );
 });
 
+test("v2.9.1: multi-level parent-child status rollup (any running -> parent running, all done -> parent done, add new child -> parent reverts to running)", () => {
+  const stamp = "2026-12-21 10:00";
+  const base = [
+    { id: "root", type: "numbered", done: false, html: "二、现存问题探究", indent: 0 },
+    { id: "p1", type: "todo", done: false, html: "S4激子偏层的问题", indent: 1 },
+    { id: "c1", type: "todo", done: false, html: "109520", indent: 2 },
+    { id: "c2", type: "todo", done: false, html: "109521", indent: 2 },
+    { id: "untouched", type: "numbered", done: false, html: "三、其他独立模块", indent: 0, updatedAt: "2026-12-10 08:00" },
+    { id: "uc1", type: "todo", done: true, taskStatus: "succeeded", html: "历史已完成子项", indent: 1 }
+  ];
+
+  // 1. Mark leaf c1 as running -> p1 AND root automatically roll up to running; untouched module is NOT modified
+  const step1Input = base.map((l) =>
+    l.id === "c1" ? taskStatusUtils.applyLineTaskStatus(l, "running", stamp) : l
+  );
+  const step1 = taskStatusUtils.rollupParentTaskStatuses(step1Input, stamp, {
+    prevLines: base,
+    skipLineId: "c1"
+  });
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(step1.find((l) => l.id === "p1")), "running");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(step1.find((l) => l.id === "root")), "running");
+  assert.equal(step1.find((l) => l.id === "untouched").updatedAt, "2026-12-10 08:00");
+
+  // 2. Mark c1 & c2 both succeeded -> p1 AND root automatically roll up to succeeded
+  const step2Input = step1.map((l) =>
+    l.id === "c1" || l.id === "c2" ? taskStatusUtils.applyLineTaskStatus(l, "succeeded", stamp) : l
+  );
+  const step2 = taskStatusUtils.rollupParentTaskStatuses(step2Input, stamp, {
+    prevLines: step1,
+    skipLineId: "c2"
+  });
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(step2.find((l) => l.id === "p1")), "succeeded");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(step2.find((l) => l.id === "root")), "succeeded");
+
+  // 3. Add a brand-new not_started subtask c3 under completed p1 -> p1 AND root revert to running
+  const step3Input = [
+    step2[0],
+    step2[1],
+    step2[2],
+    step2[3],
+    { id: "c3", type: "todo", done: false, html: "新增验证任务", indent: 2 },
+    step2[4],
+    step2[5]
+  ];
+  const step3 = taskStatusUtils.rollupParentTaskStatuses(step3Input, stamp, {
+    prevLines: step2
+  });
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(step3.find((l) => l.id === "p1")), "running");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(step3.find((l) => l.id === "root")), "running");
+
+  // 4. Mark c3 canceled -> active children (c1, c2) are all succeeded -> p1 AND root become succeeded again
+  const step4Input = step3.map((l) =>
+    l.id === "c3" ? taskStatusUtils.applyLineTaskStatus(l, "canceled", stamp) : l
+  );
+  const step4 = taskStatusUtils.rollupParentTaskStatuses(step4Input, stamp, {
+    prevLines: step3,
+    skipLineId: "c3"
+  });
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(step4.find((l) => l.id === "p1")), "succeeded");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(step4.find((l) => l.id === "root")), "succeeded");
+});
+
+
 
 
 
