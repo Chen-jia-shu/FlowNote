@@ -6,6 +6,7 @@ import type {
   AppSettings,
   DockedSide,
   FontProfile,
+  InspirationItem,
   LocationCoords,
   NoteLine,
   ProjectFootprintsMap,
@@ -25,6 +26,7 @@ const WEB_DAILY_NOTES_KEY = "flownote_desktop_web_daily_notes_v1";
 const WEB_SETTINGS_KEY = "flownote_desktop_web_settings_v1";
 const WEB_FOOTPRINTS_KEY = "flownote_desktop_web_footprints_v1";
 const WEB_SNIPPETS_KEY = "flownote_desktop_web_snippets_v1";
+const WEB_INSPIRATION_KEY = "flownote_desktop_web_inspiration_v1";
 const WEB_TASK_RUNS_KEY = "flownote_desktop_web_task_runs_v1";
 
 export function isTauriRuntime(): boolean {
@@ -87,7 +89,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   memoWeekForcePopover: true,
   memoCollapsedStyle: "badge",
   memoContentStyle: "freeform",
-  memoAiCustomPrompt: ""
+  memoAiCustomPrompt: "",
+  memoPopoverAutoClose: true,
+  memoPopoverAutoCloseMs: 2500,
+  inspirationReminderMode: "first_open",
+  inspirationReminderTime: "09:30"
 };
 
 let cachedFlowNoteDir = "";
@@ -835,7 +841,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.8.8";
+  return "2.9.0";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -850,7 +856,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.8.8");
+  const current = await getAppVersion().catch(() => "2.9.0");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");
@@ -1314,6 +1320,94 @@ export async function listenSnippetsDraft(
   if (!isTauriRuntime()) return null;
   return listen<string>("flownote://snippets-draft", (ev) => {
     if (typeof ev.payload === "string" && ev.payload.trim().length > 0) {
+      handler(ev.payload);
+    }
+  });
+}
+
+function parseInspirationPoolPayload(raw: string | null | undefined): InspirationItem[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed as InspirationItem[];
+    if (parsed && Array.isArray(parsed.items)) return parsed.items as InspirationItem[];
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export async function loadInspirationPool(): Promise<InspirationItem[]> {
+  if (isTauriRuntime()) {
+    try {
+      const raw = await invoke<string | null>("load_inspiration_pool");
+      return parseInspirationPoolPayload(raw);
+    } catch {
+      return [];
+    }
+  }
+  try {
+    return parseInspirationPoolPayload(localStorage.getItem(WEB_INSPIRATION_KEY));
+  } catch {
+    return [];
+  }
+}
+
+export async function saveInspirationPool(items: InspirationItem[]): Promise<void> {
+  const json = JSON.stringify({ schemaVersion: 1, items }, null, 2);
+  if (isTauriRuntime()) {
+    await invoke("save_inspiration_pool", { content: json });
+    return;
+  }
+  try {
+    localStorage.setItem(WEB_INSPIRATION_KEY, json);
+  } catch {
+    // ignore
+  }
+}
+
+export async function listenInspirationChanges(
+  handler: (items: InspirationItem[]) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("flownote://inspiration-changed", (ev) => {
+    handler(parseInspirationPoolPayload(ev.payload));
+  });
+}
+
+export async function openInspirationWindow(draftText?: string | null): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  await invoke("open_inspiration_window", { draftText: draftText || null });
+  return true;
+}
+
+export async function closeInspirationWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("close_inspiration_window");
+}
+
+export async function listenInspirationDraft(
+  handler: (text: string) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("flownote://inspiration-draft", (ev) => {
+    if (typeof ev.payload === "string" && ev.payload.trim().length > 0) {
+      handler(ev.payload);
+    }
+  });
+}
+
+export async function emitFocusProject(projectId: string, lineId?: string | null): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("emit_focus_project", { projectId, lineId: lineId || null });
+}
+
+export async function listenFocusProject(
+  handler: (payload: { projectId: string; lineId?: string | null }) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<{ projectId: string; lineId?: string | null }>("flownote://focus-project", (ev) => {
+    if (ev.payload && typeof ev.payload.projectId === "string" && ev.payload.projectId) {
       handler(ev.payload);
     }
   });

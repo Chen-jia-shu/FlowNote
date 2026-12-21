@@ -286,6 +286,18 @@ export interface AppSettings {
   memoContentStyle?: MemoContentStyle;
   /** Optional custom extra instruction appended to universal AI memo summarization prompts */
   memoAiCustomPrompt?: string;
+  /** Auto-collapse floating memo popover after mouse leaves (default true) */
+  memoPopoverAutoClose?: boolean;
+  /** Delay in ms before auto-collapsing floating memo popover after mouse leaves (default 2500) */
+  memoPopoverAutoCloseMs?: number;
+  /** Inspiration Pool daily reminder mode: "first_open" | "fixed_time" | "both" | "off" (default "first_open") */
+  inspirationReminderMode?: InspirationReminderMode;
+  /** Daily fixed reminder time in "HH:mm" when mode is "fixed_time" or "both" (default "09:30") */
+  inspirationReminderTime?: string;
+  /** YYYY-MM-DD when the daily Inspiration Pool digest was last shown on first open */
+  inspirationLastDailyDigestDate?: string;
+  /** YYYY-MM-DD when the fixed-time Inspiration Pool digest was last shown */
+  inspirationLastFixedDigestDate?: string;
   /** Periodically check GitHub Releases for new FlowNote versions (default true) */
   autoCheckUpdates?: boolean;
   /** Version tag the user chose to skip update prompts for */
@@ -343,6 +355,31 @@ export interface SnippetItem {
   useCount?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export type InspirationItemStatus = "inbox" | "snoozed" | "linked" | "done";
+export type InspirationReminderMode = "first_open" | "fixed_time" | "both" | "off";
+
+export interface InspirationItem {
+  id: string;
+  content: string;
+  status: InspirationItemStatus;
+  createdAt: string;
+  updatedAt: string;
+  /** Optional custom reminder timestamp "YYYY-MM-DD HH:mm" */
+  remindAt?: string;
+  /** Last timestamp when an individual reminder fired for `remindAt` */
+  remindedAt?: string;
+  /** Linked target project/topic ID once assigned or promoted */
+  targetProjectId?: string;
+  /** Snapshot title of linked target project/topic */
+  targetProjectTitle?: string;
+  /** Linked outline line ID (if appended into a task outline) */
+  targetLineId?: string;
+  /** How this item was routed */
+  targetAction?: "assign_task" | "create_topic" | "create_task";
+  /** True once user clicks "✓ 已知晓/不再提醒" on a linked/promoted item */
+  trackingDismissed?: boolean;
 }
 
 export type TaskStatusKey =

@@ -4,6 +4,7 @@ import App from "./App";
 import { AppearanceWindowApp } from "./components/AppearanceWindowApp";
 import { ProjectWindowApp } from "./components/ProjectWindowApp";
 import { SnippetsWindowApp } from "./components/SnippetsWindowApp";
+import { InspirationWindowApp } from "./components/InspirationWindowApp";
 import "katex/dist/katex.min.css";
 import "./index.css";
 
@@ -18,6 +19,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <AppearanceWindowApp />
     ) : windowKind === "snippets" ? (
       <SnippetsWindowApp />
+    ) : windowKind === "inspiration" ? (
+      <InspirationWindowApp />
     ) : windowKind === "project" && projectId ? (
       <ProjectWindowApp projectId={projectId} />
     ) : (

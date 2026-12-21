@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type { ProjectTask } from "../types";
-import { computeProjectStats } from "../projectUtils";
+import { computeProjectStats, isTopicProject, resolveTopicColor } from "../projectUtils";
 import { formatMoveBadgeLabel } from "../dateParser";
 import { hexToRgba, parseYMD, WEEKDAYS_SHORT } from "../utils";
 
@@ -27,6 +27,8 @@ export interface SelectionActionBarProps {
   /** Whether to keep items in their original location (copy) vs remove them (move) */
   keepOriginal: boolean;
   onToggleKeepOriginal: (next: boolean) => void;
+  /** Incrementing signal to immediately pop open the target Long-Term Task menu */
+  openProjectMenuSignal?: number;
   /** Actions */
   onSendToDate?: (targetYmd: string, keepOriginal: boolean) => void;
   onSendToProject?: (projectId: string | "__new__", keepOriginal: boolean) => void;
@@ -51,6 +53,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
   excludeProjectId,
   keepOriginal,
   onToggleKeepOriginal,
+  openProjectMenuSignal,
   onSendToDate,
   onSendToProject,
   onCopyMarkdown,
@@ -60,6 +63,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
   bgIsLight
 }) => {
   const [openMenu, setOpenMenu] = useState<"project" | "date" | null>(null);
+  const [projectQuery, setProjectQuery] = useState("");
   const [customDate, setCustomDate] = useState<string>(suggestedDate || todayYMD);
 
   useEffect(() => {
@@ -67,12 +71,62 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
   }, [suggestedDate, todayYMD]);
 
   useEffect(() => {
-    if (selectedCount === 0) setOpenMenu(null);
+    if (selectedCount === 0) {
+      setOpenMenu(null);
+      setProjectQuery("");
+    }
   }, [selectedCount]);
 
-  if (selectedCount <= 0) return null;
+  useEffect(() => {
+    if (openProjectMenuSignal && selectedCount > 0) {
+      setOpenMenu("project");
+    }
+  }, [openProjectMenuSignal, selectedCount]);
 
-  const targetProjects = projects.filter((p) => !p.archived && p.id !== excludeProjectId);
+  const topicsById = useMemo(() => {
+    const map = new Map<string, ProjectTask>();
+    for (const p of projects) {
+      if (isTopicProject(p)) map.set(p.id, p);
+    }
+    return map;
+  }, [projects]);
+
+  const targetProjects = useMemo(() => {
+    const q = projectQuery.trim().toLowerCase();
+    return projects.filter((p) => {
+      if (p.archived || p.id === excludeProjectId || isTopicProject(p)) return false;
+      if (!q) return true;
+      const topicTitle = p.topicId ? topicsById.get(p.topicId)?.title || "" : "";
+      return (
+        (p.title || "").toLowerCase().includes(q) ||
+        topicTitle.toLowerCase().includes(q)
+      );
+    });
+  }, [projects, excludeProjectId, projectQuery, topicsById]);
+
+  const groupedTargets = useMemo(() => {
+    const groups: Array<{ topicId: string; topicTitle: string; color?: string; tasks: ProjectTask[] }> = [];
+    const byKey = new Map<string, { topicId: string; topicTitle: string; color?: string; tasks: ProjectTask[] }>();
+    for (const p of targetProjects) {
+      const topic = p.topicId ? topicsById.get(p.topicId) : undefined;
+      const key = topic ? topic.id : "__standalone__";
+      let g = byKey.get(key);
+      if (!g) {
+        g = {
+          topicId: key,
+          topicTitle: topic ? topic.title || "未命名课题" : "独立长任务",
+          color: topic ? resolveTopicColor(topic, accentColor) : undefined,
+          tasks: []
+        };
+        byKey.set(key, g);
+        groups.push(g);
+      }
+      g.tasks.push(p);
+    }
+    return groups;
+  }, [targetProjects, topicsById, accentColor]);
+
+  if (selectedCount <= 0) return null;
 
   const verb = keepOriginal ? "复制" : "移";
   const showExpand =
@@ -117,9 +171,9 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
               : "0 10px 28px rgba(0,0,0,0.5)"
           }}
         >
-          <div className="flex items-center justify-between text-[0.65625rem] opacity-65 px-1">
+          <div className="flex items-center justify-between gap-2 text-[0.65625rem] opacity-75 px-1">
             <span>
-              将已选 {selectedCount} 条{keepOriginal ? "复制并保留原处" : "迁移"}至长任务
+              将已选 {selectedCount} 条{keepOriginal ? "复制并保留原处" : "一键转移"}至长任务
             </span>
             <button
               type="button"
@@ -130,7 +184,17 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
             </button>
           </div>
 
-          <div className="max-h-36 overflow-y-auto fine-scroll space-y-1">
+          {projects.filter((p) => !p.archived && !isTopicProject(p) && p.id !== excludeProjectId).length > 4 && (
+            <input
+              type="text"
+              value={projectQuery}
+              onChange={(e) => setProjectQuery(e.target.value)}
+              placeholder="搜索课题或目标长任务…"
+              className="w-full px-2 py-1 rounded-lg border border-current/15 bg-transparent text-[0.6875rem] outline-none"
+            />
+          )}
+
+          <div className="max-h-48 overflow-y-auto fine-scroll space-y-1.5">
             <button
               type="button"
               onClick={() => {
@@ -147,25 +211,41 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
               <span className="text-[0.625rem] opacity-70">{keepOriginal ? "保留原处" : "移出原处"}</span>
             </button>
 
-            {targetProjects.map((proj) => {
-              const pStats = computeProjectStats(proj.lines);
-              return (
-                <button
-                  key={proj.id}
-                  type="button"
-                  onClick={() => {
-                    onSendToProject(proj.id, keepOriginal);
-                    setOpenMenu(null);
-                  }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[0.71875rem] flex items-center justify-between gap-2 hover:bg-current/8 cursor-pointer transition-colors"
-                >
-                  <span className="truncate font-medium">→ 并入「{proj.title || "未命名长任务"}」</span>
-                  <span className="text-[0.625rem] opacity-60 tabular-nums shrink-0">
-                    {pStats.totalTodos > 0 ? `${pStats.doneCount}/${pStats.totalTodos}` : "空"}
-                  </span>
-                </button>
-              );
-            })}
+            {groupedTargets.map((grp) => (
+              <div key={grp.topicId} className="space-y-0.5">
+                {groupedTargets.length > 1 && (
+                  <div className="flex items-center gap-1.5 px-2 pt-1 text-[0.6rem] font-semibold opacity-60">
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: grp.color || accentColor }}
+                    />
+                    <span className="truncate">{grp.topicTitle}</span>
+                  </div>
+                )}
+                {grp.tasks.map((proj) => {
+                  const pStats = computeProjectStats(proj.lines);
+                  return (
+                    <button
+                      key={proj.id}
+                      type="button"
+                      onClick={() => {
+                        onSendToProject(proj.id, keepOriginal);
+                        setOpenMenu(null);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-[0.71875rem] flex items-center justify-between gap-2 hover:bg-current/8 cursor-pointer transition-colors"
+                    >
+                      <span className="truncate font-medium">→ 并入「{proj.title || "未命名长任务"}」</span>
+                      <span className="text-[0.625rem] opacity-60 tabular-nums shrink-0">
+                        {pStats.totalTodos > 0 ? `${pStats.doneCount}/${pStats.totalTodos}` : "空"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+            {groupedTargets.length === 0 && projectQuery.trim() && (
+              <div className="text-center text-[0.6875rem] opacity-55 py-2">未找到匹配的长任务</div>
+            )}
           </div>
         </div>
       )}

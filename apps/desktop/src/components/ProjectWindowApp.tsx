@@ -40,6 +40,7 @@ import {
   loadTaskRuns,
   loadUserCustomFonts,
   minimizeWindow,
+  openInspirationWindow,
   openProjectWindow,
   saveFootprints,
   saveProject,
@@ -47,7 +48,9 @@ import {
   startNativeResize,
   toggleMaximizeWindow
 } from "../storage";
-import { getTodayYMD, hexToRgba, isLightColor, uid } from "../utils";
+import { getTodayYMD, hexToRgba, isLightColor, normalizeLineIndents, stripHtml, uid } from "../utils";
+import { normalizeSelectionSlice } from "../outlineDrag";
+import { stripOriginTag } from "../dateParser";
 import {
   computeProjectStats,
   computeTopicAggregateStats,
@@ -547,6 +550,61 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
     []
   );
 
+  const handleTransferToProject = useCallback(
+    (
+      sourceProjectId: string,
+      selectedLines: import("../types").NoteLine[],
+      targetProjectId: string | "__new__",
+      keepOriginal: boolean
+    ) => {
+      if (selectedLines.length === 0) return;
+      const stamp = nowProjectStamp();
+      const normalized = normalizeSelectionSlice(selectedLines, keepOriginal).map((l) => {
+        const migratedFrom = l.migratedFrom || `project:${sourceProjectId}`;
+        return l.type !== "image" && stripHtml(l.html) !== ""
+          ? { ...l, createdAt: l.createdAt || stamp, migratedFrom }
+          : { ...l, migratedFrom };
+      });
+      if (targetProjectId === "__new__") {
+        const first = normalized[0];
+        const firstText =
+          first && first.type !== "image" ? stripOriginTag(stripHtml(first.html)).trim() : "";
+        const isSingleRootWithChildren =
+          normalized.length > 1 &&
+          first.type !== "image" &&
+          (first.indent ?? 0) === 0 &&
+          normalized.slice(1).every((l) => l.type !== "image" && (l.indent ?? 0) > 0);
+        const title = firstText.slice(0, 32) || "长期任务清单";
+        const initLines = isSingleRootWithChildren
+          ? normalizeSelectionSlice(normalized.slice(1), false)
+          : normalized;
+        const newId = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+        const newProj: ProjectTask = {
+          id: newId,
+          title,
+          kind: "task",
+          createdAt: stamp,
+          updatedAt: stamp,
+          archived: false,
+          lines: normalizeLineIndents(initLines),
+          logs: [],
+          notes: ""
+        };
+        setAllProjects((prev) => ({ ...prev, [newId]: newProj }));
+        selfSavedAtRef.current[newId] = Date.now();
+        lastSelfContentRef.current[newId] = projectToMarkdown(newProj).trim();
+        void saveProject(newProj);
+      } else {
+        handleUpdateProjectById(targetProjectId, (prev) => ({
+          ...prev,
+          updatedAt: stamp,
+          lines: normalizeLineIndents([...prev.lines, ...normalized])
+        }));
+      }
+    },
+    [handleUpdateProjectById]
+  );
+
   const handleCloseWindow = async (focusInMain: boolean) => {
     await flushAllPendingSaves();
     await closeProjectWindow(projectId, focusInMain);
@@ -810,6 +868,17 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           </button>
           <button
             type="button"
+            onClick={() => {
+              if (isTauriRuntime()) void openInspirationWindow();
+            }}
+            title="灵感池 Inspiration Pool (独立悬浮窗可跨屏)"
+            className="icon-btn w-6 h-6"
+            style={{ opacity: 0.85 }}
+          >
+            <span className="text-[0.8rem] leading-none">✦</span>
+          </button>
+          <button
+            type="button"
             onClick={togglePin}
             title={pinned ? "当前：始终置顶" : "当前：未置顶"}
             className="icon-btn w-6 h-6"
@@ -878,6 +947,9 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
             }
             onDeleteTaskRun={(lineId, attemptId) =>
               handleDeleteTaskRun(activeProject.id, lineId, attemptId)
+            }
+            onTransferToProject={(selLines, targetPid, keepOrig) =>
+              handleTransferToProject(activeProject.id, selLines, targetPid, keepOrig)
             }
             onUpdateProject={handleUpdateActiveProject}
             onOpenProject={handleOpenProjectInWindow}

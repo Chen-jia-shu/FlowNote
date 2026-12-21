@@ -203,6 +203,8 @@ interface LineMemoCardProps {
   popoverAlign?: "left" | "right";
   accentColor: string;
   bgIsLight: boolean;
+  autoCloseOnLeave?: boolean;
+  autoCloseDelayMs?: number;
   onUpdateMemo: (patch: LineMemoPatch) => void;
   onOpenFocus: (logId?: string) => void;
   onClose: () => void;
@@ -215,17 +217,31 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
   popoverAlign = "right",
   accentColor,
   bgIsLight,
+  autoCloseOnLeave = true,
+  autoCloseDelayMs = 2500,
   onUpdateMemo,
   onOpenFocus,
   onClose
 }) => {
   const [draftLog, setDraftLog] = useState("");
-  const [popoverPos, setPopoverPos] = useState<{ left: number; top: number } | null>(null);
+  const [popoverPos, setPopoverPos] = useState<{ left: number; top: number; origin: string } | null>(
+    null
+  );
   const [draggingPopover, setDraggingPopover] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
+  const portalRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const logInputRef = useRef<HTMLInputElement>(null);
   const draggedManuallyRef = useRef(false);
+  const leaveTimerRef = useRef<number | null>(null);
+  const closeAnimTimerRef = useRef<number | null>(null);
+  const lastTypedAtRef = useRef<number>(0);
+  const isComposingRef = useRef<boolean>(false);
+  const isClosingRef = useRef<boolean>(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   const [popoverSize, setPopoverSize] = useState<{ width: number; height: number }>(() => {
     try {
       const raw = localStorage.getItem("flownote_memo_popover_size_v1");
@@ -244,6 +260,71 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
     return { width: 360, height: 220 };
   });
 
+  const cancelLeaveTimer = () => {
+    if (leaveTimerRef.current !== null) {
+      window.clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
+
+  const triggerClose = () => {
+    cancelLeaveTimer();
+    if (variant !== "popover") {
+      onCloseRef.current();
+      return;
+    }
+    if (isClosingRef.current) return;
+    isClosingRef.current = true;
+    setIsClosing(true);
+    closeAnimTimerRef.current = window.setTimeout(() => {
+      closeAnimTimerRef.current = null;
+      onCloseRef.current();
+    }, 225);
+  };
+
+  useEffect(() => {
+    return () => {
+      cancelLeaveTimer();
+      if (closeAnimTimerRef.current !== null) {
+        window.clearTimeout(closeAnimTimerRef.current);
+      }
+    };
+  }, []);
+
+  const computeAnchorPosition = (widthPx: number, heightPx: number) => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const cardW = Math.min(widthPx, vw - 16);
+    const estH = Math.min(heightPx, vh - 24);
+    const anchor = document.querySelector<HTMLElement>(
+      `[data-memo-anchor-id="${CSS.escape(line.id)}"]`
+    );
+    if (!anchor) {
+      return {
+        left: Math.max(8, Math.round((vw - cardW) / 2)),
+        top: Math.max(48, Math.round((vh - estH) / 2)),
+        origin: "50% 0%",
+        outOfView: false
+      };
+    }
+    const r = anchor.getBoundingClientRect();
+    const outOfView = r.bottom < 36 || r.top > vh - 20;
+    const preferredLeft =
+      popoverAlign === "left"
+        ? r.left
+        : r.left + cardW <= vw - 12
+          ? r.left
+          : r.right - cardW;
+    const left = Math.max(8, Math.min(vw - cardW - 8, preferredLeft));
+    const fitsBelow = r.bottom + 8 + estH <= vh - 8;
+    const top = fitsBelow
+      ? r.bottom + 6
+      : Math.max(8, Math.min(vh - estH - 8, r.top - estH - 6));
+    const ox = Math.max(12, Math.min(cardW - 12, Math.round(r.left + r.width / 2 - left)));
+    const origin = fitsBelow ? `${ox}px 0px` : `${ox}px 100%`;
+    return { left, top, origin, outOfView };
+  };
+
   // Anchor floating popover directly beside the clicked `✎ 随记` button (viewport-clamped)
   useLayoutEffect(() => {
     if (variant !== "popover") {
@@ -251,35 +332,45 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
       draggedManuallyRef.current = false;
       return;
     }
+    isClosingRef.current = false;
+    setIsClosing(false);
     draggedManuallyRef.current = false;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const cardW = Math.min(popoverSize.width, vw - 16);
-    const estH = Math.min(popoverSize.height, vh - 24);
-    const anchor = document.querySelector<HTMLElement>(
-      `[data-memo-anchor-id="${CSS.escape(line.id)}"]`
-    );
-    if (anchor) {
-      const r = anchor.getBoundingClientRect();
-      const preferredLeft =
-        popoverAlign === "left"
-          ? r.left
-          : r.left + cardW <= vw - 12
-            ? r.left
-            : r.right - cardW;
-      const left = Math.max(8, Math.min(vw - cardW - 8, preferredLeft));
-      const fitsBelow = r.bottom + 8 + estH <= vh - 8;
-      const top = fitsBelow
-        ? r.bottom + 6
-        : Math.max(8, Math.min(vh - estH - 8, r.top - estH - 6));
-      setPopoverPos({ left, top });
-    } else {
-      setPopoverPos({
-        left: Math.max(8, Math.round((vw - cardW) / 2)),
-        top: Math.max(48, Math.round((vh - estH) / 2))
-      });
-    }
+    const pos = computeAnchorPosition(popoverSize.width, popoverSize.height);
+    setPopoverPos({ left: pos.left, top: pos.top, origin: pos.origin });
   }, [variant, line.id, popoverAlign]);
+
+  // Keep un-dragged popover glued to its anchor row when the user scrolls the background page
+  useEffect(() => {
+    if (variant !== "popover") return;
+    let rafId: number | null = null;
+    const onBgScroll = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && portalRef.current && portalRef.current.contains(target)) {
+        return;
+      }
+      if (draggedManuallyRef.current || isClosingRef.current) return;
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (draggedManuallyRef.current || isClosingRef.current) return;
+        const pos = computeAnchorPosition(popoverSize.width, popoverSize.height);
+        if (pos.outOfView) {
+          triggerClose();
+          return;
+        }
+        setPopoverPos((prev) =>
+          prev && Math.abs(prev.left - pos.left) < 0.5 && Math.abs(prev.top - pos.top) < 0.5
+            ? prev
+            : { left: pos.left, top: pos.top, origin: pos.origin }
+        );
+      });
+    };
+    window.addEventListener("scroll", onBgScroll, true);
+    return () => {
+      window.removeEventListener("scroll", onBgScroll, true);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [variant, line.id, popoverAlign, popoverSize.width, popoverSize.height]);
 
   // Refine bottom clamp once actual popover height is painted (unless user already dragged it)
   useEffect(() => {
@@ -295,7 +386,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
       if (rect.right > vw - 8) nextLeft = Math.max(8, vw - rect.width - 8);
       if (rect.bottom > vh - 8) nextTop = Math.max(8, vh - rect.height - 8);
       if (nextLeft !== popoverPos.left || nextTop !== popoverPos.top) {
-        setPopoverPos({ left: nextLeft, top: nextTop });
+        setPopoverPos({ left: nextLeft, top: nextTop, origin: popoverPos.origin });
       }
     });
     return () => window.cancelAnimationFrame(raf);
@@ -311,17 +402,17 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
     });
   }, [contentStyle, line.id]);
 
-  // Close popover on outside click or Escape
+  // Close popover on outside click or Escape (with Q-bouncy exit)
   useEffect(() => {
     if (variant !== "popover") return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (cardRef.current && cardRef.current.contains(target)) return;
+      if (portalRef.current && portalRef.current.contains(target)) return;
       if (target?.closest(`[data-memo-anchor-id="${CSS.escape(line.id)}"]`)) return;
-      onClose();
+      triggerClose();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") triggerClose();
     };
     const timer = window.setTimeout(() => {
       document.addEventListener("mousedown", onDown);
@@ -332,7 +423,28 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [variant, line.id, onClose]);
+  }, [variant, line.id]);
+
+  const scheduleAutoCloseOnLeave = () => {
+    if (variant !== "popover" || !autoCloseOnLeave || draggingPopover || isClosingRef.current) {
+      return;
+    }
+    cancelLeaveTimer();
+    const delay = Math.max(600, Math.min(10000, autoCloseDelayMs));
+    const arm = (ms: number) => {
+      leaveTimerRef.current = window.setTimeout(() => {
+        leaveTimerRef.current = null;
+        if (isClosingRef.current) return;
+        // Pause auto-close while actively typing or composing Chinese IME
+        if (isComposingRef.current || Date.now() - lastTypedAtRef.current < 1600) {
+          arm(1000);
+          return;
+        }
+        triggerClose();
+      }, ms);
+    };
+    arm(delay);
+  };
 
   const handleStartPopoverDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     if (variant !== "popover" || e.button !== 0) return;
@@ -353,7 +465,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
       const w = cardRef.current?.offsetWidth || 340;
       const nextLeft = Math.max(8, Math.min(vw - Math.min(w, 120), baseLeft + (ev.clientX - startX)));
       const nextTop = Math.max(8, Math.min(vh - 48, baseTop + (ev.clientY - startY)));
-      setPopoverPos({ left: nextLeft, top: nextTop });
+      setPopoverPos((prev) => ({ left: nextLeft, top: nextTop, origin: prev?.origin || "50% 0%" }));
     };
     const onUp = () => {
       setDraggingPopover(false);
@@ -485,7 +597,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
           )}
           <button
             type="button"
-            onClick={onClose}
+            onClick={triggerClose}
             className="opacity-70 hover:opacity-100 cursor-pointer px-1 text-[0.65625rem] font-medium"
           >
             收起
@@ -498,17 +610,28 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
           <textarea
             ref={textareaRef}
             value={freeText}
-            onChange={(e) => handleFreeChange(e.target.value)}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              isComposingRef.current = false;
+              lastTypedAtRef.current = Date.now();
+            }}
+            onChange={(e) => {
+              lastTypedAtRef.current = Date.now();
+              handleFreeChange(e.target.value);
+            }}
             onKeyDown={(e) => {
+              lastTypedAtRef.current = Date.now();
               if (e.key === "Escape") {
                 e.stopPropagation();
-                onClose();
+                triggerClose();
               }
             }}
             rows={3}
             placeholder="随手记一两句进展、备注或小结… 点右上角「⤢ 专注」开启完整笔记模式"
-            className={`w-full bg-transparent outline-none text-[0.75rem] leading-relaxed placeholder:opacity-45 fine-scroll ${
-              variant === "popover" ? "flex-1 min-h-0 resize-none" : "resize-y"
+            className={`w-full bg-transparent outline-none text-[0.75rem] leading-relaxed placeholder:opacity-45 fine-scroll overscroll-contain ${
+              variant === "popover" ? "flex-1 min-h-0 resize-none overflow-y-auto" : "resize-y"
             }`}
           />
           {logs.length > 0 && (
@@ -547,7 +670,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
               </button>
             </div>
           )}
-          <div className="space-y-1 max-h-40 overflow-y-auto fine-scroll">
+          <div className={`space-y-1 overflow-y-auto fine-scroll overscroll-contain ${variant === "popover" ? "flex-1 min-h-0" : "max-h-40"}`}>
             {logs.length === 0 ? (
               <div className="text-[0.6875rem] opacity-45 py-1">还没有随记，在下方输入内容按回车即可带时间戳追加…</div>
             ) : (
@@ -585,14 +708,25 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
               ref={logInputRef}
               type="text"
               value={draftLog}
-              onChange={(e) => setDraftLog(e.target.value)}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                isComposingRef.current = false;
+                lastTypedAtRef.current = Date.now();
+              }}
+              onChange={(e) => {
+                lastTypedAtRef.current = Date.now();
+                setDraftLog(e.target.value);
+              }}
               onKeyDown={(e) => {
+                lastTypedAtRef.current = Date.now();
                 if (e.key === "Enter") {
                   e.preventDefault();
                   handleAddLog();
                 } else if (e.key === "Escape") {
                   e.stopPropagation();
-                  onClose();
+                  triggerClose();
                 }
               }}
               placeholder="记一句进展或备注，回车带时间戳追加…"
@@ -674,16 +808,41 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
     window.addEventListener("pointerup", onUp);
   };
 
+  const handlePopoverWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const target = e.target as HTMLElement | null;
+    const scroller =
+      (target?.closest("textarea, .overscroll-contain") as HTMLElement | null) ||
+      textareaRef.current;
+    if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 1) {
+      e.preventDefault();
+      return;
+    }
+    const atTop = scroller.scrollTop <= 0 && e.deltaY < 0;
+    const atBottom =
+      scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1 && e.deltaY > 0;
+    if (atTop || atBottom) {
+      e.preventDefault();
+    }
+  };
+
   if (variant === "popover") {
     if (!popoverPos) return null;
     return createPortal(
       <div
-        className="fixed z-[88] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] rounded-xl shadow-2xl"
+        ref={portalRef}
+        onMouseEnter={cancelLeaveTimer}
+        onMouseLeave={scheduleAutoCloseOnLeave}
+        onWheel={handlePopoverWheel}
+        className={`fixed z-[88] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] rounded-xl shadow-2xl overscroll-contain ${
+          isClosing ? "fn-memo-pop-exit" : "fn-memo-pop-enter"
+        }`}
         style={{
           left: `${popoverPos.left}px`,
           top: `${popoverPos.top}px`,
           width: `${popoverSize.width}px`,
-          height: `${popoverSize.height}px`
+          height: `${popoverSize.height}px`,
+          transformOrigin: popoverPos.origin
         }}
       >
         <div className="w-full h-full relative flex flex-col">

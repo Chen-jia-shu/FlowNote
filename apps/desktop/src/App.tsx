@@ -235,11 +235,23 @@ import {
 } from "./components/LineMemoControls";
 import { SmoothCaretController } from "./components/SmoothCaret";
 import { SnippetClipboardPanel, useLastEditableInserter } from "./components/SnippetClipboardPanel";
+import { InspirationPoolPanel } from "./components/InspirationPoolPanel";
+import { InspirationReminderModal } from "./components/InspirationReminderModal";
+import {
+  computeInspirationDigest,
+  evaluateDailyInspirationTrigger,
+  findNewlyDueInspirationItems
+} from "./inspirationUtils";
 import { buildOutlineBreadcrumb } from "./lineMemoUtils";
 import {
   getAppVersion,
+  listenFocusProject,
   listenInsertSnippetText,
-  openSnippetsWindow
+  listenInspirationChanges,
+  loadInspirationPool,
+  openInspirationWindow,
+  openSnippetsWindow,
+  saveInspirationPool
 } from "./storage";
 import { ScopedUndoManager } from "./undoHistory";
 import { UndoRedoToolbar } from "./components/UndoRedoToolbar";
@@ -255,6 +267,15 @@ export default function App() {
   const [selectedDailyNoteYmd, setSelectedDailyNoteYmd] = useState(() => getTodayYMD());
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [pendingSnippetDraft, setPendingSnippetDraft] = useState<string | null>(null);
+  const [inspirationItems, setInspirationItems] = useState<import("./types").InspirationItem[]>([]);
+  const inspirationItemsRef = useRef<import("./types").InspirationItem[]>(inspirationItems);
+  inspirationItemsRef.current = inspirationItems;
+  const [inspirationLoaded, setInspirationLoaded] = useState(false);
+  const [inspirationOpen, setInspirationOpen] = useState(false);
+  const [pendingInspirationDraft, setPendingInspirationDraft] = useState<string | null>(null);
+  const [inspirationReminderReason, setInspirationReminderReason] = useState<
+    "first_open" | "fixed_time" | "due" | "manual" | null
+  >(null);
   const [updatePromptDismissed, setUpdatePromptDismissed] = useState(false);
   const [whatsNewVersion, setWhatsNewVersion] = useState<string | null>(null);
   const weeklyUndoMgrRef = useRef<ScopedUndoManager | null>(null);
@@ -273,6 +294,21 @@ export default function App() {
       if (draftText) setPendingSnippetDraft(draftText);
       setSnippetsOpen((v) => (draftText ? true : !v));
     }
+  }, []);
+
+  const openInspiration = useCallback((draftText?: string | null) => {
+    if (isTauriRuntime()) {
+      void openInspirationWindow(draftText);
+    } else {
+      if (draftText) setPendingInspirationDraft(draftText);
+      setInspirationOpen((v) => (draftText ? true : !v));
+    }
+  }, []);
+
+  const updateInspirationItems = useCallback((next: import("./types").InspirationItem[]) => {
+    inspirationItemsRef.current = next;
+    setInspirationItems(next);
+    void saveInspirationPool(next);
   }, []);
   const [isMaximized, setIsMaximized] = useState(false);
   const [winMorphClass, setWinMorphClass] = useState<string>("");
@@ -490,16 +526,56 @@ export default function App() {
     };
   }, []);
 
-  // Global Alt+Shift+C shortcut for Quick Snippets & Clipboard manager
+  // Global Alt+Shift+C (Clipboard) & Alt+Shift+I (Inspiration Pool) shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey && e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
         openSnippets();
+      } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        openInspiration();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, [openSnippets, openInspiration]);
+
+  // Load Inspiration Pool & subscribe to cross-window changes + focus-project jumps
+  useEffect(() => {
+    let active = true;
+    loadInspirationPool().then((list) => {
+      if (!active) return;
+      inspirationItemsRef.current = list;
+      setInspirationItems(list);
+      setInspirationLoaded(true);
+    });
+    let unlistenInsp: (() => void) | null = null;
+    let unlistenFocus: (() => void) | null = null;
+    listenInspirationChanges((list) => {
+      inspirationItemsRef.current = list;
+      setInspirationItems(list);
+    }).then((fn) => {
+      unlistenInsp = fn;
+    });
+    listenFocusProject(({ projectId, lineId }) => {
+      if (!projectId) return;
+      setActivePageTab(projectId);
+      if (lineId) {
+        setProjectJumpSignal((prev) => ({
+          projectId,
+          lineId,
+          seq: (prev?.seq ?? 0) + 1
+        }));
+      }
+    }).then((fn) => {
+      unlistenFocus = fn;
+    });
+    return () => {
+      active = false;
+      unlistenInsp?.();
+      unlistenFocus?.();
+    };
   }, []);
 
   const allFonts = useMemo(() => [...userFonts, ...BUILTIN_FONTS], [userFonts]);
@@ -919,6 +995,48 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const inspirationDigest = useMemo(
+    () => computeInspirationDigest(inspirationItems, projects),
+    [inspirationItems, projects]
+  );
+
+  useEffect(() => {
+    if (!loaded || !inspirationLoaded) return;
+    const runCheck = () => {
+      const now = new Date();
+      const today = getTodayYMD();
+      const currentItems = inspirationItemsRef.current;
+      const digest = computeInspirationDigest(currentItems, projects, now);
+
+      const newlyDue = findNewlyDueInspirationItems(currentItems, now);
+      if (newlyDue.length > 0) {
+        const dueIdSet = new Set(newlyDue.map((x) => x.id));
+        const stamped = currentItems.map((it) =>
+          dueIdSet.has(it.id) ? { ...it, remindedAt: it.remindAt } : it
+        );
+        updateInspirationItems(stamped);
+        setInspirationReminderReason("due");
+        return;
+      }
+
+      const trigger = evaluateDailyInspirationTrigger(settingsRef.current, digest, now);
+      if (trigger === "first_open") {
+        updateSettings({ inspirationLastDailyDigestDate: today });
+        setInspirationReminderReason("first_open");
+      } else if (trigger === "fixed_time") {
+        updateSettings({ inspirationLastFixedDigestDate: today });
+        setInspirationReminderReason("fixed_time");
+      }
+    };
+
+    const initialTimer = window.setTimeout(runCheck, 1600);
+    const intervalId = window.setInterval(runCheck, 30_000);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [loaded, inspirationLoaded, projects, updateInspirationItems, updateSettings]);
 
   // Track window width for 3-tier responsive header collapsing (wide / standard / narrow)
   useEffect(() => {
@@ -5006,6 +5124,8 @@ export default function App() {
                 popoverAlign="left"
                 accentColor={settings.headerColor}
                 bgIsLight={bgIsLight}
+                autoCloseOnLeave={settings.memoPopoverAutoClose !== false}
+                autoCloseDelayMs={settings.memoPopoverAutoCloseMs ?? 2500}
                 onUpdateMemo={(patch: LineMemoPatch) =>
                   mutateDay(ymd, (prev) =>
                     prev.map((l) => (l.id === line.id ? { ...l, ...patch } : l))
@@ -5247,6 +5367,26 @@ export default function App() {
                 style={snippetsOpen ? { backgroundColor: tokens.accentSoft, color: tokens.accent } : undefined}
               >
                 <ClipboardIcon size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => openInspiration()}
+                title={`灵感池 Inspiration Pool (Alt+Shift+I，独立悬浮窗可跨屏${inspirationDigest.totalActiveCount > 0 ? ` · ${inspirationDigest.totalActiveCount} 项待关注` : ""})`}
+                className="icon-btn relative w-7 h-7"
+                style={inspirationOpen ? { backgroundColor: tokens.accentSoft, color: tokens.accent } : undefined}
+              >
+                <span className="text-[0.875rem] leading-none">✦</span>
+                {inspirationDigest.totalActiveCount > 0 && (
+                  <span
+                    className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-1 rounded-full text-[0.55rem] font-bold leading-[14px] text-white text-center tabular-nums"
+                    style={{
+                      backgroundColor:
+                        inspirationDigest.dueItems.length > 0 ? "#d98218" : settings.headerColor
+                    }}
+                  >
+                    {inspirationDigest.totalActiveCount > 99 ? "99+" : inspirationDigest.totalActiveCount}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -5613,7 +5753,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setPopover(null);
-                setSnippetsOpen((v) => !v);
+                openSnippets();
               }}
               className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
             >
@@ -5622,6 +5762,29 @@ export default function App() {
                 <span>常用片段与剪贴板</span>
               </span>
               <span className="text-[0.625rem] opacity-50">Alt+Shift+C</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPopover(null);
+                openInspiration();
+              }}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-current/8 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="inline-flex items-center gap-2">
+                <span className="text-[0.8rem] opacity-80">✦</span>
+                <span>灵感池 Inspiration Pool</span>
+                {inspirationDigest.totalActiveCount > 0 && (
+                  <span
+                    className="text-[0.58rem] px-1.5 rounded-full text-white font-semibold tabular-nums"
+                    style={{ backgroundColor: settings.headerColor }}
+                  >
+                    {inspirationDigest.totalActiveCount}
+                  </span>
+                )}
+              </span>
+              <span className="text-[0.625rem] opacity-50">Alt+Shift+I</span>
             </button>
 
             <button
@@ -7985,6 +8148,83 @@ ${md}` : md;
         }}
         pendingDraftText={pendingSnippetDraft}
         onClearPendingDraft={() => setPendingSnippetDraft(null)}
+      />
+
+      <InspirationPoolPanel
+        open={inspirationOpen}
+        items={inspirationItems}
+        projects={sortedProjects}
+        accentColor={settings.headerColor}
+        bgIsLight={bgIsLight}
+        initialDraft={pendingInspirationDraft}
+        onConsumeInitialDraft={() => setPendingInspirationDraft(null)}
+        onChangeItems={updateInspirationItems}
+        onMutateProject={(pid, updater) => mutateProject(pid, updater)}
+        onCreateProject={(proj) => {
+          setProjects((prev) => ({ ...prev, [proj.id]: proj }));
+          scheduleProjectSave(proj);
+        }}
+        onJumpToProject={(pid, lineId) => {
+          setInspirationOpen(false);
+          setActivePageTab(pid);
+          if (lineId) {
+            setProjectJumpSignal((prev) => ({
+              projectId: pid,
+              lineId,
+              seq: (prev?.seq ?? 0) + 1
+            }));
+          }
+        }}
+        onClose={() => setInspirationOpen(false)}
+      />
+
+      <InspirationReminderModal
+        open={inspirationReminderReason !== null}
+        reason={inspirationReminderReason || "first_open"}
+        digest={inspirationDigest}
+        reminderMode={settings.inspirationReminderMode || "first_open"}
+        reminderTime={settings.inspirationReminderTime || "09:30"}
+        accentColor={settings.headerColor}
+        bgIsLight={bgIsLight}
+        onSnoozeItem={(id, remindAt) => {
+          const stamp = nowProjectStamp();
+          updateInspirationItems(
+            inspirationItems.map((it) =>
+              it.id === id
+                ? { ...it, status: "snoozed", remindAt, remindedAt: undefined, updatedAt: stamp }
+                : it
+            )
+          );
+        }}
+        onDismissTracking={(id) => {
+          const stamp = nowProjectStamp();
+          updateInspirationItems(
+            inspirationItems.map((it) =>
+              it.id === id ? { ...it, trackingDismissed: true, updatedAt: stamp } : it
+            )
+          );
+        }}
+        onMarkDone={(id) => {
+          const stamp = nowProjectStamp();
+          updateInspirationItems(
+            inspirationItems.map((it) =>
+              it.id === id ? { ...it, status: "done", remindAt: undefined, updatedAt: stamp } : it
+            )
+          );
+        }}
+        onJumpToProject={(pid, lineId) => {
+          setActivePageTab(pid);
+          if (lineId) {
+            setProjectJumpSignal((prev) => ({
+              projectId: pid,
+              lineId,
+              seq: (prev?.seq ?? 0) + 1
+            }));
+          }
+        }}
+        onOpenPool={() => openInspiration()}
+        onChangeReminderConfig={(patch) => updateSettings(patch)}
+        onClose={() => setInspirationReminderReason(null)}
       />
 
       {availableUpdate &&

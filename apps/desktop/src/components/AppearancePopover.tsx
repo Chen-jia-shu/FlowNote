@@ -96,7 +96,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.8.8");
+  const [appVersion, setAppVersion] = useState<string>("2.9.0");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -1116,6 +1116,72 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       />
                       <span>周视图栏宽较窄，默认单独使用悬浮便签</span>
                     </label>
+                    <div className="pt-1.5 space-y-1">
+                      <label className="flex items-center gap-1.5 cursor-pointer select-none text-[0.65625rem] opacity-90">
+                        <input
+                          type="checkbox"
+                          checked={settings.memoPopoverAutoClose !== false}
+                          onChange={(e) => onUpdate({ memoPopoverAutoClose: e.target.checked })}
+                          className="accent-current"
+                        />
+                        <span>鼠标离开随记浮窗后自动 Q 弹收起（输入期间暂停计时）</span>
+                      </label>
+                      {settings.memoPopoverAutoClose !== false && (
+                        <div className="flex items-center gap-1.5 pl-4 text-[0.625rem]">
+                          <span className="ap-muted">离开延迟：</span>
+                          {[
+                            { ms: 1500, label: "1.5 秒" },
+                            { ms: 2500, label: "2.5 秒" },
+                            { ms: 4000, label: "4 秒" }
+                          ].map((opt) => (
+                            <button
+                              key={opt.ms}
+                              type="button"
+                              onClick={() => onUpdate({ memoPopoverAutoCloseMs: opt.ms })}
+                              className={`${btn((settings.memoPopoverAutoCloseMs ?? 2500) === opt.ms)} px-2 py-0.5 rounded-md cursor-pointer`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="pt-2 mt-1 border-t border-current/10 space-y-1.5">
+                      <div className="text-[0.65625rem] ap-muted">✦ 灵感池（Inspiration Pool）每日提醒策略</div>
+                      <div className="grid grid-cols-2 gap-1.5 text-[0.625rem]">
+                        {(
+                          [
+                            { id: "first_open", label: "每日首次打开提醒" },
+                            { id: "fixed_time", label: "每日固定时间提醒" },
+                            { id: "both", label: "首次 + 定时双提醒" },
+                            { id: "off", label: "关闭每日汇总弹窗" }
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onUpdate({ inspirationReminderMode: opt.id })}
+                            className={`${btn((settings.inspirationReminderMode || "first_open") === opt.id)} py-1 px-2 rounded-md cursor-pointer`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      {((settings.inspirationReminderMode || "first_open") === "fixed_time" ||
+                        settings.inspirationReminderMode === "both") && (
+                        <div className="flex items-center gap-2 text-[0.65625rem] pt-0.5">
+                          <span className="ap-muted">每日提醒时刻：</span>
+                          <input
+                            type="time"
+                            value={settings.inspirationReminderTime || "09:30"}
+                            onChange={(e) =>
+                              onUpdate({ inspirationReminderTime: e.target.value || "09:30" })
+                            }
+                            className="px-2 py-0.5 rounded-md border border-current/20 bg-transparent text-[0.6875rem] font-mono-code outline-none"
+                          />
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   <div className="space-y-1">

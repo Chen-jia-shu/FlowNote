@@ -307,6 +307,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [editRunSummary, setEditRunSummary] = useState("");
   const [editRunTime, setEditRunTime] = useState("");
   const [confirmDeleteRunKey, setConfirmDeleteRunKey] = useState<string | null>(null);
+  const [openProjectMenuSignal, setOpenProjectMenuSignal] = useState(0);
   const [radialAnchor, setRadialAnchor] = useState<RadialStatusAnchor | null>(null);
   const [radialClosing, setRadialClosing] = useState(false);
   const radialOpenTimerRef = useRef<number | null>(null);
@@ -4326,6 +4327,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       popoverAlign="right"
                       accentColor={settings.headerColor}
                       bgIsLight={bgIsLight}
+                      autoCloseOnLeave={settings.memoPopoverAutoClose !== false}
+                      autoCloseDelayMs={settings.memoPopoverAutoCloseMs ?? 2500}
                       onUpdateMemo={(patch) => updateLineMemo(line.id, patch)}
                       onOpenFocus={(logId) => {
                         setActivePopoverMemoId(null);
@@ -4914,6 +4917,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             excludeProjectId={project.id}
             keepOriginal={effectiveKeepOriginal}
             onToggleKeepOriginal={handleToggleKeepOriginal}
+            openProjectMenuSignal={openProjectMenuSignal}
             onSendToDate={
               onTransferToDate
                 ? (targetYmd, keepOrig) => {
@@ -5026,6 +5030,22 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 id: "select-subtrees",
                 label: `选中含子项（共 ${rowContextMenu.expandedIds.length} 条）`,
                 onClick: () => setSelectedIds(rowContextMenu.expandedIds)
+              });
+            }
+            if (onTransferToProject) {
+              const idsToMove = hasExtraChildren
+                ? rowContextMenu.expandedIds
+                : rowContextMenu.targetIds;
+              menuItems.push({
+                id: "transfer-to-project",
+                label:
+                  idsToMove.length > 1
+                    ? `↗ 转移 / 复制到其他长任务…（共 ${idsToMove.length} 条）`
+                    : "↗ 转移 / 复制到其他长任务…",
+                onClick: () => {
+                  setSelectedIds(idsToMove);
+                  setOpenProjectMenuSignal((n) => n + 1);
+                }
               });
             }
             const convertibleIds = targetLines.filter((l) => l.type !== "image").map((l) => l.id);

@@ -271,17 +271,35 @@ export const RadialStatusPicker: React.FC<RadialStatusPickerProps> = ({
     11
   );
 
-  // Seamless invisible hover corridor across inner gap & inter-petal gaps (starts at r=10 so center click hits anchor)
-  const corridorPath = buildRoundedWedgePath(
+  // Outer seamless hover corridor covering all petals & inter-petal gaps without blocking the left fold chevron
+  const outerCorridorPath = buildRoundedWedgePath(
     cx,
     cy,
-    10,
+    rIn - 3,
     rOut + 12,
     totalStart - 12,
     totalStart + totalSpan + 12,
     4,
     2
   );
+  // Inner hover bridges from checkbox -> inner arc, leaving the 152°..208° left chevron zone 100% clickable
+  const innerBridgePaths: string[] = openRight
+    ? [
+        buildRoundedWedgePath(
+          cx,
+          cy,
+          10,
+          rIn + 2,
+          totalStart - 12,
+          totalStart + totalSpan + 12,
+          2,
+          1
+        )
+      ]
+    : [
+        buildRoundedWedgePath(cx, cy, 10, rIn + 2, totalStart - 12, 152, 2, 1),
+        buildRoundedWedgePath(cx, cy, 10, rIn + 2, 208, totalStart + totalSpan + 12, 2, 1)
+      ];
 
   const gradId = `fnPorcelain_${uid}`;
   const shadowId = `fnVelvetShadow_${uid}`;
@@ -341,7 +359,7 @@ export const RadialStatusPicker: React.FC<RadialStatusPickerProps> = ({
         </defs>
 
         <path
-          d={corridorPath}
+          d={outerCorridorPath}
           fill="transparent"
           style={{ pointerEvents: "auto" }}
           onMouseEnter={onKeepOpen}
@@ -351,6 +369,20 @@ export const RadialStatusPicker: React.FC<RadialStatusPickerProps> = ({
             e.stopPropagation();
           }}
         />
+        {innerBridgePaths.map((bp, bi) => (
+          <path
+            key={`bridge_${bi}`}
+            d={bp}
+            fill="transparent"
+            style={{ pointerEvents: "auto" }}
+            onMouseEnter={onKeepOpen}
+            onMouseLeave={onScheduleClose}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+          />
+        ))}
 
         <g style={{ pointerEvents: "auto" }}>
           {ordered.map((sid, idx) => {

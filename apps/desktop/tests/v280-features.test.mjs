@@ -22,6 +22,7 @@ const caretUtils = await server.ssrLoadModule("/src/caretUtils.ts");
 const taskStatusUtils = await server.ssrLoadModule("/src/taskStatusUtils.ts");
 const utils = await server.ssrLoadModule("/src/utils.ts");
 const projectUtils = await server.ssrLoadModule("/src/projectUtils.ts");
+const inspirationUtils = await server.ssrLoadModule("/src/inspirationUtils.ts");
 
 test("Multi-API memory: switching providers remembers each API key and never leaks keys across providers", () => {
   let state = {
@@ -595,6 +596,79 @@ test("v2.8.8: editing & deleting task status history records updates ledger and 
   assert.equal(delLast.remainingCount, 0);
   assert.equal(delLast.nextLedger.byLine["p1:l1"], undefined);
 });
+
+test("v2.9.0: Inspiration Pool digest tracks linked items until dismissed or target completed, and evaluates first_open/fixed_time triggers", () => {
+  const now = new Date(2026, 11, 21, 9, 45, 0); // 2026-12-21 09:45
+  const projectsById = {
+    p_open: {
+      id: "p_open",
+      title: "进行中长任务",
+      archived: false,
+      createdAt: "2026-12-20",
+      lines: [{ id: "l_open", type: "todo", done: false, html: "待办", indent: 0 }],
+      logs: []
+    },
+    p_done: {
+      id: "p_done",
+      title: "已完成长任务",
+      archived: false,
+      createdAt: "2026-12-20",
+      lines: [{ id: "l_done", type: "todo", done: true, taskStatus: "succeeded", html: "已完成", indent: 0 }],
+      logs: []
+    }
+  };
+
+  const items = [
+    { id: "i1", content: "到期备忘", status: "snoozed", remindAt: "2026-12-21 09:00", createdAt: "2026-12-20 10:00", updatedAt: "2026-12-20 10:00" },
+    { id: "i2", content: "未来备忘", status: "snoozed", remindAt: "2026-12-22 09:00", createdAt: "2026-12-20 10:00", updatedAt: "2026-12-20 10:00" },
+    { id: "i3", content: "未确认灵感", status: "inbox", createdAt: "2026-12-20 11:00", updatedAt: "2026-12-20 11:00" },
+    { id: "i4", content: "已归属未完成", status: "linked", targetProjectId: "p_open", targetLineId: "l_open", createdAt: "2026-12-20 12:00", updatedAt: "2026-12-20 12:00" },
+    { id: "i5", content: "已归属且目标完成", status: "linked", targetProjectId: "p_done", targetLineId: "l_done", createdAt: "2026-12-20 12:00", updatedAt: "2026-12-20 12:00" },
+    { id: "i6", content: "已归属且用户已知晓", status: "linked", targetProjectId: "p_open", targetLineId: "l_open", trackingDismissed: true, createdAt: "2026-12-20 12:00", updatedAt: "2026-12-20 12:00" }
+  ];
+
+  const digest = inspirationUtils.computeInspirationDigest(items, projectsById, now);
+  assert.equal(digest.dueItems.length, 1);
+  assert.equal(digest.dueItems[0].id, "i1");
+  assert.equal(digest.inboxItems.length, 1);
+  assert.equal(digest.inboxItems[0].id, "i3");
+  assert.equal(digest.trackedLinkedItems.length, 1);
+  assert.equal(digest.trackedLinkedItems[0].id, "i4");
+  assert.equal(digest.totalActiveCount, 3);
+
+  // Trigger evaluation: first_open fires once per day
+  assert.equal(
+    inspirationUtils.evaluateDailyInspirationTrigger({ inspirationReminderMode: "first_open" }, digest, now),
+    "first_open"
+  );
+  assert.equal(
+    inspirationUtils.evaluateDailyInspirationTrigger(
+      { inspirationReminderMode: "first_open", inspirationLastDailyDigestDate: "2026-12-21" },
+      digest,
+      now
+    ),
+    null
+  );
+
+  // Fixed time 09:30 fires at 09:45, does not fire for 10:00
+  assert.equal(
+    inspirationUtils.evaluateDailyInspirationTrigger(
+      { inspirationReminderMode: "fixed_time", inspirationReminderTime: "09:30" },
+      digest,
+      now
+    ),
+    "fixed_time"
+  );
+  assert.equal(
+    inspirationUtils.evaluateDailyInspirationTrigger(
+      { inspirationReminderMode: "fixed_time", inspirationReminderTime: "10:00" },
+      digest,
+      now
+    ),
+    null
+  );
+});
+
 
 
 

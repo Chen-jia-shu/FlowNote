@@ -1207,6 +1207,34 @@ fn save_snippets(
 }
 
 #[tauri::command]
+fn load_inspiration_pool(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let base_dir = current_base_dir(&state);
+    ensure_layout(&base_dir)?;
+    let path = base_dir.join(".flownote").join("inspiration-pool.json");
+    if !path.exists() {
+        return Ok(None);
+    }
+    fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_inspiration_pool(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    content: String,
+) -> Result<(), String> {
+    let base_dir = current_base_dir(&state);
+    ensure_layout(&base_dir)?;
+    if let Ok(mut writes) = state.recent_self_writes.lock() {
+        writes.insert("meta:inspiration".to_string(), Instant::now());
+    }
+    let path = base_dir.join(".flownote").join("inspiration-pool.json");
+    atomic_write_file(&path, &content)?;
+    let _ = app.emit("flownote://inspiration-changed", content);
+    Ok(())
+}
+
+#[tauri::command]
 fn load_task_runs(state: State<'_, AppState>) -> Result<Option<String>, String> {
     let base_dir = current_base_dir(&state);
     ensure_layout(&base_dir)?;
@@ -1561,7 +1589,7 @@ fn create_backup_snapshot(base_dir: &Path, manual: bool) -> Result<Option<Backup
     );
     let meta_dst = target.join(".flownote");
     let _ = fs::create_dir_all(&meta_dst);
-    for fname in ["footprints.json", "settings.json", "snippets.json", "task-runs.json"] {
+    for fname in ["footprints.json", "settings.json", "snippets.json", "inspiration-pool.json", "task-runs.json"] {
         let src_f = base_dir.join(".flownote").join(fname);
         if src_f.exists() && fs::copy(&src_f, meta_dst.join(fname)).is_ok() {
             file_count += 1;
@@ -1768,6 +1796,7 @@ fn migrate_data_dir_contents(old_dir: &Path, new_dir: &Path) -> Result<(), Strin
         "footprints.json",
         "settings.json",
         "snippets.json",
+        "inspiration-pool.json",
         "task-runs.json",
         "deletions.jsonl",
         "migrations.jsonl",
@@ -3791,6 +3820,94 @@ fn emit_insert_snippet_text(app: AppHandle, text: String) -> Result<(), String> 
 }
 
 #[tauri::command]
+async fn open_inspiration_window(
+    app: AppHandle,
+    draft_text: Option<String>,
+) -> Result<(), String> {
+    let label = "inspiration";
+    if let Some(win) = app.get_webview_window(label) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        if let Some(txt) = draft_text.filter(|s| !s.trim().is_empty()) {
+            let _ = app.emit("flownote://inspiration-draft", txt);
+        }
+        return Ok(());
+    }
+
+    let win = WebviewWindowBuilder::new(&app, label, WebviewUrl::App("index.html?window=inspiration".into()))
+        .title("FlowNote 灵感池 Inspiration Pool")
+        .inner_size(430.0, 590.0)
+        .min_inner_size(340.0, 400.0)
+        .resizable(true)
+        .maximizable(true)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .shadow(false)
+        .center()
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let app_handle = app.clone();
+    win.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            if let Some(w) = app_handle.get_webview_window("inspiration") {
+                let _ = w.hide();
+            }
+        }
+        WindowEvent::Resized(_) => {
+            if let Some(w) = app_handle.get_webview_window("inspiration") {
+                let maximized = w.is_maximized().unwrap_or(false);
+                let _ = app_handle.emit(
+                    "flownote://maximize-changed",
+                    MaximizeChangedPayload {
+                        label: "inspiration".to_string(),
+                        maximized,
+                    },
+                );
+            }
+        }
+        _ => {}
+    });
+
+    let _ = win.show();
+    let _ = win.set_focus();
+    if let Some(txt) = draft_text.filter(|s| !s.trim().is_empty()) {
+        let app_clone = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(320));
+            let _ = app_clone.emit("flownote://inspiration-draft", txt);
+        });
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn close_inspiration_window(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("inspiration") {
+        let _ = win.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn emit_focus_project(app: AppHandle, project_id: String, line_id: Option<String>) -> Result<(), String> {
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        let _ = main_win.set_focus();
+    }
+    let payload = serde_json::json!({
+        "projectId": project_id,
+        "lineId": line_id
+    });
+    app.emit("flownote://focus-project", payload)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn toggle_maximize_window(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -4209,13 +4326,14 @@ fn spawn_daily_file_watcher(
                         .and_then(|s| s.to_str())
                         .unwrap_or("");
 
-                    // External edit to .flownote/settings.json, snippets.json, or task-runs.json (e.g. MCP)
+                    // External edit to .flownote/settings.json, snippets.json, inspiration-pool.json, or task-runs.json (e.g. MCP)
                     if parent_name == ".flownote"
-                        && matches!(file_name, "settings.json" | "snippets.json" | "task-runs.json")
+                        && matches!(file_name, "settings.json" | "snippets.json" | "inspiration-pool.json" | "task-runs.json")
                     {
                         let (write_key, event_name) = match file_name {
                             "settings.json" => ("meta:settings", "flownote://settings-file-changed"),
                             "snippets.json" => ("meta:snippets", "flownote://snippets-changed"),
+                            "inspiration-pool.json" => ("meta:inspiration", "flownote://inspiration-changed"),
                             _ => ("meta:task-runs", "flownote://task-runs-changed"),
                         };
                         let is_self = recent_writes
@@ -4667,6 +4785,8 @@ pub fn run() {
             save_footprints,
             load_snippets,
             save_snippets,
+            load_inspiration_pool,
+            save_inspiration_pool,
             load_task_runs,
             save_task_runs,
             list_custom_fonts,
@@ -4700,6 +4820,9 @@ pub fn run() {
             open_snippets_window,
             close_snippets_window,
             emit_insert_snippet_text,
+            open_inspiration_window,
+            close_inspiration_window,
+            emit_focus_project,
             toggle_maximize_window,
             minimize_window,
             hide_to_tray,
