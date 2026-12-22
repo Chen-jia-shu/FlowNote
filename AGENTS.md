@@ -48,3 +48,14 @@ npm run test:all
 - **已完成待办样式**：禁止为已完成任务添加删除线（`line-through`）。
 - **后端窗口命令防呆**：`toggle_maximize_window`、`minimize_window`、`set_always_on_top` 等 Tauri 命令在未显式指定 `window_label` 时，必须默认作用于调用方窗口 `caller.label()`，禁止硬编码默认操作 `"main"`。
 - **数据安全**：任何新增持久化文件（如 `.flownote/*.json`）必须同步接入自动备份、数据目录迁移与外部文件监听（watcher）。
+
+---
+
+## 三、Agent 永久记忆维护规范（`docs/agent-memory/`）
+
+为避免跨会话失忆、偏好漂移与重复踩坑，仓库内设有 Agent 永久记忆库 [`docs/agent-memory/INDEX.md`](docs/agent-memory/INDEX.md)，由 Agent 自主整理与维护：
+
+1. **会话开始必读**：设计方案或修改代码前，先读取 `docs/agent-memory/INDEX.md`、`PREFERENCES.md`、`PITFALLS.md`，必要时查阅近期 `timeline/YYYY-MM-DD.md` 与 `ROADMAP.md`。
+2. **对话/迭代同步沉淀**：每次重要讨论、功能落地或发版后，按北京时间（UTC+08:00）更新对应的 `docs/agent-memory/timeline/YYYY-MM-DD.md` 并刷新 `INDEX.md` 时间线索引；若提炼出新偏好、新踩坑教训或新方案进展，同步更新 `PREFERENCES.md`、`PITFALLS.md` 或 `ROADMAP.md`。
+3. **提炼而非流水账**：记录「用户目标、选型理由、踩坑根因与防复发规则」，确保后续 Agent 在几秒内就能完整接续上下文。
+
