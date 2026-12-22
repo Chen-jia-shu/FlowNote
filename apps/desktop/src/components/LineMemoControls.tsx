@@ -52,6 +52,8 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
   const [hovered, setHovered] = useState(false);
   const [peekPos, setPeekPos] = useState<{ left: number; top: number } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
+  const openTimerRef = useRef<number | null>(null);
+  const leaveTimerRef = useRef<number | null>(null);
   const hasMemo = hasLineMemo(line);
   const preview = hasMemo ? getLineMemoPreviewText(line, contentStyle) : "";
   const fullMarkdown = hasMemo ? getLineMemoFullMarkdown(line) : "";
@@ -62,6 +64,63 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
     return renderResearchMarkdown(snippet, flowNoteDir);
   }, [hovered, isOpen, fullMarkdown, flowNoteDir]);
   const count = countLineMemoEntries(line, contentStyle);
+
+  const clearHoverTimers = () => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (leaveTimerRef.current !== null) {
+      window.clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => clearHoverTimers();
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      clearHoverTimers();
+      setHovered(false);
+    }
+  }, [isOpen]);
+
+  const handleBadgeEnter = () => {
+    if (isOpen) return;
+    if (leaveTimerRef.current !== null) {
+      window.clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+    if (hovered) return;
+    if (openTimerRef.current !== null) window.clearTimeout(openTimerRef.current);
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null;
+      setHovered(true);
+    }, 90);
+  };
+
+  const handleBadgeLeave = () => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
+    // Grace window allows moving pointer smoothly down into the peek card to auto-expand it
+    leaveTimerRef.current = window.setTimeout(() => {
+      leaveTimerRef.current = null;
+      setHovered(false);
+    }, 220);
+  };
+
+  const handlePeekCardEnter = () => {
+    clearHoverTimers();
+    setHovered(false);
+    if (!isOpen) {
+      onToggle();
+    }
+  };
 
   useLayoutEffect(() => {
     if (!hovered || isOpen || !btnRef.current) return;
@@ -99,8 +158,8 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
   return (
     <span
       className="relative inline-flex items-center font-ui select-none"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onMouseEnter={handleBadgeEnter}
+      onMouseLeave={handleBadgeLeave}
     >
       <button
         ref={btnRef}
@@ -109,10 +168,11 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
         onMouseDown={(e) => e.preventDefault()}
         onClick={(e) => {
           e.stopPropagation();
+          clearHoverTimers();
           setHovered(false);
           onToggle();
         }}
-        title="点击展开/收起本条随记"
+        title="悬停速览，移入卡片自动展开（也可点击切换）"
         className="inline-flex items-center gap-1 text-[0.65625rem] leading-none px-1.5 py-0.5 rounded-md border cursor-pointer transition-colors"
         style={{
           borderColor: hexToRgba(accentColor, isOpen ? 0.58 : 0.36),
@@ -127,7 +187,14 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
       {hovered && !isOpen && (renderedPeekHtml || preview) && peekPos &&
         createPortal(
           <div
-            className="pointer-events-none fixed z-[86] w-[20rem] max-w-[calc(100vw-20px)] max-h-[15rem] overflow-hidden rounded-xl border p-2.5 shadow-2xl text-[0.71875rem] leading-relaxed font-ui"
+            data-memo-peek-card="true"
+            onMouseEnter={handlePeekCardEnter}
+            onMouseLeave={handleBadgeLeave}
+            onClick={(e) => {
+              e.stopPropagation();
+              handlePeekCardEnter();
+            }}
+            className="fixed z-[86] w-[20rem] max-w-[calc(100vw-20px)] max-h-[15rem] overflow-hidden rounded-xl border p-2.5 shadow-2xl text-[0.71875rem] leading-relaxed font-ui cursor-pointer"
             style={{
               left: `${peekPos.left}px`,
               top: `${peekPos.top}px`,
@@ -141,7 +208,7 @@ export const LineMemoBadge: React.FC<LineMemoBadgeProps> = ({
               style={{ color: bgIsLight ? accentColor : undefined }}
             >
               <span>✎ 随记速览</span>
-              <span className="opacity-65">点击展开 · 可自由拖动</span>
+              <span className="opacity-65">移入自动展开 · 可自由拖动</span>
             </div>
             {renderedPeekHtml ? (
               <div

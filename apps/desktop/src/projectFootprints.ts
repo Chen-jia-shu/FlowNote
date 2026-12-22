@@ -272,11 +272,11 @@ export function recordProjectDiffFootprints(
         mutated = true;
       }
     } else if (existing) {
-      // If this entry was created solely by a cross-day doing text update and the user reverted
+      // If this entry was created solely by a text update and the user reverted
       // the text back to start-of-day `prevLeafText`, net-zero cancel cleanly!
       if (
-        existing.baselineState === "doing" &&
-        existing.state === "doing" &&
+        existing.baselineState === nextState &&
+        existing.state === nextState &&
         existing.prevLeafText !== undefined &&
         leafText === existing.prevLeafText
       ) {
@@ -284,7 +284,7 @@ export function recordProjectDiffFootprints(
         mutated = true;
         return;
       }
-      // Status unchanged, but refresh label if text or parent breadcrumb was refined
+      // Status unchanged, but refresh label/timestamp if text or parent breadcrumb was refined
       const nextIsReentered =
         typeof existing.isReentered === "boolean"
           ? existing.isReentered
@@ -292,9 +292,10 @@ export function recordProjectDiffFootprints(
       const needsMetaBackfill =
         (!existing.createdAt && Boolean(origCreatedAt)) ||
         (existing.isReentered === undefined && nextIsReentered);
+      const leafChanged = existing.leafText !== leafText;
       if (
         existing.label !== fullLabel ||
-        existing.leafText !== leafText ||
+        leafChanged ||
         existing.ancestorPath !== ancestorPath ||
         needsMetaBackfill
       ) {
@@ -302,29 +303,38 @@ export function recordProjectDiffFootprints(
           ...existing,
           label: fullLabel,
           leafText,
+          ...(leafChanged && existing.prevLeafText === undefined
+            ? { prevLeafText: existing.leafText }
+            : {}),
           ancestorPath,
+          ...(leafChanged ? { ts: nowStamp } : {}),
           ...(origCreatedAt ? { createdAt: origCreatedAt } : {}),
           ...(nextIsReentered ? { isReentered: true } : {}),
-          updatedAtMs: nowMs
+          updatedAtMs: nowMs,
+          seq: (existing.seq ?? 0) + 1
         };
         mutated = true;
       }
-    } else if (prevState === "doing" && nextState === "doing" && prevLine) {
-      // Cross-day progress text update on a task already in `doing` state (e.g. "排队中" -> "运行中"):
-      // preserve today's progress snapshot even though checkbox remained `doing [-]`!
+    } else if (prevState === nextState && prevLine) {
+      // Same-day or cross-day text revision without status toggle (e.g. "排队中" -> "运行中",
+      // or filling job IDs 109144-109147 on todo lines before marking doing):
+      // preserve today's revision snapshot while keeping non-doing todo items tagged `textEdited: true`
+      // so activity views don't falsely treat them as in-progress!
       const prevLeaf = cleanLineText(prevLine.html).replace(/^[•\-*\s]+/, "").trim();
       if (prevLeaf && leafText && prevLeaf !== leafText) {
         nextItems[line.id] = {
           lineId: line.id,
-          baselineState: "doing",
-          state: "doing",
+          baselineState: nextState,
+          state: nextState as FootprintCurrentState,
           label: fullLabel,
           leafText,
           prevLeafText: prevLeaf,
           ancestorPath,
           ts: nowStamp,
+          ...(nextState === "todo" ? { textEdited: true } : {}),
           ...(origCreatedAt ? { createdAt: origCreatedAt } : {}),
-          updatedAtMs: nowMs
+          updatedAtMs: nowMs,
+          seq: 1
         };
         mutated = true;
       }

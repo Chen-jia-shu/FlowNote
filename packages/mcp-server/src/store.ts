@@ -3,6 +3,32 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import { extractDatedNoteHeadings } from "./dateHeadingParser.js";
+import {
+  buildSubmissionKey,
+  computeRunDuration,
+  deduplicateLineRuns,
+  findMatchingSubmissionAttempt,
+  reconcileLineStatus,
+  resolveDayEndRunStatus,
+  type DeduplicatedJobRun,
+  type LineStatusReconciliation,
+  type RunDurationInfo,
+  type TaskRunStatusEvent
+} from "./taskRunReconciler.js";
+
+export type {
+  DeduplicatedJobRun,
+  LineStatusReconciliation,
+  RunDurationInfo,
+  TaskRunStatusEvent
+};
+export {
+  buildSubmissionKey,
+  computeRunDuration,
+  deduplicateLineRuns,
+  reconcileLineStatus,
+  resolveDayEndRunStatus
+};
 
 export type WeekMode = "rolling" | "natural";
 
@@ -21,6 +47,9 @@ export interface TaskRunAttempt {
   jobId?: string;
   scheduler?: string;
   cluster?: string;
+  arrayIndex?: string;
+  submissionKey?: string;
+  source?: "ui_click" | "mcp_receipt" | "manual_edit";
   startedAt?: string;
   endedAt?: string;
   occurredDate: string;
@@ -32,6 +61,8 @@ export interface TaskRunAttempt {
   continuedFromAttemptId?: string;
   sourceText?: string;
   idempotencyKey?: string;
+  statusHistory?: TaskRunStatusEvent[];
+  seq?: number;
   recordedAt: string;
   recordedAtMs: number;
 }
@@ -41,6 +72,7 @@ export interface TaskLineRevision {
   ts: string;
   text: string;
   recordedAtMs: number;
+  seq?: number;
 }
 
 export interface TaskLineRunRecord {
@@ -56,19 +88,37 @@ export interface TaskRunLedger {
   byLine: Record<string, TaskLineRunRecord>;
 }
 
+export type EventChangeReason =
+  | "today_new"
+  | "same_day_edit"
+  | "backfill"
+  | "historical_revision"
+  | "retracted";
+
 export interface DailyEventDelta {
   eventId: string;
+  /** Date-scoped globally unique event instance identifier (`${eventId}@${eventDate}`) */
+  eventInstanceId: string;
   version: number;
   changeType: "added" | "revised" | "retracted";
+  /** Explains why this date surfaced: new today, same-day edit, backfill of an earlier date, historical revision, or retracted */
+  changeReason: EventChangeReason;
   kind: "task" | "run" | "log" | "note_heading";
   projectId: string;
   lineId?: string;
   attemptId?: string;
   jobId?: string;
   state?: string;
+  textEdited?: boolean;
   eventDate: string;
+  /** Calendar date (YYYY-MM-DD) the work actually occurred */
+  occurredDate: string;
   occurredAt: string;
+  /** ISO timestamp when the change was recorded by user/MCP */
+  recordedAt: string;
+  /** ISO timestamp when the incremental scan detected this change */
   detectedAt: string;
+  seq?: number;
 }
 
 export interface TaskMigrationItem {
@@ -144,6 +194,7 @@ export interface ProjectDayFootprintSummary {
     state: "done" | "doing" | "todo";
     isNewlyAdded: boolean;
     isReentered?: boolean;
+    textEdited?: boolean;
     createdAt?: string;
     label: string;
     leafText?: string;
@@ -153,6 +204,16 @@ export interface ProjectDayFootprintSummary {
     tsSource?: FootprintTsSource;
     isFallbackTs?: boolean;
     runs?: TaskRunAttempt[];
+    deduplicatedRuns?: DeduplicatedJobRun[];
+    userChecked?: boolean;
+    runStatus?: TaskRunStatus;
+    artifactStatus?: TaskArtifactStatus;
+    succeededJobCount?: number;
+    statusConflict?: boolean;
+    reviewHint?: string;
+    durationKnown?: boolean;
+    durationMinutes?: number;
+    durationDisplay?: string;
   }>;
   logsToday: string[];
   noteUpdate?: { ts: string; heading?: string; source?: "event" | "dated_heading" };
@@ -193,8 +254,18 @@ export interface ChangedFileEntry {
   occurredAt?: string;
   /** ISO timestamp when this incremental change was detected by scan */
   detectedAt?: string;
-  /** Structured per-event deltas with stable eventId, version, and changeType for idempotent archival */
+  /** Structured per-event deltas with stable eventId, eventInstanceId, version, changeType, and changeReason for idempotent archival */
   events?: DailyEventDelta[];
+  /** Explicit project/line references affected on this daily entry */
+  affectedProjectRefs?: Array<{ projectId: string; lineIds: string[] }>;
+  /** Explicit edited lines (including text-only edits on non-active todo lines) for project entries */
+  editedLines?: Array<{
+    lineId: string;
+    state: "todo" | "doing" | "done";
+    textEdited?: boolean;
+    occurredAt: string;
+    text: string;
+  }>;
   sha256: string;
   bundleSha256: string;
   outlineCount?: number;
@@ -215,6 +286,9 @@ export interface ChangedFileEntry {
 
 export interface ChangesReport {
   since: string;
+  cursor?: string;
+  /** Opaque resumable cursor (`v1:<epochMs>:<seq>`) guaranteeing zero missed writes even within the same second */
+  nextCursor: string;
   includeArchived: boolean;
   items: ChangedFileEntry[];
   deletedItems: DeletedItemEntry[];
@@ -546,9 +620,14 @@ export class FlowNoteStore {
   public readonly assetIndexPath: string;
   public readonly footprintDigestIndexPath: string;
   public readonly taskRunsPath: string;
+  private readonly nowProvider?: () => Date;
 
-  constructor(baseDir: string = getDefaultFlowNoteDir()) {
+  constructor(
+    baseDir: string = getDefaultFlowNoteDir(),
+    opts?: { now?: () => Date }
+  ) {
     this.baseDir = path.resolve(baseDir);
+    this.nowProvider = opts?.now;
     this.dailyDir = path.join(this.baseDir, "daily");
     this.projectsDir = path.join(this.baseDir, "projects");
     this.assetsDir = path.join(this.baseDir, "assets");
@@ -561,6 +640,19 @@ export class FlowNoteStore {
     this.footprintDigestIndexPath = path.join(this.metaDir, "footprint-digest-index.json");
     this.taskRunsPath = path.join(this.metaDir, "task-runs.json");
     this.ensureDirs();
+  }
+
+  protected getNow(): Date {
+    return this.nowProvider ? this.nowProvider() : new Date();
+  }
+
+  private syncFileMtimeIfCustomClock(filePath: string, now: Date): void {
+    if (!this.nowProvider) return;
+    try {
+      fs.utimesSync(filePath, now, now);
+    } catch {
+      // ignore if file missing or read-only
+    }
   }
 
   private ensureDirs(): void {
@@ -900,6 +992,7 @@ export class FlowNoteStore {
 
   private loadFootprintDigestIndex(): {
     schemaVersion: number;
+    lastSeq: number;
     byProjectDate: Record<
       string,
       {
@@ -907,27 +1000,42 @@ export class FlowNoteStore {
         changedAtMs: number;
         maxStampMs: number;
         cleared?: boolean;
+        seq?: number;
         events?: Record<
           string,
           {
             factHash: string;
             version: number;
             changeType: "added" | "revised" | "retracted";
+            changeReason?: EventChangeReason;
             kind: "task" | "run" | "log" | "note_heading";
             lineId?: string;
             attemptId?: string;
             jobId?: string;
             state?: string;
+            textEdited?: boolean;
             occurredAt: string;
+            recordedAtMs?: number;
             detectedAtMs: number;
+            seq?: number;
           }
         >;
       }
     >;
     projectsSeen: Record<string, number>;
+    projectFileMeta: Record<string, { mtimeMs: number; sha256: string; seq: number }>;
+    dailyFileMeta: Record<string, { mtimeMs: number; sha256: string; seq: number }>;
     lineCreatedAt: Record<string, string>;
   } {
-    const empty = { schemaVersion: 3, byProjectDate: {}, projectsSeen: {}, lineCreatedAt: {} };
+    const empty = {
+      schemaVersion: 3,
+      lastSeq: 0,
+      byProjectDate: {},
+      projectsSeen: {},
+      projectFileMeta: {},
+      dailyFileMeta: {},
+      lineCreatedAt: {}
+    };
     if (!fs.existsSync(this.footprintDigestIndexPath)) return empty;
     try {
       const raw = fs.readFileSync(this.footprintDigestIndexPath, "utf8").trim();
@@ -938,20 +1046,15 @@ export class FlowNoteStore {
         parsed.lineCreatedAt && typeof parsed.lineCreatedAt === "object"
           ? parsed.lineCreatedAt
           : {};
-      // Schema v3 upgrades to strict dated-heading parsing (rejecting bare M.D chapter numbers)
-      // and parent-heading/order-independent per-event fact digests.
-      // When upgrading from schema < 3, re-seed project-date buckets cleanly as index correction
-      // so legacy false-positive dates (e.g. 3.1–4.4) are silently dropped without emitting user deletions.
       if (parsed.schemaVersion !== 3) {
         return {
-          schemaVersion: 3,
-          byProjectDate: {},
-          projectsSeen: {},
+          ...empty,
           lineCreatedAt: preservedCreatedAt
         };
       }
       return {
         schemaVersion: 3,
+        lastSeq: Number.isFinite(parsed.lastSeq) ? Number(parsed.lastSeq) : 0,
         byProjectDate:
           parsed.byProjectDate && typeof parsed.byProjectDate === "object"
             ? parsed.byProjectDate
@@ -959,6 +1062,14 @@ export class FlowNoteStore {
         projectsSeen:
           parsed.projectsSeen && typeof parsed.projectsSeen === "object"
             ? parsed.projectsSeen
+            : {},
+        projectFileMeta:
+          parsed.projectFileMeta && typeof parsed.projectFileMeta === "object"
+            ? parsed.projectFileMeta
+            : {},
+        dailyFileMeta:
+          parsed.dailyFileMeta && typeof parsed.dailyFileMeta === "object"
+            ? parsed.dailyFileMeta
             : {},
         lineCreatedAt: preservedCreatedAt
       };
@@ -969,8 +1080,11 @@ export class FlowNoteStore {
 
   private saveFootprintDigestIndex(index: {
     schemaVersion: number;
+    lastSeq?: number;
     byProjectDate: Record<string, any>;
     projectsSeen: Record<string, number>;
+    projectFileMeta?: Record<string, { mtimeMs: number; sha256: string; seq: number }>;
+    dailyFileMeta?: Record<string, { mtimeMs: number; sha256: string; seq: number }>;
     lineCreatedAt: Record<string, string>;
   }): void {
     try {
@@ -1027,12 +1141,88 @@ export class FlowNoteStore {
 
   public getProjectTaskRuns(projectIdOrKeyword: string): {
     projectId: string;
-    lines: TaskLineRunRecord[];
+    lines: Array<
+      TaskLineRunRecord & {
+        deduplicatedRuns: DeduplicatedJobRun[];
+        submissionCount: number;
+        succeededJobCount: number;
+        userChecked: boolean;
+        runStatus?: TaskRunStatus;
+        artifactStatus?: TaskArtifactStatus;
+        statusConflict: boolean;
+        reviewHint?: string;
+        durationKnown?: boolean;
+        durationMinutes?: number;
+        durationDisplay?: string;
+      }
+    >;
+    summary: {
+      totalSubmissions: number;
+      succeededJobCount: number;
+      rawAttemptCount: number;
+      duplicateRecordsCollapsed: number;
+      needsReviewCount: number;
+    };
   } {
-    const { id } = this.getProject(projectIdOrKeyword);
+    const { id, content } = this.getProject(projectIdOrKeyword);
     const ledger = this.loadTaskRunsLedger();
-    const lines = Object.values(ledger.byLine).filter((r) => r.projectId === id);
-    return { projectId: id, lines };
+
+    // Inspect live outline checkboxes & text so 3-way reconciliation (userChecked / runStatus / artifactStatus) is exact
+    const lineStateMap = new Map<string, { checked: boolean; text: string }>();
+    for (const rawLn of content.split(/\r?\n/)) {
+      const idM = rawLn.match(/<!--\s*id:([a-zA-Z0-9_-]+)\s*-->/);
+      if (!idM) continue;
+      const trimmed = rawLn.trimStart();
+      const boxM = trimmed.match(/^-\s*\[([ xX\-~])\]\s*/);
+      const checked = Boolean(boxM && boxM[1].toLowerCase() === "x");
+      const text = trimmed
+        .replace(/^-\s*(\[[ xX\-~]\]\s*)?/, "")
+        .replace(/^\d+\.\s+/, "")
+        .replace(/\s*<!--[^>]*-->/g, "")
+        .trim();
+      lineStateMap.set(idM[1].trim(), { checked, text });
+    }
+
+    let totalSubmissions = 0;
+    let totalSucceeded = 0;
+    let rawAttemptCount = 0;
+    let needsReviewCount = 0;
+
+    const lines = Object.values(ledger.byLine)
+      .filter((r) => r.projectId === id)
+      .map((rec) => {
+        const deduplicatedRuns = deduplicateLineRuns(rec.attempts || []);
+        const live = lineStateMap.get(rec.lineId);
+        const reconciled = reconcileLineStatus({
+          userChecked: live?.checked ?? false,
+          deduplicatedRuns,
+          leafText: live?.text
+        });
+        totalSubmissions += deduplicatedRuns.length;
+        totalSucceeded += reconciled.succeededJobCount;
+        rawAttemptCount += (rec.attempts || []).length;
+        if (reconciled.statusConflict || deduplicatedRuns.some((d) => d.needsReview)) {
+          needsReviewCount += 1;
+        }
+        return {
+          ...rec,
+          deduplicatedRuns,
+          submissionCount: deduplicatedRuns.length,
+          ...reconciled
+        };
+      });
+
+    return {
+      projectId: id,
+      lines,
+      summary: {
+        totalSubmissions,
+        succeededJobCount: totalSucceeded,
+        rawAttemptCount,
+        duplicateRecordsCollapsed: Math.max(0, rawAttemptCount - totalSubmissions),
+        needsReviewCount
+      }
+    };
   }
 
   private nearestExistingDirMtimeMs(relPath: string): number {
@@ -1174,8 +1364,9 @@ export class FlowNoteStore {
       leafText: string;
       ancestorPath?: string;
       createdAt?: string;
+      textEdited?: boolean;
     },
-    now: Date = new Date()
+    now: Date = this.getNow()
   ): void {
     const ymd = formatYMD(now);
     const nowMs = now.getTime();
@@ -1193,6 +1384,16 @@ export class FlowNoteStore {
     };
     const prevItem = existing.items?.[params.lineId];
     const baselineState = prevItem?.baselineState ?? params.baselineState;
+    const prevMaxSeq = Object.values<any>(existing.items || {}).reduce(
+      (acc, it) => (Number.isFinite(it?.seq) ? Math.max(acc, Number(it.seq)) : acc),
+      0
+    );
+    const nextSeq = Math.max(prevMaxSeq, Number(prevItem?.seq) || 0) + 1;
+    const effMs = Math.max(nowMs, Number(prevItem?.updatedAtMs) || 0);
+    const isTextEdited =
+      params.state === "todo"
+        ? Boolean(params.textEdited || prevItem?.textEdited)
+        : false;
 
     dayBucket[projectId] = {
       ...existing,
@@ -1204,18 +1405,21 @@ export class FlowNoteStore {
           lineId: params.lineId,
           baselineState,
           state: params.state,
+          ...(isTextEdited ? { textEdited: true } : {}),
           label,
           leafText: params.leafText,
           ...(params.ancestorPath ? { ancestorPath: params.ancestorPath } : {}),
           ts,
           ...(params.createdAt ? { createdAt: params.createdAt } : {}),
-          updatedAtMs: nowMs
+          updatedAtMs: effMs,
+          seq: nextSeq
         }
       },
-      updatedAtMs: nowMs
+      updatedAtMs: Math.max(effMs, Number(existing.updatedAtMs) || 0)
     };
     map[ymd] = dayBucket;
     this.atomicWrite(this.footprintsPath, JSON.stringify(map, null, 2));
+    this.syncFileMtimeIfCustomClock(this.footprintsPath, now);
   }
 
   public getDayProjectFootprints(date: string): ProjectDayFootprintSummary[] {
@@ -1347,11 +1551,67 @@ export class FlowNoteStore {
         return anc ? `${anc} › ${leaf}` : leaf;
       };
 
-      const getRunsForLineOnDate = (lineId: string): TaskRunAttempt[] => {
-        if (!lineId) return [];
+      const getDayRunInfo = (lineId: string) => {
+        if (!lineId) {
+          return {
+            finalStatus: undefined,
+            latestEventMs: 0,
+            latestSeq: 0,
+            dayAttempts: [] as TaskRunAttempt[],
+            dayDeduplicatedRuns: [] as DeduplicatedJobRun[]
+          };
+        }
         const rec = taskRunsLedger.byLine[`${id}:${lineId}`];
-        if (!rec?.attempts?.length) return [];
-        return rec.attempts.filter((a) => a.occurredDate === date);
+        if (!rec?.attempts?.length) {
+          return {
+            finalStatus: undefined,
+            latestEventMs: 0,
+            latestSeq: 0,
+            dayAttempts: [] as TaskRunAttempt[],
+            dayDeduplicatedRuns: [] as DeduplicatedJobRun[]
+          };
+        }
+        return resolveDayEndRunStatus(rec.attempts, date);
+      };
+
+      const buildItemRunExtras = (
+        userChecked: boolean,
+        dayRunInfo: ReturnType<typeof getDayRunInfo>,
+        leafText?: string
+      ) => {
+        if (dayRunInfo.dayAttempts.length === 0) {
+          if (!userChecked) return {};
+          const recon = reconcileLineStatus({
+            userChecked: true,
+            deduplicatedRuns: [],
+            leafText
+          });
+          return recon.statusConflict
+            ? {
+                userChecked: true,
+                statusConflict: true,
+                ...(recon.reviewHint ? { reviewHint: recon.reviewHint } : {})
+              }
+            : { userChecked: true };
+        }
+        const recon = reconcileLineStatus({
+          userChecked,
+          deduplicatedRuns: dayRunInfo.dayDeduplicatedRuns,
+          leafText
+        });
+        return {
+          runs: dayRunInfo.dayAttempts,
+          deduplicatedRuns: dayRunInfo.dayDeduplicatedRuns,
+          userChecked: recon.userChecked,
+          ...(recon.runStatus ? { runStatus: recon.runStatus } : {}),
+          ...(recon.artifactStatus ? { artifactStatus: recon.artifactStatus } : {}),
+          succeededJobCount: recon.succeededJobCount,
+          ...(recon.statusConflict ? { statusConflict: true } : {}),
+          ...(recon.reviewHint ? { reviewHint: recon.reviewHint } : {}),
+          ...(recon.durationKnown !== undefined ? { durationKnown: recon.durationKnown } : {}),
+          ...(recon.durationMinutes !== undefined ? { durationMinutes: recon.durationMinutes } : {}),
+          ...(recon.durationDisplay ? { durationDisplay: recon.durationDisplay } : {})
+        };
       };
 
       const persisted = dayBucket[id];
@@ -1398,13 +1658,30 @@ export class FlowNoteStore {
             typeof fp.isReentered === "boolean"
               ? fp.isReentered
               : Boolean(fp.baselineState === "absent" && createdYmd && createdYmd < date);
-          const dayRuns = getRunsForLineOnDate(lid);
+          const dayRunInfo = getDayRunInfo(lid);
+
+          let effectiveState: "done" | "doing" | "todo" =
+            fp.state === "done" ? "done" : fp.state === "doing" ? "doing" : "todo";
+          const fpUpdatedMs = Number.isFinite(fp.updatedAtMs) ? Number(fp.updatedAtMs) : 0;
+          // Reconcile same-minute / day-end resets (e.g. #612 running -> not_started at 16:47)
+          if (
+            dayRunInfo.finalStatus === "not_started" &&
+            effectiveState === "doing" &&
+            (fpUpdatedMs === 0 || dayRunInfo.latestEventMs >= fpUpdatedMs)
+          ) {
+            effectiveState = "todo";
+          }
+          const userChecked =
+            effectiveState === "done" ||
+            (rowIdx >= 0 && parsedRows[rowIdx].box === "x" && dayRunInfo.finalStatus !== "not_started");
+          const runExtras = buildItemRunExtras(userChecked, dayRunInfo, savedLeaf || snapshotLabel);
 
           items.push({
             lineId: lid,
-            state: fp.state === "done" ? "done" : fp.state === "doing" ? "doing" : "todo",
+            state: effectiveState,
             isNewlyAdded: fp.baselineState === "absent" && !isReentered,
             ...(isReentered ? { isReentered: true } : {}),
+            ...(fp.textEdited && effectiveState === "todo" ? { textEdited: true } : {}),
             ...(effectiveCreStamp ? { createdAt: effectiveCreStamp } : {}),
             label: snapshotLabel,
             ...(savedLeaf ? { leafText: savedLeaf } : {}),
@@ -1412,7 +1689,7 @@ export class FlowNoteStore {
             ...(currentLabel ? { currentLabel } : {}),
             ts: String(fp.ts || date),
             tsSource: "event",
-            ...(dayRuns.length > 0 ? { runs: dayRuns } : {})
+            ...runExtras
           });
         }
       }
@@ -1424,7 +1701,7 @@ export class FlowNoteStore {
         const label = historicalLeaf ? buildBreadcrumb(idx, historicalLeaf) : liveLabel;
         const anc = buildAncestorPath(idx);
         const currentLabel = historicalLeaf && liveLabel !== label ? liveLabel : undefined;
-        const dayRuns = getRunsForLineOnDate(row.lineId);
+        const dayRunInfo = getDayRunInfo(row.lineId);
 
         if (row.box === "x") {
           // Strict completion date check: if `doneStamp` exists, NEVER fall back to `updStamp`!
@@ -1434,6 +1711,7 @@ export class FlowNoteStore {
           if (matchedDone) {
             const hasExactDone = Boolean(row.doneStamp);
             if (row.lineId) coveredIds.add(row.lineId);
+            const runExtras = buildItemRunExtras(true, dayRunInfo, historicalLeaf || row.text);
             items.push({
               lineId: row.lineId,
               state: "done",
@@ -1445,7 +1723,7 @@ export class FlowNoteStore {
               ts: (row.doneStamp ? row.doneStamp : row.updStamp) || date,
               tsSource: hasExactDone ? "done" : "updated",
               ...(!hasExactDone ? { isFallbackTs: true } : {}),
-              ...(dayRuns.length > 0 ? { runs: dayRuns } : {})
+              ...runExtras
             });
           }
         } else if (row.box === "-" || row.box === "~") {
@@ -1457,9 +1735,12 @@ export class FlowNoteStore {
                 ? "updated"
                 : "created";
             if (row.lineId) coveredIds.add(row.lineId);
+            const effState: "doing" | "todo" =
+              dayRunInfo.finalStatus === "not_started" ? "todo" : "doing";
+            const runExtras = buildItemRunExtras(false, dayRunInfo, historicalLeaf || row.text);
             items.push({
               lineId: row.lineId,
-              state: "doing",
+              state: effState,
               isNewlyAdded: false,
               label,
               ...(historicalLeaf ? { leafText: historicalLeaf } : {}),
@@ -1468,11 +1749,12 @@ export class FlowNoteStore {
               ts: effDoingStamp || date,
               tsSource,
               ...(tsSource !== "doing" ? { isFallbackTs: true } : {}),
-              ...(dayRuns.length > 0 ? { runs: dayRuns } : {})
+              ...runExtras
             });
           }
         } else if (matchesStamp(row.creStamp) && !matchesStamp(meta.createdAt)) {
           if (row.lineId) coveredIds.add(row.lineId);
+          const runExtras = buildItemRunExtras(false, dayRunInfo, historicalLeaf || row.text);
           items.push({
             lineId: row.lineId,
             state: "todo",
@@ -1483,7 +1765,7 @@ export class FlowNoteStore {
             ...(currentLabel ? { currentLabel } : {}),
             ts: row.creStamp || date,
             tsSource: "created",
-            ...(dayRuns.length > 0 ? { runs: dayRuns } : {})
+            ...runExtras
           });
         }
       });
@@ -1492,8 +1774,8 @@ export class FlowNoteStore {
       // doing/done timestamp belongs to an earlier/later date (e.g. failure + resubmission on Dec 11).
       for (const rec of Object.values(taskRunsLedger.byLine)) {
         if (rec.projectId !== id || coveredIds.has(rec.lineId)) continue;
-        const dayRuns = rec.attempts.filter((a) => a.occurredDate === date);
-        if (dayRuns.length === 0) continue;
+        const dayRunInfo = resolveDayEndRunStatus(rec.attempts || [], date);
+        if (dayRunInfo.dayAttempts.length === 0) continue;
         coveredIds.add(rec.lineId);
         const rowIdx = parsedRows.findIndex((r) => r.lineId === rec.lineId);
         const historicalLeaf = this.resolveHistoricalLineText(taskRunsLedger, id, rec.lineId, date);
@@ -1503,14 +1785,25 @@ export class FlowNoteStore {
             ? historicalLeaf
               ? buildBreadcrumb(rowIdx, historicalLeaf)
               : liveLabel
-            : historicalLeaf || dayRuns[dayRuns.length - 1].sourceText || rec.lineId) || rec.lineId;
-        const latestRun = dayRuns[dayRuns.length - 1];
+            : historicalLeaf ||
+              dayRunInfo.dayAttempts[dayRunInfo.dayAttempts.length - 1].sourceText ||
+              rec.lineId) || rec.lineId;
+        const latestRun = dayRunInfo.dayAttempts[dayRunInfo.dayAttempts.length - 1];
+        const finalRunStatus = dayRunInfo.finalStatus ?? latestRun.status;
+        const liveChecked = rowIdx >= 0 && parsedRows[rowIdx].box === "x";
         const inferredState: "done" | "doing" | "todo" =
-          rowIdx >= 0 && parsedRows[rowIdx].box === "x"
-            ? "done"
-            : latestRun.status === "succeeded"
+          finalRunStatus === "not_started" || finalRunStatus === "canceled"
+            ? "todo"
+            : liveChecked
               ? "done"
-              : "doing";
+              : finalRunStatus === "succeeded"
+                ? "done"
+                : "doing";
+        const runExtras = buildItemRunExtras(
+          liveChecked,
+          dayRunInfo,
+          historicalLeaf || (rowIdx >= 0 ? parsedRows[rowIdx].text : label)
+        );
         items.push({
           lineId: rec.lineId,
           state: inferredState,
@@ -1519,7 +1812,7 @@ export class FlowNoteStore {
           ...(liveLabel && liveLabel !== label ? { currentLabel: liveLabel } : {}),
           ts: latestRun.startedAt || latestRun.endedAt || date,
           tsSource: "event",
-          runs: dayRuns
+          ...runExtras
         });
       }
 
@@ -1700,20 +1993,52 @@ export class FlowNoteStore {
 
   public getChangesReportSince(
     sinceIso: string,
-    opts?: { includeArchived?: boolean }
+    opts?: { includeArchived?: boolean; cursor?: string }
   ): ChangesReport {
     this.ensureDirs();
-    const sinceMs = Date.parse(sinceIso);
-    if (!Number.isFinite(sinceMs)) {
+    const parsedCursor = (() => {
+      const rawCur = (opts?.cursor || "").trim();
+      if (!rawCur) return null;
+      const m = rawCur.match(/^v1:(\d+):(\d+)$/);
+      if (!m) {
+        throw new Error(`Invalid cursor "${rawCur}". Expected format "v1:<epochMs>:<seq>".`);
+      }
+      return { ms: Number(m[1]), seq: Number(m[2]) };
+    })();
+
+    const rawSinceMs = sinceIso ? Date.parse(sinceIso) : parsedCursor ? parsedCursor.ms : NaN;
+    if (!Number.isFinite(rawSinceMs)) {
       throw new Error(`Invalid ISO timestamp "${sinceIso}". Expected e.g. "2026-11-25T00:00:00+08:00".`);
     }
+    const sinceMs = parsedCursor ? Math.max(rawSinceMs, parsedCursor.ms) : rawSinceMs;
     const sinceYmd = formatYMD(new Date(sinceMs));
-    const nowMs = Date.now();
+    const nowMs = this.getNow().getTime();
     const includeArchived = opts?.includeArchived ?? true;
     const allMigrations = this.getMigrations();
-    const migrationsSince = allMigrations.filter((m) => m.epochMs >= sinceMs);
-    const deletedItems = this.getDeletionsSince(sinceMs);
+    const migrationsSince = allMigrations.filter((m) =>
+      parsedCursor ? m.epochMs > parsedCursor.ms : m.epochMs >= sinceMs
+    );
+    const deletedItems = this.getDeletionsSince(parsedCursor ? parsedCursor.ms + 1 : sinceMs);
     const entries: ChangedFileEntry[] = [];
+
+    const passesWindow = (ms: number, seq?: number): boolean => {
+      if (!parsedCursor) return ms >= sinceMs;
+      if (seq !== undefined && seq > parsedCursor.seq) return true;
+      return ms > parsedCursor.ms;
+    };
+
+    const classifyEventChangeReason = (
+      changeType: "added" | "revised" | "retracted",
+      eventDate: string,
+      recordedAtMs: number
+    ): EventChangeReason => {
+      if (changeType === "retracted") return "retracted";
+      const recYmd = formatYMD(new Date(recordedAtMs));
+      if (changeType === "added") {
+        return recYmd > eventDate ? "backfill" : "today_new";
+      }
+      return recYmd > eventDate ? "historical_revision" : "same_day_edit";
+    };
 
     // Asset state ledger for detecting deleted/missing assets even when Markdown text wasn't edited
     const prevAssetIndex = this.loadAssetIndex();
@@ -1883,16 +2208,38 @@ export class FlowNoteStore {
 
     // Scan projects first so we also know if any modified project produced fallback footprints or backfilled old dates
     const taskRunsLedger = this.loadTaskRunsLedger();
-    const projectFootprintTouchedDates = new Map<string, number>();
+    const projectFootprintTouchedDates = new Map<string, { ms: number; seq: number }>();
     const projectFootprintEventDeltasByDate = new Map<string, DailyEventDelta[]>();
     const footprintClearedDates = new Set<string>();
     const EMPTY_FOOTPRINT_DIGEST = sha256Hex("__empty__");
     const prevDigestIndex = this.loadFootprintDigestIndex();
     const nextDigestIndex = {
       schemaVersion: 3,
+      lastSeq: prevDigestIndex.lastSeq || 0,
       byProjectDate: { ...prevDigestIndex.byProjectDate },
       projectsSeen: { ...prevDigestIndex.projectsSeen },
+      projectFileMeta: { ...prevDigestIndex.projectFileMeta },
+      dailyFileMeta: { ...prevDigestIndex.dailyFileMeta },
       lineCreatedAt: { ...prevDigestIndex.lineCreatedAt }
+    };
+    const allocSeq = (): number => {
+      nextDigestIndex.lastSeq += 1;
+      return nextDigestIndex.lastSeq;
+    };
+    let maxReturnedMs = parsedCursor ? parsedCursor.ms : 0;
+    const noteReturnedMs = (ms: number) => {
+      if (Number.isFinite(ms) && ms > maxReturnedMs) maxReturnedMs = ms;
+    };
+    const markTouchedDate = (d: string, ms: number, seq = 0) => {
+      const prev = projectFootprintTouchedDates.get(d);
+      if (!prev) {
+        projectFootprintTouchedDates.set(d, { ms, seq });
+      } else {
+        projectFootprintTouchedDates.set(d, {
+          ms: Math.max(prev.ms, ms),
+          seq: Math.max(prev.seq, seq)
+        });
+      }
     };
     let digestIndexDirty = false;
     // If migrating from an older index file (schema < 3), persist the upgraded schema v3 index cleanly
@@ -1936,6 +2283,22 @@ export class FlowNoteStore {
       const meta = parseProjectMetaFlags(raw);
       if (!includeArchived && meta.archived) continue;
 
+      const textSha = sha256Hex(raw);
+      const prevProjMeta = prevDigestIndex.projectFileMeta[id];
+      const projShaChanged = Boolean(prevProjMeta && prevProjMeta.sha256 !== textSha);
+      let projFileSeq = prevProjMeta?.seq ?? 0;
+      if (!prevProjMeta || projShaChanged || prevProjMeta.mtimeMs !== stat.mtimeMs) {
+        if (projShaChanged || (!prevProjMeta && stat.mtimeMs >= sinceMs)) {
+          projFileSeq = allocSeq();
+        }
+        nextDigestIndex.projectFileMeta[id] = {
+          mtimeMs: stat.mtimeMs,
+          sha256: textSha,
+          seq: projFileSeq
+        };
+        digestIndexDirty = true;
+      }
+
       const assetPaths = extractAssetPaths(raw, this.baseDir);
       const assets = assetPaths.map((p) => this.inspectAsset(p));
       const assetEval = evaluateAssets(assets, stat.mtimeMs);
@@ -1943,9 +2306,15 @@ export class FlowNoteStore {
         (m) => m.sourceKind === "project" && m.sourceId === id
       );
 
-      const contentChanged = stat.mtimeMs >= sinceMs;
-      const assetChanged = assetEval.modifiedChanged || assetEval.missingChanged;
-      const migrationChanged = projMigrations.some((m) => m.epochMs >= sinceMs);
+      const contentChanged = parsedCursor
+        ? projShaChanged || passesWindow(stat.mtimeMs, projFileSeq)
+        : stat.mtimeMs >= sinceMs;
+      const assetChanged = parsedCursor
+        ? (assetEval.modifiedChanged || assetEval.missingChanged) && assetEval.maxAssetMs > parsedCursor.ms
+        : assetEval.modifiedChanged || assetEval.missingChanged;
+      const migrationChanged = projMigrations.some((m) =>
+        parsedCursor ? m.epochMs > parsedCursor.ms : m.epochMs >= sinceMs
+      );
 
       const notesAnchorIdx = raw.indexOf("<!-- flownote:notes-start -->");
       const notesHdrMatch = raw.match(/\r?\n##\s+任务笔记(?:\r?\n|$)/);
@@ -1974,6 +2343,7 @@ export class FlowNoteStore {
         attemptId?: string;
         jobId?: string;
         state?: string;
+        textEdited?: boolean;
         occurredAt: string;
         factSig: string;
         factHash: string;
@@ -1995,7 +2365,7 @@ export class FlowNoteStore {
         const stampMs = this.parseFootprintStampMs(fullStamp, d);
         const hit =
           (contentChanged && (hhmm ? stampMs >= sinceMs : d > sinceYmd)) ||
-          Boolean(fact.recordedAtMs && fact.recordedAtMs >= sinceMs);
+          Boolean(fact.recordedAtMs && (parsedCursor ? fact.recordedAtMs > parsedCursor.ms : fact.recordedAtMs >= sinceMs));
         let bucket = dateBuckets.get(d);
         if (!bucket) {
           bucket = { facts: new Map(), maxStampMs: 0, stampHit: false };
@@ -2069,6 +2439,14 @@ export class FlowNoteStore {
       //    `get_changes_since.events` 1-to-1 with `get_day_full`!).
       const coveredFpLinesByDate = new Map<string, Set<string>>();
       const coveredFpNoteDates = new Set<string>();
+      const fpTextByDateLine = new Map<string, string>();
+      const projectEditedLinesInWindow: Array<{
+        lineId: string;
+        state: "todo" | "doing" | "done";
+        textEdited?: boolean;
+        occurredAt: string;
+        text: string;
+      }> = [];
       for (const [fpDate, dayProjMap] of Object.entries(fpMap)) {
         if (!DATE_RE.test(fpDate) || !dayProjMap || typeof dayProjMap !== "object") continue;
         const entry = dayProjMap[id];
@@ -2083,11 +2461,14 @@ export class FlowNoteStore {
             if (!fp || !fp.lineId) continue;
             const lid = String(fp.lineId);
             seenSet.add(lid);
-            const state = fp.state === "done" ? "done" : fp.state === "doing" ? "doing" : "todo";
+            const state: "todo" | "doing" | "done" =
+              fp.state === "done" ? "done" : fp.state === "doing" ? "doing" : "todo";
+            const isTextEdited = state === "todo" && Boolean(fp.textEdited);
             const rawTs = String(fp.ts || fpDate);
             const eff = extractStampYmdAndHm(rawTs);
             const occurredAt = eff?.normalized || rawTs;
             const snapLeaf = String(fp.leafText || fp.label || "").trim();
+            fpTextByDateLine.set(`${fpDate}:${lid}`, snapLeaf);
             const recMs = Number.isFinite(fp.updatedAtMs)
               ? Number(fp.updatedAtMs)
               : Number.isFinite(entry.updatedAtMs)
@@ -2098,9 +2479,10 @@ export class FlowNoteStore {
               kind: "task",
               lineId: lid,
               state,
+              ...(isTextEdited ? { textEdited: true } : {}),
               occurredAt,
               ...(recMs !== undefined ? { recordedAtMs: recMs } : {}),
-              factSig: `task|${lid}|${state}|${occurredAt}|${snapLeaf}`
+              factSig: `task|${lid}|${state}|${isTextEdited ? "edited|" : ""}${occurredAt}|${snapLeaf}`
             });
           }
         }
@@ -2247,50 +2629,76 @@ export class FlowNoteStore {
         const isColdStartBucket = !projectPreviouslySeen && !prev;
         let bucketChangedNow = false;
         let maxEventDetectedMs = 0;
+        let maxEventSeq = Number(prev?.seq) || 0;
 
         for (const ev of bucket.facts.values()) {
           const prevEv = prevEvents[ev.eventId];
           if (!prevEv) {
             const isFresh =
               !isColdStartBucket &&
-              (ev.recordedAtMs !== undefined ? ev.recordedAtMs >= sinceMs : contentChanged);
+              (ev.recordedAtMs !== undefined
+                ? parsedCursor
+                  ? ev.recordedAtMs >= parsedCursor.ms
+                  : ev.recordedAtMs >= sinceMs
+                : contentChanged);
             const detectedAtMs = isFresh
               ? Math.max(nowMs, stat.mtimeMs, ev.recordedAtMs ?? 0)
               : Math.max(ev.stampMs, ev.recordedAtMs ?? 0);
+            const recordedAtMs = ev.recordedAtMs ?? detectedAtMs;
+            const evChangeReason = classifyEventChangeReason("added", d, recordedAtMs);
+            const evSeq = isFresh ? allocSeq() : 0;
             nextEvents[ev.eventId] = {
               factHash: ev.factHash,
               version: 1,
               changeType: "added" as const,
+              changeReason: evChangeReason,
               kind: ev.kind,
               ...(ev.lineId ? { lineId: ev.lineId } : {}),
               ...(ev.attemptId ? { attemptId: ev.attemptId } : {}),
               ...(ev.jobId ? { jobId: ev.jobId } : {}),
               ...(ev.state ? { state: ev.state } : {}),
+              ...(ev.textEdited ? { textEdited: true } : {}),
               occurredAt: ev.occurredAt,
-              detectedAtMs
+              recordedAtMs,
+              detectedAtMs,
+              seq: evSeq
             };
             if (isFresh) bucketChangedNow = true;
             if (detectedAtMs > maxEventDetectedMs) maxEventDetectedMs = detectedAtMs;
+            if (evSeq > maxEventSeq) maxEventSeq = evSeq;
           } else if (prevEv.changeType === "retracted" || prevEv.factHash !== ev.factHash) {
             const detectedAtMs = Math.max(nowMs, stat.mtimeMs, ev.recordedAtMs ?? 0);
+            const recordedAtMs = ev.recordedAtMs ?? detectedAtMs;
+            const nextChangeType =
+              prevEv.changeType === "retracted" ? ("added" as const) : ("revised" as const);
+            const evChangeReason = classifyEventChangeReason(nextChangeType, d, recordedAtMs);
+            const evSeq = allocSeq();
             nextEvents[ev.eventId] = {
               factHash: ev.factHash,
               version: (Number(prevEv.version) || 1) + 1,
-              changeType: prevEv.changeType === "retracted" ? ("added" as const) : ("revised" as const),
+              changeType: nextChangeType,
+              changeReason: evChangeReason,
               kind: ev.kind,
               ...(ev.lineId ? { lineId: ev.lineId } : {}),
               ...(ev.attemptId ? { attemptId: ev.attemptId } : {}),
               ...(ev.jobId ? { jobId: ev.jobId } : {}),
               ...(ev.state ? { state: ev.state } : {}),
+              ...(ev.textEdited ? { textEdited: true } : {}),
               occurredAt: ev.occurredAt,
-              detectedAtMs
+              recordedAtMs,
+              detectedAtMs,
+              seq: evSeq
             };
             bucketChangedNow = true;
             if (detectedAtMs > maxEventDetectedMs) maxEventDetectedMs = detectedAtMs;
+            if (evSeq > maxEventSeq) maxEventSeq = evSeq;
           } else {
             nextEvents[ev.eventId] = prevEv;
             if (Number(prevEv.detectedAtMs) > maxEventDetectedMs) {
               maxEventDetectedMs = Number(prevEv.detectedAtMs);
+            }
+            if (Number(prevEv.seq) > maxEventSeq) {
+              maxEventSeq = Number(prevEv.seq);
             }
           }
         }
@@ -2303,61 +2711,62 @@ export class FlowNoteStore {
             if (Number(prevEv.detectedAtMs) > maxEventDetectedMs) {
               maxEventDetectedMs = Number(prevEv.detectedAtMs);
             }
+            if (Number(prevEv.seq) > maxEventSeq) {
+              maxEventSeq = Number(prevEv.seq);
+            }
           } else if (contentChanged) {
             const detectedAtMs = Math.max(nowMs, stat.mtimeMs);
+            const evSeq = allocSeq();
             nextEvents[prevEvId] = {
               ...prevEv,
               version: (Number(prevEv.version) || 1) + 1,
               changeType: "retracted" as const,
-              detectedAtMs
+              changeReason: "retracted" as const,
+              recordedAtMs: detectedAtMs,
+              detectedAtMs,
+              seq: evSeq
             };
             bucketChangedNow = true;
             if (detectedAtMs > maxEventDetectedMs) maxEventDetectedMs = detectedAtMs;
+            if (evSeq > maxEventSeq) maxEventSeq = evSeq;
           }
         }
 
         if (prev && !prev.cleared && prev.sha256 === digest && !bucketChangedNow) {
-          // Unchanged date bucket: emit ONLY if its previously recorded change/stamp is >= sinceMs
-          if (prev.changedAtMs >= sinceMs) {
-            projectFootprintTouchedDates.set(
-              d,
-              Math.max(projectFootprintTouchedDates.get(d) ?? 0, prev.changedAtMs)
-            );
-          } else if (bucket.stampHit) {
-            projectFootprintTouchedDates.set(
-              d,
-              Math.max(projectFootprintTouchedDates.get(d) ?? 0, bucket.maxStampMs)
-            );
+          // Unchanged date bucket: emit ONLY if its previously recorded change/stamp passes window/cursor
+          const prevSeq = Number(prev.seq) || maxEventSeq;
+          if (passesWindow(prev.changedAtMs, prevSeq)) {
+            markTouchedDate(d, prev.changedAtMs, prevSeq);
+          } else if (!parsedCursor && bucket.stampHit) {
+            markTouchedDate(d, bucket.maxStampMs, prevSeq);
           }
         } else if (prev && (prev.cleared || prev.sha256 !== digest || bucketChangedNow)) {
           const changedAtMs = Math.max(nowMs, stat.mtimeMs, maxEventDetectedMs);
+          const bucketSeq = maxEventSeq > 0 ? maxEventSeq : allocSeq();
           nextDigestIndex.byProjectDate[key] = {
             sha256: digest,
             changedAtMs,
             maxStampMs: bucket.maxStampMs,
+            seq: bucketSeq,
             events: nextEvents
           };
           digestIndexDirty = true;
-          if (changedAtMs >= sinceMs) {
-            projectFootprintTouchedDates.set(
-              d,
-              Math.max(projectFootprintTouchedDates.get(d) ?? 0, changedAtMs)
-            );
+          if (passesWindow(changedAtMs, bucketSeq)) {
+            markTouchedDate(d, changedAtMs, bucketSeq);
           }
         } else if (projectPreviouslySeen && (contentChanged || bucket.stampHit)) {
           const changedAtMs = Math.max(nowMs, stat.mtimeMs, maxEventDetectedMs);
+          const bucketSeq = maxEventSeq > 0 ? maxEventSeq : allocSeq();
           nextDigestIndex.byProjectDate[key] = {
             sha256: digest,
             changedAtMs,
             maxStampMs: bucket.maxStampMs,
+            seq: bucketSeq,
             events: nextEvents
           };
           digestIndexDirty = true;
-          if (changedAtMs >= sinceMs) {
-            projectFootprintTouchedDates.set(
-              d,
-              Math.max(projectFootprintTouchedDates.get(d) ?? 0, changedAtMs)
-            );
+          if (passesWindow(changedAtMs, bucketSeq)) {
+            markTouchedDate(d, changedAtMs, bucketSeq);
           }
         } else {
           // Cold start for this project: seed changedAtMs with actual stamp timestamp so historical dates never false-alarm
@@ -2365,35 +2774,63 @@ export class FlowNoteStore {
             sha256: digest,
             changedAtMs: bucket.maxStampMs,
             maxStampMs: bucket.maxStampMs,
+            seq: maxEventSeq,
             events: nextEvents
           };
           digestIndexDirty = true;
-          if (bucket.stampHit) {
-            projectFootprintTouchedDates.set(
-              d,
-              Math.max(projectFootprintTouchedDates.get(d) ?? 0, bucket.maxStampMs)
-            );
+          if (!parsedCursor && bucket.stampHit) {
+            markTouchedDate(d, bucket.maxStampMs, maxEventSeq);
           }
         }
 
-        // Collect all event deltas whose detectedAtMs >= sinceMs for this date
+        // Collect all event deltas passing the window/cursor for this date
         const activeEventsMap = nextDigestIndex.byProjectDate[key]?.events || nextEvents;
         for (const [evId, evMeta] of Object.entries(activeEventsMap)) {
-          if (Number(evMeta.detectedAtMs) >= sinceMs) {
+          const detMs = Number(evMeta.detectedAtMs) || 0;
+          const evSeq = Number(evMeta.seq) || 0;
+          if (passesWindow(detMs, evSeq)) {
+            const recMs = Number.isFinite(evMeta.recordedAtMs) ? Number(evMeta.recordedAtMs) : detMs;
+            const evReason: EventChangeReason =
+              evMeta.changeReason || classifyEventChangeReason(evMeta.changeType, d, recMs);
+            noteReturnedMs(detMs);
             pushDailyDelta(d, {
               eventId: evId,
+              eventInstanceId: `${evId}@${d}`,
               version: Number(evMeta.version) || 1,
               changeType: evMeta.changeType,
+              changeReason: evReason,
               kind: evMeta.kind,
               projectId: id,
               ...(evMeta.lineId ? { lineId: evMeta.lineId } : {}),
               ...(evMeta.attemptId ? { attemptId: evMeta.attemptId } : {}),
               ...(evMeta.jobId ? { jobId: evMeta.jobId } : {}),
               ...(evMeta.state ? { state: evMeta.state } : {}),
+              ...(evMeta.textEdited ? { textEdited: true } : {}),
               eventDate: d,
+              occurredDate: d,
               occurredAt: evMeta.occurredAt || d,
-              detectedAt: new Date(Number(evMeta.detectedAtMs)).toISOString()
+              recordedAt: new Date(recMs).toISOString(),
+              detectedAt: new Date(detMs).toISOString(),
+              ...(evSeq > 0 ? { seq: evSeq } : {})
             });
+            if (evMeta.kind === "task" && evMeta.lineId && evMeta.changeType !== "retracted") {
+              const rowMatch = parsedRows.find((r) => r.lineId === evMeta.lineId);
+              const lineText =
+                fpTextByDateLine.get(`${d}:${evMeta.lineId}`) || rowMatch?.text || "";
+              const lineState: "todo" | "doing" | "done" =
+                evMeta.state === "done"
+                  ? "done"
+                  : evMeta.state === "doing"
+                    ? "doing"
+                    : "todo";
+              projectEditedLinesInWindow.push({
+                lineId: evMeta.lineId,
+                state: lineState,
+                ...(evMeta.textEdited ? { textEdited: true } : {}),
+                occurredAt: evMeta.occurredAt || d,
+                text: lineText
+              });
+            }
           }
         }
       }
@@ -2407,17 +2844,19 @@ export class FlowNoteStore {
           if (dateBuckets.has(existingDate)) continue;
           const prevEntry = prevDigestIndex.byProjectDate[existingKey];
           if (prevEntry?.cleared) {
-            if (prevEntry.changedAtMs >= sinceMs) {
-              projectFootprintTouchedDates.set(
-                existingDate,
-                Math.max(projectFootprintTouchedDates.get(existingDate) ?? 0, prevEntry.changedAtMs)
-              );
+            const prevSeq = Number(prevEntry.seq) || 0;
+            if (passesWindow(prevEntry.changedAtMs, prevSeq)) {
+              markTouchedDate(existingDate, prevEntry.changedAtMs, prevSeq);
               footprintClearedDates.add(existingDate);
+              noteReturnedMs(prevEntry.changedAtMs);
               for (const [evId, evMeta] of Object.entries(prevEntry.events || {})) {
+                const evSeq = Number(evMeta.seq) || prevSeq;
                 pushDailyDelta(existingDate, {
                   eventId: evId,
+                  eventInstanceId: `${evId}@${existingDate}`,
                   version: Number(evMeta.version) || 1,
                   changeType: "retracted",
+                  changeReason: "retracted",
                   kind: evMeta.kind,
                   projectId: id,
                   ...(evMeta.lineId ? { lineId: evMeta.lineId } : {}),
@@ -2425,41 +2864,52 @@ export class FlowNoteStore {
                   ...(evMeta.jobId ? { jobId: evMeta.jobId } : {}),
                   ...(evMeta.state ? { state: evMeta.state } : {}),
                   eventDate: existingDate,
+                  occurredDate: existingDate,
                   occurredAt: evMeta.occurredAt || existingDate,
-                  detectedAt: new Date(prevEntry.changedAtMs).toISOString()
+                  recordedAt: new Date(prevEntry.changedAtMs).toISOString(),
+                  detectedAt: new Date(prevEntry.changedAtMs).toISOString(),
+                  ...(evSeq > 0 ? { seq: evSeq } : {})
                 });
               }
             }
           } else if (contentChanged) {
             const changedAtMs = Math.max(nowMs, stat.mtimeMs);
             const retractedEvents: Record<string, any> = {};
+            let maxRetSeq = 0;
             for (const [evId, evMeta] of Object.entries(prevEntry?.events || {})) {
+              const evSeq = allocSeq();
+              if (evSeq > maxRetSeq) maxRetSeq = evSeq;
               retractedEvents[evId] = {
                 ...evMeta,
                 version: (Number(evMeta.version) || 1) + 1,
                 changeType: "retracted" as const,
-                detectedAtMs: changedAtMs
+                changeReason: "retracted" as const,
+                recordedAtMs: changedAtMs,
+                detectedAtMs: changedAtMs,
+                seq: evSeq
               };
             }
+            const bucketSeq = maxRetSeq > 0 ? maxRetSeq : allocSeq();
             nextDigestIndex.byProjectDate[existingKey] = {
               sha256: EMPTY_FOOTPRINT_DIGEST,
               changedAtMs,
               maxStampMs: 0,
               cleared: true,
+              seq: bucketSeq,
               events: retractedEvents
             };
             digestIndexDirty = true;
-            if (changedAtMs >= sinceMs) {
-              projectFootprintTouchedDates.set(
-                existingDate,
-                Math.max(projectFootprintTouchedDates.get(existingDate) ?? 0, changedAtMs)
-              );
+            if (passesWindow(changedAtMs, bucketSeq)) {
+              markTouchedDate(existingDate, changedAtMs, bucketSeq);
               footprintClearedDates.add(existingDate);
+              noteReturnedMs(changedAtMs);
               for (const [evId, evMeta] of Object.entries(retractedEvents)) {
                 pushDailyDelta(existingDate, {
                   eventId: evId,
+                  eventInstanceId: `${evId}@${existingDate}`,
                   version: Number(evMeta.version) || 1,
                   changeType: "retracted",
+                  changeReason: "retracted",
                   kind: evMeta.kind,
                   projectId: id,
                   ...(evMeta.lineId ? { lineId: evMeta.lineId } : {}),
@@ -2467,8 +2917,11 @@ export class FlowNoteStore {
                   ...(evMeta.jobId ? { jobId: evMeta.jobId } : {}),
                   ...(evMeta.state ? { state: evMeta.state } : {}),
                   eventDate: existingDate,
+                  occurredDate: existingDate,
                   occurredAt: evMeta.occurredAt || existingDate,
-                  detectedAt: new Date(changedAtMs).toISOString()
+                  recordedAt: new Date(changedAtMs).toISOString(),
+                  detectedAt: new Date(changedAtMs).toISOString(),
+                  ...(evMeta.seq ? { seq: Number(evMeta.seq) } : {})
                 });
               }
             }
@@ -2482,12 +2935,12 @@ export class FlowNoteStore {
       }
 
       if (contentChanged || assetChanged || migrationChanged) {
-        const textSha = sha256Hex(raw);
         const effectiveMs = Math.max(
           stat.mtimeMs,
           assetEval.maxAssetMs,
           ...projMigrations.map((m) => m.epochMs)
         );
+        noteReturnedMs(effectiveMs);
         const changeReason: ChangeReason =
           contentChanged && assetChanged
             ? "content_and_asset"
@@ -2523,6 +2976,7 @@ export class FlowNoteStore {
           sha256: textSha,
           bundleSha256: computeBundleSha256(textSha, assets),
           ...(datedFootprintDates.length > 0 ? { datedFootprintDates } : {}),
+          ...(projectEditedLinesInWindow.length > 0 ? { editedLines: projectEditedLinesInWindow } : {}),
           assetPaths,
           assets,
           ...(projMigrations.length > 0 ? { migratedOut: projMigrations } : {}),
@@ -2549,6 +3003,25 @@ export class FlowNoteStore {
       const fileExists = fs.existsSync(fullPath);
       const statMtimeMs = fileExists ? fs.statSync(fullPath).mtimeMs : 0;
       const raw = fileExists ? fs.readFileSync(fullPath, "utf8") : "";
+      const textSha = sha256Hex(raw);
+      let dailyFileSeq = 0;
+      if (fileExists) {
+        const prevDailyMeta = prevDigestIndex.dailyFileMeta[date];
+        const dailyShaChanged = Boolean(prevDailyMeta && prevDailyMeta.sha256 !== textSha);
+        dailyFileSeq = prevDailyMeta?.seq ?? 0;
+        if (!prevDailyMeta || dailyShaChanged || prevDailyMeta.mtimeMs !== statMtimeMs) {
+          if (dailyShaChanged || (!prevDailyMeta && statMtimeMs >= sinceMs)) {
+            dailyFileSeq = allocSeq();
+          }
+          nextDigestIndex.dailyFileMeta[date] = {
+            mtimeMs: statMtimeMs,
+            sha256: textSha,
+            seq: dailyFileSeq
+          };
+          digestIndexDirty = true;
+        }
+      }
+
       const assetPaths = raw ? extractAssetPaths(raw, this.baseDir) : [];
       const assets = assetPaths.map((p) => this.inspectAsset(p));
       const assetEval = evaluateAssets(assets, statMtimeMs);
@@ -2556,15 +3029,26 @@ export class FlowNoteStore {
         (m) => m.sourceKind === "daily" && m.sourceId === date
       );
 
-      const fpMs = Math.max(
-        getDayFootprintMs(date),
-        projectFootprintTouchedDates.get(date) ?? 0
-      );
+      const touchedInfo = projectFootprintTouchedDates.get(date);
+      const fpMs = Math.max(getDayFootprintMs(date), touchedInfo?.ms ?? 0);
+      const dayEventsRaw = projectFootprintEventDeltasByDate.get(date) || [];
 
-      const contentChanged = fileExists && statMtimeMs >= sinceMs;
-      const assetChanged = assetEval.modifiedChanged || assetEval.missingChanged;
-      const migrationChanged = dayMigrations.some((m) => m.epochMs >= sinceMs);
-      const footprintChanged = fpMs >= sinceMs;
+      const contentChanged = fileExists
+        ? parsedCursor
+          ? passesWindow(statMtimeMs, dailyFileSeq)
+          : statMtimeMs >= sinceMs
+        : false;
+      const assetChanged = parsedCursor
+        ? (assetEval.modifiedChanged || assetEval.missingChanged) && assetEval.maxAssetMs > parsedCursor.ms
+        : assetEval.modifiedChanged || assetEval.missingChanged;
+      const migrationChanged = dayMigrations.some((m) =>
+        parsedCursor ? m.epochMs > parsedCursor.ms : m.epochMs >= sinceMs
+      );
+      const footprintChanged = parsedCursor
+        ? dayEventsRaw.length > 0 ||
+          (touchedInfo !== undefined && passesWindow(touchedInfo.ms, touchedInfo.seq)) ||
+          fpMs > parsedCursor.ms
+        : fpMs >= sinceMs;
 
       if (contentChanged || assetChanged || migrationChanged || footprintChanged) {
         const { lines, dailyNote } = splitDailyRaw(raw);
@@ -2579,13 +3063,13 @@ export class FlowNoteStore {
         ) {
           continue;
         }
-        const textSha = sha256Hex(raw);
         const effectiveMs = Math.max(
           statMtimeMs,
           fpMs,
           assetEval.maxAssetMs,
           ...dayMigrations.map((m) => m.epochMs)
         );
+        noteReturnedMs(effectiveMs);
         const changeReason: ChangeReason =
           contentChanged && assetChanged
             ? "content_and_asset"
@@ -2606,9 +3090,34 @@ export class FlowNoteStore {
           statMtimeMs,
           dayFootprints
         );
-        const dayEvents = (projectFootprintEventDeltasByDate.get(date) || []).sort((a, b) =>
-          a.eventId.localeCompare(b.eventId)
+        const dayEvents = [...dayEventsRaw].sort((a, b) =>
+          a.eventInstanceId.localeCompare(b.eventInstanceId)
         );
+        const refMap = new Map<string, Set<string>>();
+        for (const ev of dayEvents) {
+          let s = refMap.get(ev.projectId);
+          if (!s) {
+            s = new Set<string>();
+            refMap.set(ev.projectId, s);
+          }
+          if (ev.lineId) s.add(ev.lineId);
+        }
+        if (refMap.size === 0) {
+          for (const g of dayFootprints) {
+            const s = new Set<string>();
+            for (const it of g.items) {
+              if (it.lineId) s.add(it.lineId);
+            }
+            refMap.set(g.projectId, s);
+          }
+        }
+        const affectedProjectRefs = Array.from(refMap.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([projectId, lineIdSet]) => ({
+            projectId,
+            lineIds: Array.from(lineIdSet).sort()
+          }));
+
         const occurredCandidates: string[] = [];
         for (const ev of dayEvents) {
           if (ev.occurredAt) occurredCandidates.push(ev.occurredAt);
@@ -2633,6 +3142,7 @@ export class FlowNoteStore {
           occurredAt,
           detectedAt: detectedIso,
           ...(dayEvents.length > 0 ? { events: dayEvents } : {}),
+          ...(affectedProjectRefs.length > 0 ? { affectedProjectRefs } : {}),
           changeReason,
           lastModified: detectedIso,
           sha256: textSha,
@@ -2660,8 +3170,12 @@ export class FlowNoteStore {
     }
 
     entries.sort((a, b) => b.lastModified.localeCompare(a.lastModified));
+    const cursorMs = Math.max(nowMs, maxReturnedMs, parsedCursor?.ms ?? 0);
+    const nextCursor = `v1:${cursorMs}:${nextDigestIndex.lastSeq}`;
     return {
       since: sinceIso,
+      ...(opts?.cursor ? { cursor: opts.cursor } : {}),
+      nextCursor,
       includeArchived,
       items: entries,
       deletedItems,
@@ -2671,7 +3185,7 @@ export class FlowNoteStore {
 
   public getChangesSince(
     sinceIso: string,
-    opts?: { includeArchived?: boolean }
+    opts?: { includeArchived?: boolean; cursor?: string }
   ): ChangedFileEntry[] {
     return this.getChangesReportSince(sinceIso, opts).items;
   }
@@ -3258,7 +3772,7 @@ export class FlowNoteStore {
       insertIdx = this.getOutlineSubtreeEnd(outlineLines, parentIdx);
     }
 
-    const now = new Date();
+    const now = this.getNow();
     const stamp = this.formatNowStamp(now);
     const isoMinute = this.formatNowIsoMinute(now);
     const lineId = this.generateLineId();
@@ -3306,6 +3820,7 @@ export class FlowNoteStore {
 
     this.recordHistory("add_project_item", id, prevRaw, nextRaw);
     this.atomicWrite(filePath, nextRaw);
+    this.syncFileMtimeIfCustomClock(filePath, now);
 
     if (itemType === "todo") {
       const ancestorPath = this.computeOutlineAncestorPath(nextOutline, insertIdx);
@@ -3336,7 +3851,7 @@ export class FlowNoteStore {
       newText?: string;
       status?: "todo" | "doing" | "done";
     }
-  ): { id: string; projectTitle: string; lineId: string; lineText: string } {
+  ): { id: string; projectTitle: string; lineId: string; lineText: string; unchanged?: boolean } {
     if (opts.newText === undefined && opts.status === undefined) {
       throw new Error("Must provide new_text and/or status to update_project_item.");
     }
@@ -3368,7 +3883,7 @@ export class FlowNoteStore {
     const hasNomove = /<!--\s*nomove\s*-->/.test(trimmed);
 
     const lineId = idMatch?.[1] || this.generateLineId();
-    const now = new Date();
+    const now = this.getNow();
     const stamp = this.formatNowStamp(now);
     const createdVal = createdMatch?.[1]?.trim() || stamp;
 
@@ -3401,6 +3916,14 @@ export class FlowNoteStore {
 
     const nextStatus = opts.status ?? prevTodoState;
     const isTodoAfter = Boolean(todoMatch) || opts.status !== undefined;
+    const textChanged = nextBody !== currentBody;
+    const statusChanged = opts.status !== undefined && nextStatus !== prevTodoState;
+    const typeChanged = !todoMatch && opts.status !== undefined;
+
+    // Idempotent no-op guard: saving identical text & status emits zero new events or timestamp noise
+    if (!textChanged && !statusChanged && !typeChanged) {
+      return { id, projectTitle, lineId, lineText: original, unchanged: true };
+    }
 
     let lead: string;
     if (isTodoAfter) {
@@ -3456,7 +3979,7 @@ export class FlowNoteStore {
 
     // Preserve pre-overwrite wording for earlier historical dates so editing a job ID on Day N+1
     // (e.g. 106713 -> 107038) NEVER retroactively overwrites Day N even for Markdown-only tasks!
-    if (nextBody !== currentBody && prevDateYmd && prevDateYmd !== todayYmd) {
+    if (textChanged && prevDateYmd && prevDateYmd !== todayYmd) {
       const ledger = this.loadTaskRunsLedger();
       const key = `${id}:${lineId}`;
       const existingRec: TaskLineRunRecord = ledger.byLine[key] || {
@@ -3474,6 +3997,7 @@ export class FlowNoteStore {
         });
         ledger.byLine[key] = { ...existingRec, revisions };
         this.saveTaskRunsLedger(ledger);
+        this.syncFileMtimeIfCustomClock(this.taskRunsPath, now);
       }
     }
 
@@ -3484,9 +4008,14 @@ export class FlowNoteStore {
     const nextRaw = this.joinProjectOutlineSections(prefixPart, nextOutline, suffixPart, now);
     this.recordHistory("update_project_item", id, prevRaw, nextRaw);
     this.atomicWrite(filePath, nextRaw);
+    this.syncFileMtimeIfCustomClock(filePath, now);
 
-    if (isTodoAfter && (opts.status !== undefined || (nextBody !== currentBody && prevDateYmd && prevDateYmd !== todayYmd))) {
+    // P1-1: Record a same-day OR cross-day footprint for ANY effective text or status change.
+    // Non-active `todo` lines whose text was edited without changing status are tagged `textEdited: true`
+    // so they appear in deltas/revisions without polluting active `doing` lists.
+    if (isTodoAfter || textChanged) {
       const ancestorPath = this.computeOutlineAncestorPath(nextOutline, targetIdx);
+      const isTextOnlyOnTodo = !statusChanged && !typeChanged && nextStatus === "todo" && textChanged;
       this.recordProjectLineFootprint(
         id,
         projectTitle,
@@ -3496,7 +4025,8 @@ export class FlowNoteStore {
           baselineState: todoMatch ? prevTodoState : "absent",
           leafText: nextBody,
           ancestorPath,
-          createdAt: createdVal
+          createdAt: createdVal,
+          ...(isTextOnlyOnTodo ? { textEdited: true } : {})
         },
         now
       );
@@ -3514,6 +4044,9 @@ export class FlowNoteStore {
       jobId?: string;
       scheduler?: string;
       cluster?: string;
+      arrayIndex?: string;
+      newSubmission?: boolean;
+      source?: "ui_click" | "mcp_receipt" | "manual_edit";
       startedAt?: string;
       endedAt?: string;
       occurredDate?: string;
@@ -3544,6 +4077,7 @@ export class FlowNoteStore {
     attempt: TaskRunAttempt;
     currentAttemptId: string;
     attempts: TaskRunAttempt[];
+    deduplicatedRuns: DeduplicatedJobRun[];
   } {
     const { id, content: prevRaw } = this.getProject(idOrKeyword);
     const meta = parseProjectMetaFlags(prevRaw);
@@ -3566,15 +4100,17 @@ export class FlowNoteStore {
       .replace(/\s*<!--[^>]*-->/g, "")
       .trim();
 
-    const now = new Date();
-    const nowMs = now.getTime();
+    const now = this.getNow();
+    const rawNowMs = now.getTime();
     const nowIso = now.toISOString();
     const occurredDate =
       opts.occurredDate && DATE_RE.test(opts.occurredDate)
         ? opts.occurredDate
         : opts.startedAt && DATE_RE.test(opts.startedAt.slice(0, 10))
           ? opts.startedAt.slice(0, 10)
-          : formatYMD(now);
+          : opts.endedAt && DATE_RE.test(opts.endedAt.slice(0, 10))
+            ? opts.endedAt.slice(0, 10)
+            : formatYMD(now);
 
     const ledger = this.loadTaskRunsLedger();
     const key = `${id}:${lineId}`;
@@ -3590,8 +4126,23 @@ export class FlowNoteStore {
           attempts: []
         };
 
-    // Idempotent retry protection: if an attempt with the exact idempotencyKey already exists,
-    // return it cleanly without creating a duplicate run!
+    // Compute strictly monotonic seq & recordedAtMs for deterministic same-minute ordering (#612)
+    let maxExistingSeq = 0;
+    let maxExistingMs = 0;
+    for (const a of rec.attempts) {
+      if (Number.isFinite(a.seq) && Number(a.seq) > maxExistingSeq) maxExistingSeq = Number(a.seq);
+      if (Number.isFinite(a.recordedAtMs) && a.recordedAtMs > maxExistingMs) maxExistingMs = a.recordedAtMs;
+      if (Array.isArray(a.statusHistory)) {
+        for (const ev of a.statusHistory) {
+          if (Number.isFinite(ev.seq) && Number(ev.seq) > maxExistingSeq) maxExistingSeq = Number(ev.seq);
+          if (Number.isFinite(ev.recordedAtMs) && ev.recordedAtMs > maxExistingMs) maxExistingMs = ev.recordedAtMs;
+        }
+      }
+    }
+    const nextSeq = maxExistingSeq + 1;
+    const effNowMs = Math.max(rawNowMs, maxExistingMs);
+
+    // 1. Exact idempotencyKey retry protection
     if (opts.idempotencyKey) {
       const existing = rec.attempts.find((a) => a.idempotencyKey === opts.idempotencyKey);
       if (existing) {
@@ -3605,9 +4156,163 @@ export class FlowNoteStore {
           deduplicated: true,
           attempt: existing,
           currentAttemptId: rec.currentAttemptId,
-          attempts: rec.attempts
+          attempts: rec.attempts,
+          deduplicatedRuns: deduplicateLineRuns(rec.attempts)
         };
       }
+    }
+
+    const incomingJobId = opts.jobId?.trim() || undefined;
+    const incomingCluster = opts.cluster?.trim() || undefined;
+    const incomingArrayIndex = opts.arrayIndex?.trim() || undefined;
+    const incomingReceipt = opts.receipt?.trim() || undefined;
+    const incomingStartedAt = opts.startedAt?.trim() || undefined;
+    const incomingEndedAt = opts.endedAt?.trim() || undefined;
+    const incomingStatus: TaskRunStatus = opts.status ?? "unknown";
+    const incomingArtifact: TaskArtifactStatus = opts.artifactStatus ?? "unknown";
+    const incomingSource = opts.source ?? (incomingReceipt ? "mcp_receipt" : undefined);
+
+    // 2. Semantic submission matching (P1-2): collapse duplicate receipts (e.g. 108929) and attach
+    //    lifecycle transitions / receipt backfills to the same submission (e.g. 108931, 109032)
+    //    without merging distinct jobIds, distinct clusters, distinct arrayIndex, or explicit newSubmission.
+    const matchedSubmission = findMatchingSubmissionAttempt(rec.attempts, {
+      jobId: incomingJobId,
+      cluster: incomingCluster,
+      arrayIndex: incomingArrayIndex,
+      receipt: incomingReceipt,
+      startedAt: incomingStartedAt,
+      endedAt: incomingEndedAt,
+      occurredDate,
+      newSubmission: opts.newSubmission
+    });
+
+    if (matchedSubmission) {
+      const existing = { ...matchedSubmission.attempt };
+      const norm = (s?: string) => (s || "").trim().toLowerCase();
+      const prevHist: TaskRunStatusEvent[] =
+        Array.isArray(existing.statusHistory) && existing.statusHistory.length > 0
+          ? [...existing.statusHistory]
+          : [
+              {
+                status: existing.status,
+                occurredDate: existing.occurredDate,
+                at: existing.endedAt || existing.startedAt || existing.recordedAt || existing.occurredDate,
+                recordedAtMs: existing.recordedAtMs,
+                seq: existing.seq ?? 0,
+                ...(existing.summary ? { summary: existing.summary } : {}),
+                ...(existing.receipt ? { receipt: existing.receipt } : {}),
+                ...(existing.source ? { source: existing.source } : {})
+              }
+            ];
+
+      const isSameStatus = existing.status === incomingStatus;
+      const isDuplicateRetry =
+        isSameStatus &&
+        (!incomingReceipt || !existing.receipt || norm(incomingReceipt) === norm(existing.receipt)) &&
+        (!incomingStartedAt || !existing.startedAt || incomingStartedAt === existing.startedAt) &&
+        (!incomingEndedAt || !existing.endedAt || incomingEndedAt === existing.endedAt) &&
+        (incomingArtifact === "unknown" || existing.artifactStatus === incomingArtifact);
+
+      // Enrich missing credible fields even on duplicate/receipt backfill
+      let enriched = false;
+      if (incomingCluster && !existing.cluster) {
+        existing.cluster = incomingCluster;
+        enriched = true;
+      }
+      if (incomingArrayIndex && !existing.arrayIndex) {
+        existing.arrayIndex = incomingArrayIndex;
+        enriched = true;
+      }
+      if (opts.scheduler?.trim() && !existing.scheduler) {
+        existing.scheduler = opts.scheduler.trim();
+        enriched = true;
+      }
+      if (incomingReceipt && !existing.receipt) {
+        existing.receipt = incomingReceipt;
+        enriched = true;
+      }
+      if (incomingStartedAt && (!existing.startedAt || existing.startedAt === existing.endedAt)) {
+        existing.startedAt = incomingStartedAt;
+        enriched = true;
+      }
+      if (incomingEndedAt && (!existing.endedAt || incomingEndedAt !== existing.endedAt)) {
+        existing.endedAt = incomingEndedAt;
+        enriched = true;
+      }
+      if (incomingArtifact !== "unknown" && existing.artifactStatus !== incomingArtifact) {
+        existing.artifactStatus = incomingArtifact;
+        enriched = true;
+      }
+      if (opts.summary?.trim() && opts.summary.trim() !== existing.summary) {
+        existing.summary = opts.summary.trim();
+        enriched = true;
+      }
+      if (opts.failureReason?.trim() && opts.failureReason.trim() !== existing.failureReason) {
+        existing.failureReason = opts.failureReason.trim();
+        enriched = true;
+      }
+      if (opts.idempotencyKey && !existing.idempotencyKey) {
+        existing.idempotencyKey = opts.idempotencyKey;
+        enriched = true;
+      }
+      existing.submissionKey = buildSubmissionKey(existing);
+
+      if (isDuplicateRetry) {
+        if (enriched) {
+          existing.recordedAt = nowIso;
+          existing.recordedAtMs = effNowMs;
+          existing.seq = nextSeq;
+          existing.statusHistory = prevHist;
+          rec.attempts[matchedSubmission.index] = existing;
+          rec.currentAttemptId = existing.attemptId;
+          ledger.byLine[key] = rec;
+          this.saveTaskRunsLedger(ledger);
+          this.syncFileMtimeIfCustomClock(this.taskRunsPath, now);
+        }
+        return {
+          id,
+          projectTitle,
+          lineId,
+          deduplicated: true,
+          attempt: existing,
+          currentAttemptId: rec.currentAttemptId || existing.attemptId,
+          attempts: rec.attempts,
+          deduplicatedRuns: deduplicateLineRuns(rec.attempts)
+        };
+      }
+
+      // Same submission, new lifecycle state transition (e.g. queued -> running -> succeeded)
+      const transitionEvent: TaskRunStatusEvent = {
+        status: incomingStatus,
+        occurredDate,
+        at: incomingEndedAt || incomingStartedAt || nowIso,
+        recordedAtMs: effNowMs,
+        seq: nextSeq,
+        ...(opts.summary?.trim() ? { summary: opts.summary.trim() } : {}),
+        ...(incomingReceipt ? { receipt: incomingReceipt } : {}),
+        ...(incomingSource ? { source: incomingSource } : {})
+      };
+      existing.status = incomingStatus;
+      existing.occurredDate = occurredDate;
+      existing.recordedAt = nowIso;
+      existing.recordedAtMs = effNowMs;
+      existing.seq = nextSeq;
+      existing.statusHistory = [...prevHist, transitionEvent];
+      rec.attempts[matchedSubmission.index] = existing;
+      rec.currentAttemptId = existing.attemptId;
+      ledger.byLine[key] = rec;
+      this.saveTaskRunsLedger(ledger);
+      this.syncFileMtimeIfCustomClock(this.taskRunsPath, now);
+      return {
+        id,
+        projectTitle,
+        lineId,
+        deduplicated: false,
+        attempt: existing,
+        currentAttemptId: existing.attemptId,
+        attempts: rec.attempts,
+        deduplicatedRuns: deduplicateLineRuns(rec.attempts)
+      };
     }
 
     // Optionally finalize/update the previous attempt in the same atomic transaction (e.g. failed 106713)
@@ -3621,38 +4326,92 @@ export class FlowNoteStore {
           : rec.attempts[rec.attempts.length - 1];
       if (targetPrev) {
         if (!autoPrevAttemptId) autoPrevAttemptId = targetPrev.attemptId;
+        const prevStatusBeforeUpdate = targetPrev.status;
         if (pu.status) targetPrev.status = pu.status;
         if (pu.artifactStatus) targetPrev.artifactStatus = pu.artifactStatus;
         if (pu.endedAt !== undefined) targetPrev.endedAt = pu.endedAt;
         if (pu.failureReason !== undefined) targetPrev.failureReason = pu.failureReason;
         if (pu.summary !== undefined) targetPrev.summary = pu.summary;
         if (pu.receipt !== undefined) targetPrev.receipt = pu.receipt;
+        if (pu.status && pu.status !== prevStatusBeforeUpdate) {
+          const baseHist: TaskRunStatusEvent[] =
+            Array.isArray(targetPrev.statusHistory) && targetPrev.statusHistory.length > 0
+              ? [...targetPrev.statusHistory]
+              : [
+                  {
+                    status: prevStatusBeforeUpdate,
+                    occurredDate: targetPrev.occurredDate,
+                    at:
+                      targetPrev.endedAt ||
+                      targetPrev.startedAt ||
+                      targetPrev.recordedAt ||
+                      targetPrev.occurredDate,
+                    recordedAtMs: targetPrev.recordedAtMs,
+                    seq: targetPrev.seq ?? 0
+                  }
+                ];
+          baseHist.push({
+            status: pu.status,
+            occurredDate: targetPrev.occurredDate,
+            at: pu.endedAt || nowIso,
+            recordedAtMs: effNowMs,
+            seq: nextSeq,
+            ...(pu.summary ? { summary: pu.summary } : {}),
+            ...(pu.receipt ? { receipt: pu.receipt } : {})
+          });
+          targetPrev.statusHistory = baseHist;
+        }
         targetPrev.recordedAt = nowIso;
-        targetPrev.recordedAtMs = nowMs;
+        targetPrev.recordedAtMs = effNowMs;
+        targetPrev.seq = nextSeq;
       }
     } else if (!autoPrevAttemptId && rec.currentAttemptId) {
       autoPrevAttemptId = rec.currentAttemptId;
     }
 
-    const attemptId = `run_${nowMs.toString(36)}_${crypto.randomBytes(2).toString("hex")}`;
+    const attemptSeq = opts.previousRunUpdate ? nextSeq + 1 : nextSeq;
+    const attemptId = `run_${effNowMs.toString(36)}_${crypto.randomBytes(2).toString("hex")}`;
+    const baseSubKey = buildSubmissionKey({
+      jobId: incomingJobId,
+      cluster: incomingCluster,
+      arrayIndex: incomingArrayIndex,
+      attemptId
+    });
+    const submissionKey = opts.newSubmission ? `${baseSubKey}#sub:${attemptId}` : baseSubKey;
+    const initialStatusEvent: TaskRunStatusEvent = {
+      status: incomingStatus,
+      occurredDate,
+      at: incomingEndedAt || incomingStartedAt || nowIso,
+      recordedAtMs: effNowMs,
+      seq: attemptSeq,
+      ...(opts.summary?.trim() ? { summary: opts.summary.trim() } : {}),
+      ...(incomingReceipt ? { receipt: incomingReceipt } : {}),
+      ...(incomingSource ? { source: incomingSource } : {})
+    };
     const attempt: TaskRunAttempt = {
       attemptId,
-      ...(opts.jobId ? { jobId: opts.jobId.trim() } : {}),
+      ...(incomingJobId ? { jobId: incomingJobId } : {}),
       ...(opts.scheduler ? { scheduler: opts.scheduler.trim() } : {}),
-      ...(opts.cluster ? { cluster: opts.cluster.trim() } : {}),
-      ...(opts.startedAt ? { startedAt: opts.startedAt.trim() } : {}),
-      ...(opts.endedAt ? { endedAt: opts.endedAt.trim() } : {}),
+      ...(incomingCluster ? { cluster: incomingCluster } : {}),
+      ...(incomingArrayIndex ? { arrayIndex: incomingArrayIndex } : {}),
+      submissionKey,
+      ...(incomingSource ? { source: incomingSource } : {}),
+      // Never fabricate startedAt when omitted!
+      ...(incomingStartedAt ? { startedAt: incomingStartedAt } : {}),
+      ...(incomingEndedAt ? { endedAt: incomingEndedAt } : {}),
       occurredDate,
-      status: opts.status ?? "unknown",
-      artifactStatus: opts.artifactStatus ?? "unknown",
+      status: incomingStatus,
+      artifactStatus: incomingArtifact,
       ...(opts.summary ? { summary: opts.summary.trim() } : {}),
       ...(opts.failureReason ? { failureReason: opts.failureReason.trim() } : {}),
-      ...(opts.receipt ? { receipt: opts.receipt.trim() } : {}),
+      ...(incomingReceipt ? { receipt: incomingReceipt } : {}),
       ...(autoPrevAttemptId ? { continuedFromAttemptId: autoPrevAttemptId } : {}),
       sourceText: (opts.sourceText || currentBody).trim(),
       ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
+      statusHistory: [initialStatusEvent],
+      seq: attemptSeq,
       recordedAt: nowIso,
-      recordedAtMs: nowMs
+      recordedAtMs: effNowMs
     };
 
     // Preserve pre-edit text snapshot for the line's previous date before changing outline text
@@ -3671,7 +4430,8 @@ export class FlowNoteStore {
             date: prevDate,
             ts: prevTs || prevDate,
             text: currentBody,
-            recordedAtMs: nowMs
+            recordedAtMs: effNowMs,
+            seq: nextSeq
           });
         }
       }
@@ -3681,6 +4441,7 @@ export class FlowNoteStore {
     rec.currentAttemptId = attemptId;
     ledger.byLine[key] = rec;
     this.saveTaskRunsLedger(ledger);
+    this.syncFileMtimeIfCustomClock(this.taskRunsPath, now);
 
     // Optionally update outline display text to point to the latest run (preserving id & existing stamps)
     if (opts.updateLineText && opts.updateLineText.trim() && opts.updateLineText.trim() !== currentBody) {
@@ -3705,6 +4466,7 @@ export class FlowNoteStore {
       const nextRaw = this.joinProjectOutlineSections(prefixPart, nextOutline, suffixPart, now);
       this.recordHistory("record_task_run", id, prevRaw, nextRaw);
       this.atomicWrite(this.projectPath(id), nextRaw);
+      this.syncFileMtimeIfCustomClock(this.projectPath(id), now);
     }
 
     return {
@@ -3714,7 +4476,8 @@ export class FlowNoteStore {
       deduplicated: false,
       attempt,
       currentAttemptId: attemptId,
-      attempts: rec.attempts
+      attempts: rec.attempts,
+      deduplicatedRuns: deduplicateLineRuns(rec.attempts)
     };
   }
 

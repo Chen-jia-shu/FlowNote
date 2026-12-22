@@ -897,6 +897,175 @@ test("v2.9.1: multi-level parent-child status rollup (any running -> parent runn
   assert.equal(taskStatusUtils.resolveLineTaskStatus(step4.find((l) => l.id === "root")), "succeeded");
 });
 
+test("v2.9.2: child changing from completed -> running flips completed parent (including task-runs.json sync & desync repair)", () => {
+  const stamp = "2026-12-21 15:00";
+  // Reproduce exact screenshot hierarchy: parent completed (with 2 runs in ledger), 3 children all completed
+  const base = [
+    { id: "p_bse", type: "todo", done: true, doing: false, taskStatus: "succeeded", html: "【双精度】在chen里面重算BSE03（原来的基础上）", indent: 0 },
+    { id: "c_path", type: "todo", done: true, doing: false, taskStatus: "succeeded", html: "/home/qchen/cjs/0-S4test/1-onlyreBSE03", indent: 1 },
+    { id: "c_109591", type: "todo", done: true, doing: false, taskStatus: "succeeded", html: "109591", indent: 1 },
+    { id: "c_conc", type: "todo", done: true, doing: false, taskStatus: "succeeded", html: "结论：没有改变偏层，微小改变了低能态组的能差", indent: 1 }
+  ];
+  const latestRunByLineId = new Map([
+    ["p_bse", { attemptId: "r_p2", status: "succeeded", occurredDate: "2026-12-21", artifactStatus: "complete", recordedAt: stamp, recordedAtMs: 1000 }],
+    ["c_109591", { attemptId: "r_c2", jobId: "109591", status: "running", occurredDate: "2026-12-21", artifactStatus: "unknown", recordedAt: stamp, recordedAtMs: 2000 }]
+  ]);
+
+  // 1. Flip child 109591 from succeeded -> running: parent MUST immediately become running
+  const afterChildEdit = base.map((l) =>
+    l.id === "c_109591" ? taskStatusUtils.applyLineTaskStatus(l, "running", stamp, true) : l
+  );
+  const rolled = taskStatusUtils.rollupParentTaskStatuses(afterChildEdit, stamp, {
+    prevLines: base,
+    skipLineId: "c_109591",
+    latestRunByLineId,
+    forceAffectedLineIds: ["c_109591"]
+  });
+  const parentAfter = rolled.find((l) => l.id === "p_bse");
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(parentAfter, latestRunByLineId.get("p_bse")), "running");
+  assert.equal(parentAfter.done, false);
+  assert.equal(parentAfter.doing, true);
+
+  // Verify collectRolledUpParentChanges reports parent change so task-runs.json stays in sync!
+  const rolledChanges = taskStatusUtils.collectRolledUpParentChanges(afterChildEdit, rolled, "c_109591", latestRunByLineId);
+  assert.equal(rolledChanges.length, 1);
+  assert.equal(rolledChanges[0].lineId, "p_bse");
+  assert.equal(rolledChanges[0].prevStatus, "succeeded");
+  assert.equal(rolledChanges[0].nextStatus, "running");
+
+  // 2. Legacy desync repair: parent stuck at succeeded even though child was ALREADY running in prevLines
+  const desynced = [
+    { id: "p_bse", type: "todo", done: true, doing: false, taskStatus: "succeeded", html: "父项", indent: 0 },
+    { id: "c_path", type: "todo", done: true, doing: false, taskStatus: "succeeded", html: "子项1", indent: 1 },
+    { id: "c_109591", type: "todo", done: false, doing: true, taskStatus: "running", html: "109591", indent: 1 }
+  ];
+  const repaired = taskStatusUtils.rollupParentTaskStatuses(desynced, stamp, {
+    prevLines: desynced,
+    skipLineId: "c_109591",
+    forceAffectedLineIds: ["c_109591"]
+  });
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(repaired[0]), "running", "forceAffectedLineIds must heal already-desynced parents");
+
+  // 3. Pure plain/bullet note child must NOT block parent from completing when all todo children are succeeded
+  const withNoteChild = [
+    { id: "p1", type: "todo", done: false, doing: true, taskStatus: "running", html: "父项", indent: 0 },
+    { id: "c1", type: "todo", done: true, doing: false, taskStatus: "succeeded", html: "计算子项", indent: 1 },
+    { id: "note1", type: "bullet", done: false, doing: false, html: "备注说明", indent: 1 }
+  ];
+  const prevWithNote = withNoteChild.map((l) =>
+    l.id === "c1" ? taskStatusUtils.applyLineTaskStatus(l, "running", stamp, true) : l
+  );
+  const rolledWithNote = taskStatusUtils.rollupParentTaskStatuses(withNoteChild, stamp, {
+    prevLines: prevWithNote,
+    skipLineId: "c1"
+  });
+  assert.equal(taskStatusUtils.resolveLineTaskStatus(rolledWithNote[0]), "succeeded");
+});
+
+test("v2.9.2: desktop recordTaskRunInLedger groups same-job lifecycle without fabricating 0-min duration, and footprints track same-day text edits", () => {
+  let ledger = { schemaVersion: 1, byLine: {} };
+
+  // 1. Direct succeeded click with no prior running -> startedAt MUST remain undefined (never fabricate 0-min duration!)
+  const directDone = taskStatusUtils.recordTaskRunInLedger(
+    ledger,
+    "p1",
+    "l_direct",
+    { jobId: "109032", status: "succeeded", source: "ui_click" },
+    "2026-12-19 06:49",
+    1000,
+    "2026-12-19"
+  );
+  ledger = directDone.nextLedger;
+  const directAttempt = ledger.byLine["p1:l_direct"].attempts[0];
+  assert.equal(directAttempt.startedAt, undefined, "Direct succeeded click must NOT fabricate startedAt === endedAt");
+  assert.equal(directAttempt.endedAt, "2026-12-19 06:49");
+
+  // 2. Duplicate succeeded click on same job -> merged into same attempt, still 1 attempt!
+  const dupDone = taskStatusUtils.recordTaskRunInLedger(
+    ledger,
+    "p1",
+    "l_direct",
+    { jobId: "109032", status: "succeeded", source: "ui_click" },
+    "2026-12-19 06:50",
+    2000,
+    "2026-12-19"
+  );
+  ledger = dupDone.nextLedger;
+  assert.equal(dupDone.merged, true);
+  assert.equal(ledger.byLine["p1:l_direct"].attempts.length, 1);
+
+  // 3. Same-job 4-state lifecycle (108931): running -> queued -> running -> succeeded stays 1 submission with 4 statusHistory entries
+  const r1 = taskStatusUtils.recordTaskRunInLedger(ledger, "p1", "l_108931", { jobId: "108931", status: "running" }, "2026-12-19 10:00", 3000, "2026-12-19");
+  const r2 = taskStatusUtils.recordTaskRunInLedger(r1.nextLedger, "p1", "l_108931", { jobId: "108931", status: "queued" }, "2026-12-19 11:00", 4000, "2026-12-19");
+  const r3 = taskStatusUtils.recordTaskRunInLedger(r2.nextLedger, "p1", "l_108931", { jobId: "108931", status: "running" }, "2026-12-19 12:00", 5000, "2026-12-19");
+  const r4 = taskStatusUtils.recordTaskRunInLedger(r3.nextLedger, "p1", "l_108931", { jobId: "108931", status: "succeeded" }, "2026-12-19 15:30", 6000, "2026-12-19");
+  const rec108931 = r4.nextLedger.byLine["p1:l_108931"];
+  assert.equal(rec108931.attempts.length, 1);
+  assert.equal(rec108931.attempts[0].statusHistory.length, 4);
+  assert.equal(rec108931.attempts[0].startedAt, "2026-12-19 10:00");
+  assert.equal(rec108931.attempts[0].endedAt, "2026-12-19 15:30");
+
+  // 4. Desktop footprint same-day text revision on doing AND textEdited flag on non-active todo line + revert cleanup
+  const pPrev = {
+    id: "p_fp",
+    title: "Rebuild",
+    archived: false,
+    createdAt: "2026-12-19 10:00",
+    lines: [
+      { id: "l_doing", type: "todo", done: false, doing: true, html: "108005 排队中", indent: 0 },
+      { id: "l_todo", type: "todo", done: false, doing: false, html: "态 #4 待填编号", indent: 0 }
+    ],
+    logs: []
+  };
+  const pNext = {
+    ...pPrev,
+    lines: [
+      { id: "l_doing", type: "todo", done: false, doing: true, html: "108005 运行中", indent: 0 },
+      { id: "l_todo", type: "todo", done: false, doing: false, html: "态 #4 作业 109144", indent: 0 }
+    ]
+  };
+  const fp1 = footprints.recordProjectDiffFootprints(pPrev, pNext, {}, "2026-12-19", "2026-12-19 21:30");
+  const items1 = fp1["2026-12-19"]["p_fp"].items;
+  assert.equal(items1["l_doing"].leafText, "108005 运行中");
+  assert.equal(items1["l_doing"].ts, "2026-12-19 21:30");
+  assert.equal(items1["l_todo"].leafText, "态 #4 作业 109144");
+  assert.equal(items1["l_todo"].state, "todo");
+  assert.equal(items1["l_todo"].textEdited, true);
+
+  // Reverting text-only todo edit back to original text cleanly drops the temporary textEdited footprint
+  const fp2 = footprints.recordProjectDiffFootprints(pNext, pPrev, fp1, "2026-12-19", "2026-12-19 21:31");
+  assert.equal(fp2["2026-12-19"]?.["p_fp"]?.items?.["l_todo"], undefined);
+});
+
+test("v2.9.2: memo hover auto-expand and smart footer routing to ProjectNotesEditor wiring", () => {
+  const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
+  const memoControlsSrc = fs.readFileSync(
+    path.join(desktopRoot, "src/components/LineMemoControls.tsx"),
+    "utf8"
+  );
+  const notesEditorSrc = fs.readFileSync(
+    path.join(desktopRoot, "src/components/ProjectNotesEditor.tsx"),
+    "utf8"
+  );
+  const appSrc = fs.readFileSync(path.join(desktopRoot, "src/App.tsx"), "utf8");
+
+  assert.ok(
+    memoControlsSrc.includes("onMouseEnter") && memoControlsSrc.includes("onToggle()"),
+    "LineMemoBadge peek card must support hover auto-expand onto full memo card"
+  );
+  assert.ok(
+    notesEditorSrc.includes('data-fn-notes-editor="true"') &&
+      notesEditorSrc.includes("flownote:notes-format-cmd") &&
+      notesEditorSrc.includes("☑ 清单"),
+    "ProjectNotesEditor must expose checklist toolbar button and listen for smart footer format commands"
+  );
+  assert.ok(
+    appSrc.includes("footerFocusRegion") && appSrc.includes("dispatchNotesFormatIfFocused"),
+    "App.tsx footer must route format/checklist commands to notes when notes editor is focused"
+  );
+});
+
+
 
 
 

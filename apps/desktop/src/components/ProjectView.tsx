@@ -116,6 +116,7 @@ import {
 import {
   TASK_STATUS_OPTIONS,
   applyLineTaskStatus,
+  collectRolledUpParentChanges,
   getTaskStatusSpec,
   isTaskStatusKey,
   resolveLineTaskStatus,
@@ -818,19 +819,32 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const mutateLines = (
     updater: (prev: NoteLine[]) => NoteLine[],
     touchProjectUpdated = true,
-    opts?: { skipRollupLineId?: string | null }
+    opts?: { skipRollupLineId?: string | null; forceRollupLineIds?: string[] }
   ) => {
     const stamp = nowProjectStamp();
+    const forceIds = opts?.forceRollupLineIds;
+    let rolledUpChanges: ReturnType<typeof collectRolledUpParentChanges> = [];
     onUpdateProject((prev) => {
       const normalized = normalizeLineIndents(updater(prev.lines));
       const preStructural = isStructuralDiff(prev.lines, normalized);
-      const nextLines = preStructural
+      const shouldRollup = preStructural || Boolean(forceIds && forceIds.length > 0);
+      const nextLines = shouldRollup
         ? rollupParentTaskStatuses(normalized, stamp, {
             prevLines: prev.lines,
             skipLineId: opts?.skipRollupLineId ?? null,
-            defaultCreatedAt: prev.createdAt || stamp
+            defaultCreatedAt: prev.createdAt || stamp,
+            latestRunByLineId,
+            forceAffectedLineIds: forceIds
           })
         : normalized;
+      if (shouldRollup) {
+        rolledUpChanges = collectRolledUpParentChanges(
+          normalized,
+          nextLines,
+          opts?.skipRollupLineId ?? null,
+          latestRunByLineId
+        );
+      }
       const structural = preStructural || isStructuralDiff(prev.lines, nextLines);
       const textChanged =
         !structural &&
@@ -852,6 +866,21 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         lines: nextLines
       };
     });
+    if (onRecordTaskRun) {
+      window.setTimeout(() => {
+        for (const ch of rolledUpChanges) {
+          const existingRun = latestRunByLineId.get(ch.lineId);
+          // Only sync task-runs.json for ancestors that already track run history so pure headings stay clean
+          if (existingRun && existingRun.status !== ch.nextStatus) {
+            onRecordTaskRun(ch.lineId, {
+              jobId: existingRun.jobId,
+              status: ch.nextStatus,
+              summary: "子项状态变动自动同步"
+            });
+          }
+        }
+      }, 0);
+    }
   };
 
   const applyRootMode = (
@@ -1100,6 +1129,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     closeRadial(true);
 
     if (source === "fan" && nextStatus === prevStatus && !opts?.summary && !opts?.jobId) {
+      // Still repair any out-of-sync ancestor (e.g. child is running while parent remained completed)
+      mutateLines((prev) => prev, false, {
+        skipRollupLineId: lineId,
+        forceRollupLineIds: [lineId]
+      });
       showMemoToast(`当前已是「${spec.label}」`);
       return;
     }
@@ -1118,7 +1152,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             : l
         ),
       true,
-      { skipRollupLineId: lineId }
+      { skipRollupLineId: lineId, forceRollupLineIds: [lineId] }
     );
 
     if (onRecordTaskRun) {
@@ -3940,21 +3974,24 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         });
                         if (isLatest) {
                           const nowStamp = nowProjectStamp();
-                          mutateLines((prev) =>
-                            prev.map((l) =>
-                              l.id === line.id
-                                ? applyLineTaskStatus(
-                                    {
-                                      ...l,
-                                      createdAt:
-                                        l.createdAt || l.origin || projectRef.current.createdAt || nowStamp
-                                    },
-                                    editRunStatus,
-                                    nowStamp,
-                                    true
-                                  )
-                                : l
-                            )
+                          mutateLines(
+                            (prev) =>
+                              prev.map((l) =>
+                                l.id === line.id
+                                  ? applyLineTaskStatus(
+                                      {
+                                        ...l,
+                                        createdAt:
+                                          l.createdAt || l.origin || projectRef.current.createdAt || nowStamp
+                                      },
+                                      editRunStatus,
+                                      nowStamp,
+                                      true
+                                    )
+                                  : l
+                              ),
+                            true,
+                            { skipRollupLineId: line.id, forceRollupLineIds: [line.id] }
                           );
                           setRunDraftStatus(editRunStatus);
                         }
@@ -3981,21 +4018,24 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               ? prevAttempt.status
                               : "not_started";
                           const nowStamp = nowProjectStamp();
-                          mutateLines((prev) =>
-                            prev.map((l) =>
-                              l.id === line.id
-                                ? applyLineTaskStatus(
-                                    {
-                                      ...l,
-                                      createdAt:
-                                        l.createdAt || l.origin || projectRef.current.createdAt || nowStamp
-                                    },
-                                    fallbackStatus,
-                                    nowStamp,
-                                    true
-                                  )
-                                : l
-                            )
+                          mutateLines(
+                            (prev) =>
+                              prev.map((l) =>
+                                l.id === line.id
+                                  ? applyLineTaskStatus(
+                                      {
+                                        ...l,
+                                        createdAt:
+                                          l.createdAt || l.origin || projectRef.current.createdAt || nowStamp
+                                      },
+                                      fallbackStatus,
+                                      nowStamp,
+                                      true
+                                    )
+                                  : l
+                              ),
+                            true,
+                            { skipRollupLineId: line.id, forceRollupLineIds: [line.id] }
                           );
                           setRunDraftStatus(fallbackStatus);
                           const fbSpec = getTaskStatusSpec(fallbackStatus);

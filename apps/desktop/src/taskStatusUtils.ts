@@ -221,23 +221,6 @@ export function applyLineTaskStatus(
   };
 }
 
-function findDirectChildIndices(lines: NoteLine[], parentIdx: number): number[] {
-  const parent = lines[parentIdx];
-  if (!parent || parent.type === "image") return [];
-  const parentIndent = parent.indent ?? 0;
-  const children: number[] = [];
-  for (let i = parentIdx + 1; i < lines.length; i++) {
-    const cur = lines[i];
-    if (cur.type === "image") continue;
-    const ind = cur.indent ?? 0;
-    if (ind <= parentIndent) break;
-    if (ind === parentIndent + 1) {
-      children.push(i);
-    }
-  }
-  return children;
-}
-
 function findParentIndex(lines: NoteLine[], childIdx: number): number {
   const child = lines[childIdx];
   if (!child || child.type === "image") return -1;
@@ -251,15 +234,70 @@ function findParentIndex(lines: NoteLine[], childIdx: number): number {
   return -1;
 }
 
+function findDirectChildIndices(lines: NoteLine[], parentIdx: number): number[] {
+  const parent = lines[parentIdx];
+  if (!parent || parent.type === "image") return [];
+  const parentIndent = parent.indent ?? 0;
+  const children: number[] = [];
+  for (let i = parentIdx + 1; i < lines.length; i++) {
+    const cur = lines[i];
+    if (cur.type === "image") continue;
+    const ind = cur.indent ?? 0;
+    if (ind <= parentIndent) break;
+    if (findParentIndex(lines, i) === parentIdx) {
+      children.push(i);
+    }
+  }
+  return children;
+}
+
+function isTrackableRollupChild(line: NoteLine, resolvedStatus: TaskStatusKey): boolean {
+  if (line.type === "image") return false;
+  if (resolvedStatus === "canceled") return false;
+  if (line.type === "todo" || line.type === "numbered") return true;
+  // Pure bullet/plain commentary lines only participate if explicitly assigned a task status
+  return resolvedStatus !== "not_started";
+}
+
+export interface RolledUpParentChange {
+  lineId: string;
+  prevStatus: TaskStatusKey;
+  nextStatus: TaskStatusKey;
+}
+
+export function collectRolledUpParentChanges(
+  beforeLines: NoteLine[],
+  afterLines: NoteLine[],
+  skipLineId?: string | null,
+  latestRunByLineId?: Map<string, TaskRunAttempt>
+): RolledUpParentChange[] {
+  const beforeById = new Map<string, NoteLine>();
+  for (const l of beforeLines) beforeById.set(l.id, l);
+  const out: RolledUpParentChange[] = [];
+  for (const after of afterLines) {
+    if (after.type === "image") continue;
+    if (skipLineId && after.id === skipLineId) continue;
+    const before = beforeById.get(after.id);
+    if (!before) continue;
+    const latestRun = latestRunByLineId?.get(after.id);
+    const prevStatus = resolveLineTaskStatus(before, latestRun);
+    const nextStatus = resolveLineTaskStatus(after, latestRun);
+    if (prevStatus !== nextStatus) {
+      out.push({ lineId: after.id, prevStatus, nextStatus });
+    }
+  }
+  return out;
+}
+
 /**
  * Bottom-up parent-child task status rollup for multi-level outlines:
- * 1. If any active (non-canceled) direct child is `running`, parent automatically becomes `running`.
- * 2. If all active (non-canceled) direct children are `succeeded`, parent automatically becomes `succeeded`.
- * 3. If a parent is currently `succeeded` and gains/has any non-succeeded active child (e.g. a newly added subtask),
+ * 1. If all active (non-canceled) direct children are `succeeded`, parent automatically becomes `succeeded`.
+ * 2. If any active direct child is `running`, parent automatically becomes `running` (including flipping a `succeeded` parent back to `running`).
+ * 3. If a parent is currently `succeeded` and has any non-succeeded active child (e.g. reopened to `running`/`queued`/`failed`/`not_started` or newly added subtask),
  *    parent automatically reverts to `running`.
  *
  * When `prevLines` is provided, rollup scopes strictly to ancestors of lines whose existence,
- * indentation, or status changed in this edit so untouched historical sections never get noisy timestamps.
+ * indentation, or status changed in this edit (plus any `forceAffectedLineIds`) so untouched historical sections never get noisy timestamps.
  */
 export function rollupParentTaskStatuses(
   nextLines: NoteLine[],
@@ -268,10 +306,13 @@ export function rollupParentTaskStatuses(
     prevLines?: NoteLine[];
     skipLineId?: string | null;
     defaultCreatedAt?: string;
+    latestRunByLineId?: Map<string, TaskRunAttempt>;
+    forceAffectedLineIds?: string[];
   }
 ): NoteLine[] {
   if (nextLines.length === 0) return nextLines;
   const skipLineId = opts?.skipLineId || null;
+  const latestRunByLineId = opts?.latestRunByLineId;
 
   // Determine which parent indices need re-evaluation
   let affectedParents: Set<number> | null = null;
@@ -293,6 +334,16 @@ export function rollupParentTaskStatuses(
         cur = findParentIndex(nextLines, cur);
       }
     };
+
+    if (opts.forceAffectedLineIds && opts.forceAffectedLineIds.length > 0) {
+      for (const lid of opts.forceAffectedLineIds) {
+        const idx = nextIndexById.get(lid);
+        if (idx !== undefined) {
+          const pIdx = findParentIndex(nextLines, idx);
+          if (pIdx >= 0) markAncestors(pIdx);
+        }
+      }
+    }
 
     // Lines that were added, moved under a new parent, changed indent, or changed status
     nextLines.forEach((cur, i) => {
@@ -344,14 +395,15 @@ export function rollupParentTaskStatuses(
 
     const activeChildStatuses: TaskStatusKey[] = [];
     for (const cIdx of childIndices) {
-      const st = resolveLineTaskStatus(result[cIdx]);
-      if (st !== "canceled") {
+      const childLine = result[cIdx];
+      const st = resolveLineTaskStatus(childLine, latestRunByLineId?.get(childLine.id));
+      if (isTrackableRollupChild(childLine, st)) {
         activeChildStatuses.push(st);
       }
     }
     if (activeChildStatuses.length === 0) continue;
 
-    const curParentStatus = resolveLineTaskStatus(parent);
+    const curParentStatus = resolveLineTaskStatus(parent, latestRunByLineId?.get(parent.id));
     let desiredStatus: TaskStatusKey | null = null;
 
     if (activeChildStatuses.every((st) => st === "succeeded")) {
@@ -363,7 +415,7 @@ export function rollupParentTaskStatuses(
         desiredStatus = "running";
       }
     } else if (curParentStatus === "succeeded") {
-      // A completed parent now has at least one incomplete active child (e.g. newly added task)
+      // A completed parent now has at least one incomplete active child (e.g. newly added task or reopened child)
       desiredStatus = "running";
     }
 
@@ -415,6 +467,227 @@ export function findTaskRunLedgerKey(
     }
   }
   return null;
+}
+
+export interface RecordTaskRunInput {
+  jobId?: string;
+  cluster?: string;
+  arrayIndex?: string;
+  status: TaskStatusKey;
+  summary?: string;
+  receipt?: string;
+  startedAt?: string;
+  endedAt?: string;
+  source?: "ui_click" | "mcp_receipt" | "manual_edit";
+  attemptIdGenerator?: () => string;
+}
+
+function buildSubmissionKey(jobId?: string, cluster?: string, arrayIndex?: string): string | undefined {
+  const j = (jobId || "").trim();
+  if (!j) return undefined;
+  return `${(cluster || "").trim().toLowerCase()}|${j}|${(arrayIndex || "").trim()}`;
+}
+
+/**
+ * Record a desktop task status change into `task-runs.json` without creating bogus duplicate
+ * submissions or fabricating 0-minute durations:
+ * - Same submission (`jobId` + compatible `cluster`/`arrayIndex`, or same-day active attempt without jobId)
+ *   merges status transitions into a single attempt's `statusHistory` instead of spawning 4 separate runs.
+ * - Direct completion/failure/cancel clicks NEVER fabricate `startedAt = nowStamp`; they inherit a prior
+ *   real `startedAt` if present, or leave `startedAt` undefined so duration stays honestly unknown.
+ * - Strictly monotonic `recordedAtMs` and `seq` guarantee stable same-minute ordering (e.g. run -> reset).
+ */
+export function recordTaskRunInLedger(
+  prevLedger: TaskRunLedger,
+  projectId: string,
+  lineId: string,
+  patch: RecordTaskRunInput,
+  nowStamp: string,
+  nowMs: number,
+  todayYmd: string
+): { nextLedger: TaskRunLedger; attemptId: string; merged: boolean } {
+  const key = findTaskRunLedgerKey(prevLedger, projectId, lineId) || `${projectId}:${lineId}`;
+  const existing = prevLedger.byLine[key] || {
+    projectId,
+    lineId,
+    attempts: []
+  };
+  const attempts = [...existing.attempts];
+  const prevMaxMs = attempts.reduce((mx, a) => {
+    const histMax = (a.statusHistory || []).reduce((hm, h) => Math.max(hm, h.recordedAtMs || 0), 0);
+    return Math.max(mx, a.recordedAtMs || 0, histMax);
+  }, 0);
+  const prevMaxSeq = attempts.reduce((mx, a) => {
+    const histMax = (a.statusHistory || []).reduce((hm, h) => Math.max(hm, h.seq || 0), 0);
+    return Math.max(mx, a.seq || 0, histMax);
+  }, 0);
+  const safeMs = Math.max(nowMs, prevMaxMs + 1);
+  const nextSeq = prevMaxSeq + 1;
+
+  const cleanJobId = patch.jobId?.trim() || undefined;
+  const cleanCluster = patch.cluster?.trim() || undefined;
+  const cleanArrayIndex = patch.arrayIndex?.trim() || undefined;
+  const cleanReceipt = patch.receipt?.trim() || undefined;
+  const cleanSummary = patch.summary?.trim() || undefined;
+  const source = patch.source || "ui_click";
+  const isTerminal =
+    patch.status === "succeeded" || patch.status === "failed" || patch.status === "canceled";
+  const isActiveStart = patch.status === "queued" || patch.status === "running";
+
+  // Find a matching existing attempt for the same submission (search from newest backward)
+  let matchIdx = -1;
+  for (let i = attempts.length - 1; i >= 0; i--) {
+    const a = attempts[i];
+    const aJob = a.jobId?.trim() || undefined;
+    const aCluster = a.cluster?.trim() || undefined;
+    const aArr = a.arrayIndex?.trim() || undefined;
+
+    if (cleanJobId && aJob) {
+      if (aJob !== cleanJobId) continue;
+      if (cleanCluster && aCluster && cleanCluster.toLowerCase() !== aCluster.toLowerCase()) continue;
+      if (cleanArrayIndex && aArr && cleanArrayIndex !== aArr) continue;
+      matchIdx = i;
+      break;
+    }
+    if (!cleanJobId && !aJob && a.occurredDate === todayYmd) {
+      // Same-day anonymous UI transitions belong to the same attempt (e.g. running -> reset/done in same minute)
+      matchIdx = i;
+      break;
+    }
+  }
+
+  const historyEvent = {
+    status: patch.status,
+    ts: nowStamp,
+    recordedAtMs: safeMs,
+    seq: nextSeq,
+    source,
+    ...(cleanSummary ? { summary: cleanSummary } : {})
+  };
+
+  if (matchIdx >= 0) {
+    const target = attempts[matchIdx];
+    const prevHistory =
+      target.statusHistory && target.statusHistory.length > 0
+        ? [...target.statusHistory]
+        : [
+            {
+              status: target.status,
+              ts: target.endedAt || target.startedAt || target.recordedAt || nowStamp,
+              recordedAtMs: target.recordedAtMs || safeMs - 1,
+              seq: target.seq || 1,
+              source: target.source || "ui_click",
+              ...(target.summary ? { summary: target.summary } : {})
+            }
+          ];
+    const lastHist = prevHistory[prevHistory.length - 1];
+    const isExactDupStatus =
+      lastHist &&
+      lastHist.status === patch.status &&
+      (lastHist.summary || "") === (cleanSummary || "") &&
+      (cleanReceipt ? target.receipt === cleanReceipt : true);
+    if (!isExactDupStatus) {
+      prevHistory.push(historyEvent);
+    }
+
+    const nextStartedAt =
+      patch.startedAt?.trim() ||
+      target.startedAt ||
+      (isActiveStart ? nowStamp : undefined);
+    const nextEndedAt = isTerminal
+      ? patch.endedAt?.trim() || (target.status === patch.status ? target.endedAt : undefined) || nowStamp
+      : undefined;
+    const nextArtifactStatus =
+      patch.status === "succeeded"
+        ? target.artifactStatus === "missing" || target.artifactStatus === "partial"
+          ? target.artifactStatus
+          : "complete"
+        : patch.status === "not_started"
+          ? "unknown"
+          : target.artifactStatus || "unknown";
+
+    const updated: TaskRunAttempt = {
+      ...target,
+      ...(cleanJobId ? { jobId: cleanJobId } : {}),
+      ...(cleanCluster ? { cluster: cleanCluster } : {}),
+      ...(cleanArrayIndex ? { arrayIndex: cleanArrayIndex } : {}),
+      submissionKey:
+        buildSubmissionKey(cleanJobId || target.jobId, cleanCluster || target.cluster, cleanArrayIndex || target.arrayIndex) ||
+        target.submissionKey,
+      startedAt: nextStartedAt,
+      endedAt: nextEndedAt,
+      status: patch.status,
+      artifactStatus: nextArtifactStatus,
+      ...(cleanSummary !== undefined ? { summary: cleanSummary } : {}),
+      ...(cleanReceipt ? { receipt: cleanReceipt } : {}),
+      statusHistory: prevHistory,
+      recordedAt: nowStamp,
+      recordedAtMs: safeMs,
+      seq: nextSeq
+    };
+    attempts[matchIdx] = updated;
+
+    return {
+      nextLedger: {
+        schemaVersion: 1,
+        byLine: {
+          ...prevLedger.byLine,
+          [key]: {
+            ...existing,
+            currentAttemptId: updated.attemptId,
+            attempts
+          }
+        }
+      },
+      attemptId: updated.attemptId,
+      merged: true
+    };
+  }
+
+  // Distinct submission (e.g. first run or resubmitted jobId like 106713 -> 107038)
+  const prevCurrentId = existing.currentAttemptId || attempts[attempts.length - 1]?.attemptId;
+  const attemptId = patch.attemptIdGenerator
+    ? patch.attemptIdGenerator()
+    : `run_${safeMs.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const newAttempt: TaskRunAttempt = {
+    attemptId,
+    ...(cleanJobId ? { jobId: cleanJobId } : {}),
+    ...(cleanCluster ? { cluster: cleanCluster } : {}),
+    ...(cleanArrayIndex ? { arrayIndex: cleanArrayIndex } : {}),
+    ...(buildSubmissionKey(cleanJobId, cleanCluster, cleanArrayIndex)
+      ? { submissionKey: buildSubmissionKey(cleanJobId, cleanCluster, cleanArrayIndex) }
+      : {}),
+    // Never fabricate startedAt = endedAt on direct completion/failure/cancel clicks!
+    startedAt: patch.startedAt?.trim() || (isActiveStart ? nowStamp : undefined),
+    endedAt: isTerminal ? patch.endedAt?.trim() || nowStamp : undefined,
+    occurredDate: todayYmd,
+    status: patch.status,
+    artifactStatus: patch.status === "succeeded" ? "complete" : "unknown",
+    ...(cleanSummary ? { summary: cleanSummary } : {}),
+    ...(cleanReceipt ? { receipt: cleanReceipt } : {}),
+    ...(prevCurrentId ? { continuedFromAttemptId: prevCurrentId } : {}),
+    source,
+    statusHistory: [historyEvent],
+    recordedAt: nowStamp,
+    recordedAtMs: safeMs,
+    seq: nextSeq
+  };
+
+  return {
+    nextLedger: {
+      schemaVersion: 1,
+      byLine: {
+        ...prevLedger.byLine,
+        [key]: {
+          ...existing,
+          currentAttemptId: attemptId,
+          attempts: [...attempts, newAttempt]
+        }
+      }
+    },
+    attemptId,
+    merged: false
+  };
 }
 
 function normalizeEditedStamp(raw?: string): string | undefined {

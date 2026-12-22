@@ -67,6 +67,7 @@ import {
 } from "../projectFootprints";
 import {
   deleteTaskRunAttemptFromLedger,
+  recordTaskRunInLedger,
   updateTaskRunAttemptInLedger,
   type TaskRunAttemptEditPatch
 } from "../taskStatusUtils";
@@ -466,44 +467,28 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
       const nowMs = Date.now();
       const nowStamp = nowProjectStamp();
       const today = getTodayYMD();
-      const attemptId = `run_${uid()}`;
-      const attempt: TaskRunAttempt = {
-        attemptId,
-        jobId: patch.jobId,
-        startedAt: nowStamp,
-        endedAt:
-          patch.status === "succeeded" || patch.status === "failed" || patch.status === "canceled"
-            ? nowStamp
-            : undefined,
-        occurredDate: today,
-        status: patch.status,
-        artifactStatus: patch.status === "succeeded" ? "complete" : "unknown",
-        summary: patch.summary,
-        receipt: patch.receipt,
-        recordedAt: nowStamp,
-        recordedAtMs: nowMs
-      };
-      const key = `${targetProjectId}:${lineId}`;
+      const safeStatus: import("../types").TaskStatusKey =
+        patch.status === "unknown" ? "not_started" : patch.status;
       setTaskRunLedger((prev) => {
-        const existing = prev.byLine[key] || {
-          projectId: targetProjectId,
+        const res = recordTaskRunInLedger(
+          prev,
+          targetProjectId,
           lineId,
-          attempts: []
-        };
-        const nextLedger: TaskRunLedger = {
-          schemaVersion: 1,
-          byLine: {
-            ...prev.byLine,
-            [key]: {
-              ...existing,
-              currentAttemptId: attemptId,
-              attempts: [...existing.attempts, attempt]
-            }
-          }
-        };
+          {
+            jobId: patch.jobId,
+            status: safeStatus,
+            summary: patch.summary,
+            receipt: patch.receipt,
+            source: "ui_click",
+            attemptIdGenerator: () => `run_${uid()}`
+          },
+          nowStamp,
+          nowMs,
+          today
+        );
         selfRunsAtRef.current = Date.now();
-        void saveTaskRuns(nextLedger);
-        return nextLedger;
+        void saveTaskRuns(res.nextLedger);
+        return res.nextLedger;
       });
     },
     []

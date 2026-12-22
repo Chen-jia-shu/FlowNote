@@ -13,7 +13,7 @@ import {
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.9.1";
+const MCP_VERSION = "2.9.2";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -228,21 +228,26 @@ server.tool(
 
 server.tool(
   "get_changes_since",
-  "Return every FlowNote daily entry and Long-Term Task modified (content, Long-Term Task daily footprints, referenced attachments modified/deleted, or task migrations) on or after a given ISO timestamp, along with explicit archived status, datedFootprintDates, dailyNoteUpdatedAt, deleted files, task migrations, and per-asset existence/readability/sha256.",
+  "Return every FlowNote daily entry and Long-Term Task modified (content, Long-Term Task daily footprints, referenced attachments modified/deleted, or task migrations) on or after a given ISO timestamp or resumable cursor, with date-scoped eventInstanceId, occurredDate/recordedAt/detectedAt timestamps, changeReason, affectedProjectRefs, editedLines, and nextCursor.",
   {
     since_iso: z.string().min(10).describe("ISO-8601 timestamp, e.g. '2026-11-25T00:00:00+08:00'"),
+    cursor: z
+      .string()
+      .optional()
+      .describe("Optional opaque resumable cursor returned as nextCursor by a prior get_changes_since call (e.g. 'v1:1766130000000:12'); guarantees zero missed writes even within the same second"),
     summary_only: z
       .boolean()
       .optional()
-      .describe("If true, return compact structured JSON manifest (items with archived/sha256/bundleSha256/projectFootprintCount/datedFootprintDates/dailyNoteUpdatedAt/assets, deletedItems, migrations) without full body text"),
+      .describe("If true, return compact structured JSON manifest (items with archived/sha256/bundleSha256/projectFootprintCount/datedFootprintDates/dailyNoteUpdatedAt/assets/events/affectedProjectRefs/editedLines, nextCursor, deletedItems, migrations) without full body text"),
     include_archived: z
       .boolean()
       .optional()
       .describe("Include archived Long-Term Task files (defaults to true so newly archived projects are visible with archived=true; pass false to exclude archived projects)")
   },
-  async ({ since_iso, summary_only, include_archived }) => {
+  async ({ since_iso, cursor, summary_only, include_archived }) => {
     const report = store.getChangesReportSince(since_iso, {
-      includeArchived: include_archived ?? true
+      includeArchived: include_archived ?? true,
+      ...(cursor ? { cursor } : {})
     });
     if (summary_only) {
       const manifest = report.items.map((c) => {
@@ -256,6 +261,9 @@ server.tool(
                 archived: Boolean(c.archived),
                 ...(c.datedFootprintDates && c.datedFootprintDates.length > 0
                   ? { datedFootprintDates: c.datedFootprintDates }
+                  : {}),
+                ...(c.editedLines && c.editedLines.length > 0
+                  ? { editedLines: c.editedLines }
                   : {})
               }
             : {}),
@@ -266,7 +274,10 @@ server.tool(
             ? {
                 ...(c.eventDate ? { eventDate: c.eventDate } : {}),
                 ...(c.occurredAt ? { occurredAt: c.occurredAt } : {}),
-                ...(c.events && c.events.length > 0 ? { events: c.events } : {})
+                ...(c.events && c.events.length > 0 ? { events: c.events } : {}),
+                ...(c.affectedProjectRefs && c.affectedProjectRefs.length > 0
+                  ? { affectedProjectRefs: c.affectedProjectRefs }
+                  : {})
               }
             : {}),
           sha256: c.sha256,
@@ -303,6 +314,8 @@ server.tool(
             text: JSON.stringify(
               {
                 since: report.since,
+                ...(report.cursor ? { cursor: report.cursor } : {}),
+                nextCursor: report.nextCursor,
                 includeArchived: report.includeArchived,
                 count: manifest.length,
                 deletedCount: report.deletedItems.length,
@@ -956,6 +969,8 @@ if (!readOnly) {
       job_id: z.string().optional().describe("External scheduler job ID (e.g. '107038')"),
       scheduler: z.string().optional().describe("Scheduler type (e.g. 'slurm', 'pbs')"),
       cluster: z.string().optional().describe("Cluster or account scope (e.g. 'swluo', 'Guo')"),
+      array_index: z.string().optional().describe("Optional job array task index (e.g. '1', '0-7') so distinct array tasks never merge"),
+      new_submission: z.boolean().optional().describe("Set true to force a brand-new submission record even if the numeric job_id matches an older run"),
       started_at: z.string().optional().describe("Start timestamp 'YYYY-MM-DD HH:mm'"),
       ended_at: z.string().optional().describe("End timestamp 'YYYY-MM-DD HH:mm'"),
       occurred_date: z.string().optional().describe("Calendar date YYYY-MM-DD this run event belongs to"),
@@ -989,6 +1004,8 @@ if (!readOnly) {
         jobId: args.job_id,
         scheduler: args.scheduler,
         cluster: args.cluster,
+        arrayIndex: args.array_index,
+        newSubmission: args.new_submission,
         startedAt: args.started_at,
         endedAt: args.ended_at,
         occurredDate: args.occurred_date,

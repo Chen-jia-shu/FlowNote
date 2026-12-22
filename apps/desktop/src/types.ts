@@ -392,11 +392,22 @@ export type TaskStatusKey =
 export type TaskRunStatus = TaskStatusKey | "unknown";
 export type TaskArtifactStatus = "complete" | "partial" | "missing" | "unknown";
 
+export interface TaskRunStatusEvent {
+  status: TaskRunStatus;
+  ts: string;
+  recordedAtMs: number;
+  seq?: number;
+  source?: "ui_click" | "mcp_receipt" | "manual_edit";
+  summary?: string;
+}
+
 export interface TaskRunAttempt {
   attemptId: string;
   jobId?: string;
   scheduler?: string;
   cluster?: string;
+  arrayIndex?: string;
+  submissionKey?: string;
   startedAt?: string;
   endedAt?: string;
   occurredDate: string;
@@ -408,8 +419,11 @@ export interface TaskRunAttempt {
   continuedFromAttemptId?: string;
   sourceText?: string;
   idempotencyKey?: string;
+  source?: "ui_click" | "mcp_receipt" | "manual_edit";
+  statusHistory?: TaskRunStatusEvent[];
   recordedAt: string;
   recordedAtMs: number;
+  seq?: number;
 }
 
 export interface TaskLineRevision {
@@ -445,18 +459,22 @@ export interface ProjectLineFootprint {
   label: string;
   /** Leaf task text without ancestor prefix */
   leafText: string;
-  /** Start-of-day leaf text when a cross-day doing item's text was updated on this date (supports same-day net-zero revert) */
+  /** Start-of-day leaf text when a line's text was updated on this date (supports same-day net-zero revert & diffing) */
   prevLeafText?: string;
   /** Ancestor path joined with " › ", if nested */
   ancestorPath?: string;
-  /** Timestamp "YYYY-MM-DD HH:mm" when this state was recorded on that day */
+  /** Timestamp "YYYY-MM-DD HH:mm" when this state or text revision was recorded on that day */
   ts: string;
   /** Original creation timestamp captured at event time so removing the live line preserves re-entry history */
   createdAt?: string;
   /** True when an older task (created before the footprint date) re-entered this project on that day */
   isReentered?: boolean;
+  /** True when this entry represents a text-only revision on a non-active (`todo`) line */
+  textEdited?: boolean;
   /** Epoch milliseconds when this footprint entry was last mutated (used by MCP get_changes_since) */
   updatedAtMs?: number;
+  /** Monotonic intra-millisecond sequence for deterministic same-minute ordering */
+  seq?: number;
 }
 
 export interface ProjectDayFootprintEntry {

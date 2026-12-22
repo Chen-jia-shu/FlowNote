@@ -122,7 +122,11 @@ import {
   removeProjectFromFootprints
 } from "./projectFootprints";
 import {
+  collectRolledUpParentChanges,
   deleteTaskRunAttemptFromLedger,
+  recordTaskRunInLedger,
+  resolveLineTaskStatus,
+  rollupParentTaskStatuses,
   updateTaskRunAttemptInLedger,
   type TaskRunAttemptEditPatch
 } from "./taskStatusUtils";
@@ -286,6 +290,38 @@ export default function App() {
   taskRunLedgerRef.current = taskRunLedger;
   const selfRunsAtRef = useRef<number>(0);
   const insertAtLastEditable = useLastEditableInserter();
+  const [footerFocusRegion, setFooterFocusRegion] = useState<"outline" | "notes">("outline");
+  const footerFocusRegionRef = useRef<"outline" | "notes">("outline");
+  footerFocusRegionRef.current = footerFocusRegion;
+
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || typeof target.closest !== "function") return;
+      if (target.closest('[data-fn-notes-editor="true"]')) {
+        setFooterFocusRegion("notes");
+      } else if (
+        target.closest("[data-outline-row-id]") ||
+        target.closest("[data-line-id]") ||
+        target.closest('[contenteditable="true"]')
+      ) {
+        setFooterFocusRegion("outline");
+      }
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => document.removeEventListener("focusin", onFocusIn, true);
+  }, []);
+
+  const dispatchNotesFormatIfFocused = useCallback((cmd: string): boolean => {
+    const activeEl = document.activeElement as HTMLElement | null;
+    const activeInNotes = Boolean(
+      activeEl && typeof activeEl.closest === "function" && activeEl.closest('[data-fn-notes-editor="true"]')
+    );
+    if (!activeInNotes && footerFocusRegionRef.current !== "notes") return false;
+    const detail = { cmd, handled: false };
+    window.dispatchEvent(new CustomEvent("flownote:notes-format-cmd", { detail }));
+    return detail.handled;
+  }, []);
 
   const openSnippets = useCallback((draftText?: string | null) => {
     if (isTauriRuntime()) {
@@ -1444,44 +1480,28 @@ export default function App() {
       const nowMs = Date.now();
       const nowStamp = nowProjectStamp();
       const today = getTodayYMD();
-      const attemptId = `run_${uid()}`;
-      const attempt: TaskRunAttempt = {
-        attemptId,
-        jobId: patch.jobId,
-        startedAt: nowStamp,
-        endedAt:
-          patch.status === "succeeded" || patch.status === "failed" || patch.status === "canceled"
-            ? nowStamp
-            : undefined,
-        occurredDate: today,
-        status: patch.status,
-        artifactStatus: patch.status === "succeeded" ? "complete" : "unknown",
-        summary: patch.summary,
-        receipt: patch.receipt,
-        recordedAt: nowStamp,
-        recordedAtMs: nowMs
-      };
-      const key = `${projectId}:${lineId}`;
+      const safeStatus: import("./types").TaskStatusKey =
+        patch.status === "unknown" ? "not_started" : patch.status;
       setTaskRunLedger((prev) => {
-        const existing = prev.byLine[key] || {
+        const res = recordTaskRunInLedger(
+          prev,
           projectId,
           lineId,
-          attempts: []
-        };
-        const nextLedger: TaskRunLedger = {
-          schemaVersion: 1,
-          byLine: {
-            ...prev.byLine,
-            [key]: {
-              ...existing,
-              currentAttemptId: attemptId,
-              attempts: [...existing.attempts, attempt]
-            }
-          }
-        };
+          {
+            jobId: patch.jobId,
+            status: safeStatus,
+            summary: patch.summary,
+            receipt: patch.receipt,
+            source: "ui_click",
+            attemptIdGenerator: () => `run_${uid()}`
+          },
+          nowStamp,
+          nowMs,
+          today
+        );
         selfRunsAtRef.current = Date.now();
-        void saveTaskRuns(nextLedger);
-        return nextLedger;
+        void saveTaskRuns(res.nextLedger);
+        return res.nextLedger;
       });
     },
     []
@@ -1599,15 +1619,56 @@ export default function App() {
   const handleCycleProjectLineFromDaily = useCallback(
     (projectId: string, lineId: string) => {
       const stamp = nowProjectStamp();
-      mutateProject(projectId, (prev) => ({
-        ...prev,
-        updatedAt: stamp,
-        lines: prev.lines.map((l) =>
-          l.id === lineId ? cycleTodoLineState(l, stamp, true) : l
-        )
-      }));
+      const latestRunByLineId = new Map<string, import("./types").TaskRunAttempt>();
+      for (const rec of Object.values(taskRunLedgerRef.current.byLine || {})) {
+        if (rec && rec.projectId === projectId && rec.attempts.length > 0) {
+          latestRunByLineId.set(rec.lineId, rec.attempts[rec.attempts.length - 1]);
+        }
+      }
+      let toggledNextStatus: import("./types").TaskStatusKey | null = null;
+      let rolledUpChanges: ReturnType<typeof collectRolledUpParentChanges> = [];
+      mutateProject(projectId, (prev) => {
+        const cycled = prev.lines.map((l) => {
+          if (l.id !== lineId) return l;
+          const updated = cycleTodoLineState(l, stamp, true);
+          toggledNextStatus = resolveLineTaskStatus(updated, latestRunByLineId.get(l.id));
+          return updated;
+        });
+        const rolled = rollupParentTaskStatuses(cycled, stamp, {
+          prevLines: prev.lines,
+          skipLineId: lineId,
+          defaultCreatedAt: prev.createdAt || stamp,
+          latestRunByLineId,
+          forceAffectedLineIds: [lineId]
+        });
+        rolledUpChanges = collectRolledUpParentChanges(cycled, rolled, lineId, latestRunByLineId);
+        return {
+          ...prev,
+          updatedAt: stamp,
+          lines: rolled
+        };
+      });
+      window.setTimeout(() => {
+        if (toggledNextStatus) {
+          const existingSelf = latestRunByLineId.get(lineId);
+          handleRecordTaskRun(projectId, lineId, {
+            jobId: existingSelf?.jobId,
+            status: toggledNextStatus
+          });
+        }
+        for (const ch of rolledUpChanges) {
+          const existingRun = latestRunByLineId.get(ch.lineId);
+          if (existingRun && existingRun.status !== ch.nextStatus) {
+            handleRecordTaskRun(projectId, ch.lineId, {
+              jobId: existingRun.jobId,
+              status: ch.nextStatus,
+              summary: "子项状态变动自动同步"
+            });
+          }
+        }
+      }, 0);
     },
-    [mutateProject]
+    [mutateProject, handleRecordTaskRun]
   );
 
   const handleJumpToProjectFromDaily = useCallback(
@@ -7527,11 +7588,30 @@ export default function App() {
         }}
       >
         <div className="flex items-center gap-0.5">
+          <span
+            className="text-[0.5875rem] px-1.5 py-0.5 mr-0.5 rounded border font-medium opacity-75 shrink-0"
+            style={{
+              borderColor:
+                footerFocusRegion === "notes" ? hexToRgba(tokens.accent, 0.45) : tokens.border,
+              backgroundColor:
+                footerFocusRegion === "notes"
+                  ? hexToRgba(tokens.accent, bgIsLight ? 0.12 : 0.22)
+                  : "transparent",
+              color: footerFocusRegion === "notes" ? tokens.accent : undefined
+            }}
+            title={
+              footerFocusRegion === "notes"
+                ? "当前焦点在笔记区：下方格式与清单按钮将直接作用于笔记"
+                : "当前焦点在大纲区：下方格式与待办按钮将作用于大纲行"
+            }
+          >
+            {footerFocusRegion === "notes" ? "笔记" : "大纲"}
+          </span>
           <button
             type="button"
             onMouseDown={(e) => {
               e.preventDefault();
-              execInlineFormat("bold");
+              if (!dispatchNotesFormatIfFocused("bold")) execInlineFormat("bold");
             }}
             title="加粗 (Ctrl+B)"
             className="icon-btn w-7 h-7 font-bold text-xs"
@@ -7542,7 +7622,7 @@ export default function App() {
             type="button"
             onMouseDown={(e) => {
               e.preventDefault();
-              execInlineFormat("italic");
+              if (!dispatchNotesFormatIfFocused("italic")) execInlineFormat("italic");
             }}
             title="斜体 (Ctrl+I)"
             className="icon-btn w-7 h-7 italic font-serif text-xs"
@@ -7553,7 +7633,7 @@ export default function App() {
             type="button"
             onMouseDown={(e) => {
               e.preventDefault();
-              execInlineFormat("underline");
+              if (!dispatchNotesFormatIfFocused("underline")) execInlineFormat("underline");
             }}
             title="下划线 (Ctrl+U)"
             className="icon-btn w-7 h-7 underline text-xs"
@@ -7564,7 +7644,7 @@ export default function App() {
             type="button"
             onMouseDown={(e) => {
               e.preventDefault();
-              execInlineFormat("strikeThrough");
+              if (!dispatchNotesFormatIfFocused("strikeThrough")) execInlineFormat("strikeThrough");
             }}
             title="删除线"
             className="icon-btn w-7 h-7 line-through text-xs"
@@ -7643,9 +7723,9 @@ export default function App() {
             type="button"
             onMouseDown={(e) => {
               e.preventDefault();
-              toggleActiveLineType("bullet");
+              if (!dispatchNotesFormatIfFocused("bullet")) toggleActiveLineType("bullet");
             }}
-            title="切换圆点列表"
+            title={footerFocusRegion === "notes" ? "在笔记中切换无序列表 (- )" : "切换圆点列表"}
             className="icon-btn w-7 h-7"
           >
             <ListIcon size={14} />
@@ -7654,9 +7734,9 @@ export default function App() {
             type="button"
             onMouseDown={(e) => {
               e.preventDefault();
-              toggleActiveLineType("todo");
+              if (!dispatchNotesFormatIfFocused("todo")) toggleActiveLineType("todo");
             }}
-            title="切换待办勾选框"
+            title={footerFocusRegion === "notes" ? "在笔记中插入/切换待办勾选框 (- [ ] )" : "切换待办勾选框"}
             className="icon-btn w-7 h-7"
           >
             <CheckSquareIcon size={14} />
@@ -7665,7 +7745,7 @@ export default function App() {
             type="button"
             onMouseDown={(e) => {
               e.preventDefault();
-              indentActiveLine(1);
+              if (!dispatchNotesFormatIfFocused("indent")) indentActiveLine(1);
             }}
             title="向右缩进一级 (Tab)"
             className="icon-btn w-7 h-7"
@@ -7676,7 +7756,7 @@ export default function App() {
             type="button"
             onMouseDown={(e) => {
               e.preventDefault();
-              indentActiveLine(-1);
+              if (!dispatchNotesFormatIfFocused("outdent")) indentActiveLine(-1);
             }}
             title="向左升级一级 (Shift+Tab)"
             className="icon-btn w-7 h-7"
@@ -7685,8 +7765,10 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => imageInputRef.current?.click()}
-            title="插入图片 (Ctrl+V)"
+            onClick={() => {
+              if (!dispatchNotesFormatIfFocused("image")) imageInputRef.current?.click();
+            }}
+            title={footerFocusRegion === "notes" ? "向笔记插入图片 (Ctrl+V)" : "插入图片 (Ctrl+V)"}
             className="icon-btn w-7 h-7"
           >
             <ImageIcon size={14} />

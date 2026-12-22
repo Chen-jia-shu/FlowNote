@@ -2612,6 +2612,537 @@ test("v2.8.7: MCP preserves <!-- status:... --> on text edits and supports not_s
   }
 });
 
+test("v2.9.2 P1-1: same-day text-only update_project_item syncs get_day_full and get_changes_since, preserves status, avoids no-op duplicates, and handles 10-line partial-doing case", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-v292-p1-1-"));
+  try {
+    let clockMs = Date.parse("2026-12-19T19:18:00+08:00");
+    const makeStore = () => new FlowNoteStore(tmpDir, { now: () => new Date(clockMs) });
+    const store = makeStore();
+    const created = store.createProject({ title: "Rebuild P1-1 验证" });
+    const projId = created.id;
+
+    // Experimental group (text-only at 21:30, omitting status) + control group (explicit status: doing)
+    const exp1 = store.addProjectItem(projId, { content: "108005 排队中", status: "doing" });
+    const exp2 = store.addProjectItem(projId, { content: "106713 排队中", status: "doing" });
+    const ctrl1 = store.addProjectItem(projId, { content: "108006 排队中", status: "doing" });
+
+    // Baseline check at 19:18
+    const baseDay = store.getDayFull("2026-12-19");
+    const baseFp = baseDay.projectFootprints?.find((p) => p.projectId === projId);
+    assert.ok(baseFp?.items.some((i) => i.lineId === exp1.lineId && i.label.includes("108005 排队中")));
+    store.getChangesReportSince("2026-12-19T19:00:00+08:00");
+
+    // Step 2: 21:30 — text-only edits omitting status vs control group passing status: "doing"
+    clockMs = Date.parse("2026-12-19T21:30:00+08:00");
+    store.updateProjectItem(projId, { lineId: exp1.lineId, newText: "108005 运行中" });
+    store.updateProjectItem(projId, { lineId: exp2.lineId, newText: "107038 重提" });
+    store.updateProjectItem(projId, { lineId: ctrl1.lineId, newText: "108006 运行中", status: "doing" });
+
+    // Verify get_project, get_day_full, and get_changes_since(20:00)
+    const projAfter = store.getProject(projId);
+    assert.ok(projAfter.content.includes("108005 运行中"));
+    assert.ok(projAfter.content.includes("107038 重提"));
+    assert.ok(projAfter.content.includes("- [-] 108005 运行中"), "Original doing status must stay intact");
+
+    const dayAfter = store.getDayFull("2026-12-19");
+    const fpAfter = dayAfter.projectFootprints?.find((p) => p.projectId === projId);
+    const dExp1 = fpAfter?.items.find((i) => i.lineId === exp1.lineId);
+    const dExp2 = fpAfter?.items.find((i) => i.lineId === exp2.lineId);
+    const dCtrl1 = fpAfter?.items.find((i) => i.lineId === ctrl1.lineId);
+    assert.equal(dExp1?.leafText, "108005 运行中");
+    assert.equal(dExp1?.state, "doing");
+    assert.equal(dExp2?.leafText, "107038 重提");
+    assert.equal(dCtrl1?.leafText, "108006 运行中");
+
+    const changes20 = store.getChangesReportSince("2026-12-19T20:00:00+08:00");
+    const daily19 = changes20.items.find((x) => x.kind === "daily" && x.id === "2026-12-19");
+    assert.ok(daily19, "Dec 19 daily entry must appear in get_changes_since(20:00)");
+    const evLineIds = new Set((daily19.events || []).map((e) => e.lineId));
+    assert.ok(evLineIds.has(exp1.lineId), "exp1 text-only edit must appear in 20:00+ events");
+    assert.ok(evLineIds.has(exp2.lineId), "exp2 text-only edit must appear in 20:00+ events");
+    assert.ok(evLineIds.has(ctrl1.lineId), "ctrl1 control edit must appear in 20:00+ events");
+
+    // Must NOT fabricate any task-runs.json attempts
+    const runs = store.getProjectTaskRuns(projId);
+    assert.equal(runs.lines.length, 0, "Text-only edits must never fabricate task run attempts");
+
+    // Identical re-save must be a no-op with zero new events
+    const cursorBeforeNoop = changes20.nextCursor;
+    clockMs = Date.parse("2026-12-19T21:35:00+08:00");
+    const noopRes = store.updateProjectItem(projId, { lineId: exp1.lineId, newText: "108005 运行中" });
+    assert.equal(noopRes.unchanged, true);
+    const afterNoop = store.getChangesReportSince("2026-12-19T20:00:00+08:00", { cursor: cursorBeforeNoop });
+    assert.equal(afterNoop.items.length, 0, "Re-saving identical text must produce zero new incremental items");
+
+    // Restart + next-day check preserves Dec 19 snapshot AND cross-day edit on Dec 20 keeps Dec 19 intact
+    clockMs = Date.parse("2026-12-20T09:00:00+08:00");
+    const restarted = makeStore();
+    const dec19Restart = restarted.getDayFull("2026-12-19");
+    assert.equal(
+      dec19Restart.projectFootprints?.find((p) => p.projectId === projId)?.items.find((i) => i.lineId === exp1.lineId)?.leafText,
+      "108005 运行中"
+    );
+    restarted.updateProjectItem(projId, { lineId: exp1.lineId, newText: "108005 次日结果验收" });
+    const dec19AfterCrossDay = restarted.getDayFull("2026-12-19");
+    assert.equal(
+      dec19AfterCrossDay.projectFootprints?.find((p) => p.projectId === projId)?.items.find((i) => i.lineId === exp1.lineId)?.leafText,
+      "108005 运行中",
+      "Cross-day edit on Dec 20 must preserve Dec 19 wording"
+    );
+
+    // Dec 19 10-line coverage case: 109141-109150, only first 3 + last 3 marked doing, middle 4 text-only
+    clockMs = Date.parse("2026-12-19T19:40:00+08:00");
+    const covProj = makeStore().createProject({ title: "Rebuild 10行覆盖验证" }).id;
+    const covStore = makeStore();
+    const tenIds: string[] = [];
+    for (let k = 0; k < 10; k++) {
+      const it = covStore.addProjectItem(covProj, { content: `态 #${k + 1} 待填编号`, status: "todo" });
+      tenIds.push(it.lineId);
+    }
+    const beforeBatch = covStore.getChangesReportSince("2026-12-19T19:00:00+08:00");
+    clockMs = Date.parse("2026-12-19T19:46:00+08:00");
+    for (let k = 0; k < 10; k++) {
+      const jobNum = 109141 + k;
+      const isDoing = k < 3 || k >= 7;
+      covStore.updateProjectItem(covProj, {
+        lineId: tenIds[k],
+        newText: `态 #${k + 1} 作业 ${jobNum}`,
+        ...(isDoing ? { status: "doing" as const } : {})
+      });
+    }
+    const batchChanges = covStore.getChangesReportSince("2026-12-19T19:45:00+08:00", {
+      cursor: beforeBatch.nextCursor
+    });
+    const covProjEntry = batchChanges.items.find((x) => x.kind === "project" && x.id === covProj);
+    const covDailyEntry = batchChanges.items.find((x) => x.kind === "daily" && x.id === "2026-12-19");
+    assert.ok(covProjEntry, "Project entry must appear in batch delta");
+    assert.equal(
+      covProjEntry.editedLines?.length,
+      10,
+      "All 10 edited lines (including 109144-109147 text-only) must be locatable in project editedLines"
+    );
+    const textOnlyEdited = (covProjEntry.editedLines || []).filter((l) => l.textEdited);
+    assert.equal(textOnlyEdited.length, 4, "Exactly 4 lines (109144-109147) should be flagged textEdited");
+    const doingInDay = (
+      covStore
+        .getDayFull("2026-12-19")
+        .projectFootprints?.find((p) => p.projectId === covProj)?.items || []
+    ).filter((i) => i.state === "doing");
+    assert.equal(doingInDay.length, 6, "Active doing list must contain strictly 6 items, not 10");
+    assert.equal(
+      (covDailyEntry?.events || []).filter((e) => e.projectId === covProj && e.kind === "task").length,
+      10,
+      "Daily events must locate all 10 edited lines"
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v2.9.2 P1-2: deduplicates same-job receipts (108929), groups lifecycle events (108931), preserves distinct cluster/array/resubmissions (106713->107038)", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-v292-p1-2-"));
+  try {
+    let clockMs = Date.parse("2026-12-18T21:00:00+08:00");
+    const makeStore = () => new FlowNoteStore(tmpDir, { now: () => new Date(clockMs) });
+    const store = makeStore();
+    const projId = store.createProject({ title: "S3 作业去重验收" }).id;
+    const line60 = store.addProjectItem(projId, { content: "S3 #60 作业 108929", status: "done" }).lineId;
+    const line61 = store.addProjectItem(projId, { content: "S3 #61 作业 108931", status: "doing" }).lineId;
+    const lineIso = store.addProjectItem(projId, { content: "同号隔离验证", status: "doing" }).lineId;
+    const lineRetry = store.addProjectItem(projId, { content: "S4 #156 作业 106713", status: "doing" }).lineId;
+
+    // 1. Replay legacy 108929 duplicate success records directly in task-runs.json
+    const ledger = store.loadTaskRunsLedger();
+    ledger.byLine[`${projId}:${line60}`] = {
+      projectId: projId,
+      lineId: line60,
+      currentAttemptId: "run_mxtw1aq2_ea45",
+      attempts: [
+        {
+          attemptId: "run_l_fet4n250",
+          jobId: "108929",
+          cluster: "swluo",
+          startedAt: "2026-12-18 09:42",
+          endedAt: "2026-12-18 20:55",
+          occurredDate: "2026-12-18",
+          status: "succeeded",
+          artifactStatus: "complete",
+          receipt: "/work/s3/60/slurm-108929.out",
+          recordedAt: "2026-12-18T12:55:00.000Z",
+          recordedAtMs: Date.parse("2026-12-18T20:55:00+08:00")
+        },
+        {
+          attemptId: "run_mxtw1aq2_ea45",
+          jobId: "108929",
+          cluster: "swluo",
+          startedAt: "2026-12-18 09:42",
+          endedAt: "2026-12-18 20:55",
+          occurredDate: "2026-12-18",
+          status: "succeeded",
+          artifactStatus: "complete",
+          receipt: "/work/s3/60/slurm-108929.out",
+          continuedFromAttemptId: "run_l_fet4n250",
+          recordedAt: "2026-12-18T12:56:00.000Z",
+          recordedAtMs: Date.parse("2026-12-18T20:56:00+08:00")
+        }
+      ]
+    };
+    fs.writeFileSync(store.taskRunsPath, JSON.stringify(ledger, null, 2), "utf8");
+
+    // Re-import the exact same receipt AND retry after restart
+    const reimport1 = store.recordTaskRun(projId, {
+      lineId: line60,
+      jobId: "108929",
+      cluster: "swluo",
+      startedAt: "2026-12-18 09:42",
+      endedAt: "2026-12-18 20:55",
+      status: "succeeded",
+      artifactStatus: "complete",
+      receipt: "/work/s3/60/slurm-108929.out"
+    });
+    assert.equal(reimport1.deduplicated, true);
+    const restarted = makeStore();
+    const reimport2 = restarted.recordTaskRun(projId, {
+      lineId: line60,
+      jobId: "108929",
+      cluster: "swluo",
+      startedAt: "2026-12-18 09:42",
+      endedAt: "2026-12-18 20:55",
+      status: "succeeded",
+      artifactStatus: "complete",
+      receipt: "/work/s3/60/slurm-108929.out"
+    });
+    assert.equal(reimport2.deduplicated, true);
+
+    const runsInfo = restarted.getProjectTaskRuns(projId);
+    const rec60 = runsInfo.lines.find((l) => l.lineId === line60);
+    assert.ok(rec60);
+    assert.equal(rec60.deduplicatedRuns.length, 1, "108929 must collapse into 1 logical job submission");
+    assert.equal(rec60.succeededJobCount, 1, "108929 succeededJobCount MUST be 1, not 2");
+    assert.deepEqual(
+      rec60.deduplicatedRuns[0].rawAttemptIds,
+      ["run_l_fet4n250", "run_mxtw1aq2_ea45"],
+      "Both raw legacy attempt IDs must remain traceable"
+    );
+
+    // 2. 108931: 1 submission with 4 status records (running -> queued -> running -> succeeded)
+    clockMs = Date.parse("2026-12-18T10:00:00+08:00");
+    restarted.recordTaskRun(projId, { lineId: line61, jobId: "108931", status: "running", startedAt: "2026-12-18 10:00" });
+    clockMs = Date.parse("2026-12-18T11:00:00+08:00");
+    restarted.recordTaskRun(projId, { lineId: line61, jobId: "108931", status: "queued" });
+    clockMs = Date.parse("2026-12-18T12:00:00+08:00");
+    restarted.recordTaskRun(projId, { lineId: line61, jobId: "108931", status: "running" });
+    clockMs = Date.parse("2026-12-18T15:30:00+08:00");
+    const r61Done = restarted.recordTaskRun(projId, {
+      lineId: line61,
+      jobId: "108931",
+      status: "succeeded",
+      endedAt: "2026-12-18 15:30",
+      artifactStatus: "complete"
+    });
+    assert.equal(r61Done.deduplicatedRuns.length, 1, "108931 must be 1 submission");
+    assert.equal(r61Done.deduplicatedRuns[0].statusEventCount, 4, "108931 must keep all 4 status transitions");
+    assert.deepEqual(
+      r61Done.deduplicatedRuns[0].statusEvents.map((e) => e.status),
+      ["running", "queued", "running", "succeeded"]
+    );
+
+    // 3. Same numeric jobId on different clusters, different arrayIndex, or explicit newSubmission NEVER merge
+    restarted.recordTaskRun(projId, { lineId: lineIso, jobId: "200001", cluster: "swluo", arrayIndex: "1", status: "succeeded" });
+    restarted.recordTaskRun(projId, { lineId: lineIso, jobId: "200001", cluster: "Guo", arrayIndex: "1", status: "succeeded" });
+    restarted.recordTaskRun(projId, { lineId: lineIso, jobId: "200001", cluster: "swluo", arrayIndex: "2", status: "succeeded" });
+    const isoRes = restarted.recordTaskRun(projId, {
+      lineId: lineIso,
+      jobId: "200001",
+      cluster: "swluo",
+      arrayIndex: "1",
+      newSubmission: true,
+      status: "running"
+    });
+    assert.equal(isoRes.deduplicatedRuns.length, 4, "Different cluster, arrayIndex, or explicit newSubmission must stay separate");
+
+    // 4. 106713 failed/partial -> 107038 queued resubmission regression guard
+    const firstTry = restarted.recordTaskRun(projId, {
+      lineId: lineRetry,
+      jobId: "106713",
+      status: "running",
+      startedAt: "2026-12-18 08:00",
+      idempotencyKey: "k_106713"
+    });
+    const retryTry = restarted.recordTaskRun(projId, {
+      lineId: lineRetry,
+      jobId: "107038",
+      status: "queued",
+      idempotencyKey: "k_107038",
+      previousRunUpdate: {
+        attemptId: firstTry.attempt.attemptId,
+        status: "failed",
+        artifactStatus: "partial",
+        failureReason: "OOM",
+        endedAt: "2026-12-18 14:00"
+      }
+    });
+    const retryDup = restarted.recordTaskRun(projId, {
+      lineId: lineRetry,
+      jobId: "107038",
+      status: "queued",
+      idempotencyKey: "k_107038"
+    });
+    assert.equal(retryDup.deduplicated, true);
+    assert.equal(retryDup.deduplicatedRuns.length, 2);
+    assert.equal(retryDup.deduplicatedRuns[0].jobId, "106713");
+    assert.equal(retryDup.deduplicatedRuns[0].status, "failed");
+    assert.equal(retryDup.deduplicatedRuns[0].artifactStatus, "partial");
+    assert.equal(retryDup.deduplicatedRuns[0].failureReason, "OOM");
+    assert.equal(retryDup.deduplicatedRuns[1].jobId, "107038");
+    assert.equal(retryDup.deduplicatedRuns[1].continuedFromAttemptId, firstTry.attempt.attemptId);
+    assert.equal(retryTry.deduplicatedRuns.length, 2);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v2.9.2 P1-3: 3-day snapshot fidelity, no fabricated missing middle day (108005), same-minute reset (#612), 3-way conflict (9421276), and honest duration backfill (109032)", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-v292-p1-3-"));
+  try {
+    let clockMs = Date.parse("2026-12-14T10:00:00+08:00");
+    const makeStore = () => new FlowNoteStore(tmpDir, { now: () => new Date(clockMs) });
+    const projId = makeStore().createProject({ title: "P1-3 时序与冲突验收" }).id;
+
+    // 1. 3-day queued -> running -> succeeded sample
+    const line3Day = makeStore().addProjectItem(projId, { content: "三日样本：排队中", status: "doing" }).lineId;
+    // 108005: Dec 14 queued, Dec 15 untouched, Dec 16 completed
+    const line108005 = makeStore().addProjectItem(projId, { content: "108005 排队中", status: "doing" }).lineId;
+
+    clockMs = Date.parse("2026-12-15T14:00:00+08:00");
+    makeStore().updateProjectItem(projId, { lineId: line3Day, newText: "三日样本：运行中" });
+
+    clockMs = Date.parse("2026-12-16T18:00:00+08:00");
+    makeStore().updateProjectItem(projId, { lineId: line3Day, newText: "三日样本：已完成", status: "done" });
+    makeStore().updateProjectItem(projId, { lineId: line108005, newText: "108005 已完成", status: "done" });
+
+    const restarted = makeStore();
+    const d14 = restarted.getDayFull("2026-12-14").projectFootprints?.[0]?.items || [];
+    const d15 = restarted.getDayFull("2026-12-15").projectFootprints?.[0]?.items || [];
+    const d16 = restarted.getDayFull("2026-12-16").projectFootprints?.[0]?.items || [];
+    assert.equal(d14.find((i) => i.lineId === line3Day)?.leafText, "三日样本：排队中");
+    assert.equal(d15.find((i) => i.lineId === line3Day)?.leafText, "三日样本：运行中");
+    assert.equal(d16.find((i) => i.lineId === line3Day)?.leafText, "三日样本：已完成");
+    assert.equal(
+      d15.find((i) => i.lineId === line108005),
+      undefined,
+      "Missing middle day (Dec 15) for 108005 MUST NOT be fabricated"
+    );
+
+    // 2. #612 same-minute running -> reset not_started on Dec 18 16:47, then new job 109150 on Dec 19 19:47
+    clockMs = Date.parse("2026-12-18T16:47:10+08:00");
+    const line612 = makeStore().addProjectItem(projId, { content: "S4 #612", status: "doing" }).lineId;
+    makeStore().recordTaskRun(projId, { lineId: line612, status: "running", occurredDate: "2026-12-18" });
+    clockMs = Date.parse("2026-12-18T16:47:42+08:00");
+    makeStore().recordTaskRun(projId, { lineId: line612, status: "not_started", occurredDate: "2026-12-18" });
+
+    clockMs = Date.parse("2026-12-19T19:47:00+08:00");
+    makeStore().updateProjectItem(projId, { lineId: line612, newText: "S4 #612 109150", status: "doing" });
+    makeStore().recordTaskRun(projId, {
+      lineId: line612,
+      jobId: "109150",
+      status: "running",
+      startedAt: "2026-12-19 19:47",
+      occurredDate: "2026-12-19"
+    });
+
+    const d18_612 = makeStore().getDayFull("2026-12-18").projectFootprints?.[0]?.items.find((i) => i.lineId === line612);
+    const d19_612 = makeStore().getDayFull("2026-12-19").projectFootprints?.[0]?.items.find((i) => i.lineId === line612);
+    assert.equal(d18_612?.state, "todo", "#612 must resolve to not_started/todo at end of Dec 18");
+    assert.equal(d18_612?.runStatus, "not_started");
+    assert.equal(d19_612?.state, "doing", "#612 must show 109150 running on Dec 19");
+    assert.equal(d19_612?.runStatus, "running");
+
+    // 3. 9421276 conflict: checked done + failed run + unknown artifact -> succeededJobCount = 0 + conflict flag
+    clockMs = Date.parse("2026-12-18T09:00:00+08:00");
+    const line942 = makeStore().addProjectItem(projId, { content: "9421276 宽能带计算", status: "done" }).lineId;
+    makeStore().recordTaskRun(projId, {
+      lineId: line942,
+      jobId: "9421276",
+      status: "failed",
+      artifactStatus: "unknown",
+      failureReason: "超时",
+      occurredDate: "2026-12-18"
+    });
+    const d18_942 = makeStore().getDayFull("2026-12-18").projectFootprints?.[0]?.items.find((i) => i.lineId === line942);
+    assert.equal(d18_942?.userChecked, true);
+    assert.equal(d18_942?.runStatus, "failed");
+    assert.equal(d18_942?.artifactStatus, "unknown");
+    assert.equal(d18_942?.succeededJobCount, 0);
+    assert.equal(d18_942?.statusConflict, true);
+    assert.ok(d18_942?.reviewHint?.includes("待核"));
+
+    // 4. 109032 honest duration: check-only time -> "耗时未知" (never 0 min); receipt backfill updates duration!
+    clockMs = Date.parse("2026-12-18T06:49:00+08:00");
+    const line109032 = makeStore().addProjectItem(projId, { content: "109032 计算任务", status: "done" }).lineId;
+    makeStore().recordTaskRun(projId, {
+      lineId: line109032,
+      jobId: "109032",
+      status: "succeeded",
+      startedAt: "2026-12-18 06:49",
+      endedAt: "2026-12-18 06:49",
+      occurredDate: "2026-12-18"
+    });
+    const beforeReceipt = makeStore().getDayFull("2026-12-18").projectFootprints?.[0]?.items.find((i) => i.lineId === line109032);
+    assert.equal(beforeReceipt?.durationKnown, false);
+    assert.equal(beforeReceipt?.durationDisplay, "耗时未知");
+
+    // Backfill credible receipt start/end -> duration auto-calculates (90 min = 1小时30分钟)
+    clockMs = Date.parse("2026-12-18T07:05:00+08:00");
+    makeStore().recordTaskRun(projId, {
+      lineId: line109032,
+      jobId: "109032",
+      status: "succeeded",
+      startedAt: "2026-12-18 05:19",
+      endedAt: "2026-12-18 06:49",
+      receipt: "/work/109032/slurm.out",
+      artifactStatus: "complete",
+      occurredDate: "2026-12-18"
+    });
+    const afterReceipt = makeStore().getDayFull("2026-12-18").projectFootprints?.[0]?.items.find((i) => i.lineId === line109032);
+    assert.equal(afterReceipt?.durationKnown, true);
+    assert.equal(afterReceipt?.durationMinutes, 90);
+    assert.equal(afterReceipt?.durationDisplay, "1小时30分钟");
+    assert.equal(afterReceipt?.succeededJobCount, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v2.9.2 P2-4: date-scoped eventInstanceId, changeReason (backfill vs today_new), parent rename silence, resumable nextCursor & same-second dual writes, plus bare chapter 3.1/4.1 regression", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-v292-p2-4-"));
+  try {
+    let clockMs = Date.parse("2026-12-18T10:00:00+08:00");
+    const makeStore = () => new FlowNoteStore(tmpDir, { now: () => new Date(clockMs) });
+    const projId = makeStore().createProject({ title: "P2-4 增量与游标验收" }).id;
+    const parentId = makeStore().addProjectItem(projId, { content: "阶段一：原始父标题", status: "todo" }).lineId;
+    const childId = makeStore().addProjectItem(projId, {
+      content: "作业 108929 计算",
+      parentId,
+      status: "doing"
+    }).lineId;
+
+    // Dec 19: mark 108929 done -> creates distinct date instances for Dec 18 (doing) & Dec 19 (done)
+    clockMs = Date.parse("2026-12-19T09:30:00+08:00");
+    makeStore().updateProjectItem(projId, { lineId: childId, status: "done" });
+
+    const r1 = makeStore().getChangesReportSince("2026-12-18T00:00:00+08:00");
+    const r2 = makeStore().getChangesReportSince("2026-12-18T00:00:00+08:00");
+    const d18Evs1 = r1.items.find((i) => i.kind === "daily" && i.id === "2026-12-18")?.events || [];
+    const d19Evs1 = r1.items.find((i) => i.kind === "daily" && i.id === "2026-12-19")?.events || [];
+    const d18Ev = d18Evs1.find((e) => e.lineId === childId);
+    const d19Ev = d19Evs1.find((e) => e.lineId === childId);
+    assert.ok(d18Ev && d19Ev, "Both Dec 18 doing and Dec 19 done must be traceable");
+    assert.notEqual(
+      d18Ev.eventInstanceId,
+      d19Ev.eventInstanceId,
+      "Cross-day events MUST have unique date-scoped eventInstanceId"
+    );
+    assert.equal(d18Ev.eventInstanceId, `task:${projId}:${childId}@2026-12-18`);
+    assert.equal(d19Ev.eventInstanceId, `task:${projId}:${childId}@2026-12-19`);
+    assert.equal(d19Ev.occurredDate, "2026-12-19");
+    assert.ok(d19Ev.recordedAt && d19Ev.detectedAt);
+
+    // Repeat read on identical window must be 100% stable (no doubling)
+    const d19Evs2 = r2.items.find((i) => i.kind === "daily" && i.id === "2026-12-19")?.events || [];
+    assert.deepEqual(
+      d19Evs1.map((e) => e.eventInstanceId),
+      d19Evs2.map((e) => e.eventInstanceId)
+    );
+
+    // Querying past nextCursor with no new changes MUST return empty
+    const emptyRes = makeStore().getChangesReportSince("2026-12-18T00:00:00+08:00", {
+      cursor: r2.nextCursor
+    });
+    assert.equal(emptyRes.items.length, 0, "Past nextCursor with zero writes must return empty");
+
+    // Dec 19 backfill of a Dec 18 completed job -> changeReason === "backfill", occurredDate === "2026-12-18"
+    clockMs = Date.parse("2026-12-19T14:00:00+08:00");
+    const backfillLine = makeStore().addProjectItem(projId, { content: "补录作业 108999", status: "done" }).lineId;
+    makeStore().recordTaskRun(projId, {
+      lineId: backfillLine,
+      jobId: "108999",
+      status: "succeeded",
+      occurredDate: "2026-12-18",
+      startedAt: "2026-12-18 11:00",
+      endedAt: "2026-12-18 15:00"
+    });
+    const backfillRep = makeStore().getChangesReportSince("2026-12-18T00:00:00+08:00", {
+      cursor: emptyRes.nextCursor
+    });
+    const dec18BackfillDaily = backfillRep.items.find((i) => i.kind === "daily" && i.id === "2026-12-18");
+    const runBackfillEv = dec18BackfillDaily?.events?.find((e) => e.kind === "run" && e.jobId === "108999");
+    assert.ok(runBackfillEv, "Backfilled Dec 18 run must appear on Dec 18 delta");
+    assert.equal(runBackfillEv.occurredDate, "2026-12-18");
+    assert.equal(runBackfillEv.changeReason, "backfill");
+    assert.ok(runBackfillEv.recordedAt.startsWith("2026-12-19"), "recordedAt must reflect Dec 19 entry date");
+
+    // Renaming ONLY the parent heading must NEVER emit child completion events
+    clockMs = Date.parse("2026-12-19T15:00:00+08:00");
+    makeStore().updateProjectItem(projId, { lineId: parentId, newText: "阶段一：重命名父标题" });
+    const afterRename = makeStore().getChangesReportSince("2026-12-18T00:00:00+08:00", {
+      cursor: backfillRep.nextCursor
+    });
+    const childDoneReemit = afterRename.items
+      .filter((i) => i.kind === "daily")
+      .flatMap((i) => i.events || [])
+      .filter((e) => e.lineId === childId);
+    assert.equal(childDoneReemit.length, 0, "Renaming parent must never emit child completion events");
+
+    // Two distinct writes in the EXACT SAME SECOND must BOTH be read once via nextCursor!
+    const fixedSameSecondMs = Date.parse("2026-12-19T16:00:00+08:00");
+    clockMs = fixedSameSecondMs;
+    const sameSecA = makeStore().addProjectItem(projId, { content: "同秒写入 A", status: "doing" }).lineId;
+    const scanA = makeStore().getChangesReportSince("2026-12-18T00:00:00+08:00", {
+      cursor: afterRename.nextCursor
+    });
+    assert.ok(
+      scanA.items.some((i) => i.kind === "daily" && i.events?.some((e) => e.lineId === sameSecA)),
+      "First write in same second must be read"
+    );
+    // Keep exact same millisecond timestamp for the second write!
+    const sameSecB = makeStore().addProjectItem(projId, { content: "同秒写入 B", status: "doing" }).lineId;
+    const scanB = makeStore().getChangesReportSince("2026-12-18T00:00:00+08:00", {
+      cursor: scanA.nextCursor
+    });
+    assert.ok(
+      scanB.items.some((i) => i.kind === "daily" && i.events?.some((e) => e.lineId === sameSecB)),
+      "Second write in the exact same second MUST still be read via nextCursor"
+    );
+    assert.ok(
+      !scanB.items.some((i) => i.kind === "daily" && i.events?.some((e) => e.lineId === sameSecA)),
+      "First write must NOT be duplicated in second cursor read"
+    );
+    const scanAfterBoth = makeStore().getChangesReportSince("2026-12-18T00:00:00+08:00", {
+      cursor: scanB.nextCursor
+    });
+    assert.equal(scanAfterBoth.items.length, 0);
+
+    // Regression: bare chapter numbers 3.1 / 4.1 must NOT fabricate dates while explicit 2026-12-19 headings work
+    const projPath = path.join(tmpDir, "projects", `${projId}.md`);
+    const curMd = fs.readFileSync(projPath, "utf8");
+    fs.writeFileSync(
+      projPath,
+      `${curMd}\n<!-- flownote:notes-start -->\n## 任务笔记\n### 3.1 模型参数说明\n### 4.1 激子波函数分析\n### 2026-12-19 真实日期小节\n结论记录。\n`,
+      "utf8"
+    );
+    assert.equal(makeStore().getDayProjectFootprints("2026-03-01").length, 0, "3.1 must never trigger 2026-03-01");
+    assert.equal(makeStore().getDayProjectFootprints("2026-04-01").length, 0, "4.1 must never trigger 2026-04-01");
+    assert.ok(
+      makeStore().getDayProjectFootprints("2026-12-19").some((p) => p.projectId === projId),
+      "Explicit 2026-12-19 dated heading must still be recognized"
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

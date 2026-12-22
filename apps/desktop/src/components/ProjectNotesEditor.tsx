@@ -702,6 +702,203 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     }
   };
 
+  /** Apply formatting directly to an active LiveMarkdownPreview block textarea when editing inline in Preview mode */
+  const applyCmdToActivePreviewTextarea = (cmd: string): boolean => {
+    const ae = document.activeElement;
+    if (
+      !(ae instanceof HTMLTextAreaElement) ||
+      ae === textareaRef.current ||
+      !containerRef.current?.contains(ae)
+    ) {
+      return false;
+    }
+    const val = ae.value;
+    const start = ae.selectionStart ?? val.length;
+    const end = ae.selectionEnd ?? val.length;
+    const sel = val.slice(start, end);
+
+    const commitNative = (nv: string, ns: number, ne: number) => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+      if (setter) setter.call(ae, nv);
+      else ae.value = nv;
+      ae.dispatchEvent(new Event("input", { bubbles: true }));
+      window.requestAnimationFrame(() => {
+        ae.focus();
+        ae.setSelectionRange(ns, ne);
+      });
+    };
+
+    if (cmd === "bold" || cmd === "italic" || cmd === "strikeThrough" || cmd === "underline") {
+      const [pre, post, ph] =
+        cmd === "bold"
+          ? ["**", "**", "重点"]
+          : cmd === "italic"
+            ? ["*", "*", "斜体"]
+            : cmd === "strikeThrough"
+              ? ["~~", "~~", "删除线"]
+              : ["<u>", "</u>", "下划线"];
+      const body = sel || ph;
+      const nv = val.slice(0, start) + pre + body + post + val.slice(end);
+      commitNative(nv, start + pre.length, start + pre.length + body.length);
+      return true;
+    }
+
+    const lineStart = val.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const lineEndIdx = val.indexOf("\n", end);
+    const lineEnd = lineEndIdx >= 0 ? lineEndIdx : val.length;
+    const segment = val.slice(lineStart, lineEnd);
+
+    if (cmd === "todo" || cmd === "bullet") {
+      const nextLines = segment.split("\n").map((ln) => {
+        const m = ln.match(/^(\s*)(.*)$/);
+        const pad = m?.[1] ?? "";
+        const rest = m?.[2] ?? ln;
+        if (cmd === "todo") {
+          if (/^-\s+\[[ xX]\]\s*/.test(rest)) return pad + rest.replace(/^-\s+\[[ xX]\]\s*/, "");
+          if (/^[-*+]\s+/.test(rest)) return pad + "- [ ] " + rest.replace(/^[-*+]\s+/, "");
+          return pad + "- [ ] " + rest;
+        }
+        if (/^[-*+]\s+(?!\[[ xX]\])/.test(rest)) return pad + rest.replace(/^[-*+]\s+/, "");
+        if (/^-\s+\[[ xX]\]\s*/.test(rest)) return pad + "- " + rest.replace(/^-\s+\[[ xX]\]\s*/, "");
+        return pad + "- " + rest;
+      });
+      const joined = nextLines.join("\n");
+      const nv = val.slice(0, lineStart) + joined + val.slice(lineEnd);
+      commitNative(nv, lineStart + joined.length, lineStart + joined.length);
+      return true;
+    }
+
+    if (cmd === "indent" || cmd === "outdent") {
+      const nextLines = segment.split("\n").map((ln) =>
+        cmd === "indent" ? `  ${ln}` : ln.replace(/^(?:  |\t|　)/, "")
+      );
+      const joined = nextLines.join("\n");
+      const nv = val.slice(0, lineStart) + joined + val.slice(lineEnd);
+      commitNative(nv, lineStart, lineStart + joined.length);
+      return true;
+    }
+
+    return false;
+  };
+
+  /** Toggle Markdown task list (`- [ ] `) or bullet list (`- `) on current line(s) in notes textarea */
+  const toggleNotesLinePrefix = (kind: "todo" | "bullet") => {
+    const ta = textareaRef.current;
+    if (!ta && mode === "preview") {
+      setUserPickedMode(true);
+      setMode("split");
+      const trimmedEnd = value.replace(/\s+$/, "");
+      const prefix = kind === "todo" ? "- [ ] " : "- ";
+      onChange(trimmedEnd ? `${trimmedEnd}\n${prefix}` : prefix);
+      return;
+    }
+    const start = ta?.selectionStart ?? value.length;
+    const end = ta?.selectionEnd ?? value.length;
+    const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const lineEndIdx = value.indexOf("\n", end);
+    const lineEnd = lineEndIdx >= 0 ? lineEndIdx : value.length;
+    const segment = value.slice(lineStart, lineEnd);
+    const nextLines = segment.split("\n").map((ln) => {
+      const m = ln.match(/^(\s*)(.*)$/);
+      const pad = m?.[1] ?? "";
+      const rest = m?.[2] ?? ln;
+      if (kind === "todo") {
+        if (/^-\s+\[[ xX]\]\s*/.test(rest)) return pad + rest.replace(/^-\s+\[[ xX]\]\s*/, "");
+        if (/^[-*+]\s+/.test(rest)) return pad + "- [ ] " + rest.replace(/^[-*+]\s+/, "");
+        return pad + "- [ ] " + rest;
+      }
+      if (/^[-*+]\s+(?!\[[ xX]\])/.test(rest)) return pad + rest.replace(/^[-*+]\s+/, "");
+      if (/^-\s+\[[ xX]\]\s*/.test(rest)) return pad + "- " + rest.replace(/^-\s+\[[ xX]\]\s*/, "");
+      return pad + "- " + rest;
+    });
+    const joined = nextLines.join("\n");
+    const nextVal = value.slice(0, lineStart) + joined + value.slice(lineEnd);
+    onChange(nextVal);
+    focusEditorWithSelection(lineStart + joined.length, lineStart + joined.length);
+  };
+
+  /** Indent or outdent current line(s) by 2 spaces in notes textarea */
+  const adjustNotesLineIndent = (delta: 1 | -1) => {
+    const ta = textareaRef.current;
+    const start = ta?.selectionStart ?? value.length;
+    const end = ta?.selectionEnd ?? value.length;
+    const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const lineEndIdx = value.indexOf("\n", end);
+    const lineEnd = lineEndIdx >= 0 ? lineEndIdx : value.length;
+    const segment = value.slice(lineStart, lineEnd);
+    const nextLines = segment.split("\n").map((ln) =>
+      delta > 0 ? `  ${ln}` : ln.replace(/^(?:  |\t|　)/, "")
+    );
+    const joined = nextLines.join("\n");
+    const nextVal = value.slice(0, lineStart) + joined + value.slice(lineEnd);
+    onChange(nextVal);
+    focusEditorWithSelection(lineStart, lineStart + joined.length);
+  };
+
+  // Listen for footer formatting commands routed here whenever focus is inside this notes editor
+  const notesCmdHandlerRef = useRef<(cmd: string) => boolean>(() => false);
+  notesCmdHandlerRef.current = (cmd: string): boolean => {
+    const el = containerRef.current;
+    if (!el || el.offsetParent === null) return false;
+    if (cmd === "image") {
+      fileInputRef.current?.click();
+      return true;
+    }
+    if (applyCmdToActivePreviewTextarea(cmd)) return true;
+    if (cmd === "bold") {
+      applyMarkdownInsertion("**", "**", "重点");
+      return true;
+    }
+    if (cmd === "italic") {
+      applyMarkdownInsertion("*", "*", "斜体");
+      return true;
+    }
+    if (cmd === "underline") {
+      applyMarkdownInsertion("<u>", "</u>", "下划线");
+      return true;
+    }
+    if (cmd === "strikeThrough") {
+      applyMarkdownInsertion("~~", "~~", "删除线");
+      return true;
+    }
+    if (cmd === "todo") {
+      toggleNotesLinePrefix("todo");
+      return true;
+    }
+    if (cmd === "bullet") {
+      toggleNotesLinePrefix("bullet");
+      return true;
+    }
+    if (cmd === "indent") {
+      adjustNotesLineIndent(1);
+      return true;
+    }
+    if (cmd === "outdent") {
+      adjustNotesLineIndent(-1);
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    const onFormatCmd = (e: Event) => {
+      const ce = e as CustomEvent<{ cmd: string; handled?: boolean }>;
+      if (!ce.detail || ce.detail.handled) return;
+      const el = containerRef.current;
+      if (!el) return;
+      const activeInside = Boolean(document.activeElement && el.contains(document.activeElement));
+      const isVisible = el.offsetParent !== null;
+      if (!activeInside && !isVisible) return;
+      if (activeInside || !document.querySelector('[data-fn-notes-editor="true"]:focus-within')) {
+        if (notesCmdHandlerRef.current(ce.detail.cmd)) {
+          ce.detail.handled = true;
+        }
+      }
+    };
+    window.addEventListener("flownote:notes-format-cmd", onFormatCmd);
+    return () => window.removeEventListener("flownote:notes-format-cmd", onFormatCmd);
+  }, []);
+
   const insertImportedAssetsBatch = useCallback(
     (items: Array<{ relPath: string; fileName: string; isImage: boolean }>) => {
       if (items.length === 0) return;
@@ -909,6 +1106,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   return (
     <div
       ref={containerRef}
+      data-fn-notes-editor="true"
       className={`${disableCollapse ? "" : "pt-2.5 border-t border-current/12"} space-y-2 ${
         focusMode || disableCollapse ? "flex-1 flex flex-col min-h-0" : ""
       }`}
@@ -1144,6 +1342,11 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                 label: "⇥2格",
                 title: "切换当前段首行缩进两字符（　　，普通正文按 Tab / Shift+Tab 同样生效）",
                 fn: toggleParagraphTwoSpaceIndent
+              },
+              {
+                label: "☑ 清单",
+                title: "在笔记当前行插入或切换待办勾选框（- [ ] ，仅存于笔记内，不混入上方大纲）",
+                fn: () => toggleNotesLinePrefix("todo")
               },
               {
                 label: "提示框",
