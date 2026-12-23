@@ -102,6 +102,12 @@ import {
   type SavedTextSelection
 } from "./inlineFormat";
 import {
+  SIDEBAR_WIDTH_PRESET_PX,
+  clampSidebarWidthPx,
+  matchSidebarWidthPreset,
+  resolveSidebarWidthPx
+} from "./sidebarWidthUtils";
+import {
   TOPIC_COLOR_PALETTE,
   computeProjectStats,
   computeTopicAggregateStats,
@@ -391,6 +397,7 @@ export default function App() {
   const [windowWidth, setWindowWidth] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth : 800
   );
+  const [sidebarDragWidthPx, setSidebarDragWidthPx] = useState<number | null>(null);
   const [geoOpenTick, setGeoOpenTick] = useState(0);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -4510,6 +4517,53 @@ export default function App() {
   const canDockSidebar = effectiveNavLayout === "sidebar" && windowWidth >= 560;
   const showSidebar = canDockSidebar && sidebarOpen;
   const showTopTabBar = effectiveNavLayout === "topbar";
+  const effectiveSidebarWidthPx =
+    sidebarDragWidthPx !== null
+      ? sidebarDragWidthPx
+      : resolveSidebarWidthPx(settings.sidebarWidth, settings.sidebarWidthPx, windowWidth);
+  const handleStartSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = effectiveSidebarWidthPx;
+    let latestWidth = startWidth;
+    setSidebarDragWidthPx(startWidth);
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const onMove = (ev: PointerEvent) => {
+      const next = clampSidebarWidthPx(startWidth + (ev.clientX - startX), window.innerWidth);
+      latestWidth = next;
+      setSidebarDragWidthPx(next);
+    };
+
+    const onEnd = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      setSidebarDragWidthPx(null);
+      const matched = matchSidebarWidthPreset(latestWidth);
+      updateSettings({
+        sidebarWidthPx: latestWidth,
+        ...(matched ? { sidebarWidth: matched } : {})
+      });
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  };
+  const handleResetSidebarWidth = () => {
+    updateSettings({
+      sidebarWidth: "normal",
+      sidebarWidthPx: SIDEBAR_WIDTH_PRESET_PX.normal
+    });
+  };
   const cycleNavLayoutMode = () => {
     const next =
       navLayoutMode === "auto"
@@ -5978,66 +6032,119 @@ export default function App() {
       {/* Workspace Shell: Left Sidebar (in wide mode) + Floating Rounded Main Content Canvas */}
       <div
         className={`relative z-10 flex-1 flex min-h-0 ${
-          showSidebar ? "gap-2 px-2 pb-2 pt-0.5" : "px-1.5 pb-1.5 pt-0.5"
+          showSidebar ? "px-2 pb-2 pt-0.5" : "px-1.5 pb-1.5 pt-0.5"
         }`}
       >
         {showSidebar && (
-          <AppSidebar
-            tokens={tokens}
-            activePageTab={activePageTab}
-            todayYMD={todayYMD}
-            sortedProjects={sortedProjects}
-            topicQueueLayouts={settings.topicQueueLayouts}
-            categoryActivity={categoryActivity}
-            sidebarTaskSortMode={settings.sidebarTaskSortMode || "manual"}
-            recentTaskUsedAt={settings.recentTaskUsedAt}
-            onReorderTopicTask={(tid, nextLayout) =>
-              updateSettings({
-                sidebarTaskSortMode: "manual",
-                topicQueueLayouts: {
-                  ...(settingsRef.current.topicQueueLayouts || {}),
-                  [tid]: nextLayout
-                }
-              })
-            }
-            onReorderTopProject={(src, dst, pos) => {
-              reorderProjectTabs(src, dst, pos);
-            }}
-            navSize={settings.projectBarSize}
-            sidebarWidth={settings.sidebarWidth}
-            availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
-            onOpenUpdateModal={() => setShowUpdateModal(true)}
-            onSelectTab={(tab) => {
-              setActivePageTab(tab);
-              if (tab !== "weekly" && tab !== "daily-notes" && tab !== "timeline") {
+          <>
+            <AppSidebar
+              tokens={tokens}
+              activePageTab={activePageTab}
+              todayYMD={todayYMD}
+              sortedProjects={sortedProjects}
+              topicQueueLayouts={settings.topicQueueLayouts}
+              categoryActivity={categoryActivity}
+              sidebarTaskSortMode={settings.sidebarTaskSortMode || "manual"}
+              recentTaskUsedAt={settings.recentTaskUsedAt}
+              onReorderTopicTask={(tid, nextLayout) =>
                 updateSettings({
-                  recentTaskUsedAt: {
-                    ...(settingsRef.current.recentTaskUsedAt || {}),
-                    [tab]: Date.now()
+                  sidebarTaskSortMode: "manual",
+                  topicQueueLayouts: {
+                    ...(settingsRef.current.topicQueueLayouts || {}),
+                    [tid]: nextLayout
                   }
-                });
+                })
               }
-            }}
-            onCreateTopic={() => createNewTopic("新建课题")}
-            onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
-            onOpenImportMd={() => mdImportInputRef.current?.click()}
-            onOpenWeeklyReport={() => setShowExport(true)}
-            onOpenAppearance={() => {
-              if (isTauriRuntime()) {
-                setPopover(null);
-                toggleAppearanceWindow();
-              } else {
-                setPopover((p) => (p === "appearance" ? null : "appearance"));
-              }
-            }}
-            onContextMenuProject={(e, proj) => {
-              e.preventDefault();
-              e.stopPropagation();
-              closeTopicDrawerImmediately();
-              setWeeklyRowContextMenu(null);
-              setProjectTabContextMenu({ x: e.clientX, y: e.clientY, projectId: proj.id });
-            }}
-          />
+              onReorderTopProject={(src, dst, pos) => {
+                reorderProjectTabs(src, dst, pos);
+              }}
+              navSize={settings.projectBarSize}
+              sidebarWidth={settings.sidebarWidth}
+              sidebarWidthPx={effectiveSidebarWidthPx}
+              availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
+              onOpenUpdateModal={() => setShowUpdateModal(true)}
+              onSelectTab={(tab) => {
+                setActivePageTab(tab);
+                if (tab !== "weekly" && tab !== "daily-notes" && tab !== "timeline") {
+                  updateSettings({
+                    recentTaskUsedAt: {
+                      ...(settingsRef.current.recentTaskUsedAt || {}),
+                      [tab]: Date.now()
+                    }
+                  });
+                }
+              }}
+              onCreateTopic={() => createNewTopic("新建课题")}
+              onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
+              onOpenImportMd={() => mdImportInputRef.current?.click()}
+              onOpenWeeklyReport={() => setShowExport(true)}
+              onOpenAppearance={() => {
+                if (isTauriRuntime()) {
+                  setPopover(null);
+                  toggleAppearanceWindow();
+                } else {
+                  setPopover((p) => (p === "appearance" ? null : "appearance"));
+                }
+              }}
+              onContextMenuProject={(e, proj) => {
+                e.preventDefault();
+                e.stopPropagation();
+                closeTopicDrawerImmediately();
+                setWeeklyRowContextMenu(null);
+                setProjectTabContextMenu({ x: e.clientX, y: e.clientY, projectId: proj.id });
+              }}
+            />
+
+            {/* Stepless Sidebar Width Drag Handle (Pointer Events, WebView2-safe) */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="无级调节侧边栏宽度"
+              title="左右拖动无级调节侧边栏宽度 · 双击恢复默认"
+              onPointerDown={handleStartSidebarResize}
+              onDoubleClick={handleResetSidebarWidth}
+              className="group relative w-2.5 shrink-0 cursor-col-resize select-none touch-none flex items-center justify-center z-20"
+            >
+              {/* Full-height subtle guide line on hover/drag */}
+              <div
+                className={`w-[1.5px] h-[calc(100%-24px)] rounded-full transition-opacity duration-150 ${
+                  sidebarDragWidthPx !== null
+                    ? "opacity-75"
+                    : "opacity-0 group-hover:opacity-55"
+                }`}
+                style={{ backgroundColor: tokens.accent }}
+              />
+              {/* Centered tactile pill knob */}
+              <div
+                className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-150 ${
+                  sidebarDragWidthPx !== null
+                    ? "w-[4px] h-12 opacity-100"
+                    : "w-[3.5px] h-9 opacity-35 group-hover:w-[4px] group-hover:h-11 group-hover:opacity-100"
+                }`}
+                style={{
+                  backgroundColor:
+                    sidebarDragWidthPx !== null ? tokens.accent : tokens.muted,
+                  boxShadow:
+                    sidebarDragWidthPx !== null
+                      ? `0 0 10px ${tokens.accent}66`
+                      : "none"
+                }}
+              />
+              {/* Live width readout badge while dragging */}
+              {sidebarDragWidthPx !== null && (
+                <div
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded-md text-[0.65rem] font-mono tabular-nums whitespace-nowrap shadow-md"
+                  style={{
+                    backgroundColor: tokens.popoverBg,
+                    color: tokens.text,
+                    border: `1px solid ${tokens.border}`
+                  }}
+                >
+                  {sidebarDragWidthPx}px
+                </div>
+              )}
+            </div>
+          </>
         )}
 
         {/* Narrow/Floating mode slide-over navigation drawer */}
@@ -6077,6 +6184,7 @@ export default function App() {
                 }}
                 navSize={settings.projectBarSize}
                 sidebarWidth={settings.sidebarWidth}
+                sidebarWidthPx={effectiveSidebarWidthPx}
                 availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
                 onOpenUpdateModal={() => setShowUpdateModal(true)}
                 onSelectTab={(tab) => {
@@ -6111,6 +6219,28 @@ export default function App() {
                 }}
                 onCloseDrawer={() => setFloatDrawerOpen(false)}
               />
+              {/* Right-edge resize handle for narrow slide-over drawer */}
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="无级调节抽屉侧栏宽度"
+                title="左右拖动无级调节侧边栏宽度 · 双击恢复默认"
+                onPointerDown={handleStartSidebarResize}
+                onDoubleClick={handleResetSidebarWidth}
+                className="group absolute top-0 right-0 bottom-0 w-2 cursor-col-resize select-none touch-none flex items-center justify-center"
+              >
+                <div
+                  className={`w-[3px] rounded-full transition-all duration-150 ${
+                    sidebarDragWidthPx !== null
+                      ? "h-12 opacity-100"
+                      : "h-8 opacity-30 group-hover:h-10 group-hover:opacity-90"
+                  }`}
+                  style={{
+                    backgroundColor:
+                      sidebarDragWidthPx !== null ? tokens.accent : tokens.muted
+                  }}
+                />
+              </div>
             </div>
           </>
         )}

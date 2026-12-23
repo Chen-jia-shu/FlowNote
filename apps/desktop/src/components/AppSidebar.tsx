@@ -6,6 +6,7 @@ import type { CuratedThemeTokens } from "../themes";
 import { computeProjectStats, computeTopicAggregateStats, isTopicProject } from "../projectUtils";
 import { shortMD } from "../utils";
 import { getQueueDisplayName, moveCategoryTask, resolveEffectiveTopicQueues } from "../topicQueueUtils";
+import { resolveSidebarWidthPx } from "../sidebarWidthUtils";
 
 interface AppSidebarProps {
   tokens: CuratedThemeTokens;
@@ -14,6 +15,7 @@ interface AppSidebarProps {
   sortedProjects: ProjectTask[];
   navSize?: ProjectBarSize;
   sidebarWidth?: SidebarWidthMode;
+  sidebarWidthPx?: number;
   availableUpdateVersion?: string | null;
   onOpenUpdateModal?: () => void;
   onSelectTab: (tab: string) => void;
@@ -60,6 +62,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   sortedProjects,
   navSize = "sm",
   sidebarWidth = "normal",
+  sidebarWidthPx,
   availableUpdateVersion,
   onOpenUpdateModal,
   onSelectTab,
@@ -295,12 +298,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     fontWeight: active ? 600 : 400
   });
 
-  const widthClass =
-    sidebarWidth === "compact"
-      ? "w-[11.5rem]"
-      : sidebarWidth === "wide"
-        ? "w-[15.5rem]"
-        : "w-[13.375rem]";
+  const resolvedWidthPx = resolveSidebarWidthPx(sidebarWidth, sidebarWidthPx);
   const coreTextClass =
     navSize === "lg" ? "text-[0.875rem]" : navSize === "md" ? "text-[0.8125rem]" : "text-[0.78125rem]";
   const itemPadClass =
@@ -310,8 +308,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
   return (
     <aside
-      className={`${widthClass} shrink-0 flex flex-col justify-between px-2 py-2 select-none font-ui h-full overflow-hidden`}
-      style={{ color: tokens.text }}
+      className="shrink-0 flex flex-col justify-between px-2 py-2 select-none font-ui h-full overflow-hidden"
+      style={{ color: tokens.text, width: `${resolvedWidthPx}px` }}
     >
       <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-y-auto fine-scroll pr-0.5">
         {/* Core Views */}

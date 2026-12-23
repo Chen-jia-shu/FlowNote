@@ -1065,6 +1065,45 @@ test("v2.9.2: memo hover auto-expand and smart footer routing to ProjectNotesEdi
   );
 });
 
+test("stepless sidebar width: clamping, preset sync, viewport safety, and Pointer Events handle wiring", async () => {
+  const sw = await server.ssrLoadModule("/src/sidebarWidthUtils.ts");
+
+  assert.equal(sw.resolveSidebarWidthPx("compact", undefined), 184);
+  assert.equal(sw.resolveSidebarWidthPx("normal", undefined), 214);
+  assert.equal(sw.resolveSidebarWidthPx("wide", undefined), 248);
+  assert.equal(sw.resolveSidebarWidthPx("normal", 295), 295);
+
+  // Clamping min/max & viewport safety (keep >= 320px for main canvas)
+  assert.equal(sw.clampSidebarWidthPx(80), sw.SIDEBAR_WIDTH_MIN_PX);
+  assert.equal(sw.clampSidebarWidthPx(600), sw.SIDEBAR_WIDTH_MAX_PX);
+  assert.equal(sw.clampSidebarWidthPx(400, 620), 300);
+  assert.equal(sw.clampSidebarWidthPx(400, 420), sw.SIDEBAR_WIDTH_MIN_PX);
+
+  // Preset matching
+  assert.equal(sw.matchSidebarWidthPreset(184), "compact");
+  assert.equal(sw.matchSidebarWidthPreset(214), "normal");
+  assert.equal(sw.matchSidebarWidthPreset(248), "wide");
+  assert.equal(sw.matchSidebarWidthPreset(275), null);
+
+  // Wiring checks in App.tsx & AppearancePopover.tsx
+  const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
+  const appSrc = fs.readFileSync(path.join(desktopRoot, "src/App.tsx"), "utf8");
+  const popSrc = fs.readFileSync(
+    path.join(desktopRoot, "src/components/AppearancePopover.tsx"),
+    "utf8"
+  );
+  assert.ok(
+    appSrc.includes('aria-label="无级调节侧边栏宽度"') &&
+      appSrc.includes("onPointerDown={handleStartSidebarResize}") &&
+      appSrc.includes("onDoubleClick={handleResetSidebarWidth}"),
+    "App.tsx must mount Pointer Events stepless sidebar resize handle with double-click reset"
+  );
+  assert.ok(
+    popSrc.includes("SIDEBAR_WIDTH_MIN_PX") && popSrc.includes("sidebarWidthPx"),
+    "AppearancePopover.tsx must expose synchronized stepless sidebar width slider"
+  );
+});
+
 
 
 

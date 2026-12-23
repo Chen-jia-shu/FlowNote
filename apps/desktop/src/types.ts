@@ -256,6 +256,8 @@ export interface AppSettings {
   navLayoutMode?: NavLayoutMode;
   /** Left sidebar width preset ("compact" | "normal" | "wide") */
   sidebarWidth?: SidebarWidthMode;
+  /** Optional stepless custom left sidebar width in px (156–420); overrides preset when set */
+  sidebarWidthPx?: number;
   /** Optional OpenAI-compatible AI API settings (active slot synced with aiProviderConfigs / aiCustomProfiles) */
   aiApi?: AiApiConfig;
   /** Per-provider remembered API credentials/models so switching providers never overwrites or leaks keys */

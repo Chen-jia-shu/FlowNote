@@ -20,6 +20,13 @@ import {
 } from "../themes";
 import { isLightColor } from "../utils";
 import {
+  SIDEBAR_WIDTH_MAX_PX,
+  SIDEBAR_WIDTH_MIN_PX,
+  SIDEBAR_WIDTH_PRESET_PX,
+  matchSidebarWidthPreset,
+  resolveSidebarWidthPx
+} from "../sidebarWidthUtils";
+import {
   AI_PROVIDER_PRESETS,
   type TrashItem,
   type UpdateCheckResult,
@@ -1300,11 +1307,17 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 <span className="inline-flex items-center gap-1.5 text-[0.6875rem] ap-muted">
                   <span>
                     {(settings.projectBarSize || "sm").toUpperCase()} ·{" "}
-                    {settings.sidebarWidth === "compact"
-                      ? "窄"
-                      : settings.sidebarWidth === "wide"
-                        ? "宽"
-                        : "标准"}
+                    {(() => {
+                      const px = resolveSidebarWidthPx(settings.sidebarWidth, settings.sidebarWidthPx);
+                      const matched = matchSidebarWidthPreset(px);
+                      return matched === "compact"
+                        ? "窄"
+                        : matched === "wide"
+                          ? "宽"
+                          : matched === "normal"
+                            ? "标准"
+                            : `${px}px`;
+                    })()}
                   </span>
                   <span className="text-[0.625rem]">{openFold.navDetail ? "▾" : "▸"}</span>
                 </span>
@@ -1329,29 +1342,69 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       ))}
                     </div>
                   </div>
-                  {(settings.navLayoutMode || "auto") !== "topbar" && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[0.65625rem] ap-muted shrink-0">侧栏宽度</span>
-                      <div className="grid grid-cols-3 gap-1 w-[172px]">
-                        {(
-                          [
-                            { id: "compact", label: "窄" },
-                            { id: "normal", label: "标准" },
-                            { id: "wide", label: "宽" }
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => onUpdate({ sidebarWidth: opt.id })}
-                            className={`${btn((settings.sidebarWidth || "normal") === opt.id)} py-0.5 rounded text-[0.65625rem] cursor-pointer`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
+                  {(settings.navLayoutMode || "auto") !== "topbar" && (() => {
+                    const currentSidebarPx = resolveSidebarWidthPx(
+                      settings.sidebarWidth,
+                      settings.sidebarWidthPx
+                    );
+                    const matchedPreset = matchSidebarWidthPreset(currentSidebarPx);
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[0.65625rem] ap-muted shrink-0">侧栏宽度</span>
+                          <div className="grid grid-cols-3 gap-1 w-[172px]">
+                            {(
+                              [
+                                { id: "compact", label: "窄" },
+                                { id: "normal", label: "标准" },
+                                { id: "wide", label: "宽" }
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() =>
+                                  onUpdate({
+                                    sidebarWidth: opt.id,
+                                    sidebarWidthPx: SIDEBAR_WIDTH_PRESET_PX[opt.id]
+                                  })
+                                }
+                                className={`${btn(matchedPreset === opt.id)} py-0.5 rounded text-[0.65625rem] cursor-pointer`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[0.625rem] ap-muted shrink-0">无级调节</span>
+                          <div className="flex items-center gap-2 w-[172px]">
+                            <input
+                              type="range"
+                              min={SIDEBAR_WIDTH_MIN_PX}
+                              max={SIDEBAR_WIDTH_MAX_PX}
+                              step={2}
+                              value={currentSidebarPx}
+                              onChange={(e) => {
+                                const px = Number(e.target.value);
+                                const preset = matchSidebarWidthPreset(px);
+                                onUpdate({
+                                  sidebarWidthPx: px,
+                                  ...(preset ? { sidebarWidth: preset } : {})
+                                });
+                              }}
+                              className="flex-1 h-1.5 cursor-pointer accent-current"
+                              style={{ accentColor: tokens.accent }}
+                              title="无级调节侧边栏宽度（也可直接在主界面侧栏右缘拖动调节）"
+                            />
+                            <span className="text-[0.625rem] tabular-nums ap-muted w-[36px] text-right shrink-0">
+                              {currentSidebarPx}px
+                            </span>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                   <div className="flex items-center justify-between gap-2">
                     <span
                       className="text-[0.65625rem] ap-muted shrink-0"
