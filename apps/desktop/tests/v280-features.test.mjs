@@ -1104,12 +1104,129 @@ test("stepless sidebar width: clamping, preset sync, viewport safety, and Pointe
   );
 });
 
+test("split-view bidirectional caret highlight and exact same-height alignment", async () => {
+  const sync = await server.ssrLoadModule("/src/splitSyncUtils.ts");
+  const mdBlocks = await server.ssrLoadModule("/src/markdownBlocks.ts");
 
+  // 1. Caret offset -> 0-indexed line number
+  const sampleMd = [
+    "# 一、核心主线",
+    "",
+    "第一段正文内容。",
+    "第一段第二行。",
+    "",
+    "## 二、数据对比",
+    "| 体系 | 数值 |",
+    "| --- | --- |",
+    "| S1 | 1.24 |"
+  ].join("\n");
+  assert.equal(sync.getLineIndexAtOffset(sampleMd, 0), 0);
+  const heading2Offset = sampleMd.indexOf("## 二、数据对比");
+  assert.equal(sync.getLineIndexAtOffset(sampleMd, heading2Offset), 5);
+  assert.equal(sync.getLineIndexAtOffset(sampleMd, sampleMd.length + 50), 8);
 
+  // 2. Active block lookup across headings, paragraphs, blank gaps, and tables
+  const blocks = mdBlocks.splitMarkdownIntoBlocks(sampleMd);
+  const bHeading1 = sync.findActiveBlockForLine(blocks, 0);
+  assert.ok(bHeading1 && bHeading1.raw.includes("核心主线"));
+  assert.equal(sync.findActiveBlockForLine(blocks, 1), null, "blank separator line should not falsely highlight");
+  const bPara = sync.findActiveBlockForLine(blocks, 3);
+  assert.ok(bPara && bPara.startLine === 2 && bPara.endLine === 3);
+  const bTable = sync.findActiveBlockForLine(blocks, 8);
+  assert.ok(bTable && bTable.startLine === 6 && bTable.endLine === 8);
 
+  // 3. Anchor normalization & piecewise-linear interpolation under non-uniform heights
+  const anchors = sync.normalizeSplitAnchors(
+    [
+      { editorY: 500, previewY: 220 },
+      { editorY: 1200, previewY: 980 }, // e.g. tall rendered image/table
+      { editorY: 2000, previewY: 1300 }
+    ],
+    2600,
+    1800
+  );
+  assert.equal(anchors[0].editorY, 0);
+  assert.equal(anchors[0].previewY, 0);
+  assert.equal(anchors[anchors.length - 1].editorY, 2600);
+  assert.equal(anchors[anchors.length - 1].previewY, 1800);
+  assert.equal(sync.interpolateSplitY(anchors, 500, "editor"), 220);
+  assert.equal(sync.interpolateSplitY(anchors, 1200, "editor"), 980);
+  assert.equal(sync.interpolateSplitY(anchors, 980, "preview"), 1200);
 
+  // 4. Same-height scroll sync: at scroll=0 -> 0, at scroll=max -> max, and at mid-scroll focal line stays level
+  const clientH = 500;
+  assert.equal(
+    sync.computeAlignedScrollTop({
+      anchors,
+      sourceScrollTop: 0,
+      sourceClientHeight: clientH,
+      sourceScrollHeight: 2600,
+      targetClientHeight: clientH,
+      targetScrollHeight: 1800,
+      from: "editor"
+    }),
+    0
+  );
+  assert.equal(
+    sync.computeAlignedScrollTop({
+      anchors,
+      sourceScrollTop: 2100,
+      sourceClientHeight: clientH,
+      sourceScrollHeight: 2600,
+      targetClientHeight: clientH,
+      targetScrollHeight: 1800,
+      from: "editor"
+    }),
+    1300
+  );
+  // At mid-scroll (sourceScrollTop=1050, frac=0.5, focalY=250 -> sourceFocalY=1300)
+  const midPvScroll = sync.computeAlignedScrollTop({
+    anchors,
+    sourceScrollTop: 1050,
+    sourceClientHeight: clientH,
+    sourceScrollHeight: 2600,
+    targetClientHeight: clientH,
+    targetScrollHeight: 1800,
+    from: "editor"
+  });
+  const expectedTargetFocalY = sync.interpolateSplitY(anchors, 1300, "editor");
+  // Preview viewport Y of the paired anchor must match the editor focal viewport Y (250px)!
+  assert.ok(
+    Math.abs(expectedTargetFocalY - midPvScroll - 250) < 0.5,
+    `expected preview focal viewport Y to match 250px, got ${expectedTargetFocalY - midPvScroll}`
+  );
 
+  // 5. Caret alignment places preview target block at exact same horizontal viewport Y as left caret
+  const pvScrollForCaret = sync.computeCaretAlignedPreviewScrollTop({
+    caretViewportY: 210,
+    previewTargetY: 980,
+    previewClientHeight: 500,
+    previewScrollHeight: 1800
+  });
+  assert.equal(pvScrollForCaret, 770);
+  assert.equal(980 - pvScrollForCaret, 210, "preview block must sit at exact same viewport Y (210px) as caret");
 
-
-
-
+  // 6. Component wiring guards
+  const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
+  const editorSrc = fs.readFileSync(
+    path.join(desktopRoot, "src/components/ProjectNotesEditor.tsx"),
+    "utf8"
+  );
+  const previewSrc = fs.readFileSync(
+    path.join(desktopRoot, "src/components/LiveMarkdownPreview.tsx"),
+    "utf8"
+  );
+  assert.ok(
+    editorSrc.includes("activeSourceLine={mode === \"split\" ? activeSourceLine : null}") &&
+      editorSrc.includes("syncEditorCaretState") &&
+      editorSrc.includes("computeAlignedScrollTop") &&
+      editorSrc.includes("computeCaretAlignedPreviewScrollTop"),
+    "ProjectNotesEditor must wire left caret highlight and paired-anchor same-height scroll alignment"
+  );
+  assert.ok(
+    previewSrc.includes("data-source-active") &&
+      previewSrc.includes("is-source-active") &&
+      previewSrc.includes("findActiveBlockForLine"),
+    "LiveMarkdownPreview must highlight the active source block matching the left editor cursor"
+  );
+});

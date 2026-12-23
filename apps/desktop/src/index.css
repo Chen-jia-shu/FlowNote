@@ -779,7 +779,7 @@ textarea {
 .fn-live-block {
   position: relative;
   border-radius: 8px;
-  transition: background-color 120ms ease, box-shadow 120ms ease;
+  transition: background-color 75ms ease, box-shadow 75ms ease;
 }
 .fn-live-block:hover {
   background-color: rgba(128, 128, 128, 0.055);

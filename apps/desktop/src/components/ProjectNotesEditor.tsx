@@ -10,6 +10,14 @@ import { exportMarkdownFile, exportNoteAsPdf } from "../exportNoteUtils";
 import { type HoveredLineRange, LiveMarkdownPreview } from "./LiveMarkdownPreview";
 import { ScopedUndoManager } from "../undoHistory";
 import { UndoRedoToolbar } from "./UndoRedoToolbar";
+import {
+  type SplitAnchorPoint,
+  computeAlignedScrollTop,
+  computeCaretAlignedPreviewScrollTop,
+  getLineIndexAtOffset,
+  interpolateSplitY,
+  normalizeSplitAnchors
+} from "../splitSyncUtils";
 
 export type NotesViewMode = "edit" | "split" | "preview";
 
@@ -281,7 +289,17 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   });
   const [draggingSplit, setDraggingSplit] = useState(false);
   const [hoveredRange, setHoveredRange] = useState<HoveredLineRange | null>(null);
+  const [activeSourceLine, setActiveSourceLine] = useState<number | null>(null);
   const [editorScrollTop, setEditorScrollTop] = useState(0);
+  const lineTopsCacheRef = useRef<{
+    value: string;
+    width: number;
+    fontSize: string;
+    lineHeight: string;
+    fontFamily: string;
+    key: string;
+    tops: Map<number, number>;
+  } | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [nativeDragCount, setNativeDragCount] = useState(0);
   const [webDragOver, setWebDragOver] = useState(false);
@@ -339,6 +357,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   useEffect(() => {
     setSlashState({ open: false, startPos: 0, query: "", activeIdx: 0 });
     setHoveredRange(null);
+    setActiveSourceLine(null);
     setExportMenuOpen(false);
   }, [projectId]);
 
@@ -364,6 +383,207 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     }, 120);
   }, []);
 
+  const measureTextareaLineTops = useCallback(
+    (ta: HTMLTextAreaElement, text: string, neededLines: number[]): Map<number, number> => {
+      const uniqueSorted = Array.from(
+        new Set(neededLines.filter((n) => Number.isFinite(n) && n >= 0))
+      ).sort((a, b) => a - b);
+      if (uniqueSorted.length === 0) return new Map();
+
+      const cs = window.getComputedStyle(ta);
+      const width = Math.round(ta.clientWidth);
+      const cacheKey = uniqueSorted.join(",");
+      const cached = lineTopsCacheRef.current;
+      if (
+        cached &&
+        cached.value === text &&
+        cached.width === width &&
+        cached.fontSize === cs.fontSize &&
+        cached.lineHeight === cs.lineHeight &&
+        cached.fontFamily === cs.fontFamily &&
+        cached.key === cacheKey
+      ) {
+        return cached.tops;
+      }
+
+      const mirror = document.createElement("div");
+      mirror.setAttribute("aria-hidden", "true");
+      mirror.style.position = "fixed";
+      mirror.style.left = "-99999px";
+      mirror.style.top = "0";
+      mirror.style.visibility = "hidden";
+      mirror.style.pointerEvents = "none";
+      mirror.style.boxSizing = "border-box";
+      mirror.style.width = `${width}px`;
+      mirror.style.paddingTop = cs.paddingTop;
+      mirror.style.paddingRight = cs.paddingRight;
+      mirror.style.paddingBottom = cs.paddingBottom;
+      mirror.style.paddingLeft = cs.paddingLeft;
+      mirror.style.borderWidth = "0";
+      mirror.style.fontFamily = cs.fontFamily;
+      mirror.style.fontSize = cs.fontSize;
+      mirror.style.fontWeight = cs.fontWeight;
+      mirror.style.fontStyle = cs.fontStyle;
+      mirror.style.letterSpacing = cs.letterSpacing;
+      mirror.style.wordBreak = cs.wordBreak;
+      mirror.style.lineHeight = cs.lineHeight;
+      mirror.style.tabSize = cs.tabSize;
+      mirror.style.whiteSpace = "pre-wrap";
+      mirror.style.wordWrap = "break-word";
+      mirror.style.overflowWrap = "break-word";
+
+      const lines = text.split("\n");
+      const maxRequested = uniqueSorted[uniqueSorted.length - 1];
+      const maxLine = Math.min(lines.length, maxRequested);
+      const targetSet = new Set(uniqueSorted);
+      const frag = document.createDocumentFragment();
+      let chunk: string[] = [];
+
+      const flushChunk = () => {
+        if (chunk.length > 0) {
+          frag.appendChild(document.createTextNode(chunk.join("\n") + "\n"));
+          chunk = [];
+        }
+      };
+
+      for (let i = 0; i <= maxLine; i++) {
+        if (targetSet.has(i)) {
+          flushChunk();
+          const marker = document.createElement("span");
+          marker.dataset.al = String(i);
+          marker.textContent = "\u200b";
+          frag.appendChild(marker);
+        }
+        if (i < lines.length) {
+          if (targetSet.has(i)) {
+            frag.appendChild(document.createTextNode(lines[i] + (i < lines.length - 1 ? "\n" : "")));
+          } else {
+            chunk.push(lines[i]);
+          }
+        }
+      }
+      if (chunk.length > 0) {
+        frag.appendChild(document.createTextNode(chunk.join("\n")));
+      }
+
+      mirror.appendChild(frag);
+      document.body.appendChild(mirror);
+      const tops = new Map<number, number>();
+      const spans = mirror.querySelectorAll<HTMLElement>("[data-al]");
+      for (let i = 0; i < spans.length; i++) {
+        const sp = spans[i];
+        const lineIdx = Number(sp.dataset.al);
+        tops.set(lineIdx, sp.offsetTop);
+      }
+      document.body.removeChild(mirror);
+
+      lineTopsCacheRef.current = {
+        value: text,
+        width,
+        fontSize: cs.fontSize,
+        lineHeight: cs.lineHeight,
+        fontFamily: cs.fontFamily,
+        key: cacheKey,
+        tops
+      };
+      return tops;
+    },
+    []
+  );
+
+  const buildSplitAnchorData = useCallback(
+    (ta: HTMLTextAreaElement, pv: HTMLDivElement, extraLines: number[] = []) => {
+      const blockEls = Array.from(pv.querySelectorAll<HTMLElement>("[data-start-line]"));
+      const needed: number[] = [...extraLines];
+      for (let i = 0; i < blockEls.length; i++) {
+        const s = Number(blockEls[i].dataset.startLine || 0);
+        const e = Number(blockEls[i].dataset.endLine || s);
+        needed.push(s, e + 1);
+      }
+      const lineTops = measureTextareaLineTops(ta, valueRef.current, needed);
+      const pvRect = pv.getBoundingClientRect();
+      const rawAnchors: SplitAnchorPoint[] = [];
+      for (let i = 0; i < blockEls.length; i++) {
+        const el = blockEls[i];
+        const s = Number(el.dataset.startLine || 0);
+        const e = Number(el.dataset.endLine || s);
+        const elRect = el.getBoundingClientRect();
+        const pvTop = elRect.top - pvRect.top + pv.scrollTop;
+        const pvBottom = pvTop + elRect.height;
+        const edTop = lineTops.get(s);
+        const edBottom = lineTops.get(e + 1);
+        if (edTop !== undefined) {
+          rawAnchors.push({ editorY: edTop, previewY: pvTop });
+        }
+        if (edBottom !== undefined) {
+          rawAnchors.push({ editorY: edBottom, previewY: pvBottom });
+        }
+      }
+      const anchors = normalizeSplitAnchors(rawAnchors, ta.scrollHeight, pv.scrollHeight);
+      return { anchors, lineTops, blockEls, pvRect };
+    },
+    [measureTextareaLineTops]
+  );
+
+  const alignPreviewToSourceLine = useCallback(
+    (sourceLine: number) => {
+      if (modeRef.current !== "split") return;
+      const ta = textareaRef.current;
+      const pv = previewScrollRef.current;
+      if (!ta || !pv) return;
+      const { anchors, lineTops, blockEls, pvRect } = buildSplitAnchorData(ta, pv, [sourceLine]);
+      const editorLineY = lineTops.get(sourceLine);
+      if (editorLineY === undefined) return;
+      const caretViewportY = editorLineY - ta.scrollTop;
+
+      // Prefer exact rendered DOM block covering `sourceLine`, interpolating proportionally for multi-line blocks
+      let previewTargetY: number | null = null;
+      for (let i = 0; i < blockEls.length; i++) {
+        const el = blockEls[i];
+        const s = Number(el.dataset.startLine || 0);
+        const e = Number(el.dataset.endLine || s);
+        if (sourceLine >= s && sourceLine <= e) {
+          const elRect = el.getBoundingClientRect();
+          const pvTop = elRect.top - pvRect.top + pv.scrollTop;
+          const span = Math.max(1, e - s + 1);
+          const ratio = span > 1 ? (sourceLine - s) / span : 0;
+          previewTargetY = pvTop + ratio * elRect.height;
+          break;
+        }
+      }
+      if (previewTargetY === null) {
+        previewTargetY = interpolateSplitY(anchors, editorLineY, "editor");
+      }
+
+      const nextPvScroll = computeCaretAlignedPreviewScrollTop({
+        caretViewportY,
+        previewTargetY,
+        previewClientHeight: pv.clientHeight,
+        previewScrollHeight: pv.scrollHeight
+      });
+      if (Math.abs(pv.scrollTop - nextPvScroll) > 1.5) {
+        acquireSyncLock("editor");
+        pv.scrollTop = nextPvScroll;
+      }
+    },
+    [buildSplitAnchorData, acquireSyncLock]
+  );
+
+  const syncEditorCaretState = useCallback(
+    (ta: HTMLTextAreaElement, textOverride?: string, deferAlign = false) => {
+      const text = textOverride ?? ta.value;
+      const line = getLineIndexAtOffset(text, ta.selectionStart ?? 0);
+      setActiveSourceLine(line);
+      if (modeRef.current !== "split") return;
+      if (deferAlign) {
+        window.requestAnimationFrame(() => alignPreviewToSourceLine(line));
+      } else {
+        alignPreviewToSourceLine(line);
+      }
+    },
+    [alignPreviewToSourceLine]
+  );
+
   const handleEditorScroll = useCallback(
     (e: React.UIEvent<HTMLTextAreaElement>) => {
       const ta = e.currentTarget;
@@ -371,27 +591,20 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
       if (mode !== "split" || syncLockRef.current === "preview") return;
       const pv = previewScrollRef.current;
       if (!pv) return;
-      const maxEdScroll = Math.max(1, ta.scrollHeight - ta.clientHeight);
-      const frac = Math.max(0, Math.min(1, ta.scrollTop / maxEdScroll));
-      const approxLine = Math.floor(frac * totalSourceLines);
-      const blockEls = pv.querySelectorAll<HTMLElement>("[data-start-line]");
-      let targetEl: HTMLElement | null = null;
-      for (let i = 0; i < blockEls.length; i++) {
-        const sLine = Number(blockEls[i].dataset.startLine || 0);
-        if (sLine >= approxLine) {
-          targetEl = blockEls[i];
-          break;
-        }
-        targetEl = blockEls[i];
-      }
+      const { anchors } = buildSplitAnchorData(ta, pv);
+      const nextPvScroll = computeAlignedScrollTop({
+        anchors,
+        sourceScrollTop: ta.scrollTop,
+        sourceClientHeight: ta.clientHeight,
+        sourceScrollHeight: ta.scrollHeight,
+        targetClientHeight: pv.clientHeight,
+        targetScrollHeight: pv.scrollHeight,
+        from: "editor"
+      });
       acquireSyncLock("editor");
-      if (targetEl) {
-        pv.scrollTop = Math.max(0, targetEl.offsetTop - 12);
-      } else {
-        pv.scrollTop = frac * Math.max(0, pv.scrollHeight - pv.clientHeight);
-      }
+      pv.scrollTop = nextPvScroll;
     },
-    [mode, totalSourceLines, acquireSyncLock]
+    [mode, buildSplitAnchorData, acquireSyncLock]
   );
 
   const handlePreviewScroll = useCallback(
@@ -400,33 +613,21 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
       const pv = e.currentTarget;
       const ta = textareaRef.current;
       if (!ta) return;
-      const pvTop = pv.scrollTop + 16;
-      const blockEls = pv.querySelectorAll<HTMLElement>("[data-start-line]");
-      let matchedStartLine = 0;
-      let found = false;
-      for (let i = 0; i < blockEls.length; i++) {
-        const el = blockEls[i];
-        if (el.offsetTop + el.offsetHeight >= pvTop) {
-          matchedStartLine = Number(el.dataset.startLine || 0);
-          found = true;
-          break;
-        }
-      }
+      const { anchors } = buildSplitAnchorData(ta, pv);
+      const nextEdScroll = computeAlignedScrollTop({
+        anchors,
+        sourceScrollTop: pv.scrollTop,
+        sourceClientHeight: pv.clientHeight,
+        sourceScrollHeight: pv.scrollHeight,
+        targetClientHeight: ta.clientHeight,
+        targetScrollHeight: ta.scrollHeight,
+        from: "preview"
+      });
       acquireSyncLock("preview");
-      const maxEdScroll = Math.max(0, ta.scrollHeight - ta.clientHeight);
-      if (found) {
-        const frac = Math.max(0, Math.min(1, matchedStartLine / Math.max(1, totalSourceLines - 1)));
-        const nextTop = frac * maxEdScroll;
-        ta.scrollTop = nextTop;
-        setEditorScrollTop(nextTop);
-      } else {
-        const pvFrac = pv.scrollTop / Math.max(1, pv.scrollHeight - pv.clientHeight);
-        const nextTop = pvFrac * maxEdScroll;
-        ta.scrollTop = nextTop;
-        setEditorScrollTop(nextTop);
-      }
+      ta.scrollTop = nextEdScroll;
+      setEditorScrollTop(nextEdScroll);
     },
-    [mode, totalSourceLines, acquireSyncLock]
+    [mode, buildSplitAnchorData, acquireSyncLock]
   );
 
   const handleJumpToSourceLine = useCallback(
@@ -444,13 +645,34 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
       }
       ta.focus();
       ta.setSelectionRange(startOffset, Math.min(value.length, endOffset));
-      const frac = startLine / Math.max(1, lines.length);
-      const targetScroll = Math.max(0, frac * Math.max(0, ta.scrollHeight - ta.clientHeight) - 36);
+      setActiveSourceLine(startLine);
+
+      // Align the jumped source line to the exact same vertical height as the clicked preview block
+      const pv = previewScrollRef.current;
+      let targetScroll: number;
+      if (pv) {
+        const lineTops = measureTextareaLineTops(ta, value, [startLine]);
+        const edTop = lineTops.get(startLine);
+        const pvBlock = pv.querySelector<HTMLElement>(`[data-start-line="${startLine}"]`);
+        if (edTop !== undefined && pvBlock) {
+          const pvViewportY = pvBlock.getBoundingClientRect().top - pv.getBoundingClientRect().top;
+          const clampedY = Math.max(24, Math.min(ta.clientHeight - 40, pvViewportY));
+          targetScroll = Math.max(0, Math.min(Math.max(0, ta.scrollHeight - ta.clientHeight), edTop - clampedY));
+        } else if (edTop !== undefined) {
+          targetScroll = Math.max(0, edTop - 36);
+        } else {
+          const frac = startLine / Math.max(1, lines.length);
+          targetScroll = Math.max(0, frac * Math.max(0, ta.scrollHeight - ta.clientHeight) - 36);
+        }
+      } else {
+        const frac = startLine / Math.max(1, lines.length);
+        targetScroll = Math.max(0, frac * Math.max(0, ta.scrollHeight - ta.clientHeight) - 36);
+      }
       acquireSyncLock("preview");
       ta.scrollTop = targetScroll;
       setEditorScrollTop(targetScroll);
     },
-    [value, acquireSyncLock]
+    [value, acquireSyncLock, measureTextareaLineTops]
   );
 
   const startSplitResize = (e: React.PointerEvent) => {
@@ -574,6 +796,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     const nextVal = e.target.value;
     const caret = e.target.selectionStart;
     onChange(nextVal);
+    syncEditorCaretState(e.target, nextVal, true);
 
     // Detect Notion-style `/` slash command trigger at line start or after whitespace
     const textBefore = nextVal.slice(0, caret);
@@ -1075,7 +1298,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     void insertFilesBatchIntoNotes(Array.from(files));
   };
 
-  // Compute approximate highlight band in the left textarea when hovering a block in right Preview
+  // Compute exact highlight band in the left textarea when hovering a block in right Preview
   const hoverBandStyle = useMemo<React.CSSProperties | null>(() => {
     if (mode !== "split" || !hoveredRange || !textareaRef.current) return null;
     const ta = textareaRef.current;
@@ -1084,12 +1307,29 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     const fontSize = parseFloat(cs.fontSize) || 14;
     const rawLH = parseFloat(cs.lineHeight);
     const lineH = Number.isFinite(rawLH) ? rawLH : fontSize * 1.625;
-    // Estimate top proportionally if soft-wrap causes scrollHeight > lines*lineH
-    const estimatedTotalH = Math.max(ta.scrollHeight - padTop * 2, totalSourceLines * lineH);
-    const avgLineH = estimatedTotalH / Math.max(1, totalSourceLines);
-    const topPx = padTop + hoveredRange.startLine * avgLineH - editorScrollTop;
-    const spanLines = Math.max(1, hoveredRange.endLine - hoveredRange.startLine + 1);
-    const heightPx = Math.max(lineH, spanLines * avgLineH);
+
+    const tops = measureTextareaLineTops(ta, value, [
+      hoveredRange.startLine,
+      hoveredRange.endLine + 1
+    ]);
+    const measuredStart = tops.get(hoveredRange.startLine);
+    const measuredEnd = tops.get(hoveredRange.endLine + 1);
+
+    let topPx: number;
+    let heightPx: number;
+    if (measuredStart !== undefined) {
+      topPx = measuredStart - editorScrollTop;
+      heightPx =
+        measuredEnd !== undefined && measuredEnd > measuredStart
+          ? measuredEnd - measuredStart
+          : Math.max(lineH, (hoveredRange.endLine - hoveredRange.startLine + 1) * lineH);
+    } else {
+      const estimatedTotalH = Math.max(ta.scrollHeight - padTop * 2, totalSourceLines * lineH);
+      const avgLineH = estimatedTotalH / Math.max(1, totalSourceLines);
+      topPx = padTop + hoveredRange.startLine * avgLineH - editorScrollTop;
+      const spanLines = Math.max(1, hoveredRange.endLine - hoveredRange.startLine + 1);
+      heightPx = Math.max(lineH, spanLines * avgLineH);
+    }
     if (topPx + heightPx < 0 || topPx > ta.clientHeight) return null;
     return {
       top: `${Math.max(0, topPx)}px`,
@@ -1097,7 +1337,16 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
       backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.13 : 0.22),
       borderLeft: `2.5px solid ${hexToRgba(accentColor, 0.72)}`
     };
-  }, [mode, hoveredRange, totalSourceLines, editorScrollTop, accentColor, bgIsLight]);
+  }, [
+    mode,
+    hoveredRange,
+    value,
+    totalSourceLines,
+    editorScrollTop,
+    accentColor,
+    bgIsLight,
+    measureTextareaLineTops
+  ]);
 
   const charCount = value.trim().length;
 
@@ -1483,7 +1732,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
               {mode === "preview"
                 ? "单击任意块直接编辑 · 悬停图片拖边缩放"
                 : mode === "split"
-                  ? "中线可拖动调宽 · 双向同步滚动 · 悬停右侧高亮源码"
+                  ? "中线可拖动调宽 · 双向高亮 & 等高同步滚动"
                   : "/ 菜单 · Tab 缩进2格 · Ctrl+V 贴图 · 拖入脚本附件"}
             </span>
           </div>
@@ -1532,12 +1781,20 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                   onKeyDown={handleTextareaKeyDown}
                   onPaste={handleTextareaPaste}
                   onScroll={handleEditorScroll}
+                  onClick={(e) => syncEditorCaretState(e.currentTarget)}
+                  onKeyUp={(e) => syncEditorCaretState(e.currentTarget)}
+                  onSelect={(e) => syncEditorCaretState(e.currentTarget)}
+                  onFocus={(e) => syncEditorCaretState(e.currentTarget)}
                   placeholder={
                     placeholder ||
                     `像 Notion 一样自由记录这个课题的思路、参数对比、公式与代码…\n\n小提示：\n• 输入 / 呼出快捷插入菜单（标题 / 提示框 / 代码块 / 公式 / 表格 / 时间戳）\n• 普通段落按 Tab 自动首行缩进两字符（　　），Shift+Tab 取消缩进；也可点右上角「首行缩进」一键整篇排版\n• 直接 Ctrl+V 粘贴光谱截图，或点「📎 附件」/ 直接拖入 .py/.sh/.in 脚本文件`
                   }
                   className={`relative z-10 w-full flex-1 bg-transparent px-3 py-2.5 outline-none resize-y fine-scroll font-mono-code text-[0.92em] leading-relaxed ${
-                    focusMode || disableCollapse ? "min-h-[300px]" : "min-h-[210px]"
+                    focusMode || disableCollapse
+                      ? "min-h-[340px]"
+                      : mode === "split"
+                        ? "min-h-[210px] max-h-[540px]"
+                        : "min-h-[210px]"
                   }`}
                 />
 
@@ -1604,6 +1861,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                 bgIsLight={bgIsLight}
                 firstLineIndent={firstLineIndent}
                 isSplitMode={mode === "split"}
+                activeSourceLine={mode === "split" ? activeSourceLine : null}
                 placeholder={
                   mode === "split"
                     ? "在左侧输入 Markdown，或直接点击这里像 Notion 一样原地编辑…"

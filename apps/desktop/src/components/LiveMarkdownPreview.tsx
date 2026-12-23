@@ -18,6 +18,7 @@ import {
   revealAssetFile
 } from "../storage";
 import { copyTextToClipboard, hexToRgba } from "../utils";
+import { findActiveBlockForLine } from "../splitSyncUtils";
 
 export interface HoveredLineRange {
   startLine: number;
@@ -32,6 +33,8 @@ interface LiveMarkdownPreviewProps {
   bgIsLight: boolean;
   firstLineIndent?: boolean;
   isSplitMode?: boolean;
+  /** 0-indexed active cursor line in the left Markdown source editor (Split mode highlight sync) */
+  activeSourceLine?: number | null;
   placeholder?: string;
   onHoverLineRange?: (range: HoveredLineRange | null) => void;
   onJumpToSourceLine?: (startLine: number, endLine: number) => void;
@@ -220,6 +223,7 @@ const ResizableImageBlock: React.FC<ResizableImageBlockProps> = ({
 interface BlockRowProps {
   block: MarkdownBlock;
   isEditing: boolean;
+  isSourceActive?: boolean;
   caretRequest: { offset: number | "start" | "end"; seq: number } | null;
   isSplitMode: boolean;
   totalBlocks: number;
@@ -247,6 +251,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
   ({
     block,
     isEditing,
+    isSourceActive = false,
     caretRequest,
     isSplitMode,
     totalBlocks,
@@ -524,12 +529,23 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
         data-end-line={block.endLine}
         data-block-index={block.index}
         data-block-kind={block.kind}
+        data-source-active={isSourceActive ? "true" : undefined}
         onMouseEnter={() => onHoverChange(block)}
         onMouseLeave={() => {
           onHoverChange(null);
           setMenuOpen(false);
         }}
-        className={`fn-live-block group/blk pl-6 pr-2 py-0.5 ${isEditing ? "is-editing" : ""}`}
+        style={
+          isSourceActive && !isEditing
+            ? {
+                backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.13 : 0.23),
+                boxShadow: `inset 3px 0 0 ${hexToRgba(accentColor, 0.88)}`
+              }
+            : undefined
+        }
+        className={`fn-live-block group/blk pl-6 pr-2 py-0.5 ${isEditing ? "is-editing" : ""} ${
+          isSourceActive && !isEditing ? "is-source-active" : ""
+        }`}
       >
         {/* Notion-style left gutter: + insert & ⋮ block actions */}
         <div
@@ -647,7 +663,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
           </div>
         )}
 
-        {/* Split-mode subtle source line badge on hover */}
+        {/* Split-mode subtle source line badge on hover or active left cursor */}
         {isSplitMode && !isEditing && (
           <button
             type="button"
@@ -656,7 +672,17 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
               onJumpToSource?.(block.startLine, block.endLine);
             }}
             title="点击跳转到左侧编辑区对应源码行（或 Alt+点击）"
-            className="opacity-0 group-hover/blk:opacity-65 hover:!opacity-100 absolute right-1 top-1 text-[0.5625rem] font-mono px-1 py-0.5 rounded bg-current/8 cursor-pointer font-ui transition-opacity"
+            style={
+              isSourceActive
+                ? {
+                    backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.28),
+                    color: bgIsLight ? accentColor : "#fff"
+                  }
+                : undefined
+            }
+            className={`${
+              isSourceActive ? "opacity-85" : "opacity-0 group-hover/blk:opacity-65 bg-current/8"
+            } hover:!opacity-100 absolute right-1 top-1 text-[0.5625rem] font-mono px-1 py-0.5 rounded cursor-pointer font-ui transition-opacity`}
           >
             L{block.startLine + 1}
             {block.endLine > block.startLine ? `–${block.endLine + 1}` : ""}
@@ -988,6 +1014,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
     prev.block.startLine === next.block.startLine &&
     prev.block.endLine === next.block.endLine &&
     prev.isEditing === next.isEditing &&
+    prev.isSourceActive === next.isSourceActive &&
     prev.caretRequest === next.caretRequest &&
     prev.isSplitMode === next.isSplitMode &&
     prev.totalBlocks === next.totalBlocks &&
@@ -1004,6 +1031,7 @@ export const LiveMarkdownPreview: React.FC<LiveMarkdownPreviewProps> = ({
   bgIsLight,
   firstLineIndent = false,
   isSplitMode = false,
+  activeSourceLine = null,
   placeholder,
   onHoverLineRange,
   onJumpToSourceLine,
@@ -1014,6 +1042,10 @@ export const LiveMarkdownPreview: React.FC<LiveMarkdownPreviewProps> = ({
   style
 }) => {
   const blocks = useMemo(() => splitMarkdownIntoBlocks(value), [value]);
+  const activeBlockIndex = useMemo(
+    () => (isSplitMode ? findActiveBlockForLine(blocks, activeSourceLine)?.index ?? null : null),
+    [blocks, isSplitMode, activeSourceLine]
+  );
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [caretRequest, setCaretRequest] = useState<{ offset: number | "start" | "end"; seq: number } | null>(null);
   const caretSeqRef = useRef(0);
@@ -1166,7 +1198,7 @@ export const LiveMarkdownPreview: React.FC<LiveMarkdownPreviewProps> = ({
       <div
         ref={scrollContainerRef}
         onScroll={onPreviewScroll}
-        className={`fn-md-preview ${firstLineIndent ? "fn-first-line-indent" : ""} ${className}`}
+        className={`relative fn-md-preview ${firstLineIndent ? "fn-first-line-indent" : ""} ${className}`}
         style={style}
       >
         {blocks.length === 0 ? (
@@ -1183,6 +1215,7 @@ export const LiveMarkdownPreview: React.FC<LiveMarkdownPreviewProps> = ({
                 key={blk.index}
                 block={blk}
                 isEditing={editingIndex === blk.index}
+                isSourceActive={activeBlockIndex === blk.index}
                 caretRequest={editingIndex === blk.index ? caretRequest : null}
                 isSplitMode={isSplitMode}
                 totalBlocks={blocks.length}
