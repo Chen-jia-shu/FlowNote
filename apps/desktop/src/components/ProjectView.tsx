@@ -65,12 +65,14 @@ import {
 import {
   copyTextToClipboard,
   escapeHtml,
+  extractAfterColonText,
   extractCopyableSnippet,
   getTodayYMD,
   getWeekRange,
   hexToRgba,
   linesToMarkdown,
   normalizeLineIndents,
+  resolveRowCopyText,
   stripHtml,
   uid
 } from "../utils";
@@ -3592,32 +3594,54 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                   任务状态
                                 </button>
                               )}
-                              {hasCopyable && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    triggerCopyPlain(line.id, plainText);
-                                  }}
-                                  title="一键复制本行纯文本内容（免拖动选择）"
-                                  className={`text-[0.625rem] leading-none px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
-                                    isJustCopied
-                                      ? "font-semibold"
-                                      : "border-current/20 opacity-75 hover:opacity-100 hover:bg-current/10"
-                                  }`}
-                                  style={
-                                    isJustCopied
-                                      ? {
-                                          color: progressGreen,
-                                          borderColor: hexToRgba(progressGreen, 0.55),
-                                          backgroundColor: hexToRgba(progressGreen, bgIsLight ? 0.12 : 0.18)
-                                        }
-                                      : undefined
-                                  }
-                                >
-                                  {isJustCopied ? "✓ 已复制" : "复制"}
-                                </button>
-                              )}
+                              {hasCopyable && (() => {
+                                const rowCopyMode = settings.rowCopyMode || "full";
+                                const afterColon =
+                                  rowCopyMode === "after-colon"
+                                    ? extractAfterColonText(plainText)
+                                    : null;
+                                const copyPayload = resolveRowCopyText(plainText, rowCopyMode);
+                                const copyPreview =
+                                  copyPayload.length > 32
+                                    ? `${copyPayload.slice(0, 32)}…`
+                                    : copyPayload;
+                                const copyTitle =
+                                  rowCopyMode === "after-colon"
+                                    ? afterColon
+                                      ? `一键复制冒号后内容：${copyPreview}（可在「设置 → 行内复制内容」切换整行）`
+                                      : "当前行无冒号，将复制整行纯文本内容（可在设置中切换）"
+                                    : "一键复制本行纯文本内容（可在「设置 → 行内复制内容」切换仅复制冒号后）";
+                                return (
+                                  <button
+                                    type="button"
+                                    data-row-copy-btn="true"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      triggerCopyPlain(line.id, copyPayload);
+                                    }}
+                                    title={copyTitle}
+                                    className={`text-[0.625rem] leading-none px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+                                      isJustCopied
+                                        ? "font-semibold"
+                                        : "border-current/20 opacity-75 hover:opacity-100 hover:bg-current/10"
+                                    }`}
+                                    style={
+                                      isJustCopied
+                                        ? {
+                                            color: progressGreen,
+                                            borderColor: hexToRgba(progressGreen, 0.55),
+                                            backgroundColor: hexToRgba(
+                                              progressGreen,
+                                              bgIsLight ? 0.12 : 0.18
+                                            )
+                                          }
+                                        : undefined
+                                    }
+                                  >
+                                    {isJustCopied ? "✓ 已复制" : "复制"}
+                                  </button>
+                                );
+                              })()}
                               {onTransferToProject && (
                                 <RowTransferButton
                                   descendantCount={Math.max(

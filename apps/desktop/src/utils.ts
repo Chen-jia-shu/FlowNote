@@ -630,3 +630,50 @@ export function extractCopyableSnippet(plain: string): string | null {
   }
   return null;
 }
+
+/**
+ * Extract the trimmed text after the first label colon (`：` or `:`) in a task line
+ * (e.g. `02：109838` -> `109838`, `03: 109839` -> `109839`).
+ * Ignores bare URL schemes (`https://`) and Windows drive prefixes (`D:\`) so they are not split.
+ * Returns `null` when no valid label colon exists or nothing follows it.
+ */
+export function extractAfterColonText(plain: string): string | null {
+  const trimmed = (plain || "").trim();
+  if (!trimmed) return null;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch !== ":" && ch !== "：") continue;
+    if (ch === ":" && trimmed.slice(i + 1, i + 3) === "//") {
+      continue;
+    }
+    if (
+      ch === ":" &&
+      i === 1 &&
+      /^[A-Za-z]$/.test(trimmed[0]) &&
+      (trimmed[2] === "\\" || trimmed[2] === "/")
+    ) {
+      continue;
+    }
+    const rest = trimmed.slice(i + 1).trim();
+    return rest.length > 0 ? rest : null;
+  }
+  return null;
+}
+
+/**
+ * Resolve the text copied by the inline row「复制」button based on `rowCopyMode`.
+ * - `"full"`: entire trimmed line text.
+ * - `"after-colon"`: text after the first colon (`：` / `:`), falling back to full text when no colon exists.
+ */
+export function resolveRowCopyText(
+  plain: string,
+  mode: "full" | "after-colon" = "full"
+): string {
+  const trimmed = (plain || "").trim();
+  if (!trimmed) return "";
+  if (mode === "after-colon") {
+    return extractAfterColonText(trimmed) ?? trimmed;
+  }
+  return trimmed;
+}
+

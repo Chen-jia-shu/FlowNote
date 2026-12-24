@@ -312,7 +312,11 @@ export interface AppSettings {
   recentTaskUsedAt?: Record<string, number>;
   /** Persisted collapsed parent outline nodes per Long-Term Task (`projectId -> key -> true`) */
   collapsedProjectParents?: Record<string, Record<string, boolean>>;
+  /** What the inline row「复制」button copies: "full" (entire row) or "after-colon" (text after `:`/`：`, fallback to full) */
+  rowCopyMode?: RowCopyMode;
 }
+
+export type RowCopyMode = "full" | "after-colon";
 
 export type BuiltInAiProvider =
   | "zhipu"

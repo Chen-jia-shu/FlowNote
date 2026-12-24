@@ -1296,6 +1296,39 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               </button>
             </div>
 
+            {/* Inline Row Copy Button Mode (Full line vs After colon) */}
+            <div
+              className="ap-row ap-row-border"
+              title="控制点击任务行内「复制」按钮时的默认内容：例「02：109838」选择「仅冒号后」将直接复制「109838」（兼容中英文冒号，无冒号自动回退整行）"
+            >
+              <div className="min-w-0 pr-2">
+                <div>行内「复制」内容</div>
+                <div className="text-[0.59375rem] ap-muted leading-tight mt-0.5">
+                  {(settings.rowCopyMode || "full") === "after-colon"
+                    ? "仅复制冒号后内容（如 02：109838 → 109838）"
+                    : "复制整行纯文本（如 02：109838）"}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-1 w-[152px] shrink-0">
+                {(
+                  [
+                    { id: "full", label: "整行内容" },
+                    { id: "after-colon", label: "仅冒号后" }
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-row-copy-mode={opt.id}
+                    onClick={() => onUpdate({ rowCopyMode: opt.id })}
+                    className={`${btn((settings.rowCopyMode || "full") === opt.id)} py-1 px-1.5 rounded-md text-[0.65625rem] cursor-pointer whitespace-nowrap`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Collapsible Nav Size & Style Details */}
             <div className="ap-row-border">
               <button

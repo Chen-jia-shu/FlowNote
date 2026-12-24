@@ -93,7 +93,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   memoPopoverAutoClose: true,
   memoPopoverAutoCloseMs: 2500,
   inspirationReminderMode: "first_open",
-  inspirationReminderTime: "09:30"
+  inspirationReminderTime: "09:30",
+  rowCopyMode: "full"
 };
 
 let cachedFlowNoteDir = "";

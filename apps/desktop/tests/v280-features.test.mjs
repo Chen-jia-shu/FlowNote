@@ -1230,3 +1230,57 @@ test("split-view bidirectional caret highlight and exact same-height alignment",
     "LiveMarkdownPreview must highlight the active source block matching the left editor cursor"
   );
 });
+
+test("rowCopyMode setting: full vs after-colon extraction, URL/path safety, fallback, and UI wiring", async () => {
+  const utils = await server.ssrLoadModule("/src/utils.ts");
+  const storage = await server.ssrLoadModule("/src/storage.ts");
+
+  // Default setting is "full"
+  assert.equal(storage.DEFAULT_SETTINGS.rowCopyMode, "full");
+
+  // Full-width Chinese colon & ASCII colon (with or without spaces)
+  assert.equal(utils.extractAfterColonText("02： 109838"), "109838");
+  assert.equal(utils.extractAfterColonText("03：109839"), "109839");
+  assert.equal(utils.extractAfterColonText("03: 110064 "), "110064");
+  assert.equal(utils.extractAfterColonText("02:109838"), "109838");
+
+  // Multiple colons: keep everything after the first label colon
+  assert.equal(utils.extractAfterColonText("链接：https://github.com/Chen-jia-shu/FlowNote"), "https://github.com/Chen-jia-shu/FlowNote");
+  assert.equal(utils.extractAfterColonText("路径: D:\\DESKTOP\\note.md"), "D:\\DESKTOP\\note.md");
+
+  // Bare URLs / Windows drive paths / no colon / empty after colon must not corrupt
+  assert.equal(utils.extractAfterColonText("https://github.com/Chen-jia-shu/FlowNote"), null);
+  assert.equal(utils.extractAfterColonText("D:\\DESKTOP\\note.md"), null);
+  assert.equal(utils.extractAfterColonText("只有纯文本没有冒号"), null);
+  assert.equal(utils.extractAfterColonText("02：   "), null);
+
+  // resolveRowCopyText behavior in both modes
+  assert.equal(utils.resolveRowCopyText("02： 109838", "full"), "02： 109838");
+  assert.equal(utils.resolveRowCopyText("02： 109838", "after-colon"), "109838");
+  assert.equal(utils.resolveRowCopyText("03：109839", "after-colon"), "109839");
+  assert.equal(utils.resolveRowCopyText("无冒号任务", "after-colon"), "无冒号任务");
+  assert.equal(utils.resolveRowCopyText("https://example.com", "after-colon"), "https://example.com");
+
+  // Component wiring guards
+  const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
+  const popSrc = fs.readFileSync(path.join(desktopRoot, "src/components/AppearancePopover.tsx"), "utf8");
+  const projSrc = fs.readFileSync(path.join(desktopRoot, "src/components/ProjectView.tsx"), "utf8");
+  const appSrc = fs.readFileSync(path.join(desktopRoot, "src/App.tsx"), "utf8");
+
+  assert.ok(
+    popSrc.includes("data-row-copy-mode") &&
+      popSrc.includes("rowCopyMode") &&
+      popSrc.includes("仅冒号后") &&
+      popSrc.includes("整行内容"),
+    "AppearancePopover must expose rowCopyMode toggle (整行内容 / 仅冒号后)"
+  );
+  assert.ok(
+    projSrc.includes("resolveRowCopyText(plainText, rowCopyMode)"),
+    "ProjectView inline row copy button must respect settings.rowCopyMode"
+  );
+  assert.ok(
+    appSrc.includes("resolveRowCopyText(plainText, rowCopyMode)"),
+    "Time Flow inline row copy button in App.tsx must respect settings.rowCopyMode"
+  );
+});
+
