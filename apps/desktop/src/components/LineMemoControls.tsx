@@ -1032,6 +1032,7 @@ interface LineMemoFocusModalProps {
   splitRatio?: number;
   onSplitRatioChange?: (ratio: number) => void;
   onSaveSnippet?: (text: string) => void;
+  timestampConfig?: import("../types").NotesTimestampConfig;
   onUpdateMemo: (patch: LineMemoPatch) => void;
   onClose: () => void;
 }
@@ -1050,6 +1051,7 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
   splitRatio,
   onSplitRatioChange,
   onSaveSnippet,
+  timestampConfig,
   onUpdateMemo,
   onClose
 }) => {
@@ -1385,6 +1387,7 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
             splitRatio={splitRatio}
             onSplitRatioChange={onSplitRatioChange}
             onSaveSnippet={onSaveSnippet}
+            timestampConfig={timestampConfig}
             disableCollapse={true}
             hideFocusToggle={true}
             titleLabel="随记正文"

@@ -18,6 +18,8 @@ import {
   interpolateSplitY,
   normalizeSplitAnchors
 } from "../splitSyncUtils";
+import type { NotesTimestampConfig } from "../types";
+import { formatNotesTimestamp } from "../timestampUtils";
 
 export type NotesViewMode = "edit" | "split" | "preview";
 
@@ -27,16 +29,15 @@ interface SlashCommandItem {
   desc: string;
   keywords: string;
   icon: string;
-  build: () => { text: string; selectStartOffset?: number; selectEndOffset?: number };
+  build: (tsConfig?: NotesTimestampConfig) => {
+    text: string;
+    selectStartOffset?: number;
+    selectEndOffset?: number;
+  };
 }
 
-function nowReadableStamp(): string {
-  const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mi = String(d.getMinutes()).padStart(2, "0");
-  return `${mm}.${dd} ${hh}:${mi}`;
+function nowReadableStamp(tsConfig?: NotesTimestampConfig): string {
+  return formatNotesTimestamp(new Date(), tsConfig);
 }
 
 const SLASH_COMMANDS: SlashCommandItem[] = [
@@ -159,11 +160,11 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
   {
     id: "timestamp",
     label: "插入当前时间戳",
-    desc: "记录当下实验/思考节点",
+    desc: "按设置格式插入公历/干支/农历时辰",
     keywords: "time stamp date 时间 shijian",
     icon: "🕒",
-    build: () => {
-      const s = `> **${nowReadableStamp()}** — `;
+    build: (tsConfig) => {
+      const s = `> **${nowReadableStamp(tsConfig)}** — `;
       return { text: s, selectStartOffset: s.length, selectEndOffset: s.length };
     }
   }
@@ -198,6 +199,8 @@ interface ProjectNotesEditorProps {
   onSplitRatioChange?: (ratio: number) => void;
   /** Optional hook to save selected text directly to the Quick Snippets clipboard */
   onSaveSnippet?: (text: string) => void;
+  /** Configurable timestamp format from AppSettings.notesTimestamp */
+  timestampConfig?: NotesTimestampConfig;
 }
 
 const SPLIT_RATIO_STORAGE_KEY = "flownote_notes_split_ratio_v1";
@@ -222,7 +225,8 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   hideFocusToggle = false,
   splitRatio: splitRatioProp,
   onSplitRatioChange,
-  onSaveSnippet
+  onSaveSnippet,
+  timestampConfig
 }) => {
   const undoMgrRef = useRef<ScopedUndoManager | null>(null);
   if (!undoMgrRef.current) undoMgrRef.current = new ScopedUndoManager();
@@ -746,7 +750,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   const applySlashCommand = (cmd: SlashCommandItem) => {
     const ta = textareaRef.current;
     const endPos = ta?.selectionEnd ?? slashState.startPos + 1 + slashState.query.length;
-    const built = cmd.build();
+    const built = cmd.build(timestampConfig);
     const next = value.slice(0, slashState.startPos) + built.text + value.slice(endPos);
     onChange(next);
     setSlashState({ open: false, startPos: 0, query: "", activeIdx: 0 });
@@ -1516,7 +1520,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                         setExportMenuOpen(false);
                         exportNoteAsPdf({
                           title: projectTitle || titleLabel || "FlowNote 笔记",
-                          subtitle: `由 FlowNote 导出 · ${nowReadableStamp()}`,
+                          subtitle: `由 FlowNote 导出 · ${nowReadableStamp(timestampConfig)}`,
                           markdown: value,
                           flowNoteDir
                         });
@@ -1650,9 +1654,12 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
 
             <button
               type="button"
+              data-notes-timestamp-btn="true"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => applyMarkdownInsertion(`> **${nowReadableStamp()}** — `, "", "")}
-              title="插入当前时间戳"
+              onClick={() =>
+                applyMarkdownInsertion(`> **${nowReadableStamp(timestampConfig)}** — `, "", "")
+              }
+              title={`插入当前时间戳：${nowReadableStamp(timestampConfig)}（可在「设置 → 笔记时间戳格式」自定义公历/干支/农历时辰）`}
               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer"
             >
               <svg

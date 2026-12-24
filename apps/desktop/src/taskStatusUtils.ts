@@ -269,7 +269,8 @@ export function collectRolledUpParentChanges(
   beforeLines: NoteLine[],
   afterLines: NoteLine[],
   skipLineId?: string | null,
-  latestRunByLineId?: Map<string, TaskRunAttempt>
+  latestRunByLineId?: Map<string, TaskRunAttempt>,
+  statusOverrides?: Record<string, TaskStatusKey>
 ): RolledUpParentChange[] {
   const beforeById = new Map<string, NoteLine>();
   for (const l of beforeLines) beforeById.set(l.id, l);
@@ -280,7 +281,10 @@ export function collectRolledUpParentChanges(
     const before = beforeById.get(after.id);
     if (!before) continue;
     const latestRun = latestRunByLineId?.get(after.id);
-    const prevStatus = resolveLineTaskStatus(before, latestRun);
+    const prevStatus =
+      statusOverrides && Object.prototype.hasOwnProperty.call(statusOverrides, before.id)
+        ? statusOverrides[before.id]
+        : resolveLineTaskStatus(before, latestRun);
     const nextStatus = resolveLineTaskStatus(after, latestRun);
     if (prevStatus !== nextStatus) {
       out.push({ lineId: after.id, prevStatus, nextStatus });
@@ -308,11 +312,19 @@ export function rollupParentTaskStatuses(
     defaultCreatedAt?: string;
     latestRunByLineId?: Map<string, TaskRunAttempt>;
     forceAffectedLineIds?: string[];
+    statusOverrides?: Record<string, TaskStatusKey>;
   }
 ): NoteLine[] {
   if (nextLines.length === 0) return nextLines;
   const skipLineId = opts?.skipLineId || null;
   const latestRunByLineId = opts?.latestRunByLineId;
+  const statusOverrides = opts?.statusOverrides;
+  const resolveEffectiveStatus = (line: NoteLine): TaskStatusKey => {
+    if (statusOverrides && Object.prototype.hasOwnProperty.call(statusOverrides, line.id)) {
+      return statusOverrides[line.id];
+    }
+    return resolveLineTaskStatus(line, latestRunByLineId?.get(line.id));
+  };
 
   // Determine which parent indices need re-evaluation
   let affectedParents: Set<number> | null = null;
@@ -358,7 +370,8 @@ export function rollupParentTaskStatuses(
         prevInfo.line.type !== cur.type ||
         prevInfo.line.done !== cur.done ||
         Boolean(prevInfo.line.doing) !== Boolean(cur.doing) ||
-        prevInfo.line.taskStatus !== cur.taskStatus;
+        prevInfo.line.taskStatus !== cur.taskStatus ||
+        Boolean(statusOverrides && Object.prototype.hasOwnProperty.call(statusOverrides, cur.id));
 
       if (changed) {
         if (curParentIdx >= 0) markAncestors(curParentIdx);
@@ -396,14 +409,14 @@ export function rollupParentTaskStatuses(
     const activeChildStatuses: TaskStatusKey[] = [];
     for (const cIdx of childIndices) {
       const childLine = result[cIdx];
-      const st = resolveLineTaskStatus(childLine, latestRunByLineId?.get(childLine.id));
+      const st = resolveEffectiveStatus(childLine);
       if (isTrackableRollupChild(childLine, st)) {
         activeChildStatuses.push(st);
       }
     }
     if (activeChildStatuses.length === 0) continue;
 
-    const curParentStatus = resolveLineTaskStatus(parent, latestRunByLineId?.get(parent.id));
+    const curParentStatus = resolveEffectiveStatus(parent);
     let desiredStatus: TaskStatusKey | null = null;
 
     if (activeChildStatuses.every((st) => st === "succeeded")) {
@@ -419,7 +432,11 @@ export function rollupParentTaskStatuses(
       desiredStatus = "running";
     }
 
-    if (desiredStatus && desiredStatus !== curParentStatus) {
+    const needsFieldRepair =
+      (desiredStatus === "running" && (parent.done || !parent.doing || parent.taskStatus !== "running")) ||
+      (desiredStatus === "succeeded" && (!parent.done || parent.doing || parent.taskStatus !== "succeeded"));
+
+    if (desiredStatus && (desiredStatus !== curParentStatus || needsFieldRepair)) {
       if (!mutated) {
         result = result.slice();
         mutated = true;

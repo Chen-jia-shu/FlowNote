@@ -103,9 +103,10 @@ import {
 } from "./inlineFormat";
 import {
   SIDEBAR_WIDTH_PRESET_PX,
-  clampSidebarWidthPx,
+  computeRubberBandSidebarWidth,
   matchSidebarWidthPreset,
-  resolveSidebarWidthPx
+  resolveSidebarWidthPx,
+  stepSpringSidebarWidth
 } from "./sidebarWidthUtils";
 import {
   TOPIC_COLOR_PALETTE,
@@ -399,7 +400,9 @@ export default function App() {
   const [windowWidth, setWindowWidth] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth : 800
   );
-  const [sidebarDragWidthPx, setSidebarDragWidthPx] = useState<number | null>(null);
+  const workspaceShellRef = useRef<HTMLDivElement>(null);
+  const sidebarWidthBadgeRef = useRef<HTMLDivElement>(null);
+  const sidebarSpringClearTimerRef = useRef<number | null>(null);
   const [geoOpenTick, setGeoOpenTick] = useState(0);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1634,48 +1637,60 @@ export default function App() {
           latestRunByLineId.set(rec.lineId, rec.attempts[rec.attempts.length - 1]);
         }
       }
-      let toggledNextStatus: import("./types").TaskStatusKey | null = null;
-      let rolledUpChanges: ReturnType<typeof collectRolledUpParentChanges> = [];
+      let didScheduleSync = false;
       mutateProject(projectId, (prev) => {
+        let toggledNextStatus: import("./types").TaskStatusKey | null = null;
         const cycled = prev.lines.map((l) => {
           if (l.id !== lineId) return l;
           const updated = cycleTodoLineState(l, stamp, true);
           toggledNextStatus = resolveLineTaskStatus(updated, latestRunByLineId.get(l.id));
           return updated;
         });
+        const statusOverrides = toggledNextStatus ? { [lineId]: toggledNextStatus } : undefined;
         const rolled = rollupParentTaskStatuses(cycled, stamp, {
           prevLines: prev.lines,
           skipLineId: lineId,
           defaultCreatedAt: prev.createdAt || stamp,
           latestRunByLineId,
-          forceAffectedLineIds: [lineId]
+          forceAffectedLineIds: [lineId],
+          statusOverrides
         });
-        rolledUpChanges = collectRolledUpParentChanges(cycled, rolled, lineId, latestRunByLineId);
+        const changes = collectRolledUpParentChanges(
+          cycled,
+          rolled,
+          lineId,
+          latestRunByLineId,
+          statusOverrides
+        );
+        if (!didScheduleSync) {
+          didScheduleSync = true;
+          const selfStatus = toggledNextStatus;
+          queueMicrotask(() => {
+            if (selfStatus) {
+              const existingSelf = latestRunByLineId.get(lineId);
+              handleRecordTaskRun(projectId, lineId, {
+                jobId: existingSelf?.jobId,
+                status: selfStatus
+              });
+            }
+            for (const ch of changes) {
+              const existingRun = latestRunByLineId.get(ch.lineId);
+              if (existingRun && existingRun.status !== ch.nextStatus) {
+                handleRecordTaskRun(projectId, ch.lineId, {
+                  jobId: existingRun.jobId,
+                  status: ch.nextStatus,
+                  summary: "子项状态变动自动同步"
+                });
+              }
+            }
+          });
+        }
         return {
           ...prev,
           updatedAt: stamp,
           lines: rolled
         };
       });
-      window.setTimeout(() => {
-        if (toggledNextStatus) {
-          const existingSelf = latestRunByLineId.get(lineId);
-          handleRecordTaskRun(projectId, lineId, {
-            jobId: existingSelf?.jobId,
-            status: toggledNextStatus
-          });
-        }
-        for (const ch of rolledUpChanges) {
-          const existingRun = latestRunByLineId.get(ch.lineId);
-          if (existingRun && existingRun.status !== ch.nextStatus) {
-            handleRecordTaskRun(projectId, ch.lineId, {
-              jobId: existingRun.jobId,
-              status: ch.nextStatus,
-              summary: "子项状态变动自动同步"
-            });
-          }
-        }
-      }, 0);
     },
     [mutateProject, handleRecordTaskRun]
   );
@@ -4519,48 +4534,155 @@ export default function App() {
   const canDockSidebar = effectiveNavLayout === "sidebar" && windowWidth >= 560;
   const showSidebar = canDockSidebar && sidebarOpen;
   const showTopTabBar = effectiveNavLayout === "topbar";
-  const effectiveSidebarWidthPx =
-    sidebarDragWidthPx !== null
-      ? sidebarDragWidthPx
-      : resolveSidebarWidthPx(settings.sidebarWidth, settings.sidebarWidthPx, windowWidth);
+  const effectiveSidebarWidthPx = resolveSidebarWidthPx(
+    settings.sidebarWidth,
+    settings.sidebarWidthPx,
+    windowWidth
+  );
   const handleStartSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    const handleEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    const shellEl = workspaceShellRef.current;
+    const badgeEl = sidebarWidthBadgeRef.current;
+    if (sidebarSpringClearTimerRef.current !== null) {
+      window.clearTimeout(sidebarSpringClearTimerRef.current);
+      sidebarSpringClearTimerRef.current = null;
+    }
+
+    try {
+      handleEl.setPointerCapture(pointerId);
+    } catch {
+      // Synthetic pointer events in automated tests may not have an active pointer
+    }
+
     const startX = e.clientX;
     const startWidth = effectiveSidebarWidthPx;
-    let latestWidth = startWidth;
-    setSidebarDragWidthPx(startWidth);
+    let targetDisplay = startWidth;
+    let currentDisplay = startWidth;
+    let latestClamped = startWidth;
+    let latestEdge: "min" | "max" | null = null;
+    let rafId: number | null = null;
+    let lastTs = performance.now();
+    let ended = false;
+
     const prevCursor = document.body.style.cursor;
     const prevUserSelect = document.body.style.userSelect;
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
 
+    const updateBadgeText = (clampedPx: number, edge: "min" | "max" | null) => {
+      if (!badgeEl) return;
+      if (edge === "min") {
+        badgeEl.textContent = `${clampedPx}px · 最小`;
+      } else if (edge === "max") {
+        badgeEl.textContent = `${clampedPx}px · 最大`;
+      } else if (Math.abs(clampedPx - SIDEBAR_WIDTH_PRESET_PX.normal) <= 1) {
+        badgeEl.textContent = `${clampedPx}px · 标准`;
+      } else {
+        badgeEl.textContent = `${clampedPx}px`;
+      }
+    };
+
+    if (shellEl) {
+      shellEl.dataset.sidebarResizing = "true";
+      delete shellEl.dataset.sidebarEdge;
+      shellEl.style.setProperty("--fn-sidebar-w", `${startWidth}px`);
+    }
+    updateBadgeText(startWidth, null);
+
+    const tick = (now: number) => {
+      rafId = null;
+      if (ended) return;
+      const dtSec = (now - lastTs) / 1000;
+      lastTs = now;
+      currentDisplay = stepSpringSidebarWidth(currentDisplay, targetDisplay, dtSec);
+      if (shellEl) {
+        shellEl.style.setProperty("--fn-sidebar-w", `${currentDisplay.toFixed(2)}px`);
+        if (latestEdge) {
+          shellEl.dataset.sidebarEdge = latestEdge;
+        } else {
+          delete shellEl.dataset.sidebarEdge;
+        }
+      }
+      updateBadgeText(latestClamped, latestEdge);
+      if (Math.abs(targetDisplay - currentDisplay) >= 0.2) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const scheduleTick = () => {
+      if (rafId === null && !ended) {
+        lastTs = performance.now();
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
     const onMove = (ev: PointerEvent) => {
-      const next = clampSidebarWidthPx(startWidth + (ev.clientX - startX), window.innerWidth);
-      latestWidth = next;
-      setSidebarDragWidthPx(next);
+      const rb = computeRubberBandSidebarWidth(
+        startWidth + (ev.clientX - startX),
+        window.innerWidth
+      );
+      targetDisplay = rb.displayPx;
+      latestClamped = rb.clampedPx;
+      latestEdge = rb.edge;
+      scheduleTick();
     };
 
     const onEnd = () => {
+      if (ended) return;
+      ended = true;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onEnd);
       window.removeEventListener("pointercancel", onEnd);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      try {
+        if (handleEl.hasPointerCapture(pointerId)) {
+          handleEl.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // ignore
+      }
       document.body.style.cursor = prevCursor;
       document.body.style.userSelect = prevUserSelect;
-      setSidebarDragWidthPx(null);
-      const matched = matchSidebarWidthPreset(latestWidth);
+
+      if (shellEl) {
+        // Re-enable Q-bouncy spring transition before snapping to final clamped width
+        delete shellEl.dataset.sidebarResizing;
+        delete shellEl.dataset.sidebarEdge;
+        if (Math.abs(currentDisplay - latestClamped) > 0.5) {
+          // Force style commit at elastic overshoot so release bounces back smoothly
+          void shellEl.offsetWidth;
+        }
+        shellEl.style.setProperty("--fn-sidebar-w", `${latestClamped}px`);
+        sidebarSpringClearTimerRef.current = window.setTimeout(() => {
+          shellEl.style.removeProperty("--fn-sidebar-w");
+          sidebarSpringClearTimerRef.current = null;
+        }, 420);
+      }
+
+      const matched = matchSidebarWidthPreset(latestClamped);
       updateSettings({
-        sidebarWidthPx: latestWidth,
+        sidebarWidthPx: latestClamped,
         ...(matched ? { sidebarWidth: matched } : {})
       });
     };
 
-    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerup", onEnd);
     window.addEventListener("pointercancel", onEnd);
   };
   const handleResetSidebarWidth = () => {
+    if (sidebarSpringClearTimerRef.current !== null) {
+      window.clearTimeout(sidebarSpringClearTimerRef.current);
+      sidebarSpringClearTimerRef.current = null;
+    }
+    workspaceShellRef.current?.style.removeProperty("--fn-sidebar-w");
     updateSettings({
       sidebarWidth: "normal",
       sidebarWidthPx: SIDEBAR_WIDTH_PRESET_PX.normal
@@ -6048,9 +6170,16 @@ export default function App() {
 
       {/* Workspace Shell: Left Sidebar (in wide mode) + Floating Rounded Main Content Canvas */}
       <div
-        className={`relative z-10 flex-1 flex min-h-0 ${
+        ref={workspaceShellRef}
+        className={`fn-workspace-shell relative z-10 flex-1 flex min-h-0 ${
           showSidebar ? "px-2 pb-2 pt-0.5" : "px-1.5 pb-1.5 pt-0.5"
         }`}
+        style={
+          {
+            "--fn-handle-accent": tokens.accent,
+            "--fn-handle-muted": tokens.muted
+          } as React.CSSProperties
+        }
       >
         {showSidebar && (
           <>
@@ -6112,7 +6241,7 @@ export default function App() {
               }}
             />
 
-            {/* Stepless Sidebar Width Drag Handle (Pointer Events, WebView2-safe) */}
+            {/* Stepless Sidebar Width Drag Handle (Pointer Events, zero-render rAF + Q-bouncy spring) */}
             <div
               role="separator"
               aria-orientation="vertical"
@@ -6120,46 +6249,27 @@ export default function App() {
               title="左右拖动无级调节侧边栏宽度 · 双击恢复默认"
               onPointerDown={handleStartSidebarResize}
               onDoubleClick={handleResetSidebarWidth}
-              className="group relative w-2.5 shrink-0 cursor-col-resize select-none touch-none flex items-center justify-center z-20"
+              className="fn-sidebar-handle group relative w-2.5 shrink-0 cursor-col-resize select-none touch-none flex items-center justify-center z-20"
             >
               {/* Full-height subtle guide line on hover/drag */}
               <div
-                className={`w-[1.5px] h-[calc(100%-24px)] rounded-full transition-opacity duration-150 ${
-                  sidebarDragWidthPx !== null
-                    ? "opacity-75"
-                    : "opacity-0 group-hover:opacity-55"
-                }`}
+                className="fn-sidebar-handle-guide w-[1.5px] h-[calc(100%-24px)] rounded-full"
                 style={{ backgroundColor: tokens.accent }}
               />
               {/* Centered tactile pill knob */}
+              <div className="fn-sidebar-handle-knob absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full" />
+              {/* Live width readout badge (updated directly via ref, zero React re-renders) */}
               <div
-                className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-150 ${
-                  sidebarDragWidthPx !== null
-                    ? "w-[4px] h-12 opacity-100"
-                    : "w-[3.5px] h-9 opacity-35 group-hover:w-[4px] group-hover:h-11 group-hover:opacity-100"
-                }`}
+                ref={sidebarWidthBadgeRef}
+                className="fn-sidebar-width-badge pointer-events-none absolute left-3 top-1/2 px-2 py-0.5 rounded-md text-[0.65rem] font-mono tabular-nums whitespace-nowrap shadow-md"
                 style={{
-                  backgroundColor:
-                    sidebarDragWidthPx !== null ? tokens.accent : tokens.muted,
-                  boxShadow:
-                    sidebarDragWidthPx !== null
-                      ? `0 0 10px ${tokens.accent}66`
-                      : "none"
+                  backgroundColor: tokens.popoverBg,
+                  color: tokens.text,
+                  border: `1px solid ${tokens.border}`
                 }}
-              />
-              {/* Live width readout badge while dragging */}
-              {sidebarDragWidthPx !== null && (
-                <div
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded-md text-[0.65rem] font-mono tabular-nums whitespace-nowrap shadow-md"
-                  style={{
-                    backgroundColor: tokens.popoverBg,
-                    color: tokens.text,
-                    border: `1px solid ${tokens.border}`
-                  }}
-                >
-                  {sidebarDragWidthPx}px
-                </div>
-              )}
+              >
+                {effectiveSidebarWidthPx}px
+              </div>
             </div>
           </>
         )}
@@ -6244,19 +6354,9 @@ export default function App() {
                 title="左右拖动无级调节侧边栏宽度 · 双击恢复默认"
                 onPointerDown={handleStartSidebarResize}
                 onDoubleClick={handleResetSidebarWidth}
-                className="group absolute top-0 right-0 bottom-0 w-2 cursor-col-resize select-none touch-none flex items-center justify-center"
+                className="fn-sidebar-handle group absolute top-0 right-0 bottom-0 w-2.5 cursor-col-resize select-none touch-none flex items-center justify-center"
               >
-                <div
-                  className={`w-[3px] rounded-full transition-all duration-150 ${
-                    sidebarDragWidthPx !== null
-                      ? "h-12 opacity-100"
-                      : "h-8 opacity-30 group-hover:h-10 group-hover:opacity-90"
-                  }`}
-                  style={{
-                    backgroundColor:
-                      sidebarDragWidthPx !== null ? tokens.accent : tokens.muted
-                  }}
-                />
+                <div className="fn-sidebar-handle-knob absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full" />
               </div>
             </div>
           </>
@@ -6264,7 +6364,7 @@ export default function App() {
 
         {/* Floating Rounded Main Content Canvas (strictly concentric with outer window curvature) */}
         <div
-          className={`relative flex-1 min-w-0 flex flex-col overflow-hidden ${
+          className={`fn-main-canvas relative flex-1 min-w-0 flex flex-col overflow-hidden ${
             isFloatingShell
               ? showSidebar
                 ? "rounded-[14px]"
@@ -8357,6 +8457,7 @@ ${md}` : md;
             onSaveSnippet={(text) => {
               openSnippets(text);
             }}
+            timestampConfig={settings.notesTimestamp}
             onUpdateMemo={(patch: LineMemoPatch) =>
               mutateDay(weeklyFocusMemo.ymd, (prev) =>
                 prev.map((l) => (l.id === targetLine.id ? { ...l, ...patch } : l))

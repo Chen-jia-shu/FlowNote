@@ -1047,6 +1047,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
           splitRatio={settings.notesSplitRatio}
           onSplitRatioChange={onSplitRatioChange}
           onSaveSnippet={onSaveSnippet}
+          timestampConfig={settings.notesTimestamp}
           onExportProjectMd={handleCopyFullDayMd}
           disableCollapse
         />

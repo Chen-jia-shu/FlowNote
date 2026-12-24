@@ -973,5 +973,85 @@ textarea {
   pointer-events: none !important;
 }
 
+/* ── Silky 120Hz Direct-DOM Sidebar Resize & Q-Bouncy Spring Feel (v2.9.4) ── */
+.fn-sidebar-pane {
+  transition: width 360ms cubic-bezier(0.34, 1.48, 0.64, 1);
+  contain: layout style;
+}
 
+.fn-workspace-shell[data-sidebar-resizing="true"] .fn-sidebar-pane {
+  transition: none !important;
+  will-change: width;
+}
 
+.fn-workspace-shell[data-sidebar-resizing="true"] .fn-main-canvas {
+  pointer-events: none !important;
+  contain: layout style;
+}
+
+.fn-sidebar-handle-guide {
+  opacity: 0;
+  transition: opacity 180ms ease, transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.fn-sidebar-handle:hover .fn-sidebar-handle-guide {
+  opacity: 0.52;
+}
+
+.fn-workspace-shell[data-sidebar-resizing="true"] .fn-sidebar-handle-guide {
+  opacity: 0.85;
+}
+
+.fn-sidebar-handle-knob {
+  width: 3.5px;
+  height: 36px;
+  opacity: 0.34;
+  background-color: var(--fn-handle-muted, rgba(128, 128, 128, 0.45));
+  transition:
+    width 220ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    height 260ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 160ms ease,
+    background-color 160ms ease,
+    box-shadow 220ms ease,
+    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.fn-sidebar-handle:hover .fn-sidebar-handle-knob {
+  width: 4.5px;
+  height: 46px;
+  opacity: 0.95;
+  background-color: var(--fn-handle-accent, #9e3b33);
+}
+
+.fn-workspace-shell[data-sidebar-resizing="true"] .fn-sidebar-handle-knob {
+  width: 4.5px;
+  height: 58px;
+  opacity: 1;
+  background-color: var(--fn-handle-accent, #9e3b33);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--fn-handle-accent, #9e3b33) 45%, transparent);
+}
+
+.fn-workspace-shell[data-sidebar-edge="min"] .fn-sidebar-handle-knob,
+.fn-workspace-shell[data-sidebar-edge="max"] .fn-sidebar-handle-knob {
+  transform: translate(-50%, -50%) scaleX(0.82) scaleY(1.14);
+}
+
+.fn-sidebar-width-badge {
+  opacity: 0;
+  transform: translateY(-50%) translateX(-4px) scale(0.84);
+  transition:
+    opacity 160ms ease,
+    transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    border-color 180ms ease;
+}
+
+.fn-workspace-shell[data-sidebar-resizing="true"] .fn-sidebar-width-badge {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0) scale(1);
+}
+
+.fn-workspace-shell[data-sidebar-edge="min"] .fn-sidebar-width-badge,
+.fn-workspace-shell[data-sidebar-edge="max"] .fn-sidebar-width-badge {
+  border-color: var(--fn-handle-accent, #9e3b33) !important;
+  transform: translateY(-50%) translateX(2px) scale(1.04);
+}

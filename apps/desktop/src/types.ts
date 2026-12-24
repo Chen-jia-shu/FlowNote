@@ -314,9 +314,22 @@ export interface AppSettings {
   collapsedProjectParents?: Record<string, Record<string, boolean>>;
   /** What the inline row「复制」button copies: "full" (entire row) or "after-colon" (text after `:`/`：`, fallback to full) */
   rowCopyMode?: RowCopyMode;
+  /** Configurable format for the Markdown notes editor「时间」timestamp button & `/time` slash command */
+  notesTimestamp?: NotesTimestampConfig;
 }
 
 export type RowCopyMode = "full" | "after-colon";
+
+export type NotesTimestampSolarMode = "ymd-hm" | "md-hm" | "off";
+export type NotesTimestampGanzhiMode = "off" | "year" | "ymd";
+export type NotesTimestampLunarTimeMode = "off" | "shichen" | "shichen-ke" | "ganzhi";
+
+export interface NotesTimestampConfig {
+  solarMode: NotesTimestampSolarMode;
+  ganzhiMode: NotesTimestampGanzhiMode;
+  showLunarDate: boolean;
+  lunarTimeMode: NotesTimestampLunarTimeMode;
+}
 
 export type BuiltInAiProvider =
   | "zhipu"

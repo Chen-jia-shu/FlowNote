@@ -821,11 +821,16 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const mutateLines = (
     updater: (prev: NoteLine[]) => NoteLine[],
     touchProjectUpdated = true,
-    opts?: { skipRollupLineId?: string | null; forceRollupLineIds?: string[] }
+    opts?: {
+      skipRollupLineId?: string | null;
+      forceRollupLineIds?: string[];
+      statusOverrides?: Record<string, TaskStatusKey>;
+    }
   ) => {
     const stamp = nowProjectStamp();
     const forceIds = opts?.forceRollupLineIds;
-    let rolledUpChanges: ReturnType<typeof collectRolledUpParentChanges> = [];
+    const statusOverrides = opts?.statusOverrides;
+    let didScheduleRunSync = false;
     onUpdateProject((prev) => {
       const normalized = normalizeLineIndents(updater(prev.lines));
       const preStructural = isStructuralDiff(prev.lines, normalized);
@@ -836,16 +841,34 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             skipLineId: opts?.skipRollupLineId ?? null,
             defaultCreatedAt: prev.createdAt || stamp,
             latestRunByLineId,
-            forceAffectedLineIds: forceIds
+            forceAffectedLineIds: forceIds,
+            statusOverrides
           })
         : normalized;
-      if (shouldRollup) {
-        rolledUpChanges = collectRolledUpParentChanges(
+      if (shouldRollup && onRecordTaskRun && !didScheduleRunSync) {
+        const changes = collectRolledUpParentChanges(
           normalized,
           nextLines,
           opts?.skipRollupLineId ?? null,
-          latestRunByLineId
+          latestRunByLineId,
+          statusOverrides
         );
+        if (changes.length > 0) {
+          didScheduleRunSync = true;
+          queueMicrotask(() => {
+            for (const ch of changes) {
+              const existingRun = latestRunByLineId.get(ch.lineId);
+              // Sync task-runs.json for ancestors that track run history so ledger & UI never desync
+              if (existingRun && existingRun.status !== ch.nextStatus) {
+                onRecordTaskRun(ch.lineId, {
+                  jobId: existingRun.jobId,
+                  status: ch.nextStatus,
+                  summary: "子项状态变动自动同步"
+                });
+              }
+            }
+          });
+        }
       }
       const structural = preStructural || isStructuralDiff(prev.lines, nextLines);
       const textChanged =
@@ -868,21 +891,6 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         lines: nextLines
       };
     });
-    if (onRecordTaskRun) {
-      window.setTimeout(() => {
-        for (const ch of rolledUpChanges) {
-          const existingRun = latestRunByLineId.get(ch.lineId);
-          // Only sync task-runs.json for ancestors that already track run history so pure headings stay clean
-          if (existingRun && existingRun.status !== ch.nextStatus) {
-            onRecordTaskRun(ch.lineId, {
-              jobId: existingRun.jobId,
-              status: ch.nextStatus,
-              summary: "子项状态变动自动同步"
-            });
-          }
-        }
-      }, 0);
-    }
   };
 
   const applyRootMode = (
@@ -1134,7 +1142,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       // Still repair any out-of-sync ancestor (e.g. child is running while parent remained completed)
       mutateLines((prev) => prev, false, {
         skipRollupLineId: lineId,
-        forceRollupLineIds: [lineId]
+        forceRollupLineIds: [lineId],
+        statusOverrides: { [lineId]: nextStatus }
       });
       showMemoToast(`当前已是「${spec.label}」`);
       return;
@@ -1154,7 +1163,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             : l
         ),
       true,
-      { skipRollupLineId: lineId, forceRollupLineIds: [lineId] }
+      {
+        skipRollupLineId: lineId,
+        forceRollupLineIds: [lineId],
+        statusOverrides: { [lineId]: nextStatus }
+      }
     );
 
     if (onRecordTaskRun) {
@@ -4015,7 +4028,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                   : l
                               ),
                             true,
-                            { skipRollupLineId: line.id, forceRollupLineIds: [line.id] }
+                            {
+                              skipRollupLineId: line.id,
+                              forceRollupLineIds: [line.id],
+                              statusOverrides: { [line.id]: editRunStatus }
+                            }
                           );
                           setRunDraftStatus(editRunStatus);
                         }
@@ -4059,7 +4076,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                   : l
                               ),
                             true,
-                            { skipRollupLineId: line.id, forceRollupLineIds: [line.id] }
+                            {
+                              skipRollupLineId: line.id,
+                              forceRollupLineIds: [line.id],
+                              statusOverrides: { [line.id]: fallbackStatus }
+                            }
                           );
                           setRunDraftStatus(fallbackStatus);
                           const fbSpec = getTaskStatusSpec(fallbackStatus);
@@ -4575,6 +4596,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           splitRatio={settings.notesSplitRatio}
           onSplitRatioChange={onSplitRatioChange}
           onSaveSnippet={onSaveSnippet}
+          timestampConfig={settings.notesTimestamp}
           onExportProjectMd={() => {
             const md = projectToMarkdown(project);
             navigator.clipboard?.writeText(md).catch(() => {});
@@ -4956,6 +4978,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             splitRatio={settings.notesSplitRatio}
             onSplitRatioChange={onSplitRatioChange}
             onSaveSnippet={onSaveSnippet}
+            timestampConfig={settings.notesTimestamp}
             onUpdateMemo={(patch) => updateLineMemo(targetLine.id, patch)}
             onClose={() => setFocusMemoTarget(null)}
           />

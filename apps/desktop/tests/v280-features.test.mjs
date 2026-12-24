@@ -1085,9 +1085,43 @@ test("stepless sidebar width: clamping, preset sync, viewport safety, and Pointe
   assert.equal(sw.matchSidebarWidthPreset(248), "wide");
   assert.equal(sw.matchSidebarWidthPreset(275), null);
 
-  // Wiring checks in App.tsx & AppearancePopover.tsx
+  // Rubber-band edge elasticity & stepless interior
+  const mid = sw.computeRubberBandSidebarWidth(260, 1280);
+  assert.equal(mid.displayPx, 260);
+  assert.equal(mid.clampedPx, 260);
+  assert.equal(mid.edge, null);
+
+  const under = sw.computeRubberBandSidebarWidth(100, 1280);
+  assert.equal(under.edge, "min");
+  assert.equal(under.clampedPx, sw.SIDEBAR_WIDTH_MIN_PX);
+  assert.ok(
+    under.displayPx < sw.SIDEBAR_WIDTH_MIN_PX &&
+      under.displayPx > sw.SIDEBAR_WIDTH_MIN_PX - sw.SIDEBAR_RUBBER_MAX_OVERSHOOT_PX,
+    `under-min displayPx should elastically resist within overshoot cap, got ${under.displayPx}`
+  );
+
+  const over = sw.computeRubberBandSidebarWidth(520, 1280);
+  assert.equal(over.edge, "max");
+  assert.equal(over.clampedPx, sw.SIDEBAR_WIDTH_MAX_PX);
+  assert.ok(
+    over.displayPx > sw.SIDEBAR_WIDTH_MAX_PX &&
+      over.displayPx < sw.SIDEBAR_WIDTH_MAX_PX + sw.SIDEBAR_RUBBER_MAX_OVERSHOOT_PX,
+    `over-max displayPx should elastically resist within overshoot cap, got ${over.displayPx}`
+  );
+
+  // Frame-rate-independent spring step
+  const s1 = sw.stepSpringSidebarWidth(200, 300, 0.016);
+  assert.ok(s1 > 235 && s1 < 275, `expected responsive spring step, got ${s1}`);
+  assert.equal(sw.stepSpringSidebarWidth(299.9, 300, 0.016), 300);
+
+  // Wiring checks in App.tsx, AppSidebar.tsx, index.css & AppearancePopover.tsx
   const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
   const appSrc = fs.readFileSync(path.join(desktopRoot, "src/App.tsx"), "utf8");
+  const sidebarSrc = fs.readFileSync(
+    path.join(desktopRoot, "src/components/AppSidebar.tsx"),
+    "utf8"
+  );
+  const cssSrc = fs.readFileSync(path.join(desktopRoot, "src/index.css"), "utf8");
   const popSrc = fs.readFileSync(
     path.join(desktopRoot, "src/components/AppearancePopover.tsx"),
     "utf8"
@@ -1095,8 +1129,22 @@ test("stepless sidebar width: clamping, preset sync, viewport safety, and Pointe
   assert.ok(
     appSrc.includes('aria-label="无级调节侧边栏宽度"') &&
       appSrc.includes("onPointerDown={handleStartSidebarResize}") &&
-      appSrc.includes("onDoubleClick={handleResetSidebarWidth}"),
-    "App.tsx must mount Pointer Events stepless sidebar resize handle with double-click reset"
+      appSrc.includes("onDoubleClick={handleResetSidebarWidth}") &&
+      appSrc.includes("--fn-sidebar-w") &&
+      appSrc.includes("computeRubberBandSidebarWidth") &&
+      appSrc.includes("stepSpringSidebarWidth") &&
+      !appSrc.includes("setSidebarDragWidthPx"),
+    "App.tsx must drive sidebar resize via zero-render --fn-sidebar-w rAF spring loop (never setState on pointermove)"
+  );
+  assert.ok(
+    sidebarSrc.includes("fn-sidebar-pane") && sidebarSrc.includes("var(--fn-sidebar-w"),
+    "AppSidebar.tsx must bind width to --fn-sidebar-w with fn-sidebar-pane spring class"
+  );
+  assert.ok(
+    cssSrc.includes(".fn-sidebar-pane") &&
+      cssSrc.includes("cubic-bezier(0.34, 1.48, 0.64, 1)") &&
+      cssSrc.includes('[data-sidebar-resizing="true"] .fn-sidebar-pane'),
+    "index.css must configure Q-bouncy spring transition on release and disable transition during active drag"
   );
   assert.ok(
     popSrc.includes("SIDEBAR_WIDTH_MIN_PX") && popSrc.includes("sidebarWidthPx"),
@@ -1283,4 +1331,151 @@ test("rowCopyMode setting: full vs after-colon extraction, URL/path safety, fall
     "Time Flow inline row copy button in App.tsx must respect settings.rowCopyMode"
   );
 });
+
+test("notesTimestamp formatting: solar YMD/MD/off, Chinese Ganzhi year & YMD, Lunar month/day (incl. leap), and Shichen lunar time", async () => {
+  const ts = await server.ssrLoadModule("/src/timestampUtils.ts");
+
+  // 2026-12-24 20:16 -> 2026 丙午年 庚子月, 冬月十六, 戌时 / 戌正一刻
+  const dec24 = new Date(2026, 11, 24, 20, 16, 0);
+  assert.equal(ts.formatNotesTimestamp(dec24, { solarMode: "ymd-hm" }), "2026.12.24 20:16");
+  assert.equal(ts.formatNotesTimestamp(dec24, { solarMode: "md-hm" }), "12.24 20:16");
+
+  // Ganzhi year + Lunar date + Shichen
+  const combo = ts.formatNotesTimestamp(dec24, {
+    solarMode: "ymd-hm",
+    ganzhiMode: "year",
+    showLunarDate: true,
+    lunarTimeMode: "shichen"
+  });
+  assert.equal(combo, "2026.12.24 20:16 · 丙午年 冬月十六 戌时");
+
+  // Pure traditional (solarMode off) with full Ganzhi YMD + Shichen-ke
+  const pureTrad = ts.formatNotesTimestamp(dec24, {
+    solarMode: "off",
+    ganzhiMode: "ymd",
+    showLunarDate: true,
+    lunarTimeMode: "shichen-ke"
+  });
+  assert.ok(pureTrad.startsWith("丙午年 庚子月 "), `expected 丙午年 庚子月, got ${pureTrad}`);
+  assert.ok(pureTrad.includes("冬月十六") && pureTrad.endsWith("戌正一刻"), `got ${pureTrad}`);
+
+  // Exact 甲子日 anchor: 2024-01-01 is 甲子日 (index 0); 2024-01-01 00:05 is 甲子时
+  const jan1_2024 = new Date(2024, 0, 1, 0, 5, 0);
+  const infoJan1 = ts.getChineseLunarCalendarInfo(jan1_2024);
+  assert.equal(infoJan1.dayGanzhi, "甲子");
+  assert.equal(infoJan1.shichenLabel, "子时");
+  assert.equal(infoJan1.shichenKeLabel, "子正初刻");
+  assert.equal(infoJan1.hourGanzhiLabel, "甲子时");
+
+  // Leap month handling: 2025-07-26 is 乙巳年 闰六月初二
+  const leapDay = new Date(2025, 6, 26, 11, 30, 0);
+  const leapStr = ts.formatNotesTimestamp(leapDay, {
+    solarMode: "off",
+    ganzhiMode: "year",
+    showLunarDate: true,
+    lunarTimeMode: "shichen"
+  });
+  assert.equal(leapStr, "乙巳年 闰六月初二 午时");
+
+  // All-off safety fallback never returns empty string
+  assert.equal(
+    ts.formatNotesTimestamp(dec24, {
+      solarMode: "off",
+      ganzhiMode: "off",
+      showLunarDate: false,
+      lunarTimeMode: "off"
+    }),
+    "2026.12.24 20:16"
+  );
+
+  // Wiring guards
+  const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
+  const editorSrc = fs.readFileSync(
+    path.join(desktopRoot, "src/components/ProjectNotesEditor.tsx"),
+    "utf8"
+  );
+  const popSrc = fs.readFileSync(
+    path.join(desktopRoot, "src/components/AppearancePopover.tsx"),
+    "utf8"
+  );
+  assert.ok(
+    editorSrc.includes("formatNotesTimestamp") && editorSrc.includes("data-notes-timestamp-btn"),
+    "ProjectNotesEditor must use formatNotesTimestamp with timestampConfig"
+  );
+  assert.ok(
+    popSrc.includes("笔记时间戳格式") &&
+      popSrc.includes("data-ts-solar") &&
+      popSrc.includes("data-ts-ganzhi") &&
+      popSrc.includes("data-ts-lunar-time"),
+    "AppearancePopover must expose configurable solar, Ganzhi, lunar date & lunar time settings"
+  );
+});
+
+test("v2.9.4: completed parent flips to running even when stale task-runs.json still says succeeded (statusOverrides + queueMicrotask sync)", async () => {
+  const tsu = await server.ssrLoadModule("/src/taskStatusUtils.ts");
+
+  const prevLines = [
+    { id: "p1", type: "todo", done: true, doing: false, taskStatus: "succeeded", html: "【双精度】重跑BSE", indent: 0 },
+    { id: "c1", type: "todo", done: true, doing: false, taskStatus: "succeeded", html: "109596", indent: 1 },
+    { id: "c2", type: "todo", done: true, doing: false, taskStatus: "succeeded", html: "结论：无区别", indent: 1 }
+  ];
+
+  // Stale ledger still has succeeded for BOTH parent and c1 when mutateLines runs
+  const staleRuns = new Map([
+    ["p1", { attemptId: "r0", status: "succeeded", occurredDate: "2026-12-24", recordedAt: "2026-12-24 10:00" }],
+    ["c1", { attemptId: "r1", jobId: "109596", status: "succeeded", occurredDate: "2026-12-24", recordedAt: "2026-12-24 10:00" }]
+  ]);
+
+  // 1. Child c1 flips from succeeded -> running
+  const nextRunning = prevLines.map((l) =>
+    l.id === "c1" ? tsu.applyLineTaskStatus(l, "running", "2026-12-24 12:00", true) : l
+  );
+  const rolled1 = tsu.rollupParentTaskStatuses(nextRunning, "2026-12-24 12:00", {
+    prevLines,
+    skipLineId: "c1",
+    latestRunByLineId: staleRuns,
+    forceAffectedLineIds: ["c1"],
+    statusOverrides: { c1: "running" }
+  });
+  assert.equal(rolled1[0].done, false);
+  assert.equal(rolled1[0].doing, true);
+  assert.equal(rolled1[0].taskStatus, "running");
+  const changes1 = tsu.collectRolledUpParentChanges(nextRunning, rolled1, "c1", staleRuns, { c1: "running" });
+  assert.equal(changes1.length, 1);
+  assert.equal(changes1[0].lineId, "p1");
+  assert.equal(changes1[0].nextStatus, "running");
+
+  // 2. Numbered child reset to not_started while staleRuns still says succeeded -> statusOverrides ensures parent flips to running!
+  const prevNumbered = [
+    { id: "p1", type: "numbered", done: true, doing: false, taskStatus: "succeeded", html: "阶段一", indent: 0 },
+    { id: "c1", type: "numbered", done: true, doing: false, taskStatus: "succeeded", html: "子项一", indent: 1 }
+  ];
+  const nextReset = prevNumbered.map((l) =>
+    l.id === "c1" ? tsu.applyLineTaskStatus(l, "not_started", "2026-12-24 12:05", true) : l
+  );
+  const rolled2 = tsu.rollupParentTaskStatuses(nextReset, "2026-12-24 12:05", {
+    prevLines: prevNumbered,
+    skipLineId: "c1",
+    latestRunByLineId: staleRuns,
+    forceAffectedLineIds: ["c1"],
+    statusOverrides: { c1: "not_started" }
+  });
+  assert.equal(rolled2[0].done, false);
+  assert.equal(rolled2[0].doing, true);
+  assert.equal(rolled2[0].taskStatus, "running");
+
+  // 3. Wiring guard: ProjectView & App flush parent run updates via queueMicrotask inside updater (no setTimeout race)
+  const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
+  const pvSrc = fs.readFileSync(path.join(desktopRoot, "src/components/ProjectView.tsx"), "utf8");
+  const appSrc = fs.readFileSync(path.join(desktopRoot, "src/App.tsx"), "utf8");
+  assert.ok(
+    pvSrc.includes("didScheduleRunSync") && pvSrc.includes("queueMicrotask") && pvSrc.includes("statusOverrides"),
+    "ProjectView mutateLines must sync rolled-up parent runs via queueMicrotask inside updater with statusOverrides"
+  );
+  assert.ok(
+    appSrc.includes("didScheduleSync") && appSrc.includes("queueMicrotask") && appSrc.includes("statusOverrides"),
+    "App handleCycleProjectLineFromDaily must sync rolled-up parent runs via queueMicrotask inside updater with statusOverrides"
+  );
+});
+
 

@@ -308,8 +308,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
   return (
     <aside
-      className="shrink-0 flex flex-col justify-between px-2 py-2 select-none font-ui h-full overflow-hidden"
-      style={{ color: tokens.text, width: `${resolvedWidthPx}px` }}
+      data-fn-sidebar="true"
+      className="fn-sidebar-pane shrink-0 flex flex-col justify-between px-2 py-2 select-none font-ui h-full overflow-hidden"
+      style={{ color: tokens.text, width: `var(--fn-sidebar-w, ${resolvedWidthPx}px)` }}
     >
       <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-y-auto fine-scroll pr-0.5">
         {/* Core Views */}

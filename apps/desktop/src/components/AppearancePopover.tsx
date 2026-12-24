@@ -27,6 +27,10 @@ import {
   resolveSidebarWidthPx
 } from "../sidebarWidthUtils";
 import {
+  formatNotesTimestamp,
+  normalizeNotesTimestampConfig
+} from "../timestampUtils";
+import {
   AI_PROVIDER_PRESETS,
   type TrashItem,
   type UpdateCheckResult,
@@ -88,7 +92,17 @@ interface AppearancePopoverProps {
   onClose: () => void;
 }
 
-type FoldSection = "theme" | "font" | "typo" | "stamp" | "memo" | "navDetail" | "reminder" | "ai" | "guide";
+type FoldSection =
+  | "theme"
+  | "font"
+  | "typo"
+  | "stamp"
+  | "memo"
+  | "notesTimestamp"
+  | "navDetail"
+  | "reminder"
+  | "ai"
+  | "guide";
 
 export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   settings,
@@ -103,7 +117,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.9.3");
+  const [appVersion, setAppVersion] = useState<string>("2.9.4");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -126,6 +140,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     typo: false,
     stamp: false,
     memo: false,
+    notesTimestamp: false,
     navDetail: false,
     reminder: false,
     ai: false,
@@ -1329,6 +1344,155 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               </div>
             </div>
 
+            {/* Configurable Notes Timestamp Format (Solar YMD/MD + Ganzhi + Lunar Date + Shichen) */}
+            {(() => {
+              const tsCfg = normalizeNotesTimestampConfig(settings.notesTimestamp);
+              const tsPreview = formatNotesTimestamp(new Date(), tsCfg);
+              const patchTs = (patch: Partial<typeof tsCfg>) =>
+                onUpdate({ notesTimestamp: { ...tsCfg, ...patch } });
+              return (
+                <div className="ap-row-border">
+                  <button
+                    type="button"
+                    data-notes-ts-toggle="true"
+                    onClick={() => toggleFold("notesTimestamp")}
+                    className="ap-row ap-row-btn"
+                    title="自定义任务笔记 / 每日笔记 / 随记中「时间」按钮与 /time 插入的时间戳格式（支持公历年月日/月日、农历天干地支纪年、农历月日与十二时辰）"
+                  >
+                    <span className="shrink-0">笔记时间戳格式</span>
+                    <span className="inline-flex items-center gap-1.5 text-[0.65625rem] ap-muted min-w-0 ml-2">
+                      <span className="truncate max-w-[165px] font-mono tabular-nums">
+                        {tsPreview}
+                      </span>
+                      <span className="text-[0.625rem] shrink-0">
+                        {openFold.notesTimestamp ? "▾" : "▸"}
+                      </span>
+                    </span>
+                  </button>
+                  {openFold.notesTimestamp && (
+                    <div
+                      className="px-3 pb-2.5 pt-2 border-t ap-divide space-y-2"
+                      style={{ backgroundColor: tokens.popoverBg }}
+                    >
+                      {/* Live inserted Markdown preview */}
+                      <div
+                        data-notes-ts-preview="true"
+                        className="px-2 py-1.5 rounded-lg text-[0.65625rem] font-mono tabular-nums break-all"
+                        style={{
+                          backgroundColor: bgIsLight
+                            ? "rgba(0,0,0,0.038)"
+                            : "rgba(255,255,255,0.055)",
+                          borderLeft: `2.5px solid ${tokens.accent}`
+                        }}
+                      >
+                        {tsPreview}
+                      </div>
+
+                      {/* 1. Gregorian Solar Format */}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[0.65625rem] ap-muted shrink-0">公历格式</span>
+                        <div className="grid grid-cols-3 gap-1 w-[178px]">
+                          {(
+                            [
+                              { id: "ymd-hm", label: "年月日时间" },
+                              { id: "md-hm", label: "月日时间" },
+                              { id: "off", label: "关闭" }
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              data-ts-solar={opt.id}
+                              onClick={() => patchTs({ solarMode: opt.id })}
+                              className={`${btn(tsCfg.solarMode === opt.id)} py-0.5 px-1 rounded text-[0.625rem] cursor-pointer whitespace-nowrap`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 2. Heavenly Stems & Earthly Branches (天干地支纪年法) */}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[0.65625rem] ap-muted shrink-0">天干地支</span>
+                        <div className="grid grid-cols-3 gap-1 w-[178px]">
+                          {(
+                            [
+                              { id: "off", label: "关闭" },
+                              { id: "year", label: "干支纪年" },
+                              { id: "ymd", label: "干支年月日" }
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              data-ts-ganzhi={opt.id}
+                              onClick={() => patchTs({ ganzhiMode: opt.id })}
+                              className={`${btn(tsCfg.ganzhiMode === opt.id)} py-0.5 px-1 rounded text-[0.625rem] cursor-pointer whitespace-nowrap`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 3. Lunar Month & Day */}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[0.65625rem] ap-muted shrink-0">
+                          农历月日（如 冬月十六）
+                        </span>
+                        <button
+                          type="button"
+                          data-ts-lunar-date="true"
+                          onClick={() => patchTs({ showLunarDate: !tsCfg.showLunarDate })}
+                          className="w-8 h-[18px] rounded-full p-0.5 transition-colors cursor-pointer flex items-center shrink-0"
+                          style={{
+                            backgroundColor: tsCfg.showLunarDate
+                              ? tokens.accent
+                              : "rgba(128,128,128,0.28)"
+                          }}
+                        >
+                          <span
+                            className="w-3.5 h-3.5 rounded-full bg-white shadow transition-transform"
+                            style={{
+                              transform: tsCfg.showLunarDate
+                                ? "translateX(14px)"
+                                : "translateX(0px)"
+                            }}
+                          />
+                        </button>
+                      </div>
+
+                      {/* 4. Lunar Time (十二时辰 / 初正刻分 / 干支时辰) */}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[0.65625rem] ap-muted shrink-0">农历时间</span>
+                        <div className="grid grid-cols-4 gap-1 w-[198px]">
+                          {(
+                            [
+                              { id: "off", label: "关闭" },
+                              { id: "shichen", label: "时辰" },
+                              { id: "shichen-ke", label: "刻分" },
+                              { id: "ganzhi", label: "干支时" }
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              data-ts-lunar-time={opt.id}
+                              onClick={() => patchTs({ lunarTimeMode: opt.id })}
+                              className={`${btn(tsCfg.lunarTimeMode === opt.id)} py-0.5 px-0.5 rounded text-[0.6rem] cursor-pointer whitespace-nowrap`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Collapsible Nav Size & Style Details */}
             <div className="ap-row-border">
               <button
@@ -1416,15 +1580,29 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                               type="range"
                               min={SIDEBAR_WIDTH_MIN_PX}
                               max={SIDEBAR_WIDTH_MAX_PX}
-                              step={2}
+                              step={1}
                               value={currentSidebarPx}
                               onChange={(e) => {
                                 const px = Number(e.target.value);
                                 const preset = matchSidebarWidthPreset(px);
+                                if (typeof document !== "undefined") {
+                                  document
+                                    .querySelector<HTMLElement>(".fn-workspace-shell")
+                                    ?.style.setProperty("--fn-sidebar-w", `${px}px`);
+                                }
                                 onUpdate({
                                   sidebarWidthPx: px,
                                   ...(preset ? { sidebarWidth: preset } : {})
                                 });
+                              }}
+                              onPointerUp={() => {
+                                if (typeof document !== "undefined") {
+                                  window.setTimeout(() => {
+                                    document
+                                      .querySelector<HTMLElement>(".fn-workspace-shell")
+                                      ?.style.removeProperty("--fn-sidebar-w");
+                                  }, 80);
+                                }
                               }}
                               className="flex-1 h-1.5 cursor-pointer accent-current"
                               style={{ accentColor: tokens.accent }}
