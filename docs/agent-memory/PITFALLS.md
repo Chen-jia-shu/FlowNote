@@ -93,3 +93,14 @@
   - 更新校验与解压全部由 Rust 原生流式 SHA-256 + 三层解压兜底 + `Unblock-File` 完成，不依赖脆弱外部脚本环境；
   - 每次发版同步核对全部版本位点（`tauri.conf.json`、`Cargo.toml`、`Cargo.lock`、`storage.ts`、`AppearancePopover.tsx`、`packages/mcp-server/src/index.ts`、`apps/desktop/src/releaseNotes.ts`），并保持 `SHA256SUMS.txt` 与便携包/安装包 4 件套齐全。
   - **回收站恢复**必须无损恢复课题/长任务对应的 Time Flow 历史足迹（`v2.7.18` 教训），新增持久化文件必须接入自动备份、目录迁移与外部文件监听（watcher）。
+
+---
+
+## 坑 9：设置面板内硬编码 `px` 宽度导致宽屏/大字号下按钮文字出框
+
+- **复发记录**：`v2.9.4` 新增「笔记时间戳格式」时，按钮组写了固定 `w-[178px]` + 等宽 `grid-cols-3`，用户宽屏字号放大（`uiFontScale > 100%`）搭配楷体后，「年月日时间」「干支年月日」直接撑破按钮框溢出。
+- **根因**：设置面板整体宽度（`w-[21rem]`）与所有按钮字号（`text-[0.625rem]`）均采用 `rem` 随 `uiFontScale` 联动放大，唯独部分行内按钮组硬编码了固定 `px` 宽度，放大后容器不动、文字却变宽，且长短文案被等宽列强行平分。
+- **防复发铁律与守卫**：
+  - 设置面板内凡按钮组容器**严禁使用 `w-[NNNpx]` 固定像素宽度**，一律使用 `flex-1 min-w-0`（长短文案混排用比例列宽如 `grid-cols-[minmax(0,1.45fr)_minmax(0,1.15fr)_minmax(0,0.75fr)]`）或 `rem` 宽度（如 `w-[11.25rem]`）；
+  - 已在 `apps/desktop/tests/v280-features.test.mjs` 加入静态回归守卫，且阶段 2 Chromium 实测必须在 **`uiFontScale = 100%` 与 `130%`（宽屏大字号）** 双档位下检查所有按钮 `scrollWidth <= clientWidth + 1`。
+

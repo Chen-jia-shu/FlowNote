@@ -1478,4 +1478,24 @@ test("v2.9.4: completed parent flips to running even when stale task-runs.json s
   );
 });
 
-
+test("AppearancePopover button-grid guard: never hardcode fixed px widths on grid-cols button rows (prevents text overflow at high uiFontScale)", () => {
+  const desktopRoot = fileURLToPath(new URL("../", import.meta.url));
+  const apSrc = fs.readFileSync(
+    path.join(desktopRoot, "src/components/AppearancePopover.tsx"),
+    "utf8"
+  );
+  // Match any grid-cols-* class line that also specifies a fixed w-[NNNpx] width (>= 80px, excluding tiny 24px icon swatches)
+  const offendingLines = apSrc
+    .split(/\r?\n/)
+    .map((line, idx) => ({ line, num: idx + 1 }))
+    .filter(({ line }) => {
+      if (!line.includes("grid-cols-")) return false;
+      const m = line.match(/w-\[(\d+)px\]/);
+      return Boolean(m && Number(m[1]) >= 80);
+    });
+  assert.deepEqual(
+    offendingLines,
+    [],
+    `Found hardcoded fixed-px widths on AppearancePopover grid-cols containers (use flex-1 or rem widths so buttons scale with uiFontScale): ${JSON.stringify(offendingLines)}`
+  );
+});
