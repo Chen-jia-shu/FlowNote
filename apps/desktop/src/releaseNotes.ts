@@ -8,6 +8,12 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.9.8": {
+    version: "2.9.8", date: "2026-12-25", headline: "常用语保存与多级大纲勾选修复",
+    major: ["手动将父项标记为已完成时，同步完成可参与进度的未完成后代；取消项不变，不伪造作业回执。"],
+    improvements: ["常用语的真实保存冲突改为窗内可换行提示，保留恢复副本路径。"],
+    fixes: ["修复常用语打开后写入基线错误；并发复制计数可累加。","父项取消勾选时保留子项已取得的成果。"]
+  },
   "2.9.7": {
     version: "2.9.7", date: "2026-12-25", headline: "多窗口与 MCP 写入冲突保护、包含真实附件的增量备份",
     major: ["同机窗口与新版 MCP 共享跨进程锁；基于旧值与最新版合并，冲突保留恢复副本。","完整备份将真实图片及文件按 SHA-256 去重，核验后恢复到独立目录。"],

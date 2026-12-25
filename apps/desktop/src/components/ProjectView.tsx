@@ -120,6 +120,7 @@ import {
 import {
   TASK_STATUS_OPTIONS,
   applyLineTaskStatus,
+  applyExplicitOutlineStatus,
   collectRolledUpParentChanges,
   getTaskStatusSpec,
   isTaskStatusKey,
@@ -855,7 +856,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         : normalized;
       if (shouldRollup && onRecordTaskRun && !didScheduleRunSync) {
         const changes = collectRolledUpParentChanges(
-          normalized,
+          prev.lines,
           nextLines,
           opts?.skipRollupLineId ?? null,
           latestRunByLineId,
@@ -1146,7 +1147,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
     closeRadial(true);
 
-    if (source === "fan" && nextStatus === prevStatus && !opts?.summary && !opts?.jobId) {
+    if (source === "fan" && nextStatus === prevStatus && nextStatus !== "succeeded" && !opts?.summary && !opts?.jobId) {
       // Still repair any out-of-sync ancestor (e.g. child is running while parent remained completed)
       mutateLines((prev) => prev, false, {
         skipRollupLineId: lineId,
@@ -1160,16 +1161,16 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     const nowStamp = nowProjectStamp();
     mutateLines(
       (prev) =>
-        prev.map((l) =>
-          l.id === lineId
-            ? applyLineTaskStatus(
-                { ...l, createdAt: l.createdAt || l.origin || projectRef.current.createdAt || nowStamp },
-                nextStatus,
-                nowStamp,
-                true
-              )
-            : l
-        ),
+        source!=="drawer"
+          ? applyExplicitOutlineStatus(prev,lineId,nextStatus,nowStamp,latestRunByLineId,projectRef.current.createdAt)
+          : prev.map((l) =>
+              l.id === lineId
+                ? applyLineTaskStatus(
+                    { ...l, createdAt: l.createdAt || l.origin || projectRef.current.createdAt || nowStamp },
+                    nextStatus, nowStamp, true
+                  )
+                : l
+            ),
       true,
       {
         skipRollupLineId: lineId,

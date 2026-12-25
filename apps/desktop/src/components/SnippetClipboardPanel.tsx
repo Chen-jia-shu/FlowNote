@@ -15,6 +15,7 @@ import {
   toggleMaximizeWindow
 } from "../storage";
 import { copyTextToClipboard, hexToRgba, uid } from "../utils";
+import { attachRef, baseOf } from "../concurrentMerge";
 import { exportMarkdownFile } from "../exportNoteUtils";
 
 interface SnippetCategory {
@@ -78,6 +79,16 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [persistenceNotice,setPersistenceNotice]=useState<{message:string;path:string}|null>(null);
+  useEffect(()=>{
+    if(!standalone)return;
+    const handle=(event:Event)=>{
+      event.preventDefault();
+      setPersistenceNotice((event as CustomEvent<{message:string;path:string}>).detail);
+    };
+    window.addEventListener("flownote-persistence-conflict",handle);
+    return ()=>window.removeEventListener("flownote-persistence-conflict",handle);
+  },[standalone]);
 
   // Add / Edit snippet form state
   const [formOpen, setFormOpen] = useState(false);
@@ -112,6 +123,13 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
   } | null>(null);
   const justDraggedAtRef = useRef(0);
   const latestStoreRef = useRef({ snippets, categories, allTags: [] as SnippetCategory[] });
+  const editBaseRef=useRef<{snippets:SnippetItem[];categories:SnippetCategory[]}|null>(null);
+  const captureEditBase=()=>{
+    const store=latestStoreRef.current,items=store.snippets.slice();
+    const ref=baseOf(store.snippets,"snippets:");
+    if(ref)attachRef(items,{...ref});
+    editBaseRef.current={snippets:items,categories:store.categories.slice()};
+  };
   const itemDragRef = useRef(itemDrag);
   itemDragRef.current = itemDrag;
   const itemDropRef = useRef(itemDrop);
@@ -127,7 +145,10 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const draftTextareaRef = useRef<HTMLTextAreaElement>(null);
-  const selfSavedAtRef = useRef(0);
+  const pendingWrites=useRef(0);
+  const writeFailed=useRef(false);
+  const storeRevision=useRef(0);
+  const initialLoad=useRef(false);
 
   const flashToast = (msg: string) => {
     setToast(msg);
@@ -148,17 +169,22 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     let active = true;
     loadSnippetStore().then((store) => {
       if (!active) return;
-      setSnippets(store.items);
-      setCategories(store.categories);
+      if(!initialLoad.current){setSnippets(store.items);setCategories(store.categories);}
+      initialLoad.current=true;
       setLoaded(true);
     });
     let unlisten: (() => void) | null = null;
     listenSnippetsChanges((items, cats) => {
-      if (Date.now() - selfSavedAtRef.current < 500) return;
+      // A pending local edit must retain its own baseline until CAS finishes.
+      // On success the final reload adopts merged disk data, not just the local proposal.
+      if(pendingWrites.current || writeFailed.current || !active) return;
+      initialLoad.current=true;
+      storeRevision.current++;
       setSnippets(items);
       if (cats && cats.length > 0) setCategories(cats);
     }).then((fn) => {
-      unlisten = fn;
+      if(active)unlisten=fn;
+      else fn?.();
     });
     return () => {
       active = false;
@@ -225,11 +251,27 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, formOpen, pinnedPanel, standalone, catMenu, renamingCat, addingCat, onClose]);
 
-  const persistStore = (nextItems: SnippetItem[], nextCats: SnippetCategory[] = categories) => {
+  const persistStore = (nextItems: SnippetItem[], nextCats: SnippetCategory[] = latestStoreRef.current.categories, previous=latestStoreRef.current.snippets) => {
+    latestStoreRef.current={...latestStoreRef.current,snippets:nextItems,categories:nextCats};
     setSnippets(nextItems);
     setCategories(nextCats);
-    selfSavedAtRef.current = Date.now();
-    void saveSnippetStore(nextItems, nextCats, snippets);
+    const revision=++storeRevision.current;
+    pendingWrites.current++;
+    return saveSnippetStore(nextItems,nextCats,previous).then(()=>{
+      if(revision===storeRevision.current)writeFailed.current=false;
+      return true;
+    }).catch(()=>{
+      // Keep the user's draft; persistGuarded already created a recovery copy and emitted notice.
+      writeFailed.current=true;
+      return false;
+    }).finally(async()=>{
+      pendingWrites.current--;
+      if(pendingWrites.current||writeFailed.current||revision!==storeRevision.current)return;
+      const committed=await loadSnippetStore();
+      if(revision!==storeRevision.current||pendingWrites.current||writeFailed.current)return;
+      latestStoreRef.current={...latestStoreRef.current,snippets:committed.items,categories:committed.categories};
+      setSnippets(committed.items);setCategories(committed.categories);
+    });
   };
 
   const allTags = useMemo(() => {
@@ -398,7 +440,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     setCopiedId(item.id);
     flashToast(`已复制${item.title ? `「${item.title}」` : ""}`);
     window.setTimeout(() => setCopiedId((c) => (c === item.id ? null : c)), 1400);
-    const next = snippets.map((s) =>
+    const next = latestStoreRef.current.snippets.map((s) =>
       s.id === item.id ? { ...s, useCount: (s.useCount || 0) + 1 } : s
     );
     persistStore(next);
@@ -411,7 +453,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     if (standalone) {
       await emitInsertSnippetText(item.content);
       flashToast(`已发送到编辑区${item.title ? `「${item.title}」` : ""}`);
-      const next = snippets.map((s) =>
+      const next = latestStoreRef.current.snippets.map((s) =>
         s.id === item.id ? { ...s, useCount: (s.useCount || 0) + 1 } : s
       );
       persistStore(next);
@@ -420,7 +462,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     if (onInsertText) {
       onInsertText(item.content);
       flashToast(`已插入${item.title ? `「${item.title}」` : ""}`);
-      const next = snippets.map((s) =>
+      const next = latestStoreRef.current.snippets.map((s) =>
         s.id === item.id ? { ...s, useCount: (s.useCount || 0) + 1 } : s
       );
       persistStore(next);
@@ -436,6 +478,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
   };
 
   const openNewForm = () => {
+    captureEditBase();
     setEditingId(null);
     setDraftTitle("");
     setDraftText("");
@@ -449,6 +492,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
   };
 
   const openEditForm = (item: SnippetItem) => {
+    captureEditBase();
     setEditingId(item.id);
     setDraftTitle(item.title || "");
     setDraftText(item.content);
@@ -459,7 +503,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     window.requestAnimationFrame(() => draftTextareaRef.current?.focus());
   };
 
-  const handleSaveForm = () => {
+  const handleSaveForm = async () => {
     const cleanText = draftText.trim();
     if (!cleanText) {
       flashToast("片段内容不能为空");
@@ -467,12 +511,13 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     }
     const cleanTag = draftTag.trim() || "常用语";
     const nowIso = new Date().toISOString();
-    let nextCats = categories;
-    if (!categories.some((c) => c.label === cleanTag)) {
-      nextCats = [...categories, { label: cleanTag, color: draftColor }];
+    const editBase=editBaseRef.current||latestStoreRef.current;
+    let nextCats = editBase.categories;
+    if (!editBase.categories.some((c) => c.label === cleanTag)) {
+      nextCats = [...editBase.categories, { label: cleanTag, color: draftColor }];
     }
     if (editingId) {
-      const next = snippets.map((s) =>
+      const next = editBase.snippets.map((s) =>
         s.id === editingId
           ? {
               ...s,
@@ -485,7 +530,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
             }
           : s
       );
-      persistStore(next, nextCats);
+      if(!await persistStore(next,nextCats,editBase.snippets))return;
       flashToast("已更新片段 ✓");
     } else {
       const created: SnippetItem = {
@@ -500,9 +545,10 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
         createdAt: nowIso,
         updatedAt: nowIso
       };
-      persistStore([created, ...snippets], nextCats);
+      if(!await persistStore([created,...editBase.snippets],nextCats,editBase.snippets))return;
       flashToast("已添加常用片段 ✓");
     }
+    editBaseRef.current=null;
     setFormOpen(false);
     setEditingId(null);
   };
@@ -843,6 +889,17 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
           </button>
         </div>
       </div>
+
+      {persistenceNotice && (
+        <div role="alert" data-fn-snippet-conflict="true" className="mx-2 my-1 p-2 shrink-0 min-w-0 max-h-[45vh] flex flex-col rounded-lg border border-amber-400 bg-amber-50 text-amber-950 text-[0.6875rem]">
+          <div className="font-semibold">保存冲突：原记录未覆盖</div>
+          <p className="mt-1 min-h-0 overflow-y-auto select-text" style={{overflowWrap:"anywhere"}}>{persistenceNotice.path ? "待处理副本："+persistenceNotice.path : "未建立恢复副本；请保留当前窗口并复制未保存内容。"}</p>
+          <div className="shrink-0 mt-1 flex flex-wrap gap-1 justify-end bg-amber-50">
+            {persistenceNotice.path && <button type="button" className="px-2 py-1 rounded border border-amber-400" onClick={()=>void copyTextToClipboard(persistenceNotice.path)}>复制副本路径</button>}
+            <button type="button" className="px-2 py-1 rounded border border-amber-400" onClick={()=>setPersistenceNotice(null)}>知道了</button>
+          </div>
+        </div>
+      )}
 
       {/* Search + Sequential Mode Bar */}
       <div

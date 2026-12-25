@@ -261,6 +261,34 @@ function isTrackableRollupChild(line: NoteLine, resolvedStatus: TaskStatusKey): 
   return resolvedStatus !== "not_started";
 }
 
+/**
+ * Explicitly marking a row complete also completes trackable descendants.
+ * Other status selections affect only the selected row. Do not reset completed
+ * descendants when reopening a parent, resurrect canceled rows, or mark plain notes.
+ * This is a UI action, never a side-effect of importing old data / job receipts.
+ */
+export function applyExplicitOutlineStatus(
+  lines:NoteLine[],lineId:string,status:TaskStatusKey,stamp:string,
+  latestRunByLineId?:Map<string,TaskRunAttempt>, defaultCreatedAt?:string, trackLifecycle=true
+):NoteLine[]{
+  const idx=lines.findIndex(l=>l.id===lineId&&l.type!=="image");
+  if(idx<0)return lines;
+  const selected=lines[idx],indent=selected.indent??0;
+  const result=lines.slice();
+  const apply=(l:NoteLine)=>applyLineTaskStatus(trackLifecycle?{...l,createdAt:l.createdAt||l.origin||defaultCreatedAt||stamp}:l,status,stamp,trackLifecycle);
+  if(status!=="succeeded"||resolveLineTaskStatus(selected,latestRunByLineId?.get(selected.id))!=="succeeded"||!selected.done||selected.doing)result[idx]=apply(selected);
+  if(status!=="succeeded")return result;
+  for(let i=idx+1;i<lines.length;i++){
+    const l=lines[i];
+    if(l.type==="image")continue;
+    if((l.indent??0)<=indent)break;
+    const st=resolveLineTaskStatus(l,latestRunByLineId?.get(l.id));
+    if(!isTrackableRollupChild(l,st)||st==="succeeded")continue;
+    result[i]=apply(l);
+  }
+  return result;
+}
+
 export interface RolledUpParentChange {
   lineId: string;
   prevStatus: TaskStatusKey;
@@ -419,10 +447,11 @@ export function rollupParentTaskStatuses(
     if (activeChildStatuses.length === 0) continue;
 
     const curParentStatus = resolveEffectiveStatus(parent);
+    if(curParentStatus==="canceled")continue;
     let desiredStatus: TaskStatusKey | null = null;
 
     if (activeChildStatuses.every((st) => st === "succeeded")) {
-      if (curParentStatus !== "succeeded" && curParentStatus !== "canceled") {
+      if (curParentStatus !== "succeeded") {
         desiredStatus = "succeeded";
       }
     } else if (activeChildStatuses.some((st) => st === "running")) {

@@ -888,7 +888,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.9.7";
+  return "2.9.8";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -903,7 +903,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.9.7");
+  const current = await getAppVersion().catch(() => "2.9.8");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");
@@ -1230,8 +1230,8 @@ export async function loadSnippets(): Promise<SnippetItem[]> {
       rememberBaseline("snippets","",raw);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-        if (parsed && typeof parsed === "object" && Array.isArray(parsed.items)) return parsed.items;
+        if (Array.isArray(parsed)) return attachRef(parsed,baseline("snippets"));
+        if (parsed && typeof parsed === "object" && Array.isArray(parsed.items)) return attachRef(parsed.items,baseline("snippets"));
       }
     } catch {
       // ignore
@@ -1292,7 +1292,7 @@ export async function loadSnippetStore(): Promise<{
   if (isTauriRuntime()) {
     try {
       const raw = await invoke<string | null>("load_snippets");
-      const data=parseSnippetStorePayload(raw);attachRef(data.items,baseline("snippets"));return data;
+      const data=parseSnippetStorePayload(raw);attachRef(data.items,rememberBaseline("snippets","",raw));return data;
     } catch {
       return { items: [], categories: [...DEFAULT_SNIPPET_CATEGORIES] };
     }
@@ -1304,6 +1304,28 @@ export async function loadSnippetStore(): Promise<{
   }
 }
 
+// Usage is a counter, not snippet content. Concurrent positive increments are additive.
+export function mergeSnippetStore(base:string|null,local:string,remote:string|null):string {
+  if(base===null||remote===null)throw new MergeConflict("document creation/deletion");
+  const parse=(raw:string)=>{
+    const p=JSON.parse(raw);
+    if(!Array.isArray(p)&&!(p&&Array.isArray(p.items)))throw new MergeConflict("invalid snippet store");
+    return {schemaVersion:1,...parseSnippetStorePayload(raw)};
+  };
+  const b=parse(base),l=parse(local),r=parse(remote);
+  const bm=new Map(b.items.map(x=>[x.id,x])),rm=new Map(r.items.map(x=>[x.id,x]));
+  const counts=new Map<string,number>();
+  for(const x of l.items){
+    const original=bm.get(x.id),other=rm.get(x.id);
+    if(!original||!other)continue;
+    const old=original.useCount||0,a=x.useCount||0,z=other.useCount||0;
+    if(a>old&&z>old){counts.set(x.id,a+z-old);x.useCount=original.useCount;}
+  }
+  const merged=merge3(b,l,r);
+  for(const x of merged.items)if(counts.has(x.id))x.useCount=counts.get(x.id)!;
+  return JSON.stringify(merged,null,2);
+}
+
 export async function saveSnippetStore(
   items: SnippetItem[],
   categories: Array<{ label: string; color: string }>, previousItems?:SnippetItem[]
@@ -1311,7 +1333,7 @@ export async function saveSnippetStore(
   const json = JSON.stringify({ schemaVersion: 1, items, categories }, null, 2);
   if (isTauriRuntime()) {
     const ref=baseOf(previousItems,"snippets:")||baseOf(items,"snippets:")||baseline("snippets");attachRef(items,ref);
-    await persistGuarded("snippets","","save_snippets",{},json,ref,mergeJson);
+    await persistGuarded("snippets","","save_snippets",{},json,ref,mergeSnippetStore);
     return;
   }
   try {

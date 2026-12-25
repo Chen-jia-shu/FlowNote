@@ -139,6 +139,7 @@ import {
   recordTaskRunInLedger,
   resolveLineTaskStatus,
   rollupParentTaskStatuses,
+  applyExplicitOutlineStatus,
   updateTaskRunAttemptInLedger,
   type TaskRunAttemptEditPatch
 } from "./taskStatusUtils";
@@ -1659,12 +1660,11 @@ export default function App() {
       let didScheduleSync = false;
       mutateProject(projectId, (prev) => {
         let toggledNextStatus: import("./types").TaskStatusKey | null = null;
-        const cycled = prev.lines.map((l) => {
-          if (l.id !== lineId) return l;
-          const updated = cycleTodoLineState(l, stamp, true);
-          toggledNextStatus = resolveLineTaskStatus(updated, latestRunByLineId.get(l.id));
-          return updated;
-        });
+        const target=prev.lines.find(l=>l.id===lineId);
+        if(!target)return prev;
+        const current=resolveLineTaskStatus(target,latestRunByLineId.get(lineId));
+        toggledNextStatus=current==="not_started"?"running":current==="succeeded"?"not_started":"succeeded";
+        const cycled=applyExplicitOutlineStatus(prev.lines,lineId,toggledNextStatus,stamp,latestRunByLineId,prev.createdAt);
         const statusOverrides = toggledNextStatus ? { [lineId]: toggledNextStatus } : undefined;
         const rolled = rollupParentTaskStatuses(cycled, stamp, {
           prevLines: prev.lines,
@@ -1675,7 +1675,7 @@ export default function App() {
           statusOverrides
         });
         const changes = collectRolledUpParentChanges(
-          cycled,
+          prev.lines,
           rolled,
           lineId,
           latestRunByLineId,
@@ -4995,9 +4995,14 @@ export default function App() {
                   bgIsLight={bgIsLight}
                   onCycle={() => {
                     const nowStamp = formatOriginValue(getTodayYMD());
-                    mutateDay(ymd, (prev) =>
-                      prev.map((l) => (l.id === line.id ? cycleTodoLineState(l, nowStamp) : l))
-                    );
+                    mutateDay(ymd, (prev) => {
+                      const target=prev.find(l=>l.id===line.id);
+                      if(!target)return prev;
+                      const updated=cycleTodoLineState(target,nowStamp);
+                      const nextStatus=resolveLineTaskStatus(updated);
+                      const next=applyExplicitOutlineStatus(prev,line.id,nextStatus,nowStamp,undefined,undefined,false);
+                      return rollupParentTaskStatuses(next,nowStamp,{prevLines:prev,skipLineId:line.id,forceAffectedLineIds:[line.id]});
+                    });
                   }}
                 />
               </>
