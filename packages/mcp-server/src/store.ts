@@ -1,3 +1,4 @@
+import { activeStatus, currentEvidence, excludedNumber, hasTerminalReceipt, jobMismatch } from "./jobEvidence.js";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -108,6 +109,8 @@ export interface DailyEventDelta {
   lineId?: string;
   attemptId?: string;
   jobId?: string;
+  reviewHint?: string;
+  artifactStatus?: TaskArtifactStatus;
   state?: string;
   textEdited?: boolean;
   eventDate: string;
@@ -1012,6 +1015,8 @@ export class FlowNoteStore {
             lineId?: string;
             attemptId?: string;
             jobId?: string;
+            reviewHint?: string;
+            artifactStatus?: TaskArtifactStatus;
             state?: string;
             textEdited?: boolean;
             occurredAt: string;
@@ -1102,15 +1107,11 @@ export class FlowNoteStore {
     if (!fs.existsSync(this.taskRunsPath)) return empty;
     try {
       const raw = fs.readFileSync(this.taskRunsPath, "utf8").trim();
-      if (!raw) return empty;
       const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object") return empty;
-      return {
-        schemaVersion: 1,
-        byLine: parsed.byLine && typeof parsed.byLine === "object" ? parsed.byLine : {}
-      };
+      if (!parsed?.byLine || typeof parsed.byLine !== "object" || Array.isArray(parsed.byLine)) throw new Error("byLine");
+      return { schemaVersion: 1, byLine: parsed.byLine };
     } catch {
-      return empty;
+      throw new Error("无法读取 task-runs.json，已停止操作以免覆盖历史。请检查原文件与备份。");
     }
   }
 
@@ -1157,6 +1158,7 @@ export class FlowNoteStore {
       }
     >;
     summary: {
+      jobSummary: { registered: number; confirmedSuccess: number; verified: number; pendingReview: number; unnumberedRecords: number };
       totalSubmissions: number;
       succeededJobCount: number;
       rawAttemptCount: number;
@@ -1183,6 +1185,8 @@ export class FlowNoteStore {
       lineStateMap.set(idM[1].trim(), { checked, text });
     }
 
+    const counted = new Map<string, { success: boolean; verified: boolean }>();
+    let mergedCount = 0, verified = 0, unnumberedRecords = 0;
     let totalSubmissions = 0;
     let totalSucceeded = 0;
     let rawAttemptCount = 0;
@@ -1191,24 +1195,50 @@ export class FlowNoteStore {
     const lines = Object.values(ledger.byLine)
       .filter((r) => r.projectId === id)
       .map((rec) => {
-        const deduplicatedRuns = deduplicateLineRuns(rec.attempts || []);
-        const live = lineStateMap.get(rec.lineId);
-        const reconciled = reconcileLineStatus({
-          userChecked: live?.checked ?? false,
-          deduplicatedRuns,
-          leafText: live?.text
-        });
-        totalSubmissions += deduplicatedRuns.length;
-        totalSucceeded += reconciled.succeededJobCount;
-        rawAttemptCount += (rec.attempts || []).length;
-        if (reconciled.statusConflict || deduplicatedRuns.some((d) => d.needsReview)) {
-          needsReviewCount += 1;
+        const attempts = (rec.attempts || []).map(currentEvidence);
+        const deduplicatedRuns = deduplicateLineRuns(attempts);
+        const current = deduplicatedRuns.find(d => rec.currentAttemptId && d.rawAttemptIds.includes(rec.currentAttemptId));
+        if (current && current !== deduplicatedRuns.at(-1)) {
+          deduplicatedRuns.splice(deduplicatedRuns.indexOf(current), 1);
+          deduplicatedRuns.push(current);
         }
+        const live = lineStateMap.get(rec.lineId);
+        const reconciled = reconcileLineStatus({ userChecked: live?.checked ?? false, deduplicatedRuns, leafText: live?.text });
+        let submissionCount = 0, succeededJobCount = 0;
+        const hints = new Set<string>();
+        if (reconciled.reviewHint) hints.add(reconciled.reviewHint);
+        if (!live && attempts.length) hints.add("历史行未匹配，保留原记录，暂不计入");
+        for (const run of deduplicatedRuns) {
+          if (!run.jobId) { unnumberedRecords++; continue; }
+          if (!live || excludedNumber(live.text, run.jobId)) continue;
+          const prior = attempts.find(a => a.attemptId === run.continuedFromAttemptId);
+          const explicitRetry = prior?.jobId && prior.jobId !== run.jobId &&
+            (prior.status === "failed" || prior.status === "canceled") && live.text.includes(prior.jobId);
+          if (!explicitRetry && run === deduplicatedRuns.at(-1) && jobMismatch(live.text, run.jobId)) continue;
+          const key = JSON.stringify([run.jobId, run.cluster?.toLowerCase(), run.scheduler?.toLowerCase(), run.arrayIndex,
+            run.submissionKey.includes("#sub:") ? run.submissionKey : ""]);
+          const previous = counted.get(key);
+          if (previous) {
+            hints.add(`作业 ${run.jobId} 重复关联，未重复计数`);
+            // Preserve stronger evidence on the same identity regardless of row ordering.
+            if (run.confirmedSuccess && !previous.success) { previous.success = true; totalSucceeded++; }
+            if (run.verifiedArtifact && !previous.verified) { previous.verified = true; verified++; }
+            continue;
+          }
+          counted.set(key, { success: !!run.confirmedSuccess, verified: !!run.verifiedArtifact });
+          submissionCount++;
+          if (run.confirmedSuccess) succeededJobCount++;
+          if (run.verifiedArtifact) verified++;
+        }
+        totalSubmissions += submissionCount;
+        totalSucceeded += succeededJobCount;
+        rawAttemptCount += attempts.length;
+        mergedCount += attempts.length - deduplicatedRuns.length;
+        if (hints.size || deduplicatedRuns.some(d => d.needsReview)) needsReviewCount++;
         return {
-          ...rec,
-          deduplicatedRuns,
-          submissionCount: deduplicatedRuns.length,
-          ...reconciled
+          ...rec, attempts, deduplicatedRuns, ...reconciled, submissionCount, succeededJobCount,
+          ...(!live ? { runStatus: undefined, artifactStatus: undefined, durationKnown: false, durationMinutes: undefined, durationDisplay: undefined } : {}),
+          ...(hints.size ? { statusConflict: true, reviewHint: [...hints].join("；") } : {})
         };
       });
 
@@ -1219,7 +1249,8 @@ export class FlowNoteStore {
         totalSubmissions,
         succeededJobCount: totalSucceeded,
         rawAttemptCount,
-        duplicateRecordsCollapsed: Math.max(0, rawAttemptCount - totalSubmissions),
+        duplicateRecordsCollapsed: mergedCount,
+        jobSummary: { registered: totalSubmissions, confirmedSuccess: totalSucceeded, verified, pendingReview: needsReviewCount, unnumberedRecords },
         needsReviewCount
       }
     };
@@ -1600,7 +1631,7 @@ export class FlowNoteStore {
           leafText
         });
         return {
-          runs: dayRunInfo.dayAttempts,
+          runs: dayRunInfo.dayAttempts.map(a => excludedNumber(leafText || "", a.jobId) ? { ...a, jobId: undefined } : a),
           deduplicatedRuns: dayRunInfo.dayDeduplicatedRuns,
           userChecked: recon.userChecked,
           ...(recon.runStatus ? { runStatus: recon.runStatus } : {}),
@@ -1799,11 +1830,9 @@ export class FlowNoteStore {
               : finalRunStatus === "succeeded"
                 ? "done"
                 : "doing";
-        const runExtras = buildItemRunExtras(
-          liveChecked,
-          dayRunInfo,
-          historicalLeaf || (rowIdx >= 0 ? parsedRows[rowIdx].text : label)
-        );
+        const runExtras = rowIdx < 0 ? {
+          runs: dayRunInfo.dayAttempts, statusConflict: true, reviewHint: "历史行未匹配，保留原记录，暂不计入", succeededJobCount: 0
+        } : buildItemRunExtras(liveChecked, dayRunInfo, historicalLeaf || parsedRows[rowIdx].text);
         items.push({
           lineId: rec.lineId,
           state: inferredState,
@@ -2342,6 +2371,8 @@ export class FlowNoteStore {
         lineId?: string;
         attemptId?: string;
         jobId?: string;
+        reviewHint?: string;
+        artifactStatus?: TaskArtifactStatus;
         state?: string;
         textEdited?: boolean;
         occurredAt: string;
@@ -2560,21 +2591,32 @@ export class FlowNoteStore {
       // Include structured task run attempts on their respective occurredDate
       for (const rec of Object.values(taskRunsLedger.byLine)) {
         if (rec.projectId !== id) continue;
-        for (const attempt of rec.attempts || []) {
-          if (!DATE_RE.test(attempt.occurredDate)) continue;
-          const stamp = extractStampYmdAndHm(attempt.startedAt || attempt.endedAt || attempt.occurredDate);
-          const occurredAt = stamp?.normalized || attempt.occurredDate;
-          recordFact(attempt.occurredDate, stamp?.hhmm || "", {
-            eventId: `run:${id}:${rec.lineId}:${attempt.attemptId}`,
-            kind: "run",
-            lineId: rec.lineId,
-            attemptId: attempt.attemptId,
-            jobId: attempt.jobId,
-            state: attempt.status,
-            occurredAt,
-            recordedAtMs: attempt.recordedAtMs,
-            factSig: `run|${rec.lineId}|${attempt.attemptId}|${attempt.jobId || ""}|${attempt.status}|${attempt.artifactStatus}|${attempt.failureReason || ""}|${attempt.summary || ""}|${attempt.receipt || ""}|${attempt.continuedFromAttemptId || ""}|${occurredAt}`
-          });
+        const live = parsedRows.find(row => row.lineId === rec.lineId);
+        for (const raw of rec.attempts || []) {
+          const dates = new Set([raw.occurredDate, ...(raw.statusHistory || []).map(e => e.occurredDate || e.ts?.slice(0, 10))]);
+          for (const day of dates) {
+            if (!day || !DATE_RE.test(day)) continue;
+            const attempt = resolveDayEndRunStatus([raw], day).dayAttempts[0];
+            if (!attempt) continue;
+            const reviewHint = live ? jobMismatch(this.resolveHistoricalLineText(taskRunsLedger, id, rec.lineId, day) || live.text, attempt.jobId) : "历史行未匹配，保留原记录";
+
+            const dayStamp = [attempt.startedAt, attempt.endedAt, attempt.statusHistory?.at(-1)?.at]
+              .find(stamp => stamp?.startsWith(day));
+            const stamp = extractStampYmdAndHm(dayStamp || day);
+            const occurredAt = stamp?.normalized || attempt.occurredDate;
+            recordFact(attempt.occurredDate, stamp?.hhmm || "", {
+              eventId: `run:${id}:${rec.lineId}:${attempt.attemptId}`,
+              kind: "run",
+              lineId: rec.lineId,
+              attemptId: attempt.attemptId,
+              jobId: live && excludedNumber(live.text, attempt.jobId) ? undefined : attempt.jobId,
+              reviewHint, artifactStatus: attempt.artifactStatus,
+              state: attempt.status,
+              occurredAt,
+              recordedAtMs: attempt.recordedAtMs,
+              factSig: `run|${rec.lineId}|${attempt.attemptId}|${attempt.jobId || ""}|${attempt.status}|${attempt.artifactStatus}|${attempt.failureReason || ""}|${attempt.summary || ""}|${attempt.receipt || ""}|${attempt.continuedFromAttemptId || ""}|${occurredAt}`
+            });
+          }
         }
       }
 
@@ -2656,6 +2698,8 @@ export class FlowNoteStore {
               ...(ev.lineId ? { lineId: ev.lineId } : {}),
               ...(ev.attemptId ? { attemptId: ev.attemptId } : {}),
               ...(ev.jobId ? { jobId: ev.jobId } : {}),
+              ...(ev.reviewHint ? { reviewHint: ev.reviewHint } : {}),
+              ...(ev.artifactStatus ? { artifactStatus: ev.artifactStatus } : {}),
               ...(ev.state ? { state: ev.state } : {}),
               ...(ev.textEdited ? { textEdited: true } : {}),
               occurredAt: ev.occurredAt,
@@ -2682,6 +2726,8 @@ export class FlowNoteStore {
               ...(ev.lineId ? { lineId: ev.lineId } : {}),
               ...(ev.attemptId ? { attemptId: ev.attemptId } : {}),
               ...(ev.jobId ? { jobId: ev.jobId } : {}),
+              ...(ev.reviewHint ? { reviewHint: ev.reviewHint } : {}),
+              ...(ev.artifactStatus ? { artifactStatus: ev.artifactStatus } : {}),
               ...(ev.state ? { state: ev.state } : {}),
               ...(ev.textEdited ? { textEdited: true } : {}),
               occurredAt: ev.occurredAt,
@@ -2693,7 +2739,8 @@ export class FlowNoteStore {
             if (detectedAtMs > maxEventDetectedMs) maxEventDetectedMs = detectedAtMs;
             if (evSeq > maxEventSeq) maxEventSeq = evSeq;
           } else {
-            nextEvents[ev.eventId] = prevEv;
+            // Enrich old cached entries without emitting a new research event.
+            nextEvents[ev.eventId] = { ...prevEv, reviewHint: ev.reviewHint, artifactStatus: ev.artifactStatus, jobId: ev.jobId };
             if (Number(prevEv.detectedAtMs) > maxEventDetectedMs) {
               maxEventDetectedMs = Number(prevEv.detectedAtMs);
             }
@@ -2784,7 +2831,7 @@ export class FlowNoteStore {
         }
 
         // Collect all event deltas passing the window/cursor for this date
-        const activeEventsMap = nextDigestIndex.byProjectDate[key]?.events || nextEvents;
+        const activeEventsMap = nextEvents;
         for (const [evId, evMeta] of Object.entries(activeEventsMap)) {
           const detMs = Number(evMeta.detectedAtMs) || 0;
           const evSeq = Number(evMeta.seq) || 0;
@@ -2804,6 +2851,8 @@ export class FlowNoteStore {
               ...(evMeta.lineId ? { lineId: evMeta.lineId } : {}),
               ...(evMeta.attemptId ? { attemptId: evMeta.attemptId } : {}),
               ...(evMeta.jobId ? { jobId: evMeta.jobId } : {}),
+              ...(evMeta.reviewHint ? { reviewHint: evMeta.reviewHint } : {}),
+              ...(evMeta.artifactStatus ? { artifactStatus: evMeta.artifactStatus } : {}),
               ...(evMeta.state ? { state: evMeta.state } : {}),
               ...(evMeta.textEdited ? { textEdited: true } : {}),
               eventDate: d,
@@ -2862,6 +2911,8 @@ export class FlowNoteStore {
                   ...(evMeta.lineId ? { lineId: evMeta.lineId } : {}),
                   ...(evMeta.attemptId ? { attemptId: evMeta.attemptId } : {}),
                   ...(evMeta.jobId ? { jobId: evMeta.jobId } : {}),
+              ...(evMeta.reviewHint ? { reviewHint: evMeta.reviewHint } : {}),
+              ...(evMeta.artifactStatus ? { artifactStatus: evMeta.artifactStatus } : {}),
                   ...(evMeta.state ? { state: evMeta.state } : {}),
                   eventDate: existingDate,
                   occurredDate: existingDate,
@@ -2915,6 +2966,8 @@ export class FlowNoteStore {
                   ...(evMeta.lineId ? { lineId: evMeta.lineId } : {}),
                   ...(evMeta.attemptId ? { attemptId: evMeta.attemptId } : {}),
                   ...(evMeta.jobId ? { jobId: evMeta.jobId } : {}),
+              ...(evMeta.reviewHint ? { reviewHint: evMeta.reviewHint } : {}),
+              ...(evMeta.artifactStatus ? { artifactStatus: evMeta.artifactStatus } : {}),
                   ...(evMeta.state ? { state: evMeta.state } : {}),
                   eventDate: existingDate,
                   occurredDate: existingDate,
@@ -4168,7 +4221,7 @@ export class FlowNoteStore {
     const incomingReceipt = opts.receipt?.trim() || undefined;
     const incomingStartedAt = opts.startedAt?.trim() || undefined;
     const incomingEndedAt = opts.endedAt?.trim() || undefined;
-    const incomingStatus: TaskRunStatus = opts.status ?? "unknown";
+    let incomingStatus: TaskRunStatus = opts.status ?? "unknown";
     const incomingArtifact: TaskArtifactStatus = opts.artifactStatus ?? "unknown";
     const incomingSource = opts.source ?? (incomingReceipt ? "mcp_receipt" : undefined);
 
@@ -4183,6 +4236,7 @@ export class FlowNoteStore {
       startedAt: incomingStartedAt,
       endedAt: incomingEndedAt,
       occurredDate,
+      scheduler: opts.scheduler,
       newSubmission: opts.newSubmission
     });
 
@@ -4205,6 +4259,22 @@ export class FlowNoteStore {
               }
             ];
 
+      if (opts.status === undefined) incomingStatus = existing.status;
+      const prior = prevHist.at(-1)!;
+      prevHist[prevHist.length - 1] = { ...prior, startedAt: existing.startedAt, endedAt: existing.endedAt, artifactStatus: existing.artifactStatus };
+      // Replaying an older registration must not reopen a confirmed terminal attempt.
+      const stale = activeStatus(incomingStatus) && hasTerminalReceipt(existing) &&
+        (incomingSource !== "mcp_receipt" || (!!incomingStartedAt && !!existing.endedAt && incomingStartedAt <= existing.endedAt));
+      const replay = activeStatus(existing.status) && !activeStatus(incomingStatus) && prevHist.slice(0,-1).some(e =>
+        e.status === incomingStatus && ((!!incomingReceipt && e.receipt === incomingReceipt && (!incomingEndedAt || e.endedAt === incomingEndedAt))
+          || (!!incomingEndedAt && e.endedAt === incomingEndedAt && e.source === incomingSource)));
+      const oldClick = activeStatus(existing.status) && incomingSource === "ui_click" && !activeStatus(incomingStatus) &&
+        (occurredDate < existing.occurredDate || (!!incomingEndedAt && prevHist.some(e => e.status === incomingStatus && e.endedAt === incomingEndedAt)));
+      if (stale || oldClick || replay) return {
+        id, projectTitle, lineId, deduplicated: true, attempt: existing,
+        currentAttemptId: rec.currentAttemptId || existing.attemptId, attempts: rec.attempts,
+        deduplicatedRuns: deduplicateLineRuns(rec.attempts)
+      };
       const isSameStatus = existing.status === incomingStatus;
       const isDuplicateRetry =
         isSameStatus &&
@@ -4231,11 +4301,22 @@ export class FlowNoteStore {
         existing.receipt = incomingReceipt;
         enriched = true;
       }
-      if (incomingStartedAt && (!existing.startedAt || existing.startedAt === existing.endedAt)) {
+      if (incomingSource === "mcp_receipt" && !hasTerminalReceipt(matchedSubmission.attempt) &&
+          existing.source === "ui_click" && existing.artifactStatus === "complete" && incomingArtifact === "unknown") {
+        existing.artifactStatus = "unknown";
+        enriched = true;
+      }
+      if (incomingSource && incomingSource !== existing.source && (!hasTerminalReceipt(matchedSubmission.attempt) || incomingSource === "mcp_receipt")) {
+        existing.source = incomingSource;
+        enriched = true;
+      }
+      if (incomingStartedAt && incomingStartedAt !== existing.startedAt &&
+        (!existing.startedAt || existing.startedAt === existing.endedAt ||
+         (incomingSource !== "ui_click" && incomingEndedAt && computeRunDuration(incomingStartedAt, incomingEndedAt).durationKnown))) {
         existing.startedAt = incomingStartedAt;
         enriched = true;
       }
-      if (incomingEndedAt && (!existing.endedAt || incomingEndedAt !== existing.endedAt)) {
+      if (!activeStatus(incomingStatus) && incomingEndedAt && (!existing.endedAt || incomingEndedAt !== existing.endedAt)) {
         existing.endedAt = incomingEndedAt;
         enriched = true;
       }
@@ -4255,6 +4336,10 @@ export class FlowNoteStore {
         existing.idempotencyKey = opts.idempotencyKey;
         enriched = true;
       }
+      if (activeStatus(incomingStatus)) {
+        existing.endedAt = undefined;
+        if (existing.artifactStatus === "complete" && incomingArtifact !== "complete" && !hasTerminalReceipt(matchedSubmission.attempt)) existing.artifactStatus = "unknown";
+      }
       existing.submissionKey = buildSubmissionKey(existing);
 
       if (isDuplicateRetry) {
@@ -4262,9 +4347,12 @@ export class FlowNoteStore {
           existing.recordedAt = nowIso;
           existing.recordedAtMs = effNowMs;
           existing.seq = nextSeq;
-          existing.statusHistory = prevHist;
+          existing.statusHistory = [...prevHist.slice(0, -1), {
+            ...prevHist.at(-1)!, source: existing.source, receipt: existing.receipt, summary: existing.summary,
+            startedAt: existing.startedAt, endedAt: existing.endedAt, artifactStatus: existing.artifactStatus
+          }];
           rec.attempts[matchedSubmission.index] = existing;
-          rec.currentAttemptId = existing.attemptId;
+          rec.currentAttemptId ||= existing.attemptId;
           ledger.byLine[key] = rec;
           this.saveTaskRunsLedger(ledger);
           this.syncFileMtimeIfCustomClock(this.taskRunsPath, now);
@@ -4284,6 +4372,7 @@ export class FlowNoteStore {
       // Same submission, new lifecycle state transition (e.g. queued -> running -> succeeded)
       const transitionEvent: TaskRunStatusEvent = {
         status: incomingStatus,
+        startedAt: existing.startedAt, endedAt: existing.endedAt, artifactStatus: existing.artifactStatus,
         occurredDate,
         at: incomingEndedAt || incomingStartedAt || nowIso,
         recordedAtMs: effNowMs,
@@ -4299,7 +4388,7 @@ export class FlowNoteStore {
       existing.seq = nextSeq;
       existing.statusHistory = [...prevHist, transitionEvent];
       rec.attempts[matchedSubmission.index] = existing;
-      rec.currentAttemptId = existing.attemptId;
+      if (!rec.currentAttemptId || matchedSubmission.index === rec.attempts.length - 1) rec.currentAttemptId = existing.attemptId;
       ledger.byLine[key] = rec;
       this.saveTaskRunsLedger(ledger);
       this.syncFileMtimeIfCustomClock(this.taskRunsPath, now);
@@ -4309,7 +4398,7 @@ export class FlowNoteStore {
         lineId,
         deduplicated: false,
         attempt: existing,
-        currentAttemptId: existing.attemptId,
+        currentAttemptId: rec.currentAttemptId,
         attempts: rec.attempts,
         deduplicatedRuns: deduplicateLineRuns(rec.attempts)
       };
@@ -4379,6 +4468,7 @@ export class FlowNoteStore {
     });
     const submissionKey = opts.newSubmission ? `${baseSubKey}#sub:${attemptId}` : baseSubKey;
     const initialStatusEvent: TaskRunStatusEvent = {
+      startedAt: incomingStartedAt, endedAt: activeStatus(incomingStatus) ? undefined : incomingEndedAt, artifactStatus: incomingArtifact,
       status: incomingStatus,
       occurredDate,
       at: incomingEndedAt || incomingStartedAt || nowIso,
@@ -4398,7 +4488,7 @@ export class FlowNoteStore {
       ...(incomingSource ? { source: incomingSource } : {}),
       // Never fabricate startedAt when omitted!
       ...(incomingStartedAt ? { startedAt: incomingStartedAt } : {}),
-      ...(incomingEndedAt ? { endedAt: incomingEndedAt } : {}),
+      ...(incomingEndedAt && !activeStatus(incomingStatus) ? { endedAt: incomingEndedAt } : {}),
       occurredDate,
       status: incomingStatus,
       artifactStatus: incomingArtifact,

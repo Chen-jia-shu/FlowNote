@@ -1,3 +1,5 @@
+import { autoJob, currentEvidence, hasTerminalReceipt, jobMismatch, excludedNumber } from "../../../packages/mcp-server/src/jobEvidence";
+import { stripHtml as plainText } from "./utils";
 import type { NoteLine, TaskLineRunRecord, TaskRunAttempt, TaskRunLedger, TaskRunStatus, TaskStatusKey } from "./types";
 
 export interface TaskStatusSpec {
@@ -575,7 +577,7 @@ export function recordTaskRunInLedger(
 
   const historyEvent = {
     status: patch.status,
-    ts: nowStamp,
+    ts: nowStamp, at: nowStamp, occurredDate: todayYmd, receipt: cleanReceipt,
     recordedAtMs: safeMs,
     seq: nextSeq,
     source,
@@ -598,6 +600,13 @@ export function recordTaskRunInLedger(
             }
           ];
     const lastHist = prevHistory[prevHistory.length - 1];
+    prevHistory[prevHistory.length - 1] = { ...lastHist, startedAt: target.startedAt,
+      endedAt: target.endedAt, artifactStatus: target.artifactStatus, receipt: target.receipt,
+      occurredDate: lastHist.occurredDate || lastHist.ts?.slice(0, 10) || target.occurredDate };
+    // Checkbox progress remains in Markdown. A click cannot supersede an independent receipt.
+    if (source === "ui_click" && hasTerminalReceipt(target)) {
+      return { nextLedger: prevLedger, attemptId: target.attemptId, merged: true };
+    }
     const isExactDupStatus =
       lastHist &&
       lastHist.status === patch.status &&
@@ -614,23 +623,14 @@ export function recordTaskRunInLedger(
     const nextEndedAt = isTerminal
       ? patch.endedAt?.trim() || (target.status === patch.status ? target.endedAt : undefined) || nowStamp
       : undefined;
-    const nextArtifactStatus =
-      patch.status === "succeeded"
-        ? target.artifactStatus === "missing" || target.artifactStatus === "partial"
-          ? target.artifactStatus
-          : "complete"
-        : patch.status === "not_started"
-          ? "unknown"
-          : target.artifactStatus || "unknown";
-
+    const nextArtifactStatus = currentEvidence({ ...target, status: patch.status }).artifactStatus;
     const updated: TaskRunAttempt = {
-      ...target,
+      ...target, occurredDate: todayYmd, source,
       ...(cleanJobId ? { jobId: cleanJobId } : {}),
       ...(cleanCluster ? { cluster: cleanCluster } : {}),
       ...(cleanArrayIndex ? { arrayIndex: cleanArrayIndex } : {}),
-      submissionKey:
-        buildSubmissionKey(cleanJobId || target.jobId, cleanCluster || target.cluster, cleanArrayIndex || target.arrayIndex) ||
-        target.submissionKey,
+      submissionKey: target.submissionKey?.includes("#sub:") ? target.submissionKey :
+        buildSubmissionKey(cleanJobId || target.jobId, cleanCluster || target.cluster, cleanArrayIndex || target.arrayIndex) || target.submissionKey,
       startedAt: nextStartedAt,
       endedAt: nextEndedAt,
       status: patch.status,
@@ -679,7 +679,7 @@ export function recordTaskRunInLedger(
     endedAt: isTerminal ? patch.endedAt?.trim() || nowStamp : undefined,
     occurredDate: todayYmd,
     status: patch.status,
-    artifactStatus: patch.status === "succeeded" ? "complete" : "unknown",
+    artifactStatus: "unknown",
     ...(cleanSummary ? { summary: cleanSummary } : {}),
     ...(cleanReceipt ? { receipt: cleanReceipt } : {}),
     ...(prevCurrentId ? { continuedFromAttemptId: prevCurrentId } : {}),
@@ -766,6 +766,13 @@ export function updateTaskRunAttemptInLedger(
     occurredDate: nextOccurredDate,
     endedAt: nextEndedAt,
     artifactStatus: nextArtifactStatus,
+    source: "manual_edit",
+    submissionKey: cleanJobId === target.jobId ? target.submissionKey : buildSubmissionKey(cleanJobId, target.cluster, target.arrayIndex),
+    statusHistory: [...(target.statusHistory?.length ? target.statusHistory : [{
+      status: target.status, ts: target.recordedAt, occurredDate: target.occurredDate, source: target.source,
+      recordedAtMs: target.recordedAtMs, receipt: target.receipt, artifactStatus: target.artifactStatus
+    }]), { status: patch.status, ts: nowStamp, at: nowStamp, recordedAtMs: nowMs, source: "manual_edit",
+           occurredDate: nextOccurredDate, startedAt: nextStartedAt, endedAt: nextEndedAt, artifactStatus: nextArtifactStatus }],
     recordedAtMs: nowMs
   };
 
@@ -863,3 +870,16 @@ export function deleteTaskRunAttemptFromLedger(
   };
 }
 
+
+export function outlineJobId(lines: NoteLine[], target: NoteLine, previous?: TaskRunAttempt) {
+  let depth = target.indent || 0;
+  let ancestors = "";
+  for (let i = lines.findIndex(l => l.id === target.id) - 1; i >= 0 && depth > 0; i--) {
+    if ((lines[i].indent || 0) < depth) {
+      ancestors += " " + plainText(lines[i].html);
+      depth = lines[i].indent || 0;
+    }
+  }
+  return autoJob(plainText(target.html), previous, ancestors);
+}
+export { currentEvidence, jobMismatch, excludedNumber };

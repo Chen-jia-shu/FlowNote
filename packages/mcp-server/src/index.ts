@@ -13,7 +13,7 @@ import {
 const store = new FlowNoteStore();
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.9.2";
+const MCP_VERSION = "2.9.6";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -93,6 +93,7 @@ function formatProjectFootprintsBlock(footprints?: ProjectDayFootprintSummary[])
         : item.ts;
       const idSuffix = item.lineId ? ` <!-- ref:project:${fp.projectId}#${item.lineId} -->` : "";
       lines.push(`  - ${stateTag} ${item.label} (${tsMeta})${idSuffix}`);
+      if (item.reviewHint) lines.push(`    - 待核 · ${item.reviewHint}`);
       if (item.runs && item.runs.length > 0) {
         const statusZh: Record<string, string> = {
           queued: "排队中",
@@ -966,6 +967,7 @@ if (!readOnly) {
       line_id: z.string().optional().describe("Stable outline line ID (preferred)"),
       keyword: z.string().optional().describe("Outline item keyword if line_id is omitted"),
       parent_keyword: z.string().optional().describe("Optional parent heading to disambiguate keyword"),
+      source: z.enum(["mcp_receipt","manual_edit","ui_click"]).optional().describe("Use mcp_receipt only for independently verified scheduler evidence, not checkbox changes."),
       job_id: z.string().optional().describe("External scheduler job ID (e.g. '107038')"),
       scheduler: z.string().optional().describe("Scheduler type (e.g. 'slurm', 'pbs')"),
       cluster: z.string().optional().describe("Cluster or account scope (e.g. 'swluo', 'Guo')"),
@@ -1006,6 +1008,7 @@ if (!readOnly) {
         cluster: args.cluster,
         arrayIndex: args.array_index,
         newSubmission: args.new_submission,
+        source: args.source,
         startedAt: args.started_at,
         endedAt: args.ended_at,
         occurredDate: args.occurred_date,
@@ -1039,7 +1042,7 @@ if (!readOnly) {
 
 server.tool(
   "get_task_runs",
-  "Read structured job/run attempt history (and preserved historical line revisions) for a project.",
+  "Use summary.jobSummary for registered, receipt-confirmed and verified counts. Unnumbered events are retained as history. Check reviewHint before attributing a run to a task.",
   {
     project_id_or_title: z.string().min(1).describe("Project ID or title substring")
   },
@@ -1093,7 +1096,9 @@ server.tool(
       "",
       "<!-- flownote:task-runs-summary -->",
       "## 作业运行历史（结构化回执）",
+      `登记 ${runsInfo.summary.totalSubmissions} · 成功回执 ${runsInfo.summary.succeededJobCount} · 产物验收 ${runsInfo.summary.jobSummary.verified} · 待核 ${runsInfo.summary.needsReviewCount}`,
       ...linesWithRuns.flatMap((rec) => [
+        ...(rec.reviewHint ? [`- 待核 ${rec.lineId} · ${rec.reviewHint}`] : []),
         `- 行 \`${rec.lineId}\`（当前运行: \`${rec.currentAttemptId || "无"}\`，共 ${rec.attempts.length} 次）：`,
         ...rec.attempts.map(
           (a) =>

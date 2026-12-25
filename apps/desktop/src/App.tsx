@@ -1,3 +1,4 @@
+import { outlineJobId } from "./taskStatusUtils";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MAX_INDENT,
@@ -1669,13 +1670,13 @@ export default function App() {
             if (selfStatus) {
               const existingSelf = latestRunByLineId.get(lineId);
               handleRecordTaskRun(projectId, lineId, {
-                jobId: existingSelf?.jobId,
+                jobId: outlineJobId(prev.lines, prev.lines.find(l => l.id === lineId)!, existingSelf),
                 status: selfStatus
               });
             }
             for (const ch of changes) {
               const existingRun = latestRunByLineId.get(ch.lineId);
-              if (existingRun && existingRun.status !== ch.nextStatus) {
+              if (existingRun && !existingRun.jobId && existingRun.status !== ch.nextStatus) {
                 handleRecordTaskRun(projectId, ch.lineId, {
                   jobId: existingRun.jobId,
                   status: ch.nextStatus,

@@ -1,6 +1,11 @@
+import { activeStatus, jobMismatch, excludedNumber, currentEvidence, hasTerminalReceipt } from "./jobEvidence.js";
 import type { TaskArtifactStatus, TaskRunAttempt, TaskRunStatus } from "./store.js";
 
 export interface TaskRunStatusEvent {
+  ts?: string;
+  startedAt?: string;
+  endedAt?: string;
+  artifactStatus?: TaskArtifactStatus;
   status: TaskRunStatus;
   occurredDate: string;
   at: string;
@@ -40,6 +45,8 @@ export interface DeduplicatedJobRun {
   durationMinutes?: number;
   durationDisplay: string;
   duplicateRecordCount: number;
+  confirmedSuccess?: boolean;
+  verifiedArtifact?: boolean;
   needsReview?: boolean;
   reviewReason?: string;
 }
@@ -130,8 +137,8 @@ function normalizeStatusEventsForAttempt(
   if (Array.isArray(attempt.statusHistory) && attempt.statusHistory.length > 0) {
     return attempt.statusHistory.map((ev, idx) => ({
       ...ev,
-      occurredDate: ev.occurredDate || attempt.occurredDate,
-      at: ev.at || attempt.endedAt || attempt.startedAt || attempt.recordedAt || attempt.occurredDate,
+      occurredDate: ev.occurredDate || ev.ts?.slice(0, 10) || attempt.occurredDate,
+      at: ev.at || ev.ts || attempt.endedAt || attempt.startedAt || attempt.recordedAt || attempt.occurredDate,
       recordedAtMs: Number.isFinite(ev.recordedAtMs) ? ev.recordedAtMs : attempt.recordedAtMs,
       seq: ev.seq ?? (attempt.seq ?? fallbackOrder) * 1000 + idx
     }));
@@ -177,8 +184,8 @@ export function buildSubmissionKey(attempt: {
  *   receipts like 108929 and unifying lifecycle transitions like 108931).
  */
 export function areSameJobSubmission(
-  a: Pick<TaskRunAttempt, "jobId" | "cluster" | "arrayIndex" | "submissionKey" | "occurredDate" | "receipt" | "startedAt" | "endedAt">,
-  b: Pick<TaskRunAttempt, "jobId" | "cluster" | "arrayIndex" | "submissionKey" | "occurredDate" | "receipt" | "startedAt" | "endedAt">,
+  a: Pick<TaskRunAttempt, "scheduler" | "jobId" | "cluster" | "arrayIndex" | "submissionKey" | "occurredDate" | "receipt" | "startedAt" | "endedAt">,
+  b: Pick<TaskRunAttempt, "scheduler" | "jobId" | "cluster" | "arrayIndex" | "submissionKey" | "occurredDate" | "receipt" | "startedAt" | "endedAt">,
   opts?: { allowDifferentReceipt?: boolean }
 ): boolean {
   if (a.submissionKey && b.submissionKey && a.submissionKey !== b.submissionKey) {
@@ -190,6 +197,7 @@ export function areSameJobSubmission(
   const jA = (a.jobId || "").trim();
   const jB = (b.jobId || "").trim();
   if (!jA || !jB || jA !== jB) return false;
+  if (!compatibleOptionalDim(a.scheduler, b.scheduler)) return false;
   if (!compatibleOptionalDim(a.cluster, b.cluster)) return false;
   if (!compatibleOptionalDim(a.arrayIndex, b.arrayIndex)) return false;
   if (!opts?.allowDifferentReceipt) {
@@ -220,6 +228,7 @@ export function findMatchingSubmissionAttempt(
     startedAt?: string;
     endedAt?: string;
     occurredDate: string;
+    scheduler?: string;
     newSubmission?: boolean;
   }
 ): { attempt: TaskRunAttempt; index: number } | null {
@@ -371,24 +380,10 @@ export function deduplicateLineRuns(attempts: TaskRunAttempt[]): DeduplicatedJob
       if (a.continuedFromAttemptId && !rawIdSet.has(a.continuedFromAttemptId)) {
         continuedFromAttemptId = a.continuedFromAttemptId;
       }
-      // Prefer a real earlier startedAt (not equal to endedAt unless nothing else)
-      if (a.startedAt) {
-        if (!startedAt) {
+      // A later complete interval is one evidence unit; never synthesize it from two records.
+      if (a.startedAt || a.endedAt) {
+        if (!startedAt && !endedAt || computeRunDuration(a.startedAt, a.endedAt).durationKnown) {
           startedAt = a.startedAt;
-        } else {
-          const curStartMs = parseLooseTimestampMs(startedAt);
-          const candStartMs = parseLooseTimestampMs(a.startedAt);
-          if (candStartMs !== null && (curStartMs === null || candStartMs < curStartMs)) {
-            startedAt = a.startedAt;
-          }
-        }
-      }
-      if (a.endedAt) {
-        const curEndMs = parseLooseTimestampMs(endedAt);
-        const candEndMs = parseLooseTimestampMs(a.endedAt);
-        if (candEndMs !== null && (curEndMs === null || candEndMs >= curEndMs)) {
-          endedAt = a.endedAt;
-        } else if (!endedAt) {
           endedAt = a.endedAt;
         }
       }
@@ -398,7 +393,17 @@ export function deduplicateLineRuns(attempts: TaskRunAttempt[]): DeduplicatedJob
       collapsedEvents.length > 0
         ? collapsedEvents[collapsedEvents.length - 1].status
         : latest.status;
-    const duration = computeRunDuration(startedAt, endedAt);
+    // An actual interval is inseparable. Do not pair registration time with a later receipt.
+    const pair = [...rawAttempts].reverse().find(a => hasTerminalReceipt(a) && computeRunDuration(a.startedAt, a.endedAt).durationKnown);
+    if (pair) { startedAt = pair.startedAt; endedAt = pair.endedAt; }
+    if (activeStatus(finalStatus)) {
+      endedAt = undefined;
+      artifactStatus = currentEvidence({ ...latest, status: finalStatus }).artifactStatus;
+    }
+    const confirmedSuccess = finalStatus === "succeeded" && rawAttempts.some(a => a.status === "succeeded" && hasTerminalReceipt(a));
+    const verifiedArtifact = confirmedSuccess && artifactStatus === "complete" &&
+      rawAttempts.some(a => a.artifactStatus === "complete" && hasTerminalReceipt(a));
+    const duration = computeRunDuration(latest.source === "ui_click" && !pair ? undefined : startedAt, endedAt);
 
     // Build canonical submission key using merged cluster/arrayIndex
     const submissionKey = buildSubmissionKey({
@@ -409,11 +414,10 @@ export function deduplicateLineRuns(attempts: TaskRunAttempt[]): DeduplicatedJob
       attemptId: first.attemptId
     });
 
-    const needsReview =
-      finalStatus === "succeeded" && artifactStatus === "missing"
-        ? true
-        : undefined;
-    const reviewReason = needsReview ? "作业标记已完成但产物缺失，建议待核" : undefined;
+    const disputed = activeStatus(finalStatus) && collapsedEvents.some(e => e.status === "succeeded" && (e.source === "mcp_receipt" || e.receipt));
+    const needsReview = disputed || (finalStatus === "succeeded" && artifactStatus === "missing") || undefined;
+    const reviewReason = disputed ? "已有成功回执，后续状态仍在进行，请核对" :
+      needsReview ? "作业标记已完成但产物缺失，建议待核" : undefined;
 
     return {
       submissionKey,
@@ -427,6 +431,7 @@ export function deduplicateLineRuns(attempts: TaskRunAttempt[]): DeduplicatedJob
       ...(startedAt ? { startedAt } : {}),
       ...(endedAt ? { endedAt } : {}),
       status: finalStatus,
+      confirmedSuccess, verifiedArtifact,
       artifactStatus,
       ...(summary ? { summary } : {}),
       ...(failureReason ? { failureReason } : {}),
@@ -457,11 +462,20 @@ export function resolveDayEndRunStatus(
   dayAttempts: TaskRunAttempt[];
   dayDeduplicatedRuns: DeduplicatedJobRun[];
 } {
-  const dayAttempts = attempts.filter(
-    (a) =>
-      a.occurredDate === date ||
-      (Array.isArray(a.statusHistory) && a.statusHistory.some((ev) => ev.occurredDate === date))
-  );
+  const dayAttempts = attempts.flatMap((a, idx) => {
+    const history = normalizeStatusEventsForAttempt(a, idx).filter(e => e.occurredDate === date);
+    const ev = history.at(-1);
+    if (!ev) return [];
+    const historical = a.occurredDate !== date;
+    return [currentEvidence({
+      ...a, occurredDate: date, status: ev.status, statusHistory: history,
+      ...(historical ? {
+        source: ev.source, receipt: ev.receipt, summary: ev.summary, failureReason: undefined,
+        startedAt: ev.startedAt, endedAt: ev.endedAt,
+        artifactStatus: ev.artifactStatus || "unknown" as const, recordedAtMs: ev.recordedAtMs, seq: ev.seq
+      } : {})
+    })];
+  });
   if (dayAttempts.length === 0) {
     return { latestEventMs: 0, latestSeq: 0, dayAttempts: [], dayDeduplicatedRuns: [] };
   }
@@ -506,13 +520,19 @@ export function reconcileLineStatus(params: {
   const { userChecked, deduplicatedRuns, leafText } = params;
   const latestRun =
     deduplicatedRuns.length > 0 ? deduplicatedRuns[deduplicatedRuns.length - 1] : undefined;
-  const runStatus = latestRun?.status;
-  const artifactStatus = latestRun?.artifactStatus;
-  const succeededJobCount = deduplicatedRuns.filter((r) => r.status === "succeeded").length;
+  const mismatch = jobMismatch(leafText || "", latestRun?.jobId);
+  const hidden = mismatch || excludedNumber(leafText || "", latestRun?.jobId);
+  const runStatus = hidden ? undefined : latestRun?.status;
+  const artifactStatus = hidden ? undefined : latestRun?.artifactStatus;
+  const succeededJobCount = deduplicatedRuns.filter(r => r.jobId && r.confirmedSuccess && !(r === latestRun && hidden)).length;
 
-  let statusConflict = false;
-  const hints: string[] = [];
+  let statusConflict = Boolean(mismatch);
+  const hints: string[] = mismatch ? [mismatch] : [];
 
+  if (latestRun?.reviewReason && activeStatus(latestRun.status)) {
+    statusConflict = true;
+    hints.push(latestRun.reviewReason);
+  }
   if (userChecked && runStatus && runStatus !== "succeeded" && runStatus !== "not_started" && runStatus !== "unknown") {
     statusConflict = true;
     const runLabel =
@@ -551,7 +571,7 @@ export function reconcileLineStatus(params: {
     succeededJobCount,
     statusConflict,
     ...(hints.length > 0 ? { reviewHint: hints.join("；") } : {}),
-    ...(latestRun
+    ...(latestRun && !hidden
       ? {
           durationKnown: latestRun.durationKnown,
           ...(latestRun.durationMinutes !== undefined

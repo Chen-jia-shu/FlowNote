@@ -1,3 +1,4 @@
+import DOMPurify from "dompurify";
 import { Marked } from "marked";
 import katex from "katex";
 import hljs from "highlight.js/lib/core";
@@ -92,6 +93,9 @@ export function renderResearchMarkdown(source: string, flowNoteDir?: string): st
     return `@@FLOWMATH_${idx}@@`;
   };
 
+  // Also render backslash delimiters from old notes, without touching the file.
+  working = working.replace(/\\\[([\s\S]+?)\\\]/g, (_m, expr: string) => stashMath(expr, true))
+    .replace(/\\\((.+?)\\\)/g, (_m, expr: string) => stashMath(expr, false));
   // Block display math: $$ ... $$
   working = working.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr: string) => stashMath(expr, true));
 
@@ -205,6 +209,13 @@ export function renderResearchMarkdown(source: string, flowNoteDir?: string): st
     }
   );
 
+  // Sanitize user HTML before restoring the locally generated KaTeX markup.
+  if (typeof DOMPurify.sanitize === "function") {
+    html = DOMPurify.sanitize(html, {
+      USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "iframe", "object", "embed"],
+      ADD_ATTR: ["target"], ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|asset|blob):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i
+    });
+  }
   // 4. Restore KaTeX HTML placeholders
   html = html.replace(/@@FLOWMATH_(\d+)@@/g, (_m, idxStr: string) => mathHtmlList[Number(idxStr)] || "");
 

@@ -1,3 +1,4 @@
+import { MarkdownSource, type SourceHandle } from "./MarkdownSource";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   importFileAssetFromPath,
@@ -269,7 +270,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   };
   const containerRef = useRef<HTMLDivElement>(null);
   const splitBodyRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const textareaRef = useRef<SourceHandle>(null);
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
@@ -295,20 +296,13 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   const [hoveredRange, setHoveredRange] = useState<HoveredLineRange | null>(null);
   const [activeSourceLine, setActiveSourceLine] = useState<number | null>(null);
   const [editorScrollTop, setEditorScrollTop] = useState(0);
-  const lineTopsCacheRef = useRef<{
-    value: string;
-    width: number;
-    fontSize: string;
-    lineHeight: string;
-    fontFamily: string;
-    key: string;
-    tops: Map<number, number>;
-  } | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [nativeDragCount, setNativeDragCount] = useState(0);
   const [webDragOver, setWebDragOver] = useState(false);
   const [dropNotice, setDropNotice] = useState<{ text: string; isError?: boolean } | null>(null);
   const dropNoticeTimerRef = useRef<number | null>(null);
+  const projectRefId = useRef(projectId);
+  projectRefId.current = projectId;
   const valueRef = useRef(value);
   valueRef.current = value;
   const onChangeRef = useRef(onChange);
@@ -388,115 +382,12 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   }, []);
 
   const measureTextareaLineTops = useCallback(
-    (ta: HTMLTextAreaElement, text: string, neededLines: number[]): Map<number, number> => {
-      const uniqueSorted = Array.from(
-        new Set(neededLines.filter((n) => Number.isFinite(n) && n >= 0))
-      ).sort((a, b) => a - b);
-      if (uniqueSorted.length === 0) return new Map();
-
-      const cs = window.getComputedStyle(ta);
-      const width = Math.round(ta.clientWidth);
-      const cacheKey = uniqueSorted.join(",");
-      const cached = lineTopsCacheRef.current;
-      if (
-        cached &&
-        cached.value === text &&
-        cached.width === width &&
-        cached.fontSize === cs.fontSize &&
-        cached.lineHeight === cs.lineHeight &&
-        cached.fontFamily === cs.fontFamily &&
-        cached.key === cacheKey
-      ) {
-        return cached.tops;
-      }
-
-      const mirror = document.createElement("div");
-      mirror.setAttribute("aria-hidden", "true");
-      mirror.style.position = "fixed";
-      mirror.style.left = "-99999px";
-      mirror.style.top = "0";
-      mirror.style.visibility = "hidden";
-      mirror.style.pointerEvents = "none";
-      mirror.style.boxSizing = "border-box";
-      mirror.style.width = `${width}px`;
-      mirror.style.paddingTop = cs.paddingTop;
-      mirror.style.paddingRight = cs.paddingRight;
-      mirror.style.paddingBottom = cs.paddingBottom;
-      mirror.style.paddingLeft = cs.paddingLeft;
-      mirror.style.borderWidth = "0";
-      mirror.style.fontFamily = cs.fontFamily;
-      mirror.style.fontSize = cs.fontSize;
-      mirror.style.fontWeight = cs.fontWeight;
-      mirror.style.fontStyle = cs.fontStyle;
-      mirror.style.letterSpacing = cs.letterSpacing;
-      mirror.style.wordBreak = cs.wordBreak;
-      mirror.style.lineHeight = cs.lineHeight;
-      mirror.style.tabSize = cs.tabSize;
-      mirror.style.whiteSpace = "pre-wrap";
-      mirror.style.wordWrap = "break-word";
-      mirror.style.overflowWrap = "break-word";
-
-      const lines = text.split("\n");
-      const maxRequested = uniqueSorted[uniqueSorted.length - 1];
-      const maxLine = Math.min(lines.length, maxRequested);
-      const targetSet = new Set(uniqueSorted);
-      const frag = document.createDocumentFragment();
-      let chunk: string[] = [];
-
-      const flushChunk = () => {
-        if (chunk.length > 0) {
-          frag.appendChild(document.createTextNode(chunk.join("\n") + "\n"));
-          chunk = [];
-        }
-      };
-
-      for (let i = 0; i <= maxLine; i++) {
-        if (targetSet.has(i)) {
-          flushChunk();
-          const marker = document.createElement("span");
-          marker.dataset.al = String(i);
-          marker.textContent = "\u200b";
-          frag.appendChild(marker);
-        }
-        if (i < lines.length) {
-          if (targetSet.has(i)) {
-            frag.appendChild(document.createTextNode(lines[i] + (i < lines.length - 1 ? "\n" : "")));
-          } else {
-            chunk.push(lines[i]);
-          }
-        }
-      }
-      if (chunk.length > 0) {
-        frag.appendChild(document.createTextNode(chunk.join("\n")));
-      }
-
-      mirror.appendChild(frag);
-      document.body.appendChild(mirror);
-      const tops = new Map<number, number>();
-      const spans = mirror.querySelectorAll<HTMLElement>("[data-al]");
-      for (let i = 0; i < spans.length; i++) {
-        const sp = spans[i];
-        const lineIdx = Number(sp.dataset.al);
-        tops.set(lineIdx, sp.offsetTop);
-      }
-      document.body.removeChild(mirror);
-
-      lineTopsCacheRef.current = {
-        value: text,
-        width,
-        fontSize: cs.fontSize,
-        lineHeight: cs.lineHeight,
-        fontFamily: cs.fontFamily,
-        key: cacheKey,
-        tops
-      };
-      return tops;
-    },
-    []
+    (ta: SourceHandle, _text: string, needed: number[]) =>
+      new Map(needed.map(n => [n, ta.lineTop(n)])), []
   );
 
   const buildSplitAnchorData = useCallback(
-    (ta: HTMLTextAreaElement, pv: HTMLDivElement, extraLines: number[] = []) => {
+    (ta: SourceHandle, pv: HTMLDivElement, extraLines: number[] = []) => {
       const blockEls = Array.from(pv.querySelectorAll<HTMLElement>("[data-start-line]"));
       const needed: number[] = [...extraLines];
       for (let i = 0; i < blockEls.length; i++) {
@@ -574,7 +465,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   );
 
   const syncEditorCaretState = useCallback(
-    (ta: HTMLTextAreaElement, textOverride?: string, deferAlign = false) => {
+    (ta: SourceHandle, textOverride?: string, deferAlign = false) => {
       const text = textOverride ?? ta.value;
       const line = getLineIndexAtOffset(text, ta.selectionStart ?? 0);
       setActiveSourceLine(line);
@@ -589,8 +480,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   );
 
   const handleEditorScroll = useCallback(
-    (e: React.UIEvent<HTMLTextAreaElement>) => {
-      const ta = e.currentTarget;
+    (ta: SourceHandle) => {
       setEditorScrollTop(ta.scrollTop);
       if (mode !== "split" || syncLockRef.current === "preview") return;
       const pv = previewScrollRef.current;
@@ -728,6 +618,11 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   };
 
   /** Insert or wrap selection in the Markdown textarea */
+  const richFormat = (cmd: string) => {
+    const active = document.activeElement;
+    if (!active?.matches(".fn-rich-text") || !containerRef.current?.contains(active)) return false;
+    return !active.dispatchEvent(new CustomEvent("fn-rich-format", { detail: cmd, cancelable: true }));
+  };
   const applyMarkdownInsertion = (
     before: string,
     after = "",
@@ -736,6 +631,8 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     replaceTo?: number
   ) => {
     const ta = textareaRef.current;
+    const format = before === "**" ? "bold" : before === "*" ? "italic" : before === "<u>" ? "underline" : before === "> " ? "quote" : "";
+    if (format && richFormat(format)) return;
     const start = replaceFrom ?? ta?.selectionStart ?? value.length;
     const end = replaceTo ?? ta?.selectionEnd ?? value.length;
     const selected = replaceFrom !== undefined ? "" : value.slice(start, end);
@@ -760,18 +657,27 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   };
 
   const insertImageAssetIntoNotes = async (file: File) => {
+    const initialText = valueRef.current;
+    const selectedBlock = document.activeElement?.closest<HTMLElement>(".fn-md-preview [data-end-line]");
+    const previewLine = selectedBlock && containerRef.current?.contains(selectedBlock)
+      ? Number(selectedBlock.dataset.endLine) : undefined;
     setUploadingImg(true);
     try {
       const assetPath = await saveImageAsset(file);
-      const label = (file.name || "光谱截图").replace(/\.[^.]+$/, "");
+      if (projectRefId.current !== projectId || !containerRef.current) return;
+      const label = (file.name || "截图").replace(/\.[^.]+$/, "").replace(/[\[\]\r\n]/g, "");
       const ta = textareaRef.current;
-      const pos = ta?.selectionStart ?? value.length;
-      const prefix = pos > 0 && value[pos - 1] !== "\n" ? "\n" : "";
-      const suffix = pos < value.length && value[pos] !== "\n" ? "\n" : "\n";
-      const snippet = `${prefix}![${label}](${assetPath})${suffix}`;
-      const next = value.slice(0, pos) + snippet + value.slice(pos);
-      onChange(next);
-      focusEditorWithSelection(pos + snippet.length, pos + snippet.length);
+      const text = valueRef.current;
+      const fromPreview = previewLine !== undefined;
+      const pos = fromPreview
+        ? text.split("\n").slice(0, previewLine + 1).join("\n").length
+        : ta?.selectionStart ?? text.length;
+      const prefix = pos > 0 && text[pos - 1] !== "\n" ? "\n" : "";
+      const snippet = `${prefix}![${label}](${assetPath})\n`;
+      const end = fromPreview || text !== initialText ? pos : ta?.selectionEnd ?? pos;
+      const next = text.slice(0, pos) + snippet + text.slice(end);
+      onChangeRef.current(next);
+      if (!fromPreview) focusEditorWithSelection(pos + snippet.length, pos + snippet.length);
     } finally {
       setUploadingImg(false);
     }
@@ -782,7 +688,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     const handler = (ev: Event) => {
       const custom = ev as CustomEvent<{ action: string; file?: File }>;
       const ta = textareaRef.current;
-      if (!ta || document.activeElement !== ta) return;
+      if (!ta?.focused) return;
       const act = custom.detail?.action;
       if (act === "bold") applyMarkdownInsertion("**", "**", "加粗文字");
       else if (act === "italic") applyMarkdownInsertion("*", "*", "斜体文字");
@@ -796,11 +702,11 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     return () => window.removeEventListener("flownote:notes-format", handler);
   });
 
-  const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const nextVal = e.target.value;
-    const caret = e.target.selectionStart;
+  const handleTextareaChange = (ta: SourceHandle) => {
+    const nextVal = ta.value;
+    const caret = ta.selectionStart;
     onChange(nextVal);
-    syncEditorCaretState(e.target, nextVal, true);
+    syncEditorCaretState(ta, nextVal, true);
 
     // Detect Notion-style `/` slash command trigger at line start or after whitespace
     const textBefore = nextVal.slice(0, caret);
@@ -818,8 +724,8 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     }
   };
 
-  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229) return;
+  const handleTextareaKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing || e.keyCode === 229) return;
 
     if (slashState.open && filteredSlash.length > 0) {
       if (e.key === "ArrowDown") {
@@ -934,7 +840,6 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     const ae = document.activeElement;
     if (
       !(ae instanceof HTMLTextAreaElement) ||
-      ae === textareaRef.current ||
       !containerRef.current?.contains(ae)
     ) {
       return false;
@@ -1071,7 +976,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
       fileInputRef.current?.click();
       return true;
     }
-    if (applyCmdToActivePreviewTextarea(cmd)) return true;
+    if (richFormat(cmd) || applyCmdToActivePreviewTextarea(cmd)) return true;
     if (cmd === "bold") {
       applyMarkdownInsertion("**", "**", "重点");
       return true;
@@ -1167,6 +1072,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   const insertFilesBatchIntoNotes = useCallback(
     async (fileList: File[]) => {
       if (fileList.length === 0) return;
+      const owner = projectRefId.current;
       setUploadingFile(true);
       const imported: Array<{ relPath: string; fileName: string; isImage: boolean }> = [];
       const errors: string[] = [];
@@ -1186,6 +1092,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
             errors.push(String(err instanceof Error ? err.message : err));
           }
         }
+        if (projectRefId.current !== owner || !containerRef.current) return;
         if (imported.length > 0) {
           insertImportedAssetsBatch(imported);
           flashDropNotice(
@@ -1208,6 +1115,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   const importDroppedFilePaths = useCallback(
     async (paths: string[]) => {
       if (!paths || paths.length === 0) return;
+      const owner = projectRefId.current;
       setUploadingFile(true);
       const imported: Array<{ relPath: string; fileName: string; isImage: boolean }> = [];
       const errors: string[] = [];
@@ -1224,6 +1132,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
             errors.push(String(err instanceof Error ? err.message : err));
           }
         }
+        if (projectRefId.current !== owner || !containerRef.current) return;
         if (imported.length > 0) {
           insertImportedAssetsBatch(imported);
           flashDropNotice(
@@ -1278,21 +1187,6 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     };
   }, [importDroppedFilePaths]);
 
-  const handleTextareaPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    for (let i = 0; i < items.length; i++) {
-      if (items[i].type.startsWith("image/")) {
-        const file = items[i].getAsFile();
-        if (file) {
-          e.preventDefault();
-          insertImageAssetIntoNotes(file);
-          return;
-        }
-      }
-    }
-  };
-
   const handleDropFiles = (e: React.DragEvent<HTMLDivElement>) => {
     setWebDragOver(false);
     const files = e.dataTransfer?.files;
@@ -1306,7 +1200,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   const hoverBandStyle = useMemo<React.CSSProperties | null>(() => {
     if (mode !== "split" || !hoveredRange || !textareaRef.current) return null;
     const ta = textareaRef.current;
-    const cs = window.getComputedStyle(ta);
+    const cs = window.getComputedStyle(ta.element);
     const padTop = parseFloat(cs.paddingTop) || 10;
     const fontSize = parseFloat(cs.fontSize) || 14;
     const rawLH = parseFloat(cs.lineHeight);
@@ -1358,6 +1252,14 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
 
   return (
     <div
+      onPasteCapture={e => {
+        if (!(e.target instanceof Element) || !e.target.closest(".fn-md-preview")) return;
+        const image = Array.from(e.clipboardData.files).find(file => file.type.startsWith("image/"));
+        if (!image || e.clipboardData.getData("text/plain")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void insertImageAssetIntoNotes(image);
+      }}
       ref={containerRef}
       data-fn-notes-editor="true"
       className={`${disableCollapse ? "" : "pt-2.5 border-t border-current/12"} space-y-2 ${
@@ -1780,23 +1682,21 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                   </div>
                 )}
 
-                <textarea
-                  ref={textareaRef}
-                  data-notes-textarea="true"
+                <MarkdownSource
+                  key={projectId}
+                  handle={textareaRef}
                   value={value}
+                  dir={flowNoteDir}
                   onChange={handleTextareaChange}
                   onKeyDown={handleTextareaKeyDown}
-                  onPaste={handleTextareaPaste}
+                  onImage={insertImageAssetIntoNotes}
                   onScroll={handleEditorScroll}
-                  onClick={(e) => syncEditorCaretState(e.currentTarget)}
-                  onKeyUp={(e) => syncEditorCaretState(e.currentTarget)}
-                  onSelect={(e) => syncEditorCaretState(e.currentTarget)}
-                  onFocus={(e) => syncEditorCaretState(e.currentTarget)}
+                  onSelect={(ta) => syncEditorCaretState(ta, undefined, true)}
                   placeholder={
                     placeholder ||
                     `像 Notion 一样自由记录这个课题的思路、参数对比、公式与代码…\n\n小提示：\n• 输入 / 呼出快捷插入菜单（标题 / 提示框 / 代码块 / 公式 / 表格 / 时间戳）\n• 普通段落按 Tab 自动首行缩进两字符（　　），Shift+Tab 取消缩进；也可点右上角「首行缩进」一键整篇排版\n• 直接 Ctrl+V 粘贴光谱截图，或点「📎 附件」/ 直接拖入 .py/.sh/.in 脚本文件`
                   }
-                  className={`relative z-10 w-full flex-1 bg-transparent px-3 py-2.5 outline-none resize-y fine-scroll font-mono-code text-[0.92em] leading-relaxed ${
+                  className={`relative z-10 w-full flex-1 bg-transparent outline-none resize-y fine-scroll font-mono-code text-[0.92em] leading-relaxed ${
                     focusMode || disableCollapse
                       ? "min-h-[340px]"
                       : mode === "split"
@@ -1861,6 +1761,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
 
             {mode !== "edit" && (
               <LiveMarkdownPreview
+                key={projectId}
                 value={value}
                 onChange={onChange}
                 flowNoteDir={flowNoteDir}

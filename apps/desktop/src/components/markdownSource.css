@@ -1,0 +1,9 @@
+.fn-source { overflow: hidden; display:flex; flex-direction:column; min-width:0; }
+.fn-source .cm-editor { flex:1; min-height:0; font:inherit; outline:none; }
+.fn-source .cm-scroller { font:inherit; overflow:auto; padding:0 10px; }
+.fn-source .cm-content { padding:10px 0; caret-color:currentColor; }
+.fn-source .cm-placeholder { color:currentColor; opacity:.48; white-space:pre-wrap; }
+.fn-source .cm-line { overflow-wrap:anywhere; }
+.fn-source-media { padding:6px 4px; max-width:100%; overflow:auto; user-select:none; }
+.fn-source-media img { max-height:280px; max-width:100%; border-radius:7px; object-fit:contain; }
+.fn-source-media .katex-display { margin:0.35em 0; }

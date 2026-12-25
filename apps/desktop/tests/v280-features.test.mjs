@@ -1499,3 +1499,37 @@ test("AppearancePopover button-grid guard: never hardcode fixed px widths on gri
     `Found hardcoded fixed-px widths on AppearancePopover grid-cols containers (use flex-1 or rem widths so buttons scale with uiFontScale): ${JSON.stringify(offendingLines)}`
   );
 });
+
+test("long notes: Codex math paste, code shielding, editable blank blocks and legacy delimiters", async () => {
+  const { normalizeCopiedMath, inFence } = await server.ssrLoadModule("/src/noteClipboard.ts");
+  const code = "```bash\necho '\\(x\\)'\n```";
+  assert.equal(normalizeCopiedMath(code), code);
+  assert.equal(inFence(code), false);
+  assert.equal(inFence("text\n```bash\n"), true);
+  assert.equal(normalizeCopiedMath("`\\(x\\)`"), "`\\(x\\)`");
+  assert.equal(normalizeCopiedMath("参数 \\(E_g\\)"), "参数 $E_g$");
+  assert.equal(normalizeCopiedMath("\\[x^2\\]").trim(), "$$\nx^2\n$$");
+  assert.equal(normalizeCopiedMath("\\frac{1}{2}"), "$$\n\\frac{1}{2}\n$$");
+  assert.equal(normalizeCopiedMath("yambo -o b -k sex"), "yambo -o b -k sex");
+  assert.match(mdRender.renderResearchMarkdown("\\(E_g\\)"), /class="katex"/);
+  assert.deepEqual(mdBlocks.splitMarkdownIntoBlocks("普通段落\n\\[\nx\n\\]\n\n ").map(b=>b.kind),["paragraph","math","paragraph"]);
+});
+test("C1 / C3: desktop job reassessment keeps click history and protects confirmed receipts", () => {
+  const { recordTaskRunInLedger, outlineJobId } = taskStatusUtils;
+  const lines=[{id:"base",indent:0,html:"QE"},{id:"job",indent:1,html:"110407"}];
+  assert.equal(outlineJobId(lines,lines[1]),"110407");
+  assert.equal(outlineJobId(lines, {...lines[1],html:"目录确认"}), undefined);
+  for (const status of ["running","queued"]) {
+    const init = recordTaskRunInLedger({schemaVersion:1,byLine:{}}, "p","l",{jobId:"110407",status:"succeeded"},"2026-12-21 12:12",1,"2026-12-21");
+    const original = init.nextLedger.byLine["p:l"].attempts[0];
+    original.artifactStatus="complete"; // legacy checkbox inference
+    const next = recordTaskRunInLedger(init.nextLedger,"p","l",{jobId:"110407",status},"2026-12-22 12:12",2,"2026-12-22");
+    const attempt = next.nextLedger.byLine["p:l"].attempts[0];
+    assert.equal(attempt.artifactStatus,"unknown");
+    assert.equal(attempt.endedAt,undefined);
+    assert.deepEqual(attempt.statusHistory.map(e=>e.occurredDate),["2026-12-21","2026-12-22"]);
+    original.receipt = "slurm.log";
+    const checked = recordTaskRunInLedger(init.nextLedger,"p","l",{jobId:"110407",status},"2026-12-22 12:12",2,"2026-12-22");
+    assert.equal(checked.nextLedger.byLine["p:l"].attempts[0].status,"succeeded");
+  }
+});

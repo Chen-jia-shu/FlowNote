@@ -1,0 +1,11 @@
+.fn-rich-text { outline: none; min-height:1.3em; cursor:text; white-space:pre-wrap; }
+.fn-rich-text:focus { box-shadow: -2px 0 0 color-mix(in srgb,currentColor 20%,transparent); }
+.fn-rich-text blockquote { white-space:normal; }
+.fn-rich-tools { position:fixed; z-index:100001; display:flex; flex-wrap:wrap; align-items:center;
+  padding:4px; max-width:calc(100vw - 16px); background:#fffefa; border:1px solid #8884; border-radius:9px;
+  box-shadow:0 5px 24px #16161524; color:#24272a; font:14px/1 system-ui,sans-serif; }
+.fn-rich-tools.fn-tools-dark { background:#27292d; color:#f2f2f2; }
+.fn-rich-tools button { height:30px; min-width:27px; cursor:pointer; border-radius:5px; }
+.fn-rich-tools button:hover { background:#8882; }
+.fn-rich-tools span { margin:0 3px; height:18px; width:1px; background:#8885; }
+.fn-rich-tools mark { background:#ffe38a; padding:0 2px; }

@@ -1,3 +1,5 @@
+import { readLedgerWarning } from "../storage";
+import { currentEvidence, jobMismatch, outlineJobId, excludedNumber } from "../taskStatusUtils";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   MAX_INDENT,
@@ -320,12 +322,19 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const radialFadeTimerRef = useRef<number | null>(null);
   const memoToastTimerRef = useRef<number | null>(null);
 
+  const [ledgerWarning, setLedgerWarning] = useState(readLedgerWarning);
+  useEffect(() => {
+    const update = () => setLedgerWarning(readLedgerWarning());
+    window.addEventListener("flownote:ledger-warning",update);
+    update();
+    return () => window.removeEventListener("flownote:ledger-warning",update);
+  }, []);
   const runsByLineId = useMemo(() => {
     const map = new Map<string, TaskRunAttempt[]>();
     if (!taskRunsByLine) return map;
     for (const rec of Object.values(taskRunsByLine)) {
       if (rec.projectId !== project.id || !rec.lineId || !rec.attempts?.length) continue;
-      map.set(rec.lineId, rec.attempts);
+      map.set(rec.lineId, rec.attempts.map(currentEvidence));
     }
     return map;
   }, [taskRunsByLine, project.id]);
@@ -333,7 +342,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const latestRunByLineId = useMemo(() => {
     const map = new Map<string, TaskRunAttempt>();
     runsByLineId.forEach((attempts, lid) => {
-      if (attempts.length > 0) map.set(lid, attempts[attempts.length - 1]);
+      const pointer = taskRunsByLine?.[`${project.id}:${lid}`]?.currentAttemptId;
+      const active = attempts.find(a => a.attemptId === pointer) || attempts.at(-1);
+      if (active) map.set(lid, active);
     });
     return map;
   }, [runsByLineId]);
@@ -432,10 +443,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     }
     const latest = latestRunByLineId.get(targetLine.id);
     const currentStatus = resolveLineTaskStatus(targetLine, latest);
-    const plain = stripHtml(targetLine.html);
-    const idCandidates = plain.match(/\b\d{5,8}\b/g);
-    const suggestedId =
-      latest?.jobId || (idCandidates && idCandidates.length === 1 ? idCandidates[0] : "");
+    const suggestedId = outlineJobId(projectRef.current.lines, targetLine, latest) || "";
     setRunDraftStatus(currentStatus);
     setRunDraftJobId(suggestedId);
     setRunDraftSummary("");
@@ -859,7 +867,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             for (const ch of changes) {
               const existingRun = latestRunByLineId.get(ch.lineId);
               // Sync task-runs.json for ancestors that track run history so ledger & UI never desync
-              if (existingRun && existingRun.status !== ch.nextStatus) {
+              if (existingRun && !existingRun.jobId && existingRun.status !== ch.nextStatus) {
                 onRecordTaskRun(ch.lineId, {
                   jobId: existingRun.jobId,
                   status: ch.nextStatus,
@@ -1170,13 +1178,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       }
     );
 
-    if (onRecordTaskRun) {
-      const plain = stripHtml(targetLine.html);
-      const idCandidates = plain.match(/\b\d{5,8}\b/g);
-      const autoJobId =
-        opts?.jobId !== undefined
-          ? opts.jobId
-          : latestRun?.jobId || (idCandidates && idCandidates.length === 1 ? idCandidates[0] : undefined);
+    if (onRecordTaskRun && (opts?.jobId || !jobMismatch(stripHtml(targetLine.html), latestRun?.jobId))) {
+      const autoJobId = opts?.jobId ?? outlineJobId(projectRef.current.lines, targetLine, latestRun);
       const defaultSummary =
         opts?.summary !== undefined
           ? opts.summary
@@ -2128,6 +2131,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
   return (
     <div className={notesFocusMode ? "h-full flex flex-col" : "space-y-3"}>
+      {ledgerWarning && <div role="status" className="rounded-lg bg-amber-500/10 text-amber-700 p-2 text-xs">{ledgerWarning}</div>}
       <NotionDragOverlay
         dragState={activeDrag?.visual || null}
         accentColor={settings.headerColor}
@@ -3175,7 +3179,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               const gripLeftPx = 0;
               const itemTimeline = formatProjectItemTimeline(line, project.createdAt);
               const lineRuns = runsByLineId.get(line.id) || [];
-              const latestRun = lineRuns.length > 0 ? lineRuns[lineRuns.length - 1] : undefined;
+              const latestRun = latestRunByLineId.get(line.id);
+              const identityHint = jobMismatch(stripHtml(line.html), latestRun?.jobId);
               const lineStatus = resolveLineTaskStatus(line, latestRun);
               const lineStatusSpec = getTaskStatusSpec(lineStatus);
               const isRadialTarget = radialAnchor?.lineId === line.id;
@@ -3557,7 +3562,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                 />
                               )}
                               <span className="font-medium">{lineStatusSpec.label}</span>
-                              {latestRun?.jobId && (
+                              {identityHint && <span className="text-amber-600 max-w-[14rem] truncate" title={identityHint}>待核 · {identityHint}</span>}
+                              {!identityHint && latestRun?.jobId && !excludedNumber(stripHtml(line.html), latestRun.jobId) && (
                                 <span className="font-mono-code opacity-80">#{latestRun.jobId}</span>
                               )}
                               {lineRuns.length > 1 && (
@@ -4274,12 +4280,24 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                       )}
                                       {st.label}
                                     </span>
-                                    {r.jobId && (
+                                    {r.jobId && !excludedNumber(stripHtml(line.html), r.jobId) && (
                                       <span className="font-mono-code font-semibold px-1 py-[0.5px] rounded bg-current/10">
                                         #{r.jobId}
                                       </span>
                                     )}
-                                    {r.artifactStatus && r.artifactStatus !== "unknown" && (
+                                    {r.statusHistory && r.statusHistory.length > 1 && (
+                                      <details className="text-[0.625rem] opacity-80" onDoubleClick={e => e.stopPropagation()}>
+                                        <summary className="cursor-pointer">状态历史 · {r.statusHistory.length}</summary>
+                                        {r.statusHistory.map((event,index) => (
+                                          <div className="py-0.5" key={index}>
+                                            {event.at || event.ts || event.occurredDate} · {event.status === "unknown" ? "未知" : getTaskStatusSpec(event.status).label}
+                                            {event.source === "mcp_receipt" ? " · 回执" : event.source === "ui_click" ? " · 手动" : ""}
+                                            {event.summary ? ` · ${event.summary}` : ""}
+                                          </div>
+                                        ))}
+                                      </details>
+                                    )}
+                                    {r.artifactStatus && r.artifactStatus !== "unknown" && !(r.artifactStatus === "complete" && r.source === "ui_click" && !r.receipt) && (
                                       <span className="text-[0.59375rem] opacity-70">
                                         产物:{r.artifactStatus}
                                       </span>

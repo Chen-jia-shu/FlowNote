@@ -1,3 +1,5 @@
+import { RichParagraph, richEligible } from "./RichParagraph";
+import { readNotePaste } from "../noteClipboard";
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { renderResearchMarkdown } from "../markdownRender";
 import {
@@ -276,6 +278,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
   }) => {
     const initialDraft = block.raw === " " ? "" : block.raw;
     const [draft, setDraft] = useState(initialDraft);
+    const [typingRich, setTypingRich] = useState(false);
     const [menuOpen, setMenuOpen] = useState(false);
     const [slashOpen, setSlashOpen] = useState(false);
     const [selRange, setSelRange] = useState<{ start: number; end: number } | null>(null);
@@ -498,6 +501,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
         return;
       }
 
+      if (window.getSelection()?.isCollapsed === false) return;
       // 8. Normal click -> enter Notion-style live in-place edit near clicked character!
       let clickOffset: number | "end" = "end";
       try {
@@ -729,6 +733,10 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
                 >
                   $公式$
                 </button>
+                {["#cc4141","#19815e","#3375d0","#9857c2"].map(c =>
+                  <button key={c} type="button" style={{ color:c, fontWeight:700, padding:"3px" }}
+                    onClick={() => wrapSelection(`<span style="color:${c}">`, "</span>")}>A</button>)}
+                <button type="button" onClick={() => wrapSelection("<mark>","</mark>")}>标注</button>
                 {onSaveSnippet && (
                   <button
                     type="button"
@@ -748,6 +756,18 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
             <textarea
               ref={taRef}
               value={draft}
+              onPaste={e => {
+                if (block.kind === "code") return;
+                const ta = e.currentTarget;
+                const text = readNotePaste(e.clipboardData, draft.slice(0, ta.selectionStart));
+                if (text === null) return;
+                e.preventDefault();
+                const next = draft.slice(0, ta.selectionStart) + text + draft.slice(ta.selectionEnd);
+                lastCommittedRef.current = next;
+                setDraft(next);
+                onCommitEdit(block, next);
+                onCancelEdit();
+              }}
               onChange={(e) => {
                 const next = e.target.value;
                 setDraft(next);
@@ -998,6 +1018,9 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
             onOpenLightbox={onOpenLightbox}
             onEnterRawEdit={() => onStartEdit(block.index)}
           />
+        ) : richEligible(block) || (typingRich && block.kind === "paragraph") ? (
+          <RichParagraph block={block} html={renderedHtml} light={bgIsLight}
+            onTyping={setTypingRich} onRaw={handlePreviewClick} commit={onCommitEdit} split={onSplitAtCaret} onSnippet={onSaveSnippet} />
         ) : (
           <div
             onClick={handlePreviewClick}

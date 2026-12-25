@@ -412,6 +412,12 @@ export type TaskRunStatus = TaskStatusKey | "unknown";
 export type TaskArtifactStatus = "complete" | "partial" | "missing" | "unknown";
 
 export interface TaskRunStatusEvent {
+  at?: string;
+  occurredDate?: string;
+  startedAt?: string;
+  endedAt?: string;
+  artifactStatus?: TaskArtifactStatus;
+  receipt?: string;
   status: TaskRunStatus;
   ts: string;
   recordedAtMs: number;

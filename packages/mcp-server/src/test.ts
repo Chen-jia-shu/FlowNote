@@ -2897,6 +2897,7 @@ test("v2.9.2 P1-2: deduplicates same-job receipts (108929), groups lifecycle eve
     assert.equal(retryDup.deduplicatedRuns[1].jobId, "107038");
     assert.equal(retryDup.deduplicatedRuns[1].continuedFromAttemptId, firstTry.attempt.attemptId);
     assert.equal(retryTry.deduplicatedRuns.length, 2);
+    assert.equal(restarted.getProjectTaskRuns(projId).lines.find(l => l.lineId === lineRetry)?.submissionCount, 2);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -3147,3 +3148,146 @@ test("v2.9.2 P2-4: date-scoped eventInstanceId, changeReason (backfill vs today_
 
 
 
+
+import { candidateJob, autoJob, jobMismatch } from "./jobEvidence.js";
+test("job evidence A2/B2: safe extraction and edited identity", () => {
+  const url = "https://example.org/course/3111026.html";
+  for (const text of [url, "20261224", "31104 态", "31,104 态", "/data/3111026/file", "123456"]) {
+    assert.equal(candidateJob(text), undefined);
+  }
+  assert.equal(candidateJob("110407", "QE"), "110407");
+  for (const text of [url + " JobID 110407", "JobID 110407 " + url]) assert.equal(candidateJob(text), "110407");
+  assert.equal(autoJob("GW 110269", { jobId: "110270", status: "running", artifactStatus: "unknown" }), undefined);
+  assert.ok(jobMismatch("109452", "02109452"));
+});
+
+test("job evidence A1/A3/B1: count evidence, preserve unknown records and quarantine mismatches", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "flow-jobs-"));
+  try {
+    const store = new FlowNoteStore(tmp);
+    const id = store.createProject({ title: "test" }).id;
+    const add = (content: string) => store.addProjectItem(id, { content, status: "doing" }).lineId;
+    const rows = ["QE", "目录确认", "110407", "110408", "110409", "110410", "110411"];
+    const ids = rows.map(add);
+    rows.forEach((text, i) => store.recordTaskRun(id, { lineId: ids[i], jobId: i >= 2 ? text : undefined, status: i === 1 ? "succeeded" : "running", source: "ui_click" }));
+    const report = () => new FlowNoteStore(tmp).getProjectTaskRuns(id);
+    const counts = () => { const j = report().summary.jobSummary; return [j.registered, j.confirmedSuccess, j.verified]; };
+    assert.equal(report().lines.length, 7);
+    assert.deepEqual(counts(), [5,0,0]);
+    store.recordTaskRun(id, { lineId: add("https://example.org/3111026.html"), jobId: "3111026", source: "ui_click", status: "running" });
+    const receipt = { lineId: ids[2], jobId: rows[2], source: "mcp_receipt", status: "succeeded" } as const;
+    store.recordTaskRun(id, receipt);
+    assert.deepEqual(counts(), [5,1,0]);
+    for (let n = 0; n < 2; n++) store.recordTaskRun(id, { ...receipt, artifactStatus: "complete" });
+    assert.deepEqual(counts(), [5,1,1]);
+    const gw = add("GW 110269"), bse = add("BSE02 110270");
+    store.recordTaskRun(id, { lineId: gw, jobId: "110270", status: "running" });
+    store.recordTaskRun(id, { lineId: bse, jobId: "110270", status: "queued" });
+    const ledger = store.loadTaskRunsLedger();
+    ledger.byLine[id + ":gone"] = { ...ledger.byLine[id + ":" + gw], lineId: "gone" };
+    fs.writeFileSync(store.taskRunsPath, JSON.stringify(ledger));
+    const before = fs.readFileSync(store.taskRunsPath, "utf8");
+    assert.equal(report().lines.find(l => l.lineId === gw)?.statusConflict, true);
+    assert.equal(report().lines.find(l => l.lineId === bse)?.runStatus, "queued");
+    assert.deepEqual(counts(), [6,1,1]);
+    assert.equal(fs.readFileSync(store.taskRunsPath, "utf8"), before);
+  } finally { fs.rmSync(tmp, {recursive:true,force:true}); }
+});
+
+test("C2/C3/C4 and P2: reopen, retain previous day, protect evidence, prefer receipt time", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "flow-reopen-"));
+  try {
+    const store = new FlowNoteStore(tmp);
+    const id = store.createProject({title:"sample"}).id;
+    const lineId = store.addProjectItem(id, {content:"GW 109591", status:"doing"}).lineId;
+    const old = { lineId, jobId:"109591", status:"succeeded", source:"ui_click", startedAt:"2026-12-22 12:58", endedAt:"2026-12-22 16:18" } as const;
+    store.recordTaskRun(id,old);
+    store.recordTaskRun(id,{lineId,jobId:old.jobId,source:"mcp_receipt",status:"running",occurredDate:"2026-12-23",artifactStatus:"partial",summary:"36/127"});
+    store.recordTaskRun(id,old);
+    const row = new FlowNoteStore(tmp).getProjectTaskRuns(id).lines[0];
+    assert.equal(row.artifactStatus,"partial");
+    assert.equal(row.durationKnown,false);
+    assert.equal(row.attempts[0].endedAt,undefined);
+    assert.equal(row.attempts[0].statusHistory?.[0].endedAt,old.endedAt);
+    assert.equal(store.getDayFull("2026-12-22").projectFootprints?.[0].items.find(i=>i.lineId===lineId)?.runStatus,"succeeded");
+    for (const reverse of [true,false]) {
+      const line = store.addProjectItem(id,{content:"GW 108931",status:"doing"}).lineId;
+      const steps = [
+        {status:"running",startedAt:"2026-12-18 09:44"}, {status:"queued"}, {status:"running",startedAt:"2026-12-18 16:46"},
+        {status:"succeeded",startedAt:"2026-12-18 17:11",endedAt:"2026-12-19 04:43",source:"mcp_receipt",artifactStatus:"complete"}
+      ] as const;
+      for (const entry of reverse ? [...steps].reverse() : steps) store.recordTaskRun(id,{...entry,lineId:line,jobId:"108931"});
+      store.recordTaskRun(id,{lineId:line,jobId:"108931",status:"running",source:"ui_click"});
+      const result = store.getProjectTaskRuns(id).lines.find(l=>l.lineId===line)!;
+      assert.equal(result.durationMinutes,692);
+      assert.equal(result.artifactStatus,"complete");
+    }
+  } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
+});
+
+test("legacy desktop ts only, day-end snapshots, failed read cannot replace ledger", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "flow-history-"));
+  try {
+    const store = new FlowNoteStore(tmp);
+    const id = store.createProject({title:"history"}).id;
+    const lineId = store.addProjectItem(id,{content:"GW 109591",status:"doing"}).lineId;
+    store.recordTaskRun(id,{lineId,jobId:"109591",status:"running",occurredDate:"2026-12-22"});
+    const ledger = JSON.parse(fs.readFileSync(store.taskRunsPath,"utf8"));
+    const record = ledger.byLine[id+":"+lineId].attempts[0];
+    record.statusHistory = [
+      {status:"succeeded", ts:"2026-12-22 16:18", recordedAtMs:1, source:"ui_click"},
+      {status:"running", ts:"2026-12-23 12:00", recordedAtMs:2, source:"ui_click"}
+    ];
+    record.artifactStatus = "complete";
+    record.endedAt = "2026-12-22 16:18";
+    fs.writeFileSync(store.taskRunsPath, JSON.stringify(ledger));
+    const item = store.getDayFull("2026-12-23").projectFootprints?.[0]?.items.find(row=>row.lineId===lineId);
+    assert.equal(item?.runStatus,"running");
+    assert.equal(item?.artifactStatus,"unknown");
+    assert.equal(item?.durationKnown,false);
+    fs.writeFileSync(store.taskRunsPath, "{broken");
+    assert.throws(()=>store.recordTaskRun(id,{lineId,status:"running"}),/task-runs.json/);
+    assert.equal(fs.readFileSync(store.taskRunsPath,"utf8"),"{broken");
+  } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
+});
+
+test("B2/C4: stable original, independent copies, scheduler isolation and date-scoped correction events", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "flow-identity-"));
+  try {
+    let clock = new Date("2026-12-22T16:18:00+08:00");
+    const store = new FlowNoteStore(tmp, {now:()=>clock});
+    const id = store.createProject({title:"identity"}).id;
+    const add = (content: string) => store.addProjectItem(id, {content, status:"doing"}).lineId;
+    const lineId = add("GW 109591");
+    const run = {lineId, jobId:"109591",scheduler:"slurm",cluster:"test"};
+    const first = store.recordTaskRun(id,{...run,status:"succeeded",source:"ui_click",endedAt:"2026-12-22 16:18"});
+    const start = "2026-12-21T00:00:00+08:00";
+    store.getChangesReportSince(start);
+    clock = new Date("2026-12-23T10:00:00+08:00");
+    const reopened=store.recordTaskRun(id,{...run,status:"running",source:"mcp_receipt",artifactStatus:"partial",summary:"36/127"});
+    assert.equal(first.attempt.attemptId,reopened.attempt.attemptId);
+    const report=store.getChangesReportSince(start);
+    const changes=report.items.flatMap(i=>i.events || []).filter(e=>e.kind==="run" && e.lineId===lineId);
+    assert.ok(changes.some(e=>e.eventDate==="2026-12-22" && e.state==="succeeded" && e.changeType!=="retracted"));
+    assert.ok(changes.some(e=>e.eventDate==="2026-12-23" && e.state==="running" && e.artifactStatus==="partial"));
+    assert.equal(store.getChangesReportSince(start,{cursor:report.nextCursor}).items.length,0);
+    const copy=add("GW 109591");
+    assert.notEqual(lineId,copy);
+    assert.ok(!store.getProjectTaskRuns(id).lines.some(l=>l.lineId===copy));
+    store.recordTaskRun(id,{...run,scheduler:"pbs",status:"queued"});
+    assert.equal(store.getProjectTaskRuns(id).summary.totalSubmissions,2);
+    const other=add("BSE02 110270");
+    store.recordTaskRun(id,{lineId:other,jobId:"110270",status:"queued"});
+    const mismatch=add("GW 110269");
+    store.recordTaskRun(id,{lineId:mismatch,jobId:"110270",status:"running"});
+    const issues=store.getChangesReportSince(start).items.flatMap(i=>i.events || []);
+    assert.ok(issues.some(e=>e.lineId===mismatch && e.reviewHint?.includes("110269")));
+    assert.ok(store.getDayFull("2026-12-23").projectFootprints?.[0]?.items.some(i=>i.lineId===mismatch && i.reviewHint?.includes("110269")));
+    const same = add("BSE02 110270");
+    store.recordTaskRun(id,{lineId:same,jobId:"110270",status:"succeeded",receipt:"done.log",artifactStatus:"complete"});
+    const totals = store.getProjectTaskRuns(id).summary;
+    assert.equal(totals.totalSubmissions,3);
+    assert.equal(totals.succeededJobCount,1);
+    assert.equal(totals.jobSummary.verified,1);
+  } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
+});

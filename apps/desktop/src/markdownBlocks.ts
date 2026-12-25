@@ -96,6 +96,12 @@ export function splitMarkdownIntoBlocks(source: string): MarkdownBlock[] {
     const trimmed = line.trim();
 
     // Skip blank separator lines
+    if (line === " ") {
+      // A single space is the editable empty paragraph created by Enter.
+      pushBlock("paragraph", i, i);
+      i++;
+      continue;
+    }
     if (!trimmed) {
       i += 1;
       continue;
@@ -122,16 +128,17 @@ export function splitMarkdownIntoBlocks(source: string): MarkdownBlock[] {
     }
 
     // 2. Display math block ($$...$$)
-    if (trimmed.startsWith("$$")) {
+    if (trimmed.startsWith("$$") || trimmed.startsWith("\\[")) {
+      const closing = trimmed.startsWith("$$") ? "$$" : "\\]";
       const start = i;
-      if (trimmed.length > 2 && trimmed.endsWith("$$")) {
+      if (trimmed.length > 2 && trimmed.endsWith(closing)) {
         i += 1;
         pushBlock("math", start, start);
         continue;
       }
       i += 1;
       while (i < lines.length) {
-        if (lines[i].trim().endsWith("$$")) {
+        if (lines[i].trim().endsWith(closing)) {
           i += 1;
           break;
         }
@@ -237,7 +244,7 @@ export function splitMarkdownIntoBlocks(source: string): MarkdownBlock[] {
       if (
         !t ||
         /^(`{3,}|~{3,})/.test(t) ||
-        t.startsWith("$$") ||
+        t.startsWith("$$") || t.startsWith("\\[") ||
         /^#{1,6}\s+/.test(t) ||
         /^(?:---+|\*\*\*+|___+)\s*$/.test(t) ||
         STANDALONE_IMG_RE.test(t) ||

@@ -848,7 +848,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.9.5";
+  return "2.9.6";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -863,7 +863,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.9.5");
+  const current = await getAppVersion().catch(() => "2.9.6");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");
@@ -1420,21 +1420,31 @@ export async function listenFocusProject(
   });
 }
 
+// Do not replace a damaged/unreadable ledger with a fresh empty one on the next click.
+let taskLedgerReadable = true;
+let ledgerWarning = "";
+export const readLedgerWarning = () => ledgerWarning;
+function setLedgerWarning(message: string) {
+  if (message === ledgerWarning) return;
+  ledgerWarning = message;
+  window.dispatchEvent(new Event("flownote:ledger-warning"));
+}
 export async function loadTaskRuns(): Promise<TaskRunLedger> {
   const empty: TaskRunLedger = { schemaVersion: 1, byLine: {} };
   if (isTauriRuntime()) {
     try {
       const raw = await invoke<string | null>("load_task_runs");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object" && parsed.byLine) {
-          return { schemaVersion: 1, byLine: parsed.byLine };
-        }
-      }
-    } catch {
-      // ignore
+      const parsed = raw === null ? empty : JSON.parse(raw);
+      if (!parsed?.byLine || typeof parsed.byLine !== "object" || Array.isArray(parsed.byLine)) throw new Error("Invalid task-runs.json");
+      taskLedgerReadable = true;
+      setLedgerWarning("");
+      return { schemaVersion: 1, byLine: parsed.byLine };
+    } catch (err) {
+      taskLedgerReadable = false;
+      setLedgerWarning("作业台账无法读取，已暂停写入。请检查 task-runs.json 和备份。");
+      console.error("读取作业台账失败，已暂停覆盖写入", err);
+      return empty;
     }
-    return empty;
   }
   try {
     const raw = localStorage.getItem(WEB_TASK_RUNS_KEY);
@@ -1453,7 +1463,13 @@ export async function loadTaskRuns(): Promise<TaskRunLedger> {
 export async function saveTaskRuns(ledger: TaskRunLedger): Promise<void> {
   const json = JSON.stringify({ ...ledger, schemaVersion: 1 }, null, 2);
   if (isTauriRuntime()) {
-    await invoke("save_task_runs", { content: json });
+    if (!taskLedgerReadable) return;
+    try {
+      await invoke("save_task_runs", { content: json });
+      setLedgerWarning("");
+    } catch {
+      setLedgerWarning("本次作业记录未保存，请检查数据目录是否可写。");
+    }
     return;
   }
   try {
