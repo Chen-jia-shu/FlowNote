@@ -377,8 +377,8 @@ fn check_expected(path:&Path,expected:&Option<String>)->Result<(),String>{
     if &read_optional(path)?!=expected{return Err("STALE_WRITE: document changed".into())} Ok(())
 }
 #[tauri::command]
-fn read_persistence_document(state:State<'_,AppState>,kind:String,id:String,expected_root:String)->Result<Option<String>,String>{
-    let base=current_base_dir(&state);check_root(&base,&expected_root)?;read_optional(&persistence_path(&base,&kind,&id)?)
+async fn read_persistence_document(state:State<'_,AppState>,kind:String,id:String,expected_root:String)->Result<Option<String>,String>{
+    let base=current_base_dir(&state);check_root(&base,&expected_root)?;let _guard=DataLock::acquire(&base)?;read_optional(&persistence_path(&base,&kind,&id)?)
 }
 #[tauri::command]
 async fn record_persistence_conflict(state:State<'_,AppState>,kind:String,id:String,base:Option<String>,attempted:String,reason:String,expected_root:String)->Result<String,String>{
@@ -1178,8 +1178,9 @@ async fn save_settings(state: State<'_, AppState>, content: String, expected: Op
 }
 
 #[tauri::command]
-fn load_footprints(state: State<'_, AppState>) -> Result<Option<String>, String> {
+async fn load_footprints(state: State<'_, AppState>) -> Result<Option<String>, String> {
     let base_dir = current_base_dir(&state);
+    let _guard=DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     let path = base_dir.join(".flownote").join("footprints.json");
     if !path.exists() {
@@ -1270,8 +1271,9 @@ async fn save_inspiration_pool(
 }
 
 #[tauri::command]
-fn load_task_runs(state: State<'_, AppState>) -> Result<Option<String>, String> {
+async fn load_task_runs(state: State<'_, AppState>) -> Result<Option<String>, String> {
     let base_dir = current_base_dir(&state);
+    let _guard=DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     let path = base_dir.join(".flownote").join("task-runs.json");
     if !path.exists() {
@@ -1614,7 +1616,9 @@ async fn restore_latest_complete_backup(state:State<'_,AppState>)->Result<Backup
     let backups=base.join(".flownote").join("backups");
     let mut snapshots:Vec<PathBuf>=fs::read_dir(&backups).map_err(|e|e.to_string())?.flatten().map(|e|e.path()).filter(|p|p.join("manifest.json").is_file()&&!p.file_name().unwrap_or_default().to_string_lossy().starts_with('.')).collect();
     snapshots.sort_by_key(|p|fs::metadata(p.join("manifest.json")).and_then(|m|m.modified()).ok());
-    let snap=snapshots.last().ok_or("没有完整备份，请先创建快照。")?;
+    let mut chosen=None;let mut last_error=String::new();
+    for snap in snapshots.iter().rev(){match data_backup::verify(&backups,snap){Ok(_)=>{chosen=Some(snap);break},Err(e)=>{if last_error.is_empty(){last_error=e}}}}
+    let snap=chosen.ok_or_else(||format!("没有可完整恢复的快照：{}",last_error))?;
     let parent=base.parent().ok_or("数据目录没有可用的同级目录")?;
     let destination=parent.join(format!("FlowNote-恢复副本-{}",data_lock::unique_token()));
     let m=data_backup::restore(&backups,snap,&destination)?;

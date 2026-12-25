@@ -244,6 +244,11 @@ export function recordProjectDiffFootprints(
       (existing?.createdAt || line.createdAt || line.origin || "").trim() || undefined;
     const createdYmd = extractStampYmd(origCreatedAt, ymdYear);
 
+    // A committed external observation (MCP) may already have materialized this
+    // transition. Its original event time and sequence must survive re-observation.
+    if (prevState !== nextState && existing?.state === nextState && existing.label === fullLabel && existing.leafText === leafText) {
+      return;
+    }
     if (prevState !== nextState) {
       const baseline: FootprintBaselineState = existing ? existing.baselineState : prevState;
       const isReentered =

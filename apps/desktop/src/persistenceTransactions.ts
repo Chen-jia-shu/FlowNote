@@ -37,7 +37,10 @@ export async function persistGuarded(
       try{where=await invoke<string>("record_persistence_conflict",{kind,id,base,attempted:desired,reason:String(e),expectedRoot});}
       catch{try{const n="flownote-unsaved-"+Date.now()+"-"+Math.random().toString(36).slice(2);localStorage.setItem(n,JSON.stringify({kind,id,base,attempted:desired,reason:String(e)}));where="本窗口恢复记录 "+n;}catch{/* no false claim */}}
       const msg="本次更改未覆盖现有数据。"+(where?"待处理副本："+where+"。":"无法建立恢复副本，请保持此窗口打开并复制未保存内容。");
-      if(typeof window!=="undefined")window.alert(msg);
+      if(typeof window!=="undefined"){
+        const handled=!window.dispatchEvent(new CustomEvent("flownote-persistence-conflict",{detail:{message:msg,path:where},cancelable:true}));
+        if(!handled)window.alert(msg);
+      }
       throw new Error(msg);
     }
   });

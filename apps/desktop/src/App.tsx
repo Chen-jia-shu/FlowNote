@@ -1,3 +1,4 @@
+import { readCommittedProject } from "./storage";
 import { serializeDayFile as serializeDayForSync } from "./utils";
 import { captureDayBaseline } from "./storage";
 import type { BaseRef } from "./concurrentMerge";
@@ -429,6 +430,8 @@ export default function App() {
   const lastWeeklyStructuralAtRef = useRef<number>(0);
   const lastWeeklyTypingAtRef = useRef<number>(0);
   const [statusText, setStatusText] = useState("已保存");
+  const [persistenceNotice,setPersistenceNotice]=useState<{message:string;path:string}|null>(null);
+  useEffect(()=>{const onConflict=(event:Event)=>{const e=event as CustomEvent<{message:string;path:string}>;e.preventDefault();setPersistenceNotice(e.detail);setStatusText("保存冲突，未覆盖原记录");};window.addEventListener("flownote-persistence-conflict",onConflict);return()=>window.removeEventListener("flownote-persistence-conflict",onConflict);},[]);
   const [flashedDay, setFlashedDay] = useState<string | null>(null);
   const [upcomingCollapsed, setUpcomingCollapsed] = useState(false);
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
@@ -530,6 +533,9 @@ export default function App() {
   const pendingDaySavesRef = useRef<Map<string, { lines: NoteLine[]; dailyNote?: string; base:BaseRef }>>(new Map());
   const projSaveTimersRef = useRef<Record<string, number>>({});
   const pendingProjSavesRef = useRef<Map<string, ProjectTask>>(new Map());
+  const derivedCommittedProjectsRef=useRef<Record<string,ProjectTask>>({});
+  const derivedRootRef=useRef("");
+  const derivedQueueRef=useRef<Promise<void>>(Promise.resolve());
   const projSelfSavedAtRef = useRef<Record<string, number>>({});
   const projLastSelfContentRef = useRef<Record<string, string>>({});
   const footprintSaveTimerRef = useRef<number | null>(null);
@@ -706,6 +712,7 @@ export default function App() {
       setNotes(loadedNotes);
       setDailyNotes(loadedDayData.dailyNotes);
       setProjects(loadedProjects);
+      derivedCommittedProjectsRef.current={...loadedProjects};derivedRootRef.current=dir;
       setFootprints(loadedFootprints);
       footprintsRef.current = loadedFootprints;
       setTaskRunLedger(loadedRuns);
@@ -791,6 +798,7 @@ export default function App() {
       });
 
       const uDataDir = await listenDataDirChanged(async (nextDir) => {
+        derivedRootRef.current="";
         const [reDay, reProjs, reFp, reSet, reFonts, reRuns] = await Promise.all([
           loadAllDayData(),
           loadAllProjects(),
@@ -816,6 +824,7 @@ export default function App() {
         setNotes(bumpedNotes);
         setDailyNotes(reDay.dailyNotes);
         setProjects(bumpedProjs);
+        derivedCommittedProjectsRef.current={...reProjs};derivedRootRef.current=nextDir;
         setFootprints(reFp);
         footprintsRef.current = reFp;
         setTaskRunLedger(reRuns);
@@ -889,35 +898,39 @@ export default function App() {
       if (uFp) cleanups.push(uFp);
 
       const uProj = await listenProjectChanges(({ id, content }) => {
-        const incomingTrimmed = (content || "").replace(/\r\n/g, "\n").trim();
-        if (incomingTrimmed === projLastSelfContentRef.current[id]) return;
-        if (pendingProjSavesRef.current.has(id)) return;
-        const extVer = Date.now();
-        const parsed = markdownToProject(id, content);
-        parsed.lines = parsed.lines.map((l) => ({ ...l, syncVersion: extVer }));
-        const prevProj = projectsRef.current[id];
-        if (prevProj) {
-          const nextFp = recordProjectDiffFootprints(
-            prevProj,
-            parsed,
-            footprintsRef.current,
-            getTodayYMD(),
-            nowProjectStamp()
-          );
-          if (nextFp !== footprintsRef.current) {
-            footprintsRef.current = nextFp;
-            setFootprints(nextFp);
-            selfFootprintAtRef.current = Date.now();
-            lastSelfFootprintsRawRef.current = JSON.stringify(nextFp, null, 2);
-            void saveFootprints(nextFp);
-          }
-        }
-        projLastSelfContentRef.current[id] = incomingTrimmed;
-        setProjects((prev) => ({ ...prev, [id]: parsed }));
+        // Only main materializes footprints for successfully committed native project
+        // changes. Read latest authoritative data AFTER the cross-process transaction;
+        // independent windows never race to write another copy of the same observation.
+        const scope=derivedRootRef.current;
+        derivedQueueRef.current=derivedQueueRef.current.catch(()=>{}).then(async()=>{
+          if(!scope||scope!==derivedRootRef.current)return;
+          const latest=await readCommittedProject(id,scope);
+          if(scope!==derivedRootRef.current)return;
+          if(!latest){delete derivedCommittedProjectsRef.current[id];return;}
+          const previous=derivedCommittedProjectsRef.current[id];
+          if(previous&&projectToMarkdown(previous).trim()===projectToMarkdown(latest).trim())return;
+          const today=getTodayYMD(),stamp=nowProjectStamp();
+          const freshFp=await loadFootprints();
+          if(scope!==derivedRootRef.current)return;
+          const nextFp=recordProjectDiffFootprints(previous,latest,freshFp,today,stamp);
+          if(nextFp!==freshFp){footprintsRef.current=nextFp;setFootprints(nextFp);await saveFootprints(nextFp);}
+          const freshLedger=await loadTaskRuns();
+          if(scope!==derivedRootRef.current)return;
+          const nextLedger=recordCrossDayLineRevisions(previous,latest,freshLedger,today);
+          if(nextLedger!==freshLedger){taskRunLedgerRef.current=nextLedger;setTaskRunLedger(nextLedger);await saveTaskRuns(nextLedger);}
+          derivedCommittedProjectsRef.current[id]=latest;
+        }).catch(e=>console.warn("Committed footprint refresh failed",e));
+        const incomingTrimmed=(content||"").replace(/\r\n/g,"\n").trim();
+        if(incomingTrimmed===projLastSelfContentRef.current[id]||pendingProjSavesRef.current.has(id))return;
+        const extVer=Date.now(),parsed=markdownToProject(id,content);
+        parsed.lines=parsed.lines.map(l=>({...l,syncVersion:extVer}));
+        projLastSelfContentRef.current[id]=incomingTrimmed;
+        setProjects(prev=>({...prev,[id]:parsed}));
       });
       if (uProj) cleanups.push(uProj);
 
       const uProjDel = await listenProjectDeleted((id) => {
+        delete derivedCommittedProjectsRef.current[id];
         delete projLastSelfContentRef.current[id];
         delete projSelfSavedAtRef.current[id];
         setProjects((prev) => {
@@ -1375,6 +1388,7 @@ export default function App() {
 
   const commitProjectFootprintDiff = useCallback(
     (prevProj: ProjectTask | undefined, nextProj: ProjectTask) => {
+      if(isTauriRuntime())return; // native committed events materialize progress only once
       const today = getTodayYMD();
       const nextFp = recordProjectDiffFootprints(
         prevProj,
@@ -7832,6 +7846,7 @@ export default function App() {
       </main>
 
       {/* 3. Integrated Minimal Formatting & Sync Footer inside Floating Canvas */}
+      {persistenceNotice && <div role="alert" className="mx-2 my-1 px-2 py-1 rounded text-[0.6875rem] bg-amber-100/90 text-amber-950 border border-amber-300 flex flex-wrap gap-1 items-center" title={persistenceNotice.message}><span className="flex-1 min-w-0 break-words">保存冲突：原记录未覆盖。{persistenceNotice.path?"待处理副本："+persistenceNotice.path:"恢复副本未建立，请保持窗口并复制修改。"}</span><button type="button" className="px-1 rounded border border-amber-400" onClick={()=>setPersistenceNotice(null)}>知道了</button></div>}
       <footer
         className="relative z-10 flex items-center justify-between px-3 h-9 shrink-0 select-none border-t font-ui"
         style={{

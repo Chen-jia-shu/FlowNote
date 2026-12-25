@@ -94,6 +94,8 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   const [pinned, setPinned] = useState(true);
   const [isMaximized, setIsMaximized] = useState(false);
   const [statusText, setStatusText] = useState("独立窗口");
+  const [persistenceNotice,setPersistenceNotice]=useState<{message:string;path:string}|null>(null);
+  useEffect(()=>{const onConflict=(event:Event)=>{const e=event as CustomEvent<{message:string;path:string}>;e.preventDefault();setPersistenceNotice(e.detail);setStatusText("保存冲突，未覆盖原记录");};window.addEventListener("flownote-persistence-conflict",onConflict);return()=>window.removeEventListener("flownote-persistence-conflict",onConflict);},[]);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [pendingSnippetDraft, setPendingSnippetDraft] = useState<string | null>(null);
   const [todayYMD, setTodayYMD] = useState<string>(() => getTodayYMD());
@@ -315,6 +317,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
         const prev = prevMap[targetId];
         if (!prev) return prevMap;
         const next = updater(prev);
+        if(!isTauriRuntime()){
         const today = getTodayYMD();
         const nextFp = recordProjectDiffFootprints(
           prev,
@@ -339,6 +342,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           setTaskRunLedger(nextLedger);
           selfRunsAtRef.current = Date.now();
           void saveTaskRuns(nextLedger);
+        }
         }
         scheduleProjectSave(next);
         return { ...prevMap, [targetId]: next };
@@ -1002,6 +1006,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
       />
 
       {/* Minimal Status Footer */}
+      {persistenceNotice && <div role="alert" className="mx-2 my-1 px-2 py-1 rounded text-[0.6875rem] bg-amber-100/90 text-amber-950 border border-amber-300 flex flex-wrap gap-1 items-center" title={persistenceNotice.message}><span className="flex-1 min-w-0 break-words">保存冲突：原记录未覆盖。{persistenceNotice.path?"待处理副本："+persistenceNotice.path:"恢复副本未建立，请保持窗口并复制修改。"}</span><button type="button" className="px-1 rounded border border-amber-400" onClick={()=>setPersistenceNotice(null)}>知道了</button></div>}
       <footer
         className="relative z-10 h-7 px-3 flex items-center justify-between text-[0.65625rem] font-ui opacity-70 border-t border-current/10 shrink-0 select-none"
         style={{ backgroundColor: bgIsLight ? "rgba(0,0,0,0.03)" : "rgba(0,0,0,0.20)" }}

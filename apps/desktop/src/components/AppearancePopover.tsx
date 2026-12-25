@@ -1935,7 +1935,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               >
                 完整备份
               </button>
-              <button type="button" title="校验最近快照所有文件与附件后恢复到同级独立目录，绝不覆盖当前数据。" className="ap-btn py-1 rounded-lg text-[0.65625rem] cursor-pointer" onClick={async()=>{try{const r=await restoreLatestCompleteBackup();flashDataToast('已核验并恢复 '+r.fileCount+' 项到新目录：'+r.path);window.alert('恢复副本已生成，原目录未修改。\n'+r.path+'\n可使用数据目录切换功能挂载核验。');}catch(e){flashDataToast('恢复失败：'+String(e));}}}>核验与恢复副本</button>
+              <button type="button" title="校验最近快照所有文件与附件后恢复到同级独立目录，绝不覆盖当前数据。" className="ap-btn py-1 rounded-lg text-[0.65625rem] cursor-pointer" onClick={async()=>{try{const r=await restoreLatestCompleteBackup();flashDataToast('已核验并恢复 '+r.fileCount+' 项到新目录：'+r.path);window.alert('已核验快照 '+r.name+'，恢复副本已生成，原目录未修改。\n'+r.path+'\n可使用数据目录切换功能挂载核验。');}catch(e){flashDataToast('恢复失败：'+String(e));}}}>核验与恢复副本</button>
               <button
                 type="button"
                 onClick={() => openBackupsDir()}

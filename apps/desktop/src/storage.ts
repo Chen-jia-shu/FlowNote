@@ -1,4 +1,4 @@
-import { attachRef, baseOf, BaseRef, clean, merge3, MergeConflict } from "./concurrentMerge";
+import { attachRef, baseOf, BaseRef, clean, merge3, mergeDerivedFootprints, MergeConflict } from "./concurrentMerge";
 import { baseline, rememberBaseline, persistGuarded,setPersistenceRoot } from "./persistenceTransactions";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -25,6 +25,12 @@ import { markdownToProject, projectToMarkdown } from "./projectUtils";
 function mergeJson(base:string|null,local:string,remote:string|null):string {
   if(base===null||remote===null)throw new MergeConflict("document creation/deletion");
   return JSON.stringify(merge3(JSON.parse(base),JSON.parse(local),JSON.parse(remote)),null,2);
+}
+function mergeFootprints(base:string|null,local:string,remote:string|null):string{
+  return JSON.stringify(mergeDerivedFootprints(base?JSON.parse(base):{},JSON.parse(local),remote?JSON.parse(remote):{}),null,2);
+}
+export async function readCommittedProject(id:string,expectedRoot:string):Promise<ProjectTask|null>{
+  const raw=await invoke<string|null>("read_persistence_document",{kind:"project",id,expectedRoot});return raw===null?null:markdownToProject(id,raw);
 }
 function mergeDay(base:string|null,local:string,remote:string|null):string{
   if(base===null||remote===null)throw new MergeConflict("daily creation/deletion");
@@ -660,7 +666,7 @@ export async function saveFootprints(map: ProjectFootprintsMap): Promise<void> {
   const serialized = JSON.stringify(map, null, 2);
   if (isTauriRuntime()) {
     try {
-      await persistGuarded("footprints","","save_footprints",{},serialized,baseOf(map,"footprints:")||baseline("footprints"),mergeJson);
+      await persistGuarded("footprints","","save_footprints",{},serialized,baseOf(map,"footprints:")||baseline("footprints"),mergeFootprints);
     } catch {
       // ignore non-fatal footprint write error
     }

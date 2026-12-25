@@ -69,3 +69,33 @@ export function merge3(b:any,l:any,r:any,p="document"):any{
   if(p.endsWith(".updatedAt")&&typeof l==="string"&&typeof r==="string"&&/^\d{4}-\d{2}-\d{2}/.test(l)&&/^\d{4}-\d{2}-\d{2}/.test(r))return l>r?l:r;
   throw new MergeConflict(p);
 }
+
+// Footprints are a materialized/derived view, not primary user content. A newer
+// committed observation of the same line wins over a stale observer. Disjoint
+// line IDs merge; duplicate observations must not trigger note-conflict dialogs.
+export function mergeDerivedFootprints(b:any,l:any,r:any,p:string[]=[]):any{
+  if(equals(l,b))return r;
+  if(equals(r,b)||equals(l,r))return l;
+  const key=p[p.length-1];
+  if((key==="updatedAtMs"||key==="seq")&&typeof l==="number"&&typeof r==="number")return Math.max(l,r);
+  if(p.length===4&&p[2]==="items"){
+    if(!obj(l)||!obj(r))return r;
+    const sameMeaning=(x:any,y:any)=>obj(x)&&obj(y)&&["label","leafText","state"].every(k=>equals(x[k],y[k]));
+    if(sameMeaning(l,b)&&!sameMeaning(r,b))return r;
+    if(sameMeaning(r,b)&&!sameMeaning(l,b))return l;
+    if(sameMeaning(l,r)){
+      // Preserve original daily baseline text when one observer has it.
+      return {...l,...r,prevLeafText:r.prevLeafText??l.prevLeafText,
+        updatedAtMs:Math.max(l.updatedAtMs||0,r.updatedAtMs||0),seq:Math.max(l.seq||0,r.seq||0)};
+    }
+    return r;
+  }
+  if(key==="noteUpdate")return r;
+  if(obj(l)&&obj(r)&&(b===undefined||obj(b))){
+    const out:any={};for(const k of new Set([...Object.keys(b||{}),...Object.keys(l),...Object.keys(r)])){
+      if(k==="__proto__"||k==="constructor"||k==="prototype")continue;
+      const v=mergeDerivedFootprints(b?.[k],l[k],r[k],[...p,k]);if(v!==undefined)out[k]=v;
+    }return out;
+  }
+  return r;
+}
