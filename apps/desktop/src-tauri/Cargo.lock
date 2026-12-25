@@ -869,12 +869,13 @@ dependencies = [
 
 [[package]]
 name = "flownote-desktop"
-version = "2.9.6"
+version = "2.9.7"
 dependencies = [
  "dirs 5.0.1",
  "notify",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",

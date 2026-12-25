@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { lockedStore } from "./dataLock.js";
 import {
   FlowNoteStore,
   formatYMD,
@@ -10,10 +11,10 @@ import {
   type TaskMigrationRecord
 } from "./store.js";
 
-const store = new FlowNoteStore();
+const store = lockedStore(new FlowNoteStore());
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.9.6";
+const MCP_VERSION = "2.9.7";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -571,10 +572,11 @@ if (!readOnly) {
     {
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Target date YYYY-MM-DD"),
       line_number: z.number().int().min(1).describe("1-based line number"),
-      new_content: z.string().min(1).describe("Replacement line content")
+      new_content: z.string().min(1).describe("Replacement line content"),
+      expected_line: z.string().describe("Exact old line from a fresh get_note_by_date; stale line replacement is refused.")
     },
-    async ({ date, line_number, new_content }) => {
-      const updated = store.updateNoteLine(date, line_number, new_content);
+    async ({ date, line_number, new_content, expected_line }) => {
+      const updated = store.updateNoteLine(date, line_number, new_content,expected_line);
       return {
         content: [{
           type: "text",
@@ -623,14 +625,20 @@ if (!readOnly) {
       keyword: z.string().optional().describe("Keyword substring to locate the item if line_id is omitted"),
       parent_keyword: z.string().optional().describe("Optional parent branch keyword to disambiguate duplicate item names across branches"),
       new_text: z.string().min(1).optional().describe("Updated item text"),
+      expected_text: z.string().optional().describe("Current item text WITHOUT outline marker or hidden metadata, required for new_text"),
+      expected_status: z.enum(["todo","doing","done"]).optional().describe("Current tri-state, required when changing status"),
       status: z.enum(["todo", "doing", "done"]).optional().describe("Updated tri-state status (todo [ ] / doing [-] / done [x])")
     },
-    async ({ project_id_or_title, line_id, keyword, parent_keyword, new_text, status }) => {
+    async ({ project_id_or_title, line_id, keyword, parent_keyword, new_text, status,expected_text,expected_status }) => {
+      if(new_text!==undefined&&expected_text===undefined)throw new Error("Read the latest item and supply expected_text before replacing it.");
+      if(status!==undefined&&expected_status===undefined)throw new Error("Read the latest item and supply expected_status before changing state.");
       const res = store.updateProjectItem(project_id_or_title, {
         lineId: line_id,
         keyword,
         parentKeyword: parent_keyword,
         newText: new_text,
+        expectedText:expected_text,
+        expectedStatus:expected_status,
         status
       });
       return {
@@ -651,14 +659,17 @@ if (!readOnly) {
       keyword: z.string().optional().describe("Keyword substring to locate the item if line_id is omitted"),
       parent_keyword: z.string().optional().describe("Optional parent branch keyword to disambiguate duplicate item names"),
       memo: z.string().describe("Markdown memo text (pass empty string with mode='replace' to clear)"),
+      expected_memo:z.string().optional().describe("Current complete memo required for mode=replace, empty string if no memo"),
       mode: z.enum(["append", "replace"]).optional().describe("'append' (default) preserves existing memo; 'replace' overwrites it")
     },
-    async ({ project_id_or_title, line_id, keyword, parent_keyword, memo, mode }) => {
+    async ({ project_id_or_title, line_id, keyword, parent_keyword, memo, mode,expected_memo }) => {
+      if(mode==="replace"&&expected_memo===undefined)throw new Error("Supply expected_memo from a fresh read before replacing memo.");
       const res = store.setProjectItemMemo(project_id_or_title, {
         lineId: line_id,
         keyword,
         parentKeyword: parent_keyword,
         memo,
+        expectedMemo:expected_memo,
         mode
       });
       return {
@@ -679,14 +690,17 @@ if (!readOnly) {
       line_number: z.number().int().min(1).optional().describe("1-based non-memo outline line number in that day's note"),
       keyword: z.string().optional().describe("Keyword substring to locate the item if line_id/line_number are omitted"),
       memo: z.string().describe("Markdown memo text (pass empty string with mode='replace' to clear)"),
+      expected_memo:z.string().optional().describe("Current complete memo required for mode=replace, empty string if no memo"),
       mode: z.enum(["append", "replace"]).optional().describe("'append' (default) preserves existing memo; 'replace' overwrites it")
     },
-    async ({ date, line_id, line_number, keyword, memo, mode }) => {
+    async ({ date, line_id, line_number, keyword, memo, mode,expected_memo }) => {
+      if(mode==="replace"&&expected_memo===undefined)throw new Error("Supply expected_memo from a fresh read before replacing memo.");
       const res = store.setDailyItemMemo(date, {
         lineId: line_id,
         lineNumber: line_number,
         keyword,
         memo,
+        expectedMemo:expected_memo,
         mode
       });
       return {

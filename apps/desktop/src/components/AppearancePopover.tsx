@@ -37,6 +37,7 @@ import {
   callAiChatCompletion,
   checkGithubUpdate,
   createBackupNow,
+  restoreLatestCompleteBackup,
   downloadAndInstallUpdate,
   emitAppearanceBusy,
   emitDemoWorkspaceAction,
@@ -117,7 +118,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.9.6");
+  const [appVersion, setAppVersion] = useState<string>("2.9.7");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -1929,11 +1930,12 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={handleBackupNow}
-                title="立即生成一份完整数据快照到 .flownote/backups/（每日首次启动也会静默自动备份，保留近 14 份）。"
+                title="立即生成一份完整数据快照到 .flownote/backups/（每日首次启动也会静默自动备份，按内容哈希去重，包含实际附件）。"
                 className="ap-btn py-1 rounded-lg text-[0.65625rem] cursor-pointer"
               >
-                立即备份
+                完整备份
               </button>
+              <button type="button" title="校验最近快照所有文件与附件后恢复到同级独立目录，绝不覆盖当前数据。" className="ap-btn py-1 rounded-lg text-[0.65625rem] cursor-pointer" onClick={async()=>{try{const r=await restoreLatestCompleteBackup();flashDataToast('已核验并恢复 '+r.fileCount+' 项到新目录：'+r.path);window.alert('恢复副本已生成，原目录未修改。\n'+r.path+'\n可使用数据目录切换功能挂载核验。');}catch(e){flashDataToast('恢复失败：'+String(e));}}}>核验与恢复副本</button>
               <button
                 type="button"
                 onClick={() => openBackupsDir()}

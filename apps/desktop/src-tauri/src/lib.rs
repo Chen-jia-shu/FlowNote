@@ -1,3 +1,6 @@
+mod data_backup;
+mod data_lock;
+use data_lock::{DataLock, atomic_bytes};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -354,29 +357,38 @@ fn is_valid_project_id(id: &str) -> bool {
 }
 
 fn atomic_write_file(target: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    atomic_bytes(target, content.as_bytes())
+}
+
+
+fn persistence_path(base:&Path,kind:&str,id:&str)->Result<PathBuf,String>{
+    match kind{
+        "daily" if is_valid_date_name(id)=>Ok(base.join("daily").join(format!("{}.md",id))),
+        "project" if is_valid_project_id(id)=>Ok(base.join("projects").join(format!("{}.md",id))),
+        "settings"|"footprints"|"snippets"|"inspiration-pool"|"task-runs"=>Ok(base.join(".flownote").join(format!("{}.json",kind))),
+        _=>Err("Invalid persistence document".into())
     }
-    let file_name = target
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
-    let tmp = target.with_file_name(format!(".{}.timeflow-tmp", file_name));
-    fs::write(&tmp, content).map_err(|e| e.to_string())?;
-    for attempt in 0..3 {
-        match fs::rename(&tmp, target) {
-            Ok(()) => return Ok(()),
-            Err(_) if attempt < 2 => {
-                std::thread::sleep(Duration::from_millis(45 * (attempt + 1) as u64));
-            }
-            Err(_) => {
-                // Cloud-sync clients on Windows may hold a brief handle preventing rename; fallback safely
-                let _ = fs::remove_file(&tmp);
-                return fs::write(target, content).map_err(|e| e.to_string());
-            }
-        }
-    }
-    Ok(())
+}
+fn read_optional(path:&Path)->Result<Option<String>,String>{
+    match fs::read_to_string(path){Ok(s)=>Ok(Some(s)),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.to_string())}
+}
+fn check_root(base:&Path,expected:&str)->Result<(),String>{if base.to_string_lossy()!=expected{return Err("DATA_DIR_CHANGED: unsafe persistence target".into())}Ok(())}
+fn check_expected(path:&Path,expected:&Option<String>)->Result<(),String>{
+    if &read_optional(path)?!=expected{return Err("STALE_WRITE: document changed".into())} Ok(())
+}
+#[tauri::command]
+fn read_persistence_document(state:State<'_,AppState>,kind:String,id:String,expected_root:String)->Result<Option<String>,String>{
+    let base=current_base_dir(&state);check_root(&base,&expected_root)?;read_optional(&persistence_path(&base,&kind,&id)?)
+}
+#[tauri::command]
+async fn record_persistence_conflict(state:State<'_,AppState>,kind:String,id:String,base:Option<String>,attempted:String,reason:String,expected_root:String)->Result<String,String>{
+    let root=current_base_dir(&state);check_root(&root,&expected_root)?;let _guard=DataLock::acquire(&root)?;
+    let path=persistence_path(&root,&kind,&id)?;
+    let current=read_optional(&path)?;
+    let conflict=root.join(".flownote").join("conflicts").join(format!("{}.json",data_lock::unique_token()));
+    let data=serde_json::json!({"kind":kind,"id":id,"base":base,"current":current,"attempted":attempted,"reason":reason});
+    atomic_write_file(&conflict,&serde_json::to_string_pretty(&data).map_err(|e|e.to_string())?)?;
+    Ok(conflict.to_string_lossy().to_string())
 }
 
 fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
@@ -410,6 +422,7 @@ fn save_image_asset(
     ext: Option<String>,
 ) -> Result<String, String> {
     let base_dir = current_base_dir(&state);
+    let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     let cleaned_ext: String = ext
         .unwrap_or_else(|| "png".to_string())
@@ -447,7 +460,7 @@ fn save_image_asset(
         seq += 1;
     };
     let target = base_dir.join("assets").join(&file_name);
-    fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+    atomic_bytes(&target, &bytes)?;
     Ok(format!("assets/{}", file_name))
 }
 
@@ -519,6 +532,7 @@ fn save_file_asset(
     file_name: String,
 ) -> Result<String, String> {
     let base_dir = current_base_dir(&state);
+    let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     let files_dir = base_dir.join("assets").join("files");
     fs::create_dir_all(&files_dir).map_err(|e| e.to_string())?;
@@ -558,7 +572,7 @@ fn save_file_asset(
         seq += 1;
     };
     let target = files_dir.join(&final_name);
-    fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+    atomic_bytes(&target, &bytes)?;
     Ok(format!("assets/files/{}", final_name))
 }
 
@@ -597,6 +611,7 @@ fn import_file_asset_from_path(
     }
 
     let base_dir = current_base_dir(&state);
+    let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
 
     let raw_name = src_path
@@ -826,18 +841,22 @@ fn append_meta_log(
         return Err("Unsupported meta log name".to_string());
     }
     let base_dir = current_base_dir(&state);
+    let _guard = DataLock::acquire(&base_dir)?;
     let parsed: serde_json::Value = serde_json::from_str(&entry_json).map_err(|e| e.to_string())?;
     append_jsonl_entry(&base_dir, &log_name, &parsed)
 }
 
 #[tauri::command]
-fn save_day_note(state: State<'_, AppState>, date: String, content: String) -> Result<(), String> {
+async fn save_day_note(state: State<'_, AppState>, date: String, content: String, expected: Option<String>, expected_root: String) -> Result<(), String> {
     if !is_valid_date_name(&date) {
         return Err(format!("Invalid date: {}", date));
     }
     let base_dir = current_base_dir(&state);
+    check_root(&base_dir,&expected_root)?;
+    let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     let target = base_dir.join("daily").join(format!("{}.md", date));
+    check_expected(&target, &expected)?;
 
     if let Ok(mut writes) = state.recent_self_writes.lock() {
         writes.insert(format!("daily:{}", date), Instant::now());
@@ -889,18 +908,21 @@ fn load_all_projects(state: State<'_, AppState>) -> Result<HashMap<String, Strin
 }
 
 #[tauri::command]
-fn save_project_file(
+async fn save_project_file(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
-    content: String,
+    content: String, expected: Option<String>, expected_root: String,
 ) -> Result<(), String> {
     if !is_valid_project_id(&id) {
         return Err(format!("Invalid project id: {}", id));
     }
     let base_dir = current_base_dir(&state);
+    check_root(&base_dir,&expected_root)?;
+    let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     let target = base_dir.join("projects").join(format!("{}.md", id));
+    check_expected(&target, &expected)?;
 
     if let Ok(mut writes) = state.recent_self_writes.lock() {
         writes.insert(format!("proj:{}", id), Instant::now());
@@ -1041,6 +1063,7 @@ fn delete_project_file(
         return Err(format!("Invalid project id: {}", id));
     }
     let base_dir = current_base_dir(&state);
+    let _guard = DataLock::acquire(&base_dir)?;
     let _ = ensure_layout(&base_dir);
     let target = base_dir.join("projects").join(format!("{}.md", id));
     let mut emitted_fp: Option<String> = None;
@@ -1141,13 +1164,16 @@ fn load_settings(state: State<'_, AppState>) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn save_settings(state: State<'_, AppState>, content: String) -> Result<(), String> {
+async fn save_settings(state: State<'_, AppState>, content: String, expected: Option<String>, expected_root: String) -> Result<(), String> {
     let base_dir = current_base_dir(&state);
+    check_root(&base_dir,&expected_root)?;
+    let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     if let Ok(mut writes) = state.recent_self_writes.lock() {
         writes.insert("meta:settings".to_string(), Instant::now());
     }
     let path = base_dir.join(".flownote").join("settings.json");
+    check_expected(&path, &expected)?;
     atomic_write_file(&path, &content)
 }
 
@@ -1165,14 +1191,17 @@ fn load_footprints(state: State<'_, AppState>) -> Result<Option<String>, String>
 }
 
 #[tauri::command]
-fn save_footprints(
+async fn save_footprints(
     app: AppHandle,
     state: State<'_, AppState>,
-    content: String,
+    content: String, expected: Option<String>, expected_root: String,
 ) -> Result<(), String> {
     let base_dir = current_base_dir(&state);
+    check_root(&base_dir,&expected_root)?;
+    let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     let path = base_dir.join(".flownote").join("footprints.json");
+    check_expected(&path, &expected)?;
     atomic_write_file(&path, &content)?;
     let _ = app.emit("flownote://footprints-changed", content);
     Ok(())
@@ -1190,17 +1219,20 @@ fn load_snippets(state: State<'_, AppState>) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn save_snippets(
+async fn save_snippets(
     app: AppHandle,
     state: State<'_, AppState>,
-    content: String,
+    content: String, expected: Option<String>, expected_root: String,
 ) -> Result<(), String> {
     let base_dir = current_base_dir(&state);
+    check_root(&base_dir,&expected_root)?;
+    let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     if let Ok(mut writes) = state.recent_self_writes.lock() {
         writes.insert("meta:snippets".to_string(), Instant::now());
     }
     let path = base_dir.join(".flownote").join("snippets.json");
+    check_expected(&path, &expected)?;
     atomic_write_file(&path, &content)?;
     let _ = app.emit("flownote://snippets-changed", content);
     Ok(())
@@ -1218,17 +1250,20 @@ fn load_inspiration_pool(state: State<'_, AppState>) -> Result<Option<String>, S
 }
 
 #[tauri::command]
-fn save_inspiration_pool(
+async fn save_inspiration_pool(
     app: AppHandle,
     state: State<'_, AppState>,
-    content: String,
+    content: String, expected: Option<String>, expected_root: String,
 ) -> Result<(), String> {
     let base_dir = current_base_dir(&state);
+    check_root(&base_dir,&expected_root)?;
+    let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     if let Ok(mut writes) = state.recent_self_writes.lock() {
         writes.insert("meta:inspiration".to_string(), Instant::now());
     }
     let path = base_dir.join(".flownote").join("inspiration-pool.json");
+    check_expected(&path, &expected)?;
     atomic_write_file(&path, &content)?;
     let _ = app.emit("flownote://inspiration-changed", content);
     Ok(())
@@ -1246,17 +1281,20 @@ fn load_task_runs(state: State<'_, AppState>) -> Result<Option<String>, String> 
 }
 
 #[tauri::command]
-fn save_task_runs(
+async fn save_task_runs(
     app: AppHandle,
     state: State<'_, AppState>,
-    content: String,
+    content: String, expected: Option<String>, expected_root: String,
 ) -> Result<(), String> {
     let base_dir = current_base_dir(&state);
+    check_root(&base_dir,&expected_root)?;
+    let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     if let Ok(mut writes) = state.recent_self_writes.lock() {
         writes.insert("meta:task-runs".to_string(), Instant::now());
     }
     let path = base_dir.join(".flownote").join("task-runs.json");
+    check_expected(&path, &expected)?;
     atomic_write_file(&path, &content)?;
     let _ = app.emit("flownote://task-runs-changed", content);
     Ok(())
@@ -1368,6 +1406,7 @@ fn is_valid_trash_key(key: &str) -> bool {
 }
 
 fn prune_old_trash(base_dir: &Path) {
+    let Ok(_guard)=DataLock::acquire(base_dir) else{return};
     let trash_dir = base_dir.join(".flownote").join("trash");
     let Ok(entries) = fs::read_dir(&trash_dir) else {
         return;
@@ -1426,6 +1465,7 @@ fn restore_trash_item(
         return Err("Invalid trash key".to_string());
     }
     let base_dir = current_base_dir(&state);
+    let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     let trash_dir = base_dir.join(".flownote").join("trash");
     let md_path = trash_dir.join(format!("{}.md", trash_key));
@@ -1500,6 +1540,7 @@ fn purge_trash_item(state: State<'_, AppState>, trash_key: String) -> Result<(),
         return Err("Invalid trash key".to_string());
     }
     let base_dir = current_base_dir(&state);
+    let _guard = DataLock::acquire(&base_dir)?;
     let trash_dir = base_dir.join(".flownote").join("trash");
     let _ = fs::remove_file(trash_dir.join(format!("{}.md", trash_key)));
     let _ = fs::remove_file(trash_dir.join(format!("{}.json", trash_key)));
@@ -1510,6 +1551,7 @@ fn purge_trash_item(state: State<'_, AppState>, trash_key: String) -> Result<(),
 #[tauri::command]
 fn empty_trash(state: State<'_, AppState>) -> Result<usize, String> {
     let base_dir = current_base_dir(&state);
+    let _guard = DataLock::acquire(&base_dir)?;
     let trash_dir = base_dir.join(".flownote").join("trash");
     let mut removed = 0usize;
     if let Ok(entries) = fs::read_dir(&trash_dir) {
@@ -1551,81 +1593,42 @@ fn copy_dir_files(src: &Path, dst: &Path, ext_filter: Option<&str>) -> usize {
 }
 
 fn create_backup_snapshot(base_dir: &Path, manual: bool) -> Result<Option<BackupInfo>, String> {
+    let _guard=DataLock::acquire(base_dir)?;
     ensure_layout(base_dir)?;
-    let backups_root = base_dir.join(".flownote").join("backups");
-    let folder_name = if manual { utc_ymd_hms() } else { utc_ymd() };
-    let target = backups_root.join(&folder_name);
-
-    if !manual && target.exists() {
-        return Ok(None);
+    let backups_root=base_dir.join(".flownote").join("backups");
+    // Legacy snapshots never count as today's complete snapshot.
+    let folder_name=if manual {format!("{}-{}",utc_ymd_hms(),data_lock::unique_token())}else{format!("{}-complete",utc_ymd())};
+    let target=backups_root.join(&folder_name);
+    if !manual&&target.join("manifest.json").exists(){return Ok(None)}
+    let manifest=data_backup::create(base_dir,&backups_root,&folder_name)?;
+    if !manifest.missing_references.is_empty(){
+        return Err(format!("数据快照已保留，但发现 {} 条缺失附件引用，不能作为完整恢复点。",manifest.missing_references.len()))
     }
-
-    // Skip automatic empty snapshot on brand-new workspace
-    if !manual {
-        let has_daily = fs::read_dir(base_dir.join("daily"))
-            .map(|rd| {
-                rd.flatten()
-                    .any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("md"))
-            })
-            .unwrap_or(false);
-        let has_proj = fs::read_dir(base_dir.join("projects"))
-            .map(|rd| {
-                rd.flatten()
-                    .any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("md"))
-            })
-            .unwrap_or(false);
-        if !has_daily && !has_proj {
-            return Ok(None);
-        }
-    }
-
-    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-    let mut file_count = 0usize;
-    file_count += copy_dir_files(&base_dir.join("daily"), &target.join("daily"), Some("md"));
-    file_count += copy_dir_files(
-        &base_dir.join("projects"),
-        &target.join("projects"),
-        Some("md"),
-    );
-    let meta_dst = target.join(".flownote");
-    let _ = fs::create_dir_all(&meta_dst);
-    for fname in ["footprints.json", "settings.json", "snippets.json", "inspiration-pool.json", "task-runs.json"] {
-        let src_f = base_dir.join(".flownote").join(fname);
-        if src_f.exists() && fs::copy(&src_f, meta_dst.join(fname)).is_ok() {
-            file_count += 1;
-        }
-    }
-
-    // Keep latest 14 snapshots
-    if let Ok(entries) = fs::read_dir(&backups_root) {
-        let mut dirs: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
-        dirs.sort();
-        if dirs.len() > 14 {
-            for old in &dirs[..dirs.len() - 14] {
-                let _ = fs::remove_dir_all(old);
-            }
-        }
-    }
-
-    Ok(Some(BackupInfo {
-        name: folder_name,
-        file_count,
-        path: target.to_string_lossy().to_string(),
-    }))
+    Ok(Some(BackupInfo{name:folder_name,file_count:manifest.files.len(),path:target.to_string_lossy().to_string()}))
 }
 
 #[tauri::command]
-fn create_backup_now(state: State<'_, AppState>) -> Result<BackupInfo, String> {
+async fn restore_latest_complete_backup(state:State<'_,AppState>)->Result<BackupInfo,String>{
+    let base=current_base_dir(&state);
+    let _guard=DataLock::acquire(&base)?;
+    let backups=base.join(".flownote").join("backups");
+    let mut snapshots:Vec<PathBuf>=fs::read_dir(&backups).map_err(|e|e.to_string())?.flatten().map(|e|e.path()).filter(|p|p.join("manifest.json").is_file()&&!p.file_name().unwrap_or_default().to_string_lossy().starts_with('.')).collect();
+    snapshots.sort_by_key(|p|fs::metadata(p.join("manifest.json")).and_then(|m|m.modified()).ok());
+    let snap=snapshots.last().ok_or("没有完整备份，请先创建快照。")?;
+    let parent=base.parent().ok_or("数据目录没有可用的同级目录")?;
+    let destination=parent.join(format!("FlowNote-恢复副本-{}",data_lock::unique_token()));
+    let m=data_backup::restore(&backups,snap,&destination)?;
+    Ok(BackupInfo{name:snap.file_name().unwrap_or_default().to_string_lossy().to_string(),file_count:m.files.len(),path:destination.to_string_lossy().to_string()})
+}
+
+#[tauri::command]
+async fn create_backup_now(state: State<'_, AppState>) -> Result<BackupInfo, String> {
     let base_dir = current_base_dir(&state);
     create_backup_snapshot(&base_dir, true)?.ok_or_else(|| "创建备份失败".to_string())
 }
 
 #[tauri::command]
-fn ensure_daily_backup(state: State<'_, AppState>) -> Result<Option<BackupInfo>, String> {
+async fn ensure_daily_backup(state: State<'_, AppState>) -> Result<Option<BackupInfo>, String> {
     let base_dir = current_base_dir(&state);
     create_backup_snapshot(&base_dir, false)
 }
@@ -1641,7 +1644,7 @@ fn list_backups(state: State<'_, AppState>) -> Result<Vec<BackupInfo>, String> {
         .flatten()
     {
         let path = entry.path();
-        if path.is_dir() {
+        if path.is_dir() && !path.file_name().unwrap_or_default().to_string_lossy().starts_with('.') {
             let name = path
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -1653,6 +1656,7 @@ fn list_backups(state: State<'_, AppState>) -> Result<Vec<BackupInfo>, String> {
                     count += rd.flatten().filter(|e| e.path().is_file()).count();
                 }
             }
+            if let Ok(manifest)=data_backup::read_manifest(&path){count=manifest.files.len();}
             list.push(BackupInfo {
                 name,
                 file_count: count,
@@ -1784,6 +1788,7 @@ fn migrate_data_dir_contents(old_dir: &Path, new_dir: &Path) -> Result<(), Strin
     copy_dir_recursive_safe(&old_dir.join("projects"), &new_dir.join("projects"))?;
     copy_dir_recursive_safe(&old_dir.join("assets"), &new_dir.join("assets"))?;
     copy_dir_recursive_safe(&old_dir.join("fonts"), &new_dir.join("fonts"))?;
+    copy_dir_recursive_safe(&old_dir.join(".flownote/conflicts"), &new_dir.join(".flownote/conflicts"))?;
     copy_dir_recursive_safe(
         &old_dir.join(".flownote").join("trash"),
         &new_dir.join(".flownote").join("trash"),
@@ -1829,6 +1834,8 @@ fn switch_data_dir(
     ensure_layout(&new_dir)?;
 
     if mode == "migrate" {
+        let (a,b)=if old_dir<new_dir{(&old_dir,&new_dir)}else{(&new_dir,&old_dir)};
+        let _a=DataLock::acquire(a)?;let _b=DataLock::acquire(b)?;
         migrate_data_dir_contents(&old_dir, &new_dir)?;
     }
 
@@ -4299,7 +4306,7 @@ fn spawn_edge_dock_settler(app: AppHandle, dock_arc: Arc<Mutex<DockRuntime>>) {
 fn spawn_daily_file_watcher(
     app: AppHandle,
     base_dir: PathBuf,
-    recent_writes: Arc<Mutex<HashMap<String, Instant>>>,
+    _recent_writes: Arc<Mutex<HashMap<String, Instant>>>,
     watcher_gen: Arc<AtomicU64>,
     my_gen: u64,
 ) {
@@ -4314,6 +4321,7 @@ fn spawn_daily_file_watcher(
         let _ = watcher.watch(&daily_dir, RecursiveMode::NonRecursive);
         let _ = watcher.watch(&proj_dir, RecursiveMode::NonRecursive);
         let _ = watcher.watch(&meta_dir, RecursiveMode::NonRecursive);
+        let mut delivered:HashMap<PathBuf,Option<String>>=HashMap::new();
         for res in rx {
             if watcher_gen.load(Ordering::SeqCst) != my_gen {
                 break;
@@ -4336,80 +4344,33 @@ fn spawn_daily_file_watcher(
                         .and_then(|s| s.to_str())
                         .unwrap_or("");
 
-                    // External edit to .flownote/settings.json, snippets.json, inspiration-pool.json, or task-runs.json (e.g. MCP)
-                    if parent_name == ".flownote"
-                        && matches!(file_name, "settings.json" | "snippets.json" | "inspiration-pool.json" | "task-runs.json")
-                    {
-                        let (write_key, event_name) = match file_name {
-                            "settings.json" => ("meta:settings", "flownote://settings-file-changed"),
-                            "snippets.json" => ("meta:snippets", "flownote://snippets-changed"),
-                            "inspiration-pool.json" => ("meta:inspiration", "flownote://inspiration-changed"),
-                            _ => ("meta:task-runs", "flownote://task-runs-changed"),
-                        };
-                        let is_self = recent_writes
-                            .lock()
-                            .ok()
-                            .and_then(|m| m.get(write_key).copied())
-                            .map(|t| t.elapsed() < Duration::from_millis(850))
-                            .unwrap_or(false);
-                        if !is_self && path.exists() {
-                            if let Ok(content) = fs::read_to_string(&path) {
-                                let _ = app.emit(event_name, content);
-                            }
+                    // Suppress duplicate CONTENT, not a time window: another process may
+                    // legitimately write the same document milliseconds after our commit.
+                    let event=if parent_name==".flownote"{
+                        match file_name{
+                            "settings.json"=>Some("flownote://settings-file-changed"),
+                            "snippets.json"=>Some("flownote://snippets-changed"),
+                            "inspiration-pool.json"=>Some("flownote://inspiration-changed"),
+                            "footprints.json"=>Some("flownote://footprints-changed"),
+                            "task-runs.json"=>Some("flownote://task-runs-changed"),
+                            _=>None
                         }
-                        continue;
+                    }else{None};
+                    let stem=path.file_stem().and_then(|s|s.to_str()).unwrap_or("");
+                    let day=parent_name=="daily"&&path.extension().and_then(|s|s.to_str())==Some("md")&&is_valid_date_name(stem);
+                    let project=parent_name=="projects"&&path.extension().and_then(|s|s.to_str())==Some("md")&&is_valid_project_id(stem);
+                    if event.is_none()&&!day&&!project{continue}
+                    let content=match read_optional(&path){Ok(c)=>c,Err(_)=>continue};
+                    if delivered.get(&path)==Some(&content){continue}
+                    delivered.insert(path.clone(),content.clone());
+                    if let Some(ev)=event{if let Some(s)=content{let _=app.emit(ev,s);}continue}
+                    if day{
+                        let _=app.emit("flownote://file-changed",FileChangedPayload{date:stem.to_string(),content:content.unwrap_or_default()});
+                    }else if project{
+                        if let Some(s)=content{let _=app.emit("flownote://project-changed",ProjectChangedPayload{id:stem.to_string(),content:s});}
+                        else{let _=app.emit("flownote://project-deleted",stem.to_string());}
                     }
 
-                    if path.extension().and_then(|s| s.to_str()) != Some("md") {
-                        continue;
-                    }
-                    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                        continue;
-                    };
-
-                    if parent_name == "daily" && is_valid_date_name(stem) {
-                        let key = format!("daily:{}", stem);
-                        let is_self = recent_writes
-                            .lock()
-                            .ok()
-                            .and_then(|m| m.get(&key).copied())
-                            .map(|t| t.elapsed() < Duration::from_millis(850))
-                            .unwrap_or(false);
-                        if is_self {
-                            continue;
-                        }
-                        let content = fs::read_to_string(&path).unwrap_or_default();
-                        let _ = app.emit(
-                            "flownote://file-changed",
-                            FileChangedPayload {
-                                date: stem.to_string(),
-                                content,
-                            },
-                        );
-                    } else if parent_name == "projects" && is_valid_project_id(stem) {
-                        let key = format!("proj:{}", stem);
-                        let is_self = recent_writes
-                            .lock()
-                            .ok()
-                            .and_then(|m| m.get(&key).copied())
-                            .map(|t| t.elapsed() < Duration::from_millis(850))
-                            .unwrap_or(false);
-                        if is_self {
-                            continue;
-                        }
-                        if path.exists() {
-                            let content = fs::read_to_string(&path).unwrap_or_default();
-                            let _ = app.emit(
-                                "flownote://project-changed",
-                                ProjectChangedPayload {
-                                    id: stem.to_string(),
-                                    content,
-                                },
-                            );
-                        } else {
-                            let _ = app.emit("flownote://project-deleted", stem.to_string());
-                        }
-                    }
                 }
             }
         }
@@ -4785,6 +4746,8 @@ pub fn run() {
             read_text_asset,
             load_all_notes,
             save_day_note,
+            read_persistence_document,
+            record_persistence_conflict,
             load_all_projects,
             save_project_file,
             delete_project_file,
@@ -4808,6 +4771,7 @@ pub fn run() {
             purge_trash_item,
             empty_trash,
             create_backup_now,
+            restore_latest_complete_backup,
             ensure_daily_backup,
             list_backups,
             open_backups_dir,

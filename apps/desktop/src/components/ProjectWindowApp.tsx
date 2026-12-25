@@ -208,12 +208,12 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
       setTaskRunLedger(loadedRuns);
     }).then((u) => u && cleanups.push(u));
     listenFootprintsChanges((nextFp) => {
-      if (Date.now() - selfFootprintAtRef.current < 500) return;
+      if (footprintsDirtyRef.current) return;
       footprintsRef.current = nextFp;
       setFootprints(nextFp);
     }).then((u) => u && cleanups.push(u));
     listenTaskRunsChanges((ledger) => {
-      if (Date.now() - selfRunsAtRef.current < 500) return;
+      // The merged committed ledger is authoritative even immediately after another window write.
       setTaskRunLedger(ledger);
     }).then((u) => u && cleanups.push(u));
     listenMaximizeChanged(({ label, maximized }) => {
@@ -222,7 +222,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
     listenProjectChanges(({ id, content }) => {
       const incomingTrimmed = (content || "").replace(/\r\n/g, "\n").trim();
       if (incomingTrimmed === lastSelfContentRef.current[id]) return;
-      if (Date.now() - (selfSavedAtRef.current[id] || 0) < 900) return;
+      if (pendingProjectsRef.current.has(id)) return;
       const extVer = Date.now();
       const parsed = markdownToProject(id, content);
       parsed.lines = parsed.lines.map((l) => ({ ...l, syncVersion: extVer }));

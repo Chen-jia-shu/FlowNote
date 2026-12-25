@@ -1,3 +1,4 @@
+import { attachBase } from "./concurrentMerge";
 import type {
   NoteLine,
   NumberStyle,
@@ -504,7 +505,7 @@ export function markdownToProject(id: string, md: string): ProjectTask {
     }
   }
 
-  return {
+  return attachBase({
     id,
     title,
     kind,
@@ -518,7 +519,7 @@ export function markdownToProject(id: string, md: string): ProjectTask {
     notes,
     rootLineMode,
     rootNumberStyle
-  };
+  }, "project:"+id, md);
 }
 
 function cleanImportedFileName(fileName: string): string {
@@ -555,7 +556,7 @@ export function importMarkdownAsProject(fileName: string, rawMd: string): Projec
 
   // 1. Native Timeflow project Markdown
   if (/<!--\s*project-meta:/.test(raw) || /^##\s+任务大纲\s*$/m.test(raw)) {
-    const parsed = markdownToProject(id, raw);
+    const parsed = attachBase(markdownToProject(id, raw),"project:"+id,null);
     const nowStamp = nowProjectStamp();
     return {
       ...parsed,

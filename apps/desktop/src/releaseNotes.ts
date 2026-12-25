@@ -8,6 +8,12 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.9.7": {
+    version: "2.9.7", date: "2026-12-25", headline: "多窗口与 MCP 写入冲突保护、包含真实附件的增量备份",
+    major: ["同机窗口与新版 MCP 共享跨进程锁；基于旧值与最新版合并，冲突保留恢复副本。","完整备份将真实图片及文件按 SHA-256 去重，核验后恢复到独立目录。"],
+    improvements: ["新版 MCP 的文字、状态和 memo 替换要求旧值对照；追加不增加操作。"],
+    fixes: ["原子替换失败不再截断原文件。"]
+  },
   "2.9.6": {
     version: "2.9.6",
     date: "2026-12-25",

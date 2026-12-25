@@ -229,7 +229,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
     setSnippets(nextItems);
     setCategories(nextCats);
     selfSavedAtRef.current = Date.now();
-    void saveSnippetStore(nextItems, nextCats);
+    void saveSnippetStore(nextItems, nextCats, snippets);
   };
 
   const allTags = useMemo(() => {

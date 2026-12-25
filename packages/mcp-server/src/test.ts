@@ -3291,3 +3291,49 @@ test("B2/C4: stable original, independent copies, scheduler isolation and date-s
     assert.equal(totals.jobSummary.verified,1);
   } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
 });
+
+test("v2.9.7: real competing MCP stdio processes serialize read-modify-write and reject stale field",async()=>{
+  const {Client}=await import("@modelcontextprotocol/sdk/client/index.js");
+  const {StdioClientTransport}=await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const {fileURLToPath}=await import("node:url");
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"flownote-parallel-"));
+  const clients:InstanceType<typeof Client>[]=[];
+  try{
+    fs.mkdirSync(path.join(root,"projects"),{recursive:true});
+    fs.writeFileSync(path.join(root,"projects","p_test.md"),"# Concurrent QA\n<!-- project-meta: created=2026-12-25T12:00 archived=false -->\n\n## 任务大纲\n- [ ] original <!-- id:task_a -->\n");
+    for(let i=0;i<2;i++){
+      const c=new Client({name:"parallel-qa",version:"1"});
+      await c.connect(new StdioClientTransport({command:process.execPath,args:[fileURLToPath(new URL("./index.js",import.meta.url))],env:{...Object.fromEntries(Object.entries(process.env).filter((v):v is [string,string]=>typeof v[1]==="string")),FLOWNOTE_DIR:root,FLOWNOTE_READONLY:"false"}}));
+      clients.push(c);
+    }
+    const appends=await Promise.all(Array.from({length:12},(_,i)=>clients[i%2].callTool({name:"add_project_item",arguments:{project_id_or_title:"p_test",content:"concurrent_record_"+i,item_type:"todo"}})));
+    assert.ok(appends.every(x=>!x.isError));
+    const file=path.join(root,"projects","p_test.md");
+    let raw=fs.readFileSync(file,"utf8");
+    for(let i=0;i<12;i++)assert.ok(raw.includes("concurrent_record_"+i));
+    const first=await clients[0].callTool({name:"update_project_item",arguments:{project_id_or_title:"p_test",line_id:"task_a",expected_text:"original",new_text:"first update"}});
+    assert.ok(!first.isError);
+    const second=await clients[1].callTool({name:"update_project_item",arguments:{project_id_or_title:"p_test",line_id:"task_a",expected_text:"original",new_text:"stale update"}});
+    assert.ok(second.isError);
+    raw=fs.readFileSync(file,"utf8");assert.ok(raw.includes("first update"));assert.ok(!raw.includes("stale update"));
+    const conflicts=fs.readdirSync(path.join(root,".flownote","conflicts"));assert.equal(conflicts.length,1);assert.ok(fs.readFileSync(path.join(root,".flownote","conflicts",conflicts[0]),"utf8").includes("stale update"));
+  }finally{for(const c of clients)await c.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+test("v2.9.7: crashed lock owner can be recovered without deleting the next lock",async()=>{
+ const {withDataLock}=await import("./dataLock.js");
+ const {spawn}=await import("node:child_process");
+ const {pathToFileURL}=await import("node:url");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"flownote-dead-lock-"));
+ let child:ReturnType<typeof spawn>|undefined;
+ try{
+  const moduleUrl=new URL("./dataLock.js",import.meta.url).href;
+  const js="import {withDataLock} from "+JSON.stringify(moduleUrl)+";withDataLock("+JSON.stringify(root)+",()=>{console.log('LOCKED');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,30000);});";
+  child=spawn(process.execPath,["--input-type=module","-e",js],{stdio:["ignore","pipe","pipe"]});
+  await new Promise<void>((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error("child not locked")),6000);child!.stdout!.on("data",b=>{if(String(b).includes("LOCKED")){clearTimeout(timeout);resolve()}});child!.on("error",reject)});
+  const exited=new Promise<void>(resolve=>child!.once("exit",()=>resolve()));child.kill();await exited;
+  withDataLock(root,()=>fs.writeFileSync(path.join(root,"after.txt"),"durable"));
+  assert.equal(fs.readFileSync(path.join(root,"after.txt"),"utf8"),"durable");
+  assert.ok(!fs.existsSync(path.join(root,".flownote",".write-lock")));
+  assert.equal(fs.readdirSync(path.join(root,".flownote")).filter(x=>x.startsWith(".write-lock-abandoned-")).length,1);
+ }finally{child?.kill();fs.rmSync(root,{recursive:true,force:true});}
+});

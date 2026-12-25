@@ -1,3 +1,5 @@
+import { attachRef, baseOf, BaseRef, clean, merge3, MergeConflict } from "./concurrentMerge";
+import { baseline, rememberBaseline, persistGuarded,setPersistenceRoot } from "./persistenceTransactions";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
@@ -18,6 +20,29 @@ import type {
 import type { TextSelectionState } from "./inlineFormat";
 import { parseDayFile, serializeDayFile, getTodayYMD, uid } from "./utils";
 import { markdownToProject, projectToMarkdown } from "./projectUtils";
+
+
+function mergeJson(base:string|null,local:string,remote:string|null):string {
+  if(base===null||remote===null)throw new MergeConflict("document creation/deletion");
+  return JSON.stringify(merge3(JSON.parse(base),JSON.parse(local),JSON.parse(remote)),null,2);
+}
+function mergeDay(base:string|null,local:string,remote:string|null):string{
+  if(base===null||remote===null)throw new MergeConflict("daily creation/deletion");
+  const parse=(v:string)=>clean(parseDayFile(v));
+  const merged=merge3(parse(base),parse(local),parse(remote));
+  return serializeDayFile(merged.lines,merged.dailyNote);
+}
+function mergeProject(id:string,base:string|null,local:string,remote:string|null):string{
+  if(base===null||remote===null)throw new MergeConflict("project creation/deletion");
+  const parse=(v:string)=>{
+    const p=clean(markdownToProject(id,v));
+    // Logs' ids are generated on reading old Markdown; compare the actual persisted fields.
+    return {...p,logs:p.logs.map(l=>({ts:l.ts,text:l.text}))};
+  };
+  const merged=merge3(parse(base),parse(local),parse(remote));
+  return projectToMarkdown(merged);
+}
+export const captureDayBaseline=(id:string)=>baseline("daily",id);
 
 const WEB_PROJECTS_KEY = "flownote_desktop_web_projects_v1";
 
@@ -125,6 +150,7 @@ export async function loadAllDayData(): Promise<{
     const notes: Record<string, NoteLine[]> = {};
     const dailyNotes: Record<string, string> = {};
     for (const [date, md] of Object.entries(rawMap)) {
+      rememberBaseline("daily",date,md);
       const parsed = parseDayFile(md);
       notes[date] = parsed.lines;
       if (parsed.dailyNote) {
@@ -154,11 +180,11 @@ export async function loadAllNotes(): Promise<Record<string, NoteLine[]>> {
 export async function saveDayNote(
   date: string,
   lines: NoteLine[],
-  dailyNote?: string
+  dailyNote?: string, dayBase?:BaseRef
 ): Promise<void> {
   if (isTauriRuntime()) {
     const md = serializeDayFile(lines, dailyNote);
-    await invoke("save_day_note", { date, content: md });
+    await persistGuarded("daily",date,"save_day_note",{date},md,dayBase||baseline("daily",date),mergeDay);
     return;
   }
   try {
@@ -183,8 +209,9 @@ export async function loadSettings(): Promise<AppSettings> {
   if (isTauriRuntime()) {
     try {
       const raw = await invoke<string | null>("load_settings");
+      rememberBaseline("settings","",raw);
       if (raw) {
-        return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+        return attachRef({...DEFAULT_SETTINGS,...JSON.parse(raw)},baseline("settings"));
       }
     } catch {
       // fall through
@@ -202,7 +229,7 @@ export async function loadSettings(): Promise<AppSettings> {
 
 export async function saveSettings(settings: AppSettings): Promise<void> {
   if (isTauriRuntime()) {
-    await invoke("save_settings", { content: JSON.stringify(settings, null, 2) });
+    await persistGuarded("settings","","save_settings",{},JSON.stringify(settings, null, 2),baseOf(settings,"settings:")||baseline("settings"),mergeJson);
     return;
   }
   try {
@@ -215,7 +242,7 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
 export async function getFlowNoteDir(): Promise<string> {
   if (isTauriRuntime()) {
     const dir = await invoke<string>("get_flownote_dir");
-    cachedFlowNoteDir = dir;
+    cachedFlowNoteDir = dir;setPersistenceRoot(dir);
     return dir;
   }
   return "~/Timeflow (Web 预览模式)";
@@ -360,6 +387,7 @@ export async function listenExternalNoteChanges(
 ): Promise<UnlistenFn | null> {
   if (!isTauriRuntime()) return null;
   return listen<{ date: string; content: string }>("flownote://file-changed", (ev) => {
+    rememberBaseline("daily",ev.payload.date,ev.payload.content||null);
     handler(ev.payload);
   });
 }
@@ -444,7 +472,7 @@ export async function listenExternalSettingsFileChange(
     try {
       const parsed = JSON.parse(ev.payload);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        handler(parsed as Partial<AppSettings>);
+        handler(attachRef(parsed as Partial<AppSettings>,rememberBaseline("settings","",ev.payload)));
       }
     } catch {
       // ignore malformed external edit
@@ -522,7 +550,7 @@ export async function loadAllProjects(): Promise<Record<string, ProjectTask>> {
     const rawMap = await invoke<Record<string, string>>("load_all_projects");
     const parsed: Record<string, ProjectTask> = {};
     for (const [id, md] of Object.entries(rawMap)) {
-      parsed[id] = markdownToProject(id, md);
+      parsed[id] = attachRef(markdownToProject(id, md),rememberBaseline("project",id,md));
     }
     return parsed;
   }
@@ -538,7 +566,8 @@ export async function loadAllProjects(): Promise<Record<string, ProjectTask>> {
 export async function saveProject(project: ProjectTask): Promise<void> {
   if (isTauriRuntime()) {
     const md = projectToMarkdown(project);
-    await invoke("save_project_file", { id: project.id, content: md });
+    const ref=baseOf(project,"project:"+project.id)||baseline("project",project.id);
+    await persistGuarded("project",project.id,"save_project_file",{id:project.id},md,ref,(b,l,r)=>mergeProject(project.id,b,l,r));
     return;
   }
   try {
@@ -609,9 +638,10 @@ export async function loadFootprints(): Promise<ProjectFootprintsMap> {
   if (isTauriRuntime()) {
     try {
       const raw = await invoke<string | null>("load_footprints");
+      rememberBaseline("footprints","",raw);
       if (!raw) return {};
       const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === "object" ? (parsed as ProjectFootprintsMap) : {};
+      return attachRef(parsed && typeof parsed === "object" ? (parsed as ProjectFootprintsMap) : {},baseline("footprints"));
     } catch {
       return {};
     }
@@ -630,7 +660,7 @@ export async function saveFootprints(map: ProjectFootprintsMap): Promise<void> {
   const serialized = JSON.stringify(map, null, 2);
   if (isTauriRuntime()) {
     try {
-      await invoke("save_footprints", { content: serialized });
+      await persistGuarded("footprints","","save_footprints",{},serialized,baseOf(map,"footprints:")||baseline("footprints"),mergeJson);
     } catch {
       // ignore non-fatal footprint write error
     }
@@ -651,7 +681,7 @@ export async function listenFootprintsChanges(
     try {
       const parsed = JSON.parse(ev.payload);
       if (parsed && typeof parsed === "object") {
-        handler(parsed as ProjectFootprintsMap, ev.payload);
+        handler(attachRef(parsed as ProjectFootprintsMap,rememberBaseline("footprints","",ev.payload)), ev.payload);
       }
     } catch {
       // ignore
@@ -793,7 +823,7 @@ export async function listenDataDirChanged(
   handler: (nextDir: string) => void
 ): Promise<UnlistenFn | null> {
   if (!isTauriRuntime()) return null;
-  return listen<string>("flownote://data-dir-changed", (ev) => handler(ev.payload));
+  return listen<string>("flownote://data-dir-changed", (ev) => {setPersistenceRoot(ev.payload);handler(ev.payload);});
 }
 
 export async function listTrashItems(): Promise<TrashItem[]> {
@@ -838,6 +868,10 @@ export async function listBackups(): Promise<BackupInfo[]> {
   return invoke<BackupInfo[]>("list_backups");
 }
 
+export async function restoreLatestCompleteBackup():Promise<BackupInfo>{
+  return invoke<BackupInfo>("restore_latest_complete_backup");
+}
+
 export async function openBackupsDir(): Promise<void> {
   if (isTauriRuntime()) {
     await invoke("open_backups_dir");
@@ -848,7 +882,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.9.6";
+  return "2.9.7";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -863,7 +897,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.9.6");
+  const current = await getAppVersion().catch(() => "2.9.7");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");
@@ -1187,6 +1221,7 @@ export async function loadSnippets(): Promise<SnippetItem[]> {
   if (isTauriRuntime()) {
     try {
       const raw = await invoke<string | null>("load_snippets");
+      rememberBaseline("snippets","",raw);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) return parsed;
@@ -1251,7 +1286,7 @@ export async function loadSnippetStore(): Promise<{
   if (isTauriRuntime()) {
     try {
       const raw = await invoke<string | null>("load_snippets");
-      return parseSnippetStorePayload(raw);
+      const data=parseSnippetStorePayload(raw);attachRef(data.items,baseline("snippets"));return data;
     } catch {
       return { items: [], categories: [...DEFAULT_SNIPPET_CATEGORIES] };
     }
@@ -1265,11 +1300,12 @@ export async function loadSnippetStore(): Promise<{
 
 export async function saveSnippetStore(
   items: SnippetItem[],
-  categories: Array<{ label: string; color: string }>
+  categories: Array<{ label: string; color: string }>, previousItems?:SnippetItem[]
 ): Promise<void> {
   const json = JSON.stringify({ schemaVersion: 1, items, categories }, null, 2);
   if (isTauriRuntime()) {
-    await invoke("save_snippets", { content: json });
+    const ref=baseOf(previousItems,"snippets:")||baseOf(items,"snippets:")||baseline("snippets");attachRef(items,ref);
+    await persistGuarded("snippets","","save_snippets",{},json,ref,mergeJson);
     return;
   }
   try {
@@ -1290,7 +1326,7 @@ export async function listenSnippetsChanges(
   if (!isTauriRuntime()) return null;
   return listen<string>("flownote://snippets-changed", (ev) => {
     const data = parseSnippetStorePayload(ev.payload);
-    handler(data.items, data.categories);
+    handler(attachRef(data.items,rememberBaseline("snippets","",ev.payload)), data.categories);
   });
 }
 
@@ -1348,7 +1384,8 @@ export async function loadInspirationPool(): Promise<InspirationItem[]> {
   if (isTauriRuntime()) {
     try {
       const raw = await invoke<string | null>("load_inspiration_pool");
-      return parseInspirationPoolPayload(raw);
+      rememberBaseline("inspiration-pool","",raw);
+      return attachRef(parseInspirationPoolPayload(raw),baseline("inspiration-pool"));
     } catch {
       return [];
     }
@@ -1360,10 +1397,11 @@ export async function loadInspirationPool(): Promise<InspirationItem[]> {
   }
 }
 
-export async function saveInspirationPool(items: InspirationItem[]): Promise<void> {
+export async function saveInspirationPool(items: InspirationItem[],previousItems?:InspirationItem[]): Promise<void> {
   const json = JSON.stringify({ schemaVersion: 1, items }, null, 2);
   if (isTauriRuntime()) {
-    await invoke("save_inspiration_pool", { content: json });
+    const ref=baseOf(previousItems,"inspiration-pool:")||baseOf(items,"inspiration-pool:")||baseline("inspiration-pool");attachRef(items,ref);
+    await persistGuarded("inspiration-pool","","save_inspiration_pool",{},json,ref,mergeJson);
     return;
   }
   try {
@@ -1378,7 +1416,7 @@ export async function listenInspirationChanges(
 ): Promise<UnlistenFn | null> {
   if (!isTauriRuntime()) return null;
   return listen<string>("flownote://inspiration-changed", (ev) => {
-    handler(parseInspirationPoolPayload(ev.payload));
+    handler(attachRef(parseInspirationPoolPayload(ev.payload),rememberBaseline("inspiration-pool","",ev.payload)));
   });
 }
 
@@ -1434,11 +1472,12 @@ export async function loadTaskRuns(): Promise<TaskRunLedger> {
   if (isTauriRuntime()) {
     try {
       const raw = await invoke<string | null>("load_task_runs");
+      rememberBaseline("task-runs","",raw);
       const parsed = raw === null ? empty : JSON.parse(raw);
       if (!parsed?.byLine || typeof parsed.byLine !== "object" || Array.isArray(parsed.byLine)) throw new Error("Invalid task-runs.json");
       taskLedgerReadable = true;
       setLedgerWarning("");
-      return { schemaVersion: 1, byLine: parsed.byLine };
+      return { schemaVersion: 1, byLine: attachRef(parsed.byLine,baseline("task-runs")) };
     } catch (err) {
       taskLedgerReadable = false;
       setLedgerWarning("作业台账无法读取，已暂停写入。请检查 task-runs.json 和备份。");
@@ -1465,7 +1504,7 @@ export async function saveTaskRuns(ledger: TaskRunLedger): Promise<void> {
   if (isTauriRuntime()) {
     if (!taskLedgerReadable) return;
     try {
-      await invoke("save_task_runs", { content: json });
+      await persistGuarded("task-runs","","save_task_runs",{},json,baseOf(ledger.byLine,"task-runs:")||baseline("task-runs"),mergeJson);
       setLedgerWarning("");
     } catch {
       setLedgerWarning("本次作业记录未保存，请检查数据目录是否可写。");
@@ -1487,7 +1526,7 @@ export async function listenTaskRunsChanges(
     try {
       const parsed = JSON.parse(ev.payload);
       if (parsed && typeof parsed === "object" && parsed.byLine) {
-        handler({ schemaVersion: 1, byLine: parsed.byLine });
+        handler({ schemaVersion: 1, byLine: attachRef(parsed.byLine,rememberBaseline("task-runs","",ev.payload)) });
       }
     } catch {
       // ignore

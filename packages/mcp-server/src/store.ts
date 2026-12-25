@@ -1275,12 +1275,20 @@ export class FlowNoteStore {
     return 0;
   }
 
+  private preserveWriteConflict(kind:string,id:string,expected:string,current:string,attempted:string):never{
+    const dest=path.join(this.metaDir,"conflicts","mcp-"+process.pid+"-"+Date.now()+"-"+Math.random().toString(36).slice(2)+".json");
+    fs.mkdirSync(path.dirname(dest),{recursive:true});
+    this.atomicWrite(dest,JSON.stringify({kind,id,expected,current,attempted,reason:"CONCURRENT_FIELD_CHANGE"},null,2));
+    throw new Error("Concurrent field change; original preserved; conflict saved at "+dest+". Read latest before retrying.");
+  }
+
   /** Atomic write: write to temp file in same directory then rename */
   private atomicWrite(filePath: string, content: string): void {
     this.ensureDirs();
     const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmpPath, content, "utf8");
-    fs.renameSync(tmpPath, filePath);
+    const fd = fs.openSync(tmpPath, "wx");
+    try { fs.writeFileSync(fd, content, "utf8"); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    try { fs.renameSync(tmpPath, filePath); } catch (error) { fs.rmSync(tmpPath, {force:true}); throw error; }
   }
 
   public listNoteDates(monthPrefix?: string): Array<{ date: string; lineCount: number; hasDailyNote: boolean }> {
@@ -3479,7 +3487,7 @@ export class FlowNoteStore {
     };
   }
 
-  public updateNoteLine(date: string, lineNumber: number, newContent: string): DailyNote {
+  public updateNoteLine(date: string, lineNumber: number, newContent: string,expectedLine?:string): DailyNote {
     const filePath = this.notePath(date);
     const prevRaw = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
     const { lines, dailyNote } = splitDailyRaw(prevRaw);
@@ -3487,6 +3495,7 @@ export class FlowNoteStore {
     if (idx < 0 || idx >= lines.length) {
       throw new Error(`Line ${lineNumber} out of range (1..${lines.length}) for ${date}.`);
     }
+    if(expectedLine!==undefined && lines[idx]!==expectedLine) this.preserveWriteConflict("daily",date,expectedLine,lines[idx],newContent);
     const nextLines = [...lines];
     nextLines[idx] = newContent;
     const nextRaw = joinDailyRaw(nextLines, dailyNote);
@@ -3902,6 +3911,8 @@ export class FlowNoteStore {
       keyword?: string;
       parentKeyword?: string;
       newText?: string;
+      expectedText?:string;
+      expectedStatus?:"todo"|"doing"|"done";
       status?: "todo" | "doing" | "done";
     }
   ): { id: string; projectTitle: string; lineId: string; lineText: string; unchanged?: boolean } {
@@ -3959,6 +3970,8 @@ export class FlowNoteStore {
       .replace(/\s*<!--[^>]*-->/g, "")
       .trim();
 
+    if(opts.newText!==undefined&&opts.expectedText!==undefined&&opts.expectedText.trim()!==currentBody) this.preserveWriteConflict("project",id,opts.expectedText,currentBody,opts.newText);
+    if(opts.status!==undefined&&opts.expectedStatus!==undefined&&opts.expectedStatus!==prevTodoState) this.preserveWriteConflict("project",id,opts.expectedStatus,prevTodoState,opts.status);
     const nextBody =
       opts.newText !== undefined
         ? opts.newText.replace(/\r?\n/g, " ").trim()
@@ -4579,6 +4592,7 @@ export class FlowNoteStore {
       parentKeyword?: string;
       memo: string;
       mode?: "replace" | "append";
+      expectedMemo?:string;
     }
   ): { id: string; projectTitle: string; lineId: string; memo: string } {
     const incoming = (opts.memo || "").replace(/\r\n/g, "\n").trim();
@@ -4628,6 +4642,7 @@ export class FlowNoteStore {
     const nowIso = this.formatNowIsoMinute(now);
     const createdIso = existingCreatedIso || nowIso;
     const prevFree = existingBodyLines.join("\n").trim();
+    if(mode==="replace"&&opts.expectedMemo!==undefined&&opts.expectedMemo.trim()!==prevFree) this.preserveWriteConflict("memo",id,opts.expectedMemo,prevFree,incoming);
     const finalMemo =
       mode === "replace"
         ? incoming
@@ -4660,6 +4675,7 @@ export class FlowNoteStore {
       keyword?: string;
       memo: string;
       mode?: "replace" | "append";
+      expectedMemo?:string;
     }
   ): { date: string; lineIndex: number; lineId: string; memo: string } {
     const cleanDate = date.trim();
@@ -4743,6 +4759,7 @@ export class FlowNoteStore {
     const nowIso = this.formatNowIsoMinute(now);
     const createdIso = existingCreatedIso || nowIso;
     const prevFree = existingBodyLines.join("\n").trim();
+    if(mode==="replace"&&opts.expectedMemo!==undefined&&opts.expectedMemo.trim()!==prevFree) this.preserveWriteConflict("memo",cleanDate,opts.expectedMemo,prevFree,incoming);
     const finalMemo =
       mode === "replace"
         ? incoming

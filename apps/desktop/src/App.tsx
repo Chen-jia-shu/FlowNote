@@ -1,3 +1,6 @@
+import { serializeDayFile as serializeDayForSync } from "./utils";
+import { captureDayBaseline } from "./storage";
+import type { BaseRef } from "./concurrentMerge";
 import { outlineJobId } from "./taskStatusUtils";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -352,9 +355,10 @@ export default function App() {
   }, []);
 
   const updateInspirationItems = useCallback((next: import("./types").InspirationItem[]) => {
+    const previous=inspirationItemsRef.current;
     inspirationItemsRef.current = next;
     setInspirationItems(next);
-    void saveInspirationPool(next);
+    void saveInspirationPool(next,previous);
   }, []);
   const [isMaximized, setIsMaximized] = useState(false);
   const [winMorphClass, setWinMorphClass] = useState<string>("");
@@ -523,7 +527,7 @@ export default function App() {
   const [hoveredWeeklySpine, setHoveredWeeklySpine] = useState<{ ymd: string; ownerId: string } | null>(null);
 
   const saveTimersRef = useRef<Record<string, number>>({});
-  const pendingDaySavesRef = useRef<Map<string, { lines: NoteLine[]; dailyNote?: string }>>(new Map());
+  const pendingDaySavesRef = useRef<Map<string, { lines: NoteLine[]; dailyNote?: string; base:BaseRef }>>(new Map());
   const projSaveTimersRef = useRef<Record<string, number>>({});
   const pendingProjSavesRef = useRef<Map<string, ProjectTask>>(new Map());
   const projSelfSavedAtRef = useRef<Record<string, number>>({});
@@ -733,12 +737,14 @@ export default function App() {
       await setEdgeAutoFoldEnabled(loadedSettings.edgeAutoFold);
 
       const uRuns = await listenTaskRunsChanges((ledger) => {
-        if (Date.now() - selfRunsAtRef.current < 500) return;
         setTaskRunLedger(ledger);
       });
       if (uRuns) cleanups.push(uRuns);
 
       const uNotes = await listenExternalNoteChanges(({ date, content }) => {
+        if(pendingDaySavesRef.current.has(date))return;
+        const local=serializeDayForSync(notesRef.current[date]||[],dailyNotesRef.current[date]);
+        if(local.trim()===content.trim())return;
         const externalVersion = Date.now();
         const { lines: parsedLines, dailyNote: parsedDailyNote } = parseDayFile(content);
         const parsed = parsedLines.map((l) => ({ ...l, syncVersion: externalVersion }));
@@ -876,10 +882,7 @@ export default function App() {
         ) {
           return;
         }
-        if (footprintSaveTimerRef.current) {
-          window.clearTimeout(footprintSaveTimerRef.current);
-          footprintSaveTimerRef.current = null;
-        }
+        if (pendingFootprintsDirtyRef.current) return;
         footprintsRef.current = incoming;
         setFootprints(incoming);
       });
@@ -888,7 +891,7 @@ export default function App() {
       const uProj = await listenProjectChanges(({ id, content }) => {
         const incomingTrimmed = (content || "").replace(/\r\n/g, "\n").trim();
         if (incomingTrimmed === projLastSelfContentRef.current[id]) return;
-        if (Date.now() - (projSelfSavedAtRef.current[id] || 0) < 900) return;
+        if (pendingProjSavesRef.current.has(id)) return;
         const extVer = Date.now();
         const parsed = markdownToProject(id, content);
         parsed.lines = parsed.lines.map((l) => ({ ...l, syncVersion: extVer }));
@@ -1154,7 +1157,8 @@ export default function App() {
 
   const scheduleDaySave = useCallback((ymd: string, lines: NoteLine[], dailyNoteOverride?: string) => {
     setStatusText("保存中…");
-    pendingDaySavesRef.current.set(ymd, { lines, dailyNote: dailyNoteOverride });
+    const previous=pendingDaySavesRef.current.get(ymd);
+    pendingDaySavesRef.current.set(ymd, { lines, dailyNote: dailyNoteOverride, base:previous?.base||captureDayBaseline(ymd) });
     if (saveTimersRef.current[ymd]) {
       window.clearTimeout(saveTimersRef.current[ymd]);
     }
@@ -1169,7 +1173,7 @@ export default function App() {
           : dailyNoteOverride !== undefined
             ? dailyNoteOverride
             : dailyNotesRef.current[ymd];
-      await saveDayNote(ymd, targetLines, noteMd);
+      await saveDayNote(ymd, targetLines, noteMd,payload?.base);
       setStatusText("已保存");
     }, 240);
   }, []);
@@ -1427,7 +1431,7 @@ export default function App() {
     for (const [ymd, payload] of dayEntries) {
       const noteMd =
         payload.dailyNote !== undefined ? payload.dailyNote : dailyNotesRef.current[ymd];
-      await saveDayNote(ymd, payload.lines, noteMd);
+      await saveDayNote(ymd, payload.lines, noteMd,payload.base);
     }
 
     for (const [pid, tid] of Object.entries(projSaveTimersRef.current)) {
