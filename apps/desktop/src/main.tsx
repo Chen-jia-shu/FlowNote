@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -7,6 +8,9 @@ import { SnippetsWindowApp } from "./components/SnippetsWindowApp";
 import { InspirationWindowApp } from "./components/InspirationWindowApp";
 import "katex/dist/katex.min.css";
 import "./index.css";
+import { installReadingZoom } from "./readingZoom";
+const stopReadingZoom=installReadingZoom();
+if(import.meta.hot)import.meta.hot.dispose(stopReadingZoom);
 
 const params =
   typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();

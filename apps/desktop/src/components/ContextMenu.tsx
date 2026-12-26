@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { hexToRgba } from "../utils";
 
 export interface ContextMenuItem {
@@ -40,15 +41,17 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   useLayoutEffect(() => {
     const el = menuRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const pad = 8;
-    const maxLeft = Math.max(pad, window.innerWidth - rect.width - pad);
-    const maxTop = Math.max(pad, window.innerHeight - rect.height - pad);
-    setPos({
-      left: Math.min(Math.max(pad, x), maxLeft),
-      top: Math.min(Math.max(pad, y), maxTop)
-    });
-  }, [x, y, items.length, confirmingId]);
+    const place=()=>{
+      const rect=el.getBoundingClientRect(),pad=8;
+      const next={left:Math.min(Math.max(pad,x),Math.max(pad,window.innerWidth-rect.width-pad)),
+        top:Math.min(Math.max(pad,y),Math.max(pad,window.innerHeight-rect.height-pad))};
+      setPos(prev=>prev.left===next.left&&prev.top===next.top?prev:next);
+    };
+    place();
+    const observer=new ResizeObserver(place);observer.observe(el);
+    window.addEventListener("resize",place);
+    return()=>{observer.disconnect();window.removeEventListener("resize",place);};
+  }, [x,y,items.length,confirmingId]);
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
@@ -77,7 +80,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const borderColor = bgIsLight ? "rgba(0,0,0,0.14)" : "rgba(255,255,255,0.16)";
   const textColor = bgIsLight ? "#1e2022" : "#eceef0";
 
-  return (
+  return createPortal(
     <div
       ref={menuRef}
       data-context-menu="true"
@@ -88,7 +91,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-[120] min-w-[10.5rem] max-w-[min(16.25rem,calc(100vw-16px))] rounded-xl py-1.5 px-1 font-ui text-[0.71875rem] select-none backdrop-blur-md"
+      className="fixed z-[120] min-w-[min(10.5rem,calc(100vw-16px))] max-w-[min(16.25rem,calc(100vw-16px))] max-h-[calc(100vh-16px)] overflow-y-auto fine-scroll rounded-xl py-1.5 px-1 font-ui text-[0.71875rem] select-none backdrop-blur-md"
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
@@ -198,6 +201,6 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           </button>
         );
       })}
-    </div>
+    </div>,document.body
   );
 };

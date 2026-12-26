@@ -156,7 +156,7 @@ export const SnippetClipboardPanel: React.FC<SnippetClipboardPanelProps> = ({
   };
 
   useEffect(() => {
-    if (!standalone) return;
+    if (!standalone || !isTauriRuntime()) return;
     void getCurrentWindow().setAlwaysOnTop(pinnedPanel).catch(() => {});
     try {
       localStorage.setItem("flownote_snippets_always_on_top_v1", String(pinnedPanel));

@@ -1,4 +1,5 @@
 import { MarkdownSource, type SourceHandle } from "./MarkdownSource";
+import { resolveMarkdownAnchor, revealSearchElement, SEARCH_HIGHLIGHT_MS, type NoteSearchJump } from "../searchNavigation";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   importFileAssetFromPath,
@@ -172,6 +173,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
 ];
 
 interface ProjectNotesEditorProps {
+  searchJump?: NoteSearchJump | null;
   projectId: string;
   projectTitle: string;
   value: string;
@@ -207,7 +209,7 @@ interface ProjectNotesEditorProps {
 const SPLIT_RATIO_STORAGE_KEY = "flownote_notes_split_ratio_v1";
 
 export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
-  projectId,
+  projectId, searchJump,
   projectTitle,
   value,
   onChange: onChangeProp,
@@ -275,6 +277,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
   const syncLockRef = useRef<"editor" | "preview" | null>(null);
+  const searchRevealUntilRef=useRef(0);
   const syncUnlockTimerRef = useRef<number | null>(null);
 
   const [collapsed, setCollapsed] = useState(false);
@@ -310,6 +313,57 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   const modeRef = useRef(mode);
   modeRef.current = mode;
 
+  const searchToken = searchJump?.seq;
+  useEffect(() => {
+    if (!searchJump) return;
+    setCollapsed(false);
+    searchRevealUntilRef.current=performance.now()+1100;
+    const resolved=resolveMarkdownAnchor(valueRef.current,searchJump.anchor);
+    if (!resolved) {searchJump.onMiss?.();return;}
+    let frame=0,timer=0,stopPreview:(()=>void)|undefined,stopSource:(()=>void)|undefined;
+    let previewHighlight:object|undefined;
+    let source:SourceHandle|null=null;
+    const start=performance.now();
+    const poll=()=>{
+      if ((modeRef.current==="preview" || textareaRef.current) && (modeRef.current==="edit" || previewScrollRef.current)) {
+        containerRef.current?.scrollIntoView({block:"center",behavior:"auto"});
+        if(modeRef.current!=="preview"){
+          source=textareaRef.current;
+          source?.revealSearchRange(resolved.line,resolved.from,resolved.to);
+          stopSource=revealSearchElement(()=>source?.element.querySelector<HTMLElement>(".cm-line[data-search-highlight=true]")??null,searchJump.onMiss);
+          timer=window.setTimeout(()=>source?.clearSearchRange(),SEARCH_HIGHLIGHT_MS);
+        }
+        if(modeRef.current!=="edit"){
+          stopPreview=revealSearchElement(()=>Array.from(previewScrollRef.current?.querySelectorAll<HTMLElement>("[data-start-line][data-end-line]")||[]).find(el=>Number(el.dataset.startLine)<=resolved.line&&Number(el.dataset.endLine)>=resolved.line)??null,searchJump.onMiss,el=>{
+            const pv=previewScrollRef.current;if(!pv)return;
+            const start=Number(el.dataset.startLine),end=Number(el.dataset.endLine);
+            const query=searchJump.anchor.raw.slice(resolved.from,resolved.to).toLowerCase();
+            const prefix=valueRef.current.replace(/\r\n?/g,"\n").split("\n").slice(start,resolved.line).join("\n")+"\n"+searchJump.anchor.raw.slice(0,resolved.from);
+            let occurrence=0,scan=0;
+            if(query)while((scan=prefix.toLowerCase().indexOf(query,scan))>=0){occurrence++;scan+=query.length;}
+            const body=el.querySelector(".fn-block-body")||el,walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
+            const nodes:Text[]=[];let n:Node|null;while((n=walker.nextNode()))nodes.push(n as Text);
+            const rendered=nodes.map(x=>x.data).join("").toLowerCase();
+            let index=-1;for(let i=0;i<=occurrence;i++){index=rendered.indexOf(query,index+1);if(index<0)break;}
+            let rect:DOMRect|null=null;
+            if(query&&index>=0){
+              const range=document.createRange();let offset=0,fromSet=false;
+              for(const node of nodes){const next=offset+node.length;if(!fromSet&&index<next){range.setStart(node,index-offset);fromSet=true;}
+                if(fromSet&&index+query.length<=next){range.setEnd(node,index+query.length-offset);rect=range.getBoundingClientRect();break;} offset=next;}
+              const css=CSS as unknown as {highlights?:Map<string,object>}, H=(window as unknown as {Highlight?:new(r:Range)=>object}).Highlight;
+              if(rect&&H&&css.highlights){previewHighlight=new H(range);css.highlights.set("fn-search-preview-text",previewHighlight);}
+            }
+            const viewport=pv.getBoundingClientRect(),blockRect=el.getBoundingClientRect();
+            const y=rect?.top??(blockRect.top+blockRect.height*(resolved.line-start+.5)/Math.max(1,end-start+1));
+            pv.scrollTop+=y-viewport.top-viewport.height/2;
+          });
+        }
+      } else if(performance.now()-start<2200)frame=requestAnimationFrame(poll);
+      else searchJump.onMiss?.();
+    };
+    frame=requestAnimationFrame(poll);
+    return()=>{cancelAnimationFrame(frame);window.clearTimeout(timer);stopPreview?.();stopSource?.();source?.clearSearchRange();const highlights=(CSS as unknown as {highlights?:Map<string,object>}).highlights;if(previewHighlight&&highlights?.get("fn-search-preview-text")===previewHighlight)highlights.delete("fn-search-preview-text");};
+  }, [searchToken,projectId,mode]);
   const flashDropNotice = useCallback((text: string, isError = false) => {
     setDropNotice({ text, isError });
     if (dropNoticeTimerRef.current !== null) window.clearTimeout(dropNoticeTimerRef.current);
@@ -422,7 +476,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
 
   const alignPreviewToSourceLine = useCallback(
     (sourceLine: number) => {
-      if (modeRef.current !== "split") return;
+      if (modeRef.current !== "split" || performance.now()<searchRevealUntilRef.current) return;
       const ta = textareaRef.current;
       const pv = previewScrollRef.current;
       if (!ta || !pv) return;
@@ -482,7 +536,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   const handleEditorScroll = useCallback(
     (ta: SourceHandle) => {
       setEditorScrollTop(ta.scrollTop);
-      if (mode !== "split" || syncLockRef.current === "preview") return;
+      if (mode !== "split" || syncLockRef.current === "preview" || performance.now()<searchRevealUntilRef.current) return;
       const pv = previewScrollRef.current;
       if (!pv) return;
       const { anchors } = buildSplitAnchorData(ta, pv);
@@ -503,7 +557,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
 
   const handlePreviewScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {
-      if (mode !== "split" || syncLockRef.current === "editor") return;
+      if (mode !== "split" || syncLockRef.current === "editor" || performance.now()<searchRevealUntilRef.current) return;
       const pv = e.currentTarget;
       const ta = textareaRef.current;
       if (!ta) return;
@@ -1288,7 +1342,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
           )}
         </button>
 
-        <div className="flex items-center flex-wrap gap-1 shrink-0">
+        <div className="fn-note-actions flex items-center flex-wrap gap-1 min-w-0 max-w-full">
           {!isCollapsed && (
             <UndoRedoToolbar
               canUndo={undoMgrRef.current!.canUndo(noteScope)}
@@ -1649,6 +1703,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
           {/* Resizable Split / Edit / Live-Editable Preview Body */}
           <div
             ref={splitBodyRef}
+            data-reading-region="note"
             className="relative flex flex-1 min-h-0"
           >
             {mode !== "preview" && (

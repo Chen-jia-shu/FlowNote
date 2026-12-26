@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { NoteSearchJump } from "../searchNavigation";
 import { createPortal } from "react-dom";
 import type {
   LineMemoLogEntry,
@@ -1019,6 +1020,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
 };
 
 interface LineMemoFocusModalProps {
+  searchJump?: NoteSearchJump;
   line: NoteLine;
   ownerLabel: string;
   breadcrumbs?: string[];
@@ -1042,7 +1044,7 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
   ownerLabel,
   breadcrumbs = [],
   contentStyle,
-  initialLogId,
+  initialLogId, searchJump,
   flowNoteDir,
   accentColor,
   bgIsLight,
@@ -1374,6 +1376,7 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
         <div className="p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
           <ProjectNotesEditor
             projectId={`memo_${line.id}_${activeLog?.id || "free"}`}
+            searchJump={timelineFocusMode==="tab" && (!isTimeline || activeLog?.id===initialLogId) ? searchJump : null}
             projectTitle={lineTitle}
             value={editorValue}
             onChange={handleEditorChange}

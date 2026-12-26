@@ -308,7 +308,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
   return (
     <aside
-      data-fn-sidebar="true"
+      data-fn-sidebar="true" data-reading-region="nav"
       className="fn-sidebar-pane shrink-0 flex flex-col justify-between px-2 py-2 select-none font-ui h-full overflow-hidden"
       style={{ color: tokens.text, width: `var(--fn-sidebar-w, ${resolvedWidthPx}px)` }}
     >
@@ -321,9 +321,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             className={`w-full flex items-center justify-between ${itemPadClass} rounded-lg cursor-pointer transition-colors hover:bg-current/5`}
             style={navItemStyle(activePageTab === "weekly")}
           >
-            <span className="flex items-center gap-2">
+            <span className="flex items-center gap-2 min-w-0">
               <span className="opacity-80">◎</span>
-              <span>Time Flow</span>
+              <span className="fn-nav-reading-text truncate">Time Flow</span>
             </span>
             <span className="text-[0.65625rem] tabular-nums opacity-70">今天</span>
           </button>
@@ -334,9 +334,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             className={`w-full flex items-center justify-between ${itemPadClass} rounded-lg cursor-pointer transition-colors hover:bg-current/5`}
             style={navItemStyle(activePageTab === "daily-notes")}
           >
-            <span className="flex items-center gap-2">
+            <span className="flex items-center gap-2 min-w-0">
               <span className="opacity-80">✎</span>
-              <span>每日笔记</span>
+              <span className="fn-nav-reading-text truncate">每日笔记</span>
             </span>
             <span className="text-[0.65625rem] tabular-nums opacity-60">{shortMD(todayYMD)}</span>
           </button>
@@ -347,9 +347,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             className={`w-full flex items-center justify-between ${itemPadClass} rounded-lg cursor-pointer transition-colors hover:bg-current/5`}
             style={navItemStyle(activePageTab === "timeline")}
           >
-            <span className="flex items-center gap-2">
+            <span className="flex items-center gap-2 min-w-0">
               <span className="opacity-80">▤</span>
-              <span>时间线总览</span>
+              <span className="fn-nav-reading-text truncate">时间线总览</span>
             </span>
           </button>
 
@@ -364,9 +364,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               style={navItemStyle(false)}
               title="一键生成周期周报（支持本地智能整理与 AI 智能整理）"
             >
-              <span className="flex items-center gap-2">
+              <span className="flex items-center gap-2 min-w-0">
                 <span className="opacity-80">✦</span>
-                <span>周期周报</span>
+                <span className="fn-nav-reading-text truncate">周期周报</span>
               </span>
               <span className="text-[0.625rem] opacity-60">整理</span>
             </button>
@@ -529,7 +529,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         style={{ backgroundColor: stripeColor }}
                       />
                     )}
-                    <span className="truncate flex-1">{proj.title || "未命名"}</span>
+                    <span className="fn-nav-reading-text truncate min-w-0 flex-1">{proj.title || "未命名"}</span>
                     {stats.totalTodos > 0 && (
                       <span className="text-[0.625rem] tabular-nums opacity-65 shrink-0">
                         {stats.doneCount}/{stats.totalTodos}
@@ -628,7 +628,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                         {dot && (
                                           <span className="w-[3px] h-3 rounded-full shrink-0" style={{ backgroundColor: dot, opacity: 0.85 }} />
                                         )}
-                                        <span className="truncate">{child.title || "未命名"}</span>
+                                        <span className="fn-nav-reading-text truncate min-w-0">{child.title || "未命名"}</span>
                                       </span>
                                       {cStats.totalTodos > 0 && (
                                         <span className="text-[0.625rem] tabular-nums opacity-70 shrink-0">
@@ -670,7 +670,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         className="px-2 py-1 rounded-md text-[0.6875rem] truncate cursor-pointer hover:bg-current/5 opacity-65"
                         style={activePageTab === p.id ? navItemStyle(true) : { color: tokens.muted }}
                       >
-                        {p.title}
+                        <span className="fn-nav-reading-text truncate block">{p.title}</span>
                       </div>
                     ))}
                   </div>

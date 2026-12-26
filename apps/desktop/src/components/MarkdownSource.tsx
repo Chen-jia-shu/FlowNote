@@ -1,6 +1,6 @@
 import "./markdownSource.css";
 import React, { useLayoutEffect, useRef } from "react";
-import { EditorState, StateField, Text } from "@codemirror/state";
+import { EditorState, StateField, StateEffect, Text } from "@codemirror/state";
 import { EditorView, Decoration, WidgetType, placeholder, keymap, type DecorationSet } from "@codemirror/view";
 import { history, historyKeymap, defaultKeymap } from "@codemirror/commands";
 import { resolveAssetUrl } from "../storage";
@@ -72,6 +72,8 @@ export interface SourceHandle {
   readonly element: HTMLElement;
   readonly focused: boolean;
   lineTop(index: number): number;
+  revealSearchRange(line: number, from: number, to: number): void;
+  clearSearchRange(): void;
 }
 interface Props {
   value: string; className: string; placeholder: string; dir?: string;
@@ -94,10 +96,27 @@ export function MarkdownSource(props: Props) {
       update: (previous, tr) => tr.docChanged ? media(tr.newDoc, props.dir) : previous,
       provide: field => EditorView.decorations.from(field)
     });
+    const setSearchRange=StateEffect.define<{line:number;from:number;to:number}|null>();
+    const searchDecorations=StateField.define<DecorationSet>({
+      create:()=>Decoration.none,
+      update(previous,tr){
+        if(tr.docChanged)return Decoration.none;
+        for(const e of tr.effects)if(e.is(setSearchRange)){
+          if(!e.value)return Decoration.none;
+          const l=tr.newDoc.line(Math.max(1,Math.min(tr.newDoc.lines,e.value.line+1)));
+          const from=Math.min(l.to,l.from+e.value.from),to=Math.min(l.to,l.from+e.value.to);
+          const ranges=[Decoration.line({attributes:{"data-search-highlight":"true"}}).range(l.from)];
+          if(to>from)ranges.push(Decoration.mark({class:"fn-search-match"}).range(from,to));
+          return Decoration.set(ranges,true);
+        }
+        return previous;
+      },
+      provide:f=>EditorView.decorations.from(f)
+    });
     const view = new EditorView({
       parent: container.current!,
       state: EditorState.create({doc: props.value, extensions: [
-        decorations, EditorView.lineWrapping, history(), placeholder(props.placeholder),
+        decorations, searchDecorations, EditorView.lineWrapping, history(), placeholder(props.placeholder),
         EditorView.contentAttributes.of({"data-notes-textarea":"true", "aria-label":"笔记 Markdown 源码", spellcheck:"false"}),
         EditorView.domEventHandlers({
           keydown(event) { latest.current.onKeyDown(event); return event.defaultPrevented; },
@@ -124,6 +143,8 @@ export function MarkdownSource(props: Props) {
       ]})
     });
     viewRef.current = view;
+    const onReadingScale=(e:Event)=>{if((e as CustomEvent).detail?.region==="note")view.requestMeasure();};
+    document.addEventListener("flownote:reading-scale",onReadingScale);
     props.handle.current = {
       get value() { return view.state.doc.toString(); },
       get selectionStart() { return view.state.selection.main.from; },
@@ -139,12 +160,17 @@ export function MarkdownSource(props: Props) {
       set scrollTop(v) { view.scrollDOM.scrollTop = v; },
       get scrollHeight() { return view.scrollDOM.scrollHeight; },
       get clientHeight() { return view.scrollDOM.clientHeight; },
+      revealSearchRange(line, from, to) {
+        const l=view.state.doc.line(Math.max(1,Math.min(view.state.doc.lines,line+1)));
+        view.dispatch({effects:[setSearchRange.of({line,from,to}),EditorView.scrollIntoView(l.from,{y:"center"})]});
+      },
+      clearSearchRange() { if(!disposed)view.dispatch({effects:setSearchRange.of(null)}); },
       lineTop(index) {
         if (index >= view.state.doc.lines) return view.contentHeight;
         return view.lineBlockAt(view.state.doc.line(Math.max(1,index + 1)).from).top + view.documentPadding.top;
       }
     };
-    return () => { disposed = true; view.destroy(); props.handle.current = null; viewRef.current = null; };
+    return () => { disposed = true; document.removeEventListener("flownote:reading-scale",onReadingScale); view.destroy(); props.handle.current = null; viewRef.current = null; };
   }, [props.dir, props.handle]);
   useLayoutEffect(() => {
     const view = viewRef.current;

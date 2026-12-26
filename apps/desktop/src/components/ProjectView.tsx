@@ -1,4 +1,5 @@
 import { readLedgerWarning } from "../storage";
+import { ancestorIds, revealSearchElement, type SearchJump, type NoteSearchJump } from "../searchNavigation";
 import { currentEvidence, jobMismatch, outlineJobId, excludedNumber } from "../taskStatusUtils";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -189,6 +190,9 @@ interface ProjectViewProps {
   onUpdateCollapsedParents?: (projectId: string, map: Record<string, boolean>) => void;
   onSaveSnippet?: (text: string) => void;
   jumpTargetSignal?: { lineId?: string; focusNotes?: boolean; seq: number } | null;
+  searchJump?: SearchJump | null;
+  onSearchMiss?: () => void;
+  searchDrawerOpen?: boolean;
 }
 
 export const ProjectView: React.FC<ProjectViewProps> = ({
@@ -224,7 +228,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onSplitRatioChange,
   onUpdateCollapsedParents,
   onSaveSnippet,
-  jumpTargetSignal
+  jumpTargetSignal, searchJump, onSearchMiss, searchDrawerOpen
 }) => {
   const [showMatrix, setShowMatrix] = useState(false);
   const [showTopicColors, setShowTopicColors] = useState(false);
@@ -299,7 +303,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const lastSelectAnchorRef = useRef<string | null>(null);
   const [expandedMemoIds, setExpandedMemoIds] = useState<Record<string, boolean>>({});
   const [activePopoverMemoId, setActivePopoverMemoId] = useState<string | null>(null);
-  const [focusMemoTarget, setFocusMemoTarget] = useState<{ lineId: string; logId?: string } | null>(null);
+  const [focusMemoTarget, setFocusMemoTarget] = useState<{ lineId: string; logId?: string; search?: NoteSearchJump } | null>(null);
   const [memoDirectMenuOpen, setMemoDirectMenuOpen] = useState(false);
   const [memoAiMenuOpen, setMemoAiMenuOpen] = useState(false);
   const [memoAiWriteMode, setMemoAiWriteMode] = useState<MemoAiWriteMode>("merge");
@@ -661,6 +665,28 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     }, 1700);
     return () => window.clearTimeout(timer);
   }, [jumpTargetSignal]);
+
+  useEffect(() => {if(searchDrawerOpen){setFocusMemoTarget(null);setActivePopoverMemoId(null);}},[searchDrawerOpen]);
+  useEffect(() => {
+    if (!searchJump) return;
+    const h=searchJump.hit;
+    setFocusMemoTarget(null);
+    setNotesFocusMode(false);
+    if(h.kind==="project-note")return;
+    if(h.kind==="project-log"){
+      setLogsExpanded(true);
+      return revealSearchElement(()=>document.querySelector<HTMLElement>('[data-search-log-id="'+CSS.escape(h.logId||"")+'"]'),onSearchMiss);
+    }
+    if(h.kind==="project-title")return revealSearchElement(()=>document.querySelector<HTMLElement>("[data-search-project-title]"),onSearchMiss);
+    if(!h.lineId)return;
+    const ids=ancestorIds(projectRef.current.lines,h.lineId);
+    setCollapsedParents(prev=>{const next={...prev};ids.forEach(id=>delete next[id]);collapsedRef.current=next;return next;});
+    return revealSearchElement(
+      ()=>document.querySelector<HTMLElement>('[data-outline-row-id="'+CSS.escape(h.lineId||"")+'"]'),
+      onSearchMiss,
+      ()=>{if(h.kind==="project-memo"&&h.anchor&&h.lineId)setFocusMemoTarget({lineId:h.lineId,logId:h.logId,search:{anchor:h.anchor,seq:searchJump.seq,onMiss:onSearchMiss}});}
+    );
+  }, [searchJump,onSearchMiss]);
 
   const effectiveToday = todayYMD || getTodayYMD();
   const effectiveWeekDates = useMemo(
@@ -2322,7 +2348,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             )}
             <input
               type="text"
-              value={project.title}
+              data-search-project-title="true" value={project.title}
               onChange={(e) => {
                 const nextTitle = e.target.value;
                 const stamp = nowProjectStamp();
@@ -3117,7 +3143,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               setHoveredRowId(null);
               setHoveredSpineOwnerId(null);
             }}
-            data-outline-list={`proj:${project.id}`}
+            data-outline-list={`proj:${project.id}`} data-reading-region="outline"
           >
             {project.lines.map((line, idx) => {
               const isBeingDragged = draggedSliceSet.has(line.id);
@@ -3588,7 +3614,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           if (!hasCopyable && !canOutdent && !canIndent && !canAddSubtask && !onRecordTaskRun) return null;
                           return (
                             <span
-                              className={`inline-flex items-center gap-1 transition-opacity font-ui select-none cursor-default ${
+                              className={`fn-row-tools inline-flex flex-wrap max-w-full min-w-0 items-center gap-1 transition-opacity font-ui select-none cursor-default ${
                                 isJustCopied || isStatusOpen
                                   ? "opacity-100"
                                   : "opacity-0 group-hover/line:opacity-100"
@@ -4550,6 +4576,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 {project.logs.map((entry) => (
                   <div
                     key={entry.id}
+                    data-search-log-id={entry.id}
                     className="group/log flex items-start gap-2 text-xs py-0.5 leading-snug"
                   >
                     <span className="font-mono-code text-[0.65625rem] opacity-55 shrink-0 pt-[1px]">
@@ -4596,6 +4623,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         )}
         <ProjectNotesEditor
           projectId={project.id}
+          searchJump={searchJump?.hit.kind==="project-note" && searchJump.hit.anchor ? {anchor:searchJump.hit.anchor,seq:searchJump.seq,onMiss:onSearchMiss} : null}
           projectTitle={project.title}
           titleLabel={isTopic ? "课题笔记（课题说明 · 长任务汇总）" : undefined}
           placeholder={
@@ -4993,7 +5021,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             line={targetLine}
             ownerLabel={project.title}
             breadcrumbs={buildOutlineBreadcrumb(project.lines, targetIdx)}
-            contentStyle={memoContentStyle}
+            key={focusMemoTarget.search?.seq ?? focusMemoTarget.lineId}
+            contentStyle={focusMemoTarget.search ? (focusMemoTarget.logId?"timeline":"freeform") : memoContentStyle}
+            searchJump={focusMemoTarget.search}
             initialLogId={focusMemoTarget.logId}
             flowNoteDir={flowNoteDir}
             accentColor={settings.headerColor}

@@ -55,7 +55,10 @@ const DAILY_AI_MODES: Array<{
   }
 ];
 
+import type { NoteSearchJump } from "../searchNavigation";
+
 interface DailyNotesViewProps {
+  searchJump?: NoteSearchJump | null;
   selectedYmd: string;
   todayYMD: string;
   notes: Record<string, NoteLine[]>;
@@ -83,7 +86,7 @@ function shiftDate(ymd: string, deltaDays: number): string {
 }
 
 export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
-  selectedYmd,
+  selectedYmd, searchJump,
   todayYMD,
   notes,
   dailyNotes,
@@ -1022,6 +1025,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
       <div className="flex-1 flex flex-col min-h-0">
         <ProjectNotesEditor
           projectId={`daily-${selectedYmd}`}
+          searchJump={searchJump}
           projectTitle={`${selectedYmd} 每日笔记`}
           titleLabel={`${shortMD(selectedYmd)} 每日随记${isShowingAutoDraft ? "（自动提炼草稿 · 编辑即保存）" : "（Markdown · 提示框 · 公式 · 代码 · 贴图）"}`}
           placeholder={`记录 ${shortMD(selectedYmd)} 的深度思考、实验现象、报错排查或文献摘录…\n\n小提示：\n• 有待办活动的日期会自动展示可编辑草稿（不修改原文件时间，编辑后保存）\n• 点击上方「↻ 重新提炼」可切换非机械表达并支持「↶ 一键还原」\n• 输入 / 呼出快捷插入菜单（提示框 / 代码块 / 公式 / 表格 / 时间戳）`}

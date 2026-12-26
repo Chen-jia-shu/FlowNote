@@ -186,12 +186,12 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                     type="button"
                     onClick={() => onToggleProjectGroupCollapse(g.projectId)}
                     title={isGroupFolded ? "点击展开该长任务当日详细推进" : "收起为简明摘要"}
-                    className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer hover:opacity-90 text-left"
+                    className="fn-footprint-title flex flex-wrap items-center gap-1.5 min-w-0 flex-1 cursor-pointer hover:opacity-90 text-left"
                   >
                     <span className="w-3 text-center opacity-60 text-[0.65625rem] shrink-0">
                       {isGroupFolded ? "▸" : "▾"}
                     </span>
-                    <span className="font-semibold truncate shrink-0 max-w-[44%]">{g.projectTitle}</span>
+                    <span className="font-semibold truncate min-w-0 max-w-[44%]">{g.projectTitle}</span>
                     <span className="text-[0.625rem] px-1.5 py-0.2 rounded bg-current/10 opacity-75 tabular-nums shrink-0">
                       {g.percent}%
                     </span>
@@ -378,7 +378,7 @@ export const DailyProjectFootprintCard: React.FC<DailyProjectFootprintCardProps>
                                     ? `当时记录：「${row.text}」 · 当前已改为：「${fp.currentLeafText}」（点击定位原行）`
                                     : `点击定位到「${g.projectTitle}」中的原任务行`
                                 }
-                                className={`text-left min-w-0 text-[0.93em] leading-[1.52] cursor-pointer hover:underline decoration-current/30 underline-offset-2 break-words ${
+                                className={`fn-outline-reading-text text-left min-w-0 text-[0.93em] leading-[1.52] cursor-pointer hover:underline decoration-current/30 underline-offset-2 break-words ${
                                   isNumbered ? "font-semibold" : info?.hasSubtasks && depth === 0 ? "font-medium" : ""
                                 }`}
                               >

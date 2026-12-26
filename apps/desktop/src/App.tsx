@@ -1,4 +1,5 @@
 import { readCommittedProject } from "./storage";
+import { ancestorIds, buildSearchHits, validateSearchHit, searchLocationParts, previewSearchText, revealSearchElement, type SearchHit, type SearchJump, type NoteSearchJump } from "./searchNavigation";
 import { serializeDayFile as serializeDayForSync } from "./utils";
 import { captureDayBaseline } from "./storage";
 import type { BaseRef } from "./concurrentMerge";
@@ -415,6 +416,16 @@ export default function App() {
   const [geoOpenTick, setGeoOpenTick] = useState(0);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchJump, setSearchJump] = useState<SearchJump | null>(null);
+  const searchSeq = useRef(0);
+  const [searchNotice, setSearchNotice] = useState<string | null>(null);
+  const searchNoticeTimer = useRef<number | undefined>(undefined);
+  const onSearchMiss = useCallback(() => {
+    setSearchNotice("这条内容已变化或暂时无法定位，请重新搜索。");
+    window.clearTimeout(searchNoticeTimer.current);
+    searchNoticeTimer.current = window.setTimeout(() => setSearchNotice(null), 4800);
+  }, []);
+  useEffect(() => () => window.clearTimeout(searchNoticeTimer.current), []);
   const [showExport, setShowExport] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
@@ -484,7 +495,9 @@ export default function App() {
     ymd: string;
     lineId: string;
     logId?: string;
+    search?: NoteSearchJump;
   } | null>(null);
+  useEffect(() => {if(showSearch){setWeeklyFocusMemo(null);setWeeklyActivePopoverKey(null);}},[showSearch]);
   const weeklyMemoOpenMode =
     settings.memoWeekForcePopover !== false ? "popover" : settings.memoOpenMode ?? "inline";
   const memoCollapsedStyle = settings.memoCollapsedStyle ?? "badge";
@@ -2402,8 +2415,8 @@ export default function App() {
     }
   };
 
-  const jumpToDate = (ymd: string) => {
-    if (ymd !== todayYMD) {
+  const jumpToDate = (ymd: string, preciseSearch = false) => {
+    if (preciseSearch ? activePageTab !== "weekly" : ymd !== todayYMD) {
       didAutoScrollTodayRef.current = true;
     }
     const target = parseYMD(ymd);
@@ -2428,11 +2441,11 @@ export default function App() {
     setCollapsedWeekBlocks((prev) => (prev[offset] ? { ...prev, [offset]: false } : prev));
     setActiveDay(ymd);
     setPopover(null);
-    setFlashedDay(ymd);
-    window.setTimeout(() => {
-      scrollDayFlushTop(ymd, true);
-    }, 45);
-    window.setTimeout(() => setFlashedDay(null), 1400);
+    if (!preciseSearch) {
+      setFlashedDay(ymd);
+      window.setTimeout(() => scrollDayFlushTop(ymd, true), 45);
+      window.setTimeout(() => setFlashedDay(null), 1400);
+    }
   };
 
   // --- IME-Safe Line Callbacks ---
@@ -3151,52 +3164,54 @@ export default function App() {
     carryOverDaysToToday(g.days);
   };
 
-  const searchHits = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    const hits: Array<{ ymd: string; txt: string; projectId?: string; dailyNoteYmd?: string }> = [];
-    Object.values(projects).forEach((proj) => {
-      proj.lines.forEach((l) => {
-        const txt = stripHtml(l.html);
-        if (txt.toLowerCase().includes(q)) {
-          hits.push({ ymd: `长任务 · ${proj.title}`, txt, projectId: proj.id });
-        }
-      });
-      proj.logs.forEach((entry) => {
-        if (entry.text.toLowerCase().includes(q)) {
-          hits.push({ ymd: `手记 · ${proj.title}`, txt: `[${entry.ts}] ${entry.text}`, projectId: proj.id });
-        }
-      });
-      if (proj.notes) {
-        for (const rawLn of proj.notes.split("\n")) {
-          const clean = rawLn.trim();
-          if (clean && clean.toLowerCase().includes(q)) {
-            hits.push({ ymd: `笔记 · ${proj.title}`, txt: clean.slice(0, 80), projectId: proj.id });
-          }
-        }
-      }
-    });
-    Object.entries(dailyNotes)
-      .sort(([a], [b]) => b.localeCompare(a))
-      .forEach(([ymd, md]) => {
-        if (!md) return;
-        for (const rawLn of md.split("\n")) {
-          const clean = rawLn.trim();
-          if (clean && clean.toLowerCase().includes(q)) {
-            hits.push({ ymd: `每日笔记 · ${ymd}`, txt: clean.slice(0, 80), dailyNoteYmd: ymd });
-          }
-        }
-      });
-    Object.entries(notes)
-      .sort(([a], [b]) => b.localeCompare(a))
-      .forEach(([ymd, lines]) => {
-        lines.forEach((l) => {
-          const txt = stripHtml(l.html);
-          if (txt.toLowerCase().includes(q)) hits.push({ ymd, txt });
-        });
-      });
-    return hits;
-  }, [notes, dailyNotes, projects, searchQuery]);
+  const searchHits = useMemo(() => buildSearchHits(projects, notes, dailyNotes, searchQuery), [projects, notes, dailyNotes, searchQuery]);
+  const openSearchHit = (hit: SearchHit) => {
+    setShowSearch(false);
+    setSearchQuery("");
+    setSearchNotice(null);
+    if (!validateSearchHit(hit, projects, notes, dailyNotes)) { onSearchMiss(); return; }
+    setWeeklyFocusMemo(null);
+    setProjectJumpSignal(null);
+    const seq = ++searchSeq.current;
+    setSearchJump({hit, seq});
+    if (hit.kind.startsWith("project-")) {
+      setActivePageTab(hit.ownerId);
+      return;
+    }
+    if (hit.kind === "daily-note") {
+      setSelectedDailyNoteYmd(hit.ownerId);
+      setActivePageTab("daily-notes");
+      return;
+    }
+    const ymd=hit.ownerId;
+    setActivePageTab("weekly");
+    jumpToDate(ymd, true);
+    // Expand a day in the UI without writing an outline/task change.
+    if (settingsRef.current.collapsedDays?.[ymd]) {
+      const nextMap={...settingsRef.current.collapsedDays};delete nextMap[ymd];
+      updateSettings({collapsedDays:nextMap});
+    }
+    const parentKeys=ancestorIds(notes[ymd]||[],hit.lineId||"").map(id=>ymd+":"+id);
+    setCollapsedParents(prev=>{const next={...prev};parentKeys.forEach(key=>delete next[key]);return next;});
+  };
+  useEffect(() => {
+    const j=searchJump;
+    if (!j) return;
+    const expected=j.hit.kind.startsWith("project-")?j.hit.ownerId:j.hit.kind==="daily-note"?"daily-notes":"weekly";
+    if (activePageTab!==expected) {setSearchJump(null);return;}
+    const timer=window.setTimeout(()=>setSearchJump(cur=>cur?.seq===j.seq?null:cur), 6500);
+    return ()=>window.clearTimeout(timer);
+  }, [searchJump, activePageTab]);
+  useEffect(() => {
+    const j=searchJump;
+    if (!j || activePageTab!=="weekly" || !["daily-line","daily-memo"].includes(j.hit.kind)) return;
+    const h=j.hit;
+    return revealSearchElement(
+      ()=>mainScrollRef.current?.querySelector<HTMLElement>('[data-outline-row-key="'+CSS.escape(h.ownerId+":"+h.lineId)+'"]')??null,
+      onSearchMiss,
+      ()=>{if(h.kind==="daily-memo"&&h.anchor&&h.lineId)setWeeklyFocusMemo({ymd:h.ownerId,lineId:h.lineId,logId:h.logId,search:{anchor:h.anchor,seq:j.seq,onMiss:onSearchMiss}});}
+    );
+  }, [searchJump,activePageTab,onSearchMiss]);
 
   // 20-second ticker for meeting reminders & upcoming strip freshness
   useEffect(() => {
@@ -5151,7 +5166,7 @@ export default function App() {
                   }
                   return (
                     <span
-                      className={`inline-flex items-center gap-1 transition-opacity font-ui select-none cursor-default ${
+                      className={`fn-row-tools inline-flex flex-wrap max-w-full min-w-0 items-center gap-1 transition-opacity font-ui select-none cursor-default ${
                         isJustCopied ? "opacity-100" : "opacity-0 group-hover/line:opacity-100"
                       }`}
                     >
@@ -5832,16 +5847,16 @@ export default function App() {
 
       {/* Inline Search Drawer */}
       {showSearch && (
-        <div className="relative z-10 px-3.5 py-2 border-b border-current/10 bg-black/15 shrink-0 font-ui">
-          <div className="flex items-center gap-2">
-            <SearchIcon size={13} className="opacity-55 shrink-0" />
+        <div className="relative z-10 px-3.5 py-2 border-b border-current/10 shrink-0 font-ui fn-search-drawer" data-search-theme={bgIsLight ? "light" : "dark"}>
+          <div className="fn-search-field flex items-center gap-2 min-w-0">
+            <SearchIcon size={15} className="shrink-0" />
             <input
               ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="搜索时间流、每日笔记、长任务与归档内容…"
-              className="flex-1 bg-transparent text-xs outline-none placeholder:opacity-50"
+              className="flex-1 min-w-0 bg-transparent text-xs outline-none fn-search-input"
             />
             {searchQuery && <span className="text-[0.6875rem] opacity-60 tabular-nums">{searchHits.length} 条</span>}
             <button
@@ -5860,27 +5875,24 @@ export default function App() {
               {searchHits.length === 0 ? (
                 <div className="text-xs opacity-55 py-1">未找到匹配内容</div>
               ) : (
-                searchHits.map((h, i) => (
+                searchHits.map((h) => (
                   <button
-                    key={`${h.ymd}-${i}`}
+                    key={h.key}
+                    data-search-result={h.kind}
                     type="button"
-                    onClick={() => {
-                      if (h.projectId) {
-                        setActivePageTab(h.projectId);
-                      } else if (h.dailyNoteYmd) {
-                        setSelectedDailyNoteYmd(h.dailyNoteYmd);
-                        setActivePageTab("daily-notes");
-                      } else {
-                        setActivePageTab("weekly");
-                        jumpToDate(h.ymd);
-                      }
-                      setShowSearch(false);
-                      setSearchQuery("");
-                    }}
-                    className="w-full text-left px-2 py-1 rounded-md icon-btn text-xs block"
+                    onClick={() => openSearchHit(h)}
+                    className="fn-search-result w-full text-left px-2 py-1 rounded-md icon-btn text-xs min-w-0"
+                    title={h.label+"\n"+h.text}
                   >
-                    <div className="opacity-55 font-mono-code text-[0.6875rem]">{h.ymd}</div>
-                    <div className="truncate">{h.txt}</div>
+                    <div className="fn-search-location flex items-center gap-1.5 opacity-70 font-mono-code text-[0.6875rem] min-w-0">
+                      <span className="truncate min-w-0 flex-1">{searchLocationParts(h).label}</span>
+                      {searchLocationParts(h).hint && <span className="shrink-0 tabular-nums">{searchLocationParts(h).hint}</span>}
+                    </div>
+                    <div className="truncate">{(() => {
+                      const snippet=previewSearchText(h.text,h.query);
+                      const at=snippet.toLowerCase().indexOf(h.query);
+                      return at<0?snippet:<>{snippet.slice(0,at)}<mark className="fn-search-match">{snippet.slice(at,at+h.query.length)}</mark>{snippet.slice(at+h.query.length)}</>;
+                    })()}</div>
                   </button>
                 ))
               )}
@@ -5889,6 +5901,7 @@ export default function App() {
         </div>
       )}
 
+      {searchNotice && <div role="status" className="relative z-10 shrink-0 px-3 py-1.5 text-xs fn-search-notice" style={{backgroundColor:bgIsLight?"#fff1cf":"#493913"}}>{searchNotice}</div>}
       {/* Floating Popovers */}
       {popover === "calendar" && (
         <CalendarPopover
@@ -6936,6 +6949,7 @@ export default function App() {
       {/* 2. Main Editing Stream: Daily Notes | Timeline Overview | Long-Term Task | Weekly Time Flow */}
       <main
         ref={mainScrollRef}
+        data-reading-region={activePageTab==="weekly" || projects[activePageTab] ? "outline" : undefined}
         onPointerDown={handleWeeklyMainPointerDown}
         onClick={() => setPopover(null)}
         className="relative z-10 flex-1 overflow-y-auto fine-scroll px-4 py-3.5 space-y-3.5"
@@ -6948,6 +6962,7 @@ export default function App() {
         {activePageTab === "daily-notes" ? (
           <DailyNotesView
             selectedYmd={selectedDailyNoteYmd}
+            searchJump={searchJump?.hit.kind==="daily-note" && searchJump.hit.ownerId===selectedDailyNoteYmd && searchJump.hit.anchor ? {anchor:searchJump.hit.anchor,seq:searchJump.seq,onMiss:onSearchMiss} : null}
             todayYMD={todayYMD}
             notes={notes}
             dailyNotes={dailyNotes}
@@ -7010,6 +7025,9 @@ export default function App() {
         ) : activePageTab !== "weekly" && projects[activePageTab] ? (
           <ProjectView
             project={projects[activePageTab]}
+            searchJump={searchJump?.hit.kind.startsWith("project-") && searchJump.hit.ownerId===activePageTab ? searchJump : null}
+            onSearchMiss={onSearchMiss}
+            searchDrawerOpen={showSearch}
             categoryActivity={categoryActivity}
             settings={settings}
             bgIsLight={bgIsLight}
@@ -8472,7 +8490,9 @@ ${md}` : md;
             line={targetLine}
             ownerLabel={`每日待办 · ${weeklyFocusMemo.ymd}`}
             breadcrumbs={buildOutlineBreadcrumb(dayList, targetIdx)}
-            contentStyle={memoContentStyle}
+            key={weeklyFocusMemo.search?.seq ?? weeklyFocusMemo.lineId}
+            contentStyle={weeklyFocusMemo.search ? (weeklyFocusMemo.logId?"timeline":"freeform") : memoContentStyle}
+            searchJump={weeklyFocusMemo.search}
             initialLogId={weeklyFocusMemo.logId}
             flowNoteDir={flowNoteDir}
             accentColor={settings.headerColor}

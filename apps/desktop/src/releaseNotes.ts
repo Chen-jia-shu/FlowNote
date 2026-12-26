@@ -8,6 +8,12 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.9.10": {
+    version: "2.9.10", date: "2026-12-26", headline: "精准搜索跳转与三分区阅读字号",
+    major: ["浅色搜索框白底，深色适配；结果直接定位到原长任务行、手记、随记、任务笔记或每日记录，自动展开父项并高亮。","Ctrl+滚轮仅调鼠标所在的侧边导航、大纲/时间流、笔记正文阅读字号，90%–130%，Ctrl+0 复位该区。"],
+    improvements: ["重复关键词和同名任务按身份定位；Markdown 依靠原行和上下文定位，不猜测已经改变的内容。","分区字号叠加原有小窗/全屏自适应，松开 Ctrl 记住该区域，不改变笔记或状态。"],
+    fixes: ["搜索结果两行显示、窄窗足迹标题及标签换行，避免文字遮盖跳转按钮。"]
+  },
   "2.9.9": {
     version: "2.9.9", date: "2026-12-26", headline: "通用任务阶段性记录与身份延续",
     major: ["日内误点撤回和改名回退不计为新推进；已存在的手动状态记录随父子联动对齐。"],
