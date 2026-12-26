@@ -105,8 +105,8 @@
   - 已在 `apps/desktop/tests/v280-features.test.mjs` 加入静态回归守卫，且阶段 2 Chromium 实测必须在 **`uiFontScale = 100%` 与 `130%`（宽屏大字号）** 双档位下检查所有按钮 `scrollWidth <= clientWidth + 1`。
 
 
-## 坑 10：阶段大纲与手动台账、净零足迹、移交身份脱节（v2.9.9 修复，候选已验收）
+## 坑 10：阶段大纲与手动台账、净零足迹、移交身份脱节（v2.9.9 修复，已验收发布）
 - v2.9.8 父级完成批量改大纲，旧编号手动记录仍进行中；撤销子项后同状态去重使台账缺中间变化。用户只要求阶段一致，并不需要记录逐次误点。
 - 足迹日内回退产生净零，但时间戳 fallback 可重复制造推进。使用现有日桶的净零 ID 标记；真正外部回执不随手动状态消失。
 - 移动保留行 ID，复制新 ID；原项目键历史不应被复制、重写或冒充新任务。独立窗迁移使用同一审计接口；仅稳定身份无歧义才接续。实际行离开是结构变化，不代表作业取消、结果无效。
-- 回归用例：apps/desktop/tests/v299-stage.test.mjs、packages/mcp-server/src/test.ts；106 项自动化与 9 项 Windows 原生隔离/MCP 回归已通过，候选 CI [#99](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51892582647)；正式分发仍须校验其自身资产。
+- 回归用例：apps/desktop/tests/v299-stage.test.mjs、packages/mcp-server/src/test.ts；106 项自动化与 9 项 Windows 原生隔离/MCP 回归已通过，候选 CI [#99](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51892582647)；正式 CI #100、正式四资产 SHA 检查及正式便携包 9 项原生复测通过。若后续重建导致 EXE 哈希改变，不能直接凭候选测试推断正式包原生验收，须重新测试。
