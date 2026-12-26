@@ -1,6 +1,7 @@
 # 进行中方案与演进路线图（ROADMAP）
 
-> **当前正式版本**：[v2.9.9](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.9.9)（2026-12-26）；通用任务阶段一致性专项已正式交付；v2.9.10 精准搜索与三分区阅读字号候选已通过 113 项自动化、21 项 Windows 原生隔离测试与 [候选 CI #102](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51908356664)，待正式包/资产验收及转正式；详见 [v2.9.10 说明](../RELEASE-v2.9.10.md)。
+> **当前正式版本**：[v2.9.10](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.9.10)（2026-12-26）；精准搜索与三分区阅读字号专项正式交付。
+> **v2.9.10 正式验收**：113 项自动化，候选 [CI #102](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51908356664) 与正式 [CI #103](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51909460344) 成功，真实 Windows 候选/正式便携包各21/21、4资产及三包清单核验、Latest 确认，详见 [v2.9.10 说明](../RELEASE-v2.9.10.md)。
 > **v2.9.8 已验收**：99 项自动化、11 项 Windows 隔离原生验收、正式版 CI 与四个发布资产核验通过。
 > **v2.9.9 正式验收**：106 项自动化、9 项 Windows 原生隔离与 MCP 验收、[候选 CI](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51892582647) 与正式 CI/分发资产核验通过，详见 [v2.9.9 说明](../RELEASE-v2.9.9.md)。
 
