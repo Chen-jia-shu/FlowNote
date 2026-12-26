@@ -140,6 +140,8 @@ import {
   resolveLineTaskStatus,
   rollupParentTaskStatuses,
   applyExplicitOutlineStatus,
+  shouldSyncOutlineObservation,
+  findTaskRunLedgerKey,
   updateTaskRunAttemptInLedger,
   type TaskRunAttemptEditPatch
 } from "./taskStatusUtils";
@@ -1652,10 +1654,12 @@ export default function App() {
     (projectId: string, lineId: string) => {
       const stamp = nowProjectStamp();
       const latestRunByLineId = new Map<string, import("./types").TaskRunAttempt>();
-      for (const rec of Object.values(taskRunLedgerRef.current.byLine || {})) {
-        if (rec && rec.projectId === projectId && rec.attempts.length > 0) {
-          latestRunByLineId.set(rec.lineId, rec.attempts[rec.attempts.length - 1]);
-        }
+      const ledger=taskRunLedgerRef.current;
+      for (const line of projectsRef.current[projectId]?.lines||[]) {
+        const key=findTaskRunLedgerKey(ledger,projectId,line.id);
+        const rec=key?ledger.byLine[key]:undefined;
+        const latest=rec?.attempts.find(a=>a.attemptId===rec.currentAttemptId)||rec?.attempts.at(-1);
+        if(latest)latestRunByLineId.set(line.id,latest);
       }
       let didScheduleSync = false;
       mutateProject(projectId, (prev) => {
@@ -1694,11 +1698,11 @@ export default function App() {
             }
             for (const ch of changes) {
               const existingRun = latestRunByLineId.get(ch.lineId);
-              if (existingRun && !existingRun.jobId && existingRun.status !== ch.nextStatus) {
+              if (existingRun && shouldSyncOutlineObservation(prev.lines,lineId,ch.lineId,ch.nextStatus,existingRun,selfStatus==="succeeded")) {
                 handleRecordTaskRun(projectId, ch.lineId, {
                   jobId: existingRun.jobId,
                   status: ch.nextStatus,
-                  summary: "子项状态变动自动同步"
+                  summary: existingRun.jobId ? "任务状态联动（非作业回执）" : "任务状态联动"
                 });
               }
             }

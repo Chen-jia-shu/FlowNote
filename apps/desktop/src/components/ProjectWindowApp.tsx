@@ -45,6 +45,7 @@ import {
   saveFootprints,
   saveProject,
   saveTaskRuns,
+  recordTaskMigration,
   startNativeResize,
   toggleMaximizeWindow
 } from "../storage";
@@ -554,6 +555,8 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           ? { ...l, createdAt: l.createdAt || stamp, migratedFrom }
           : { ...l, migratedFrom };
       });
+      let finalTargetId:string=targetProjectId;
+      let finalTargetTitle=allProjectsRef.current[targetProjectId]?.title;
       if (targetProjectId === "__new__") {
         const first = normalized[0];
         const firstText =
@@ -568,6 +571,8 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           ? normalizeSelectionSlice(normalized.slice(1), false)
           : normalized;
         const newId = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+        finalTargetId=newId;
+        finalTargetTitle=title;
         const newProj: ProjectTask = {
           id: newId,
           title,
@@ -589,6 +594,19 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           updatedAt: stamp,
           lines: normalizeLineIndents([...prev.lines, ...normalized])
         }));
+      }
+      if(!keepOriginal){
+        const now=new Date();
+        void recordTaskMigration({
+          ts:now.toISOString(),epochMs:now.getTime(),
+          action:targetProjectId==="__new__"?"promote_to_project":"move_to_project",
+          sourceKind:"project",sourceId:sourceProjectId,sourceTitle:allProjectsRef.current[sourceProjectId]?.title,
+          targetKind:"project",targetId:finalTargetId,targetTitle:finalTargetTitle,
+          items:normalized.filter(l=>l.type==="image"||stripHtml(l.html).trim()!=="").map(l=>({
+            id:l.id,text:l.type==="image"?"[图片] "+(l.name||""):stripOriginTag(stripHtml(l.html)).trim(),
+            type:l.type,indent:l.indent??0,done:Boolean(l.done),...(l.doing?{doing:true}:{})
+          }))
+        });
       }
     },
     [handleUpdateProjectById]

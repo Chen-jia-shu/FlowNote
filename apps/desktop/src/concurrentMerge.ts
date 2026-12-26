@@ -80,7 +80,7 @@ export function mergeDerivedFootprints(b:any,l:any,r:any,p:string[]=[]):any{
   if((key==="updatedAtMs"||key==="seq")&&typeof l==="number"&&typeof r==="number")return Math.max(l,r);
   if(p.length===4&&p[2]==="items"){
     if(!obj(l)||!obj(r))return r;
-    const sameMeaning=(x:any,y:any)=>obj(x)&&obj(y)&&["label","leafText","state"].every(k=>equals(x[k],y[k]));
+    const sameMeaning=(x:any,y:any)=>obj(x)&&obj(y)&&["label","leafText","state","taskStatus"].every(k=>equals(x[k],y[k]));
     if(sameMeaning(l,b)&&!sameMeaning(r,b))return r;
     if(sameMeaning(r,b)&&!sameMeaning(l,b))return l;
     if(sameMeaning(l,r)){

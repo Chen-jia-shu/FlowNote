@@ -1,4 +1,4 @@
-import { autoJob, currentEvidence, hasTerminalReceipt, jobMismatch, excludedNumber } from "../../../packages/mcp-server/src/jobEvidence";
+import { autoJob, currentEvidence, hasTerminalReceipt, jobMismatch, excludedNumber, findLineRecordKey, hasIndependentRunEvidence } from "../../../packages/mcp-server/src/jobEvidence";
 import { stripHtml as plainText } from "./utils";
 import type { NoteLine, TaskLineRunRecord, TaskRunAttempt, TaskRunLedger, TaskRunStatus, TaskStatusKey } from "./types";
 
@@ -289,6 +289,25 @@ export function applyExplicitOutlineStatus(
   return result;
 }
 
+/** Sync existing manual observations only, never independent run evidence.
+ * Ordinary roll-up retains unnumbered parents; an explicit completion may
+ * also synchronize existing numbered descendants. */
+export function shouldSyncOutlineObservation(
+  lines:NoteLine[], selectedId:string, changedId:string,status:TaskStatusKey,
+  existing?:TaskRunAttempt,explicitCompletion=false
+):boolean {
+  if(!existing||existing.status===status||hasIndependentRunEvidence(existing))return false;
+  const changed=lines.find(l=>l.id===changedId);
+  if(!changed||jobMismatch(plainText(changed.html),existing.jobId))return false;
+  if(!existing.jobId)return true;
+  if(!explicitCompletion||status!=="succeeded")return false;
+  const a=lines.findIndex(l=>l.id===selectedId), b=lines.findIndex(l=>l.id===changedId);
+  if(a<0||b<=a)return false;
+  const depth=lines[a].indent??0;
+  for(let i=a+1;i<=b;i++)if(lines[i].type!=="image"&&(lines[i].indent??0)<=depth)return false;
+  return true;
+}
+
 export interface RolledUpParentChange {
   lineId: string;
   prevStatus: TaskStatusKey;
@@ -507,14 +526,7 @@ export function findTaskRunLedgerKey(
   projectId: string,
   lineId: string
 ): string | null {
-  const directKey = `${projectId}:${lineId}`;
-  if (ledger.byLine[directKey]) return directKey;
-  for (const [k, rec] of Object.entries(ledger.byLine)) {
-    if (rec && rec.projectId === projectId && rec.lineId === lineId) {
-      return k;
-    }
-  }
-  return null;
+  return findLineRecordKey(ledger.byLine,projectId,lineId)||null;
 }
 
 export interface RecordTaskRunInput {
@@ -633,7 +645,7 @@ export function recordTaskRunInLedger(
       endedAt: target.endedAt, artifactStatus: target.artifactStatus, receipt: target.receipt,
       occurredDate: lastHist.occurredDate || lastHist.ts?.slice(0, 10) || target.occurredDate };
     // Checkbox progress remains in Markdown. A click cannot supersede an independent receipt.
-    if (source === "ui_click" && hasTerminalReceipt(target)) {
+    if (source === "ui_click" && hasIndependentRunEvidence(target)) {
       return { nextLedger: prevLedger, attemptId: target.attemptId, merged: true };
     }
     const isExactDupStatus =

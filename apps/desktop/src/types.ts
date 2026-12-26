@@ -480,6 +480,9 @@ export interface ProjectLineFootprint {
   lineId: string;
   baselineState: FootprintBaselineState;
   state: FootprintCurrentState;
+  /** Preserve a real queued/running/failed transition within the doing display state. */
+  baselineTaskStatus?: TaskStatusKey;
+  taskStatus?: TaskStatusKey;
   /** Full ancestor path + leaf label, e.g. "S1 体系 › GW+BSE01：103121" */
   label: string;
   /** Leaf task text without ancestor prefix */
@@ -506,6 +509,10 @@ export interface ProjectDayFootprintEntry {
   projectId: string;
   projectTitle: string;
   items: Record<string, ProjectLineFootprint>;
+  /** A daily net-zero edit must not be recreated by legacy timestamp inference. */
+  netZeroLineIds?: Record<string, number>;
+  /** Removed row identity only, not deleted text; ordinary removal is not a job cancellation. */
+  removedLineIds?: Record<string, number>;
   noteUpdate?: {
     ts: string;
     heading?: string;

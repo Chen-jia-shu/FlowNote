@@ -6,12 +6,14 @@ import type {
   ProjectFootprintsMap,
   ProjectLineFootprint,
   ProjectTask,
-  TaskRunLedger
+  TaskRunLedger,
+  TaskStatusKey
 } from "./types";
 import { stripOriginTag } from "./dateParser";
 import { computeOrderedLineNumbers, formatOrderedMarker } from "./numberStyles";
 import { computeProjectStats } from "./projectUtils";
 import { shortMD, stripHtml } from "./utils";
+import { findLineRecordKey } from "../../../packages/mcp-server/src/jobEvidence";
 
 function cleanLineText(html: string): string {
   return stripOriginTag(stripHtml(html))
@@ -77,6 +79,10 @@ function getEffectiveLineState(line?: NoteLine): FootprintBaselineState {
   return "todo";
 }
 
+function stageStatus(line?:NoteLine):TaskStatusKey|undefined{
+  if(!line||getEffectiveLineState(line)==="absent")return;
+  return line.taskStatus||(line.done?"succeeded":line.doing?"running":"not_started");
+}
 function cleanNotePreviewSnippet(ln: string): string {
   const imgM = ln.match(/^!\[([^\]]*)\]\([^)]+\)$/);
   if (imgM) {
@@ -211,7 +217,11 @@ export function recordProjectDiffFootprints(
     ? { ...prevEntry.items }
     : {};
   let nextNoteUpdate = prevEntry?.noteUpdate ? { ...prevEntry.noteUpdate } : undefined;
+  const netZeroLineIds={...(prevEntry?.netZeroLineIds||{})};
+  const removedLineIds={...(prevEntry?.removedLineIds||{})};
   let mutated = false;
+  const markNetZero=(id:string)=>{netZeroLineIds[id]=Date.now();mutated=true;};
+  const clearNetZero=(id:string)=>{if(id in netZeroLineIds){delete netZeroLineIds[id];mutated=true;}};
 
   const prevById = new Map<string, NoteLine>();
   if (prevProj) {
@@ -228,7 +238,10 @@ export function recordProjectDiffFootprints(
     const prevLine = prevProj ? prevById.get(line.id) : undefined;
     const nextState = getEffectiveLineState(line);
     const prevState = prevProj ? getEffectiveLineState(prevLine) : "absent";
+    const prevStage=stageStatus(prevLine),nextStage=stageStatus(line);
+    const changedStage=prevState!==nextState||prevStage!==nextStage;
     const existing = nextItems[line.id];
+    if(nextState!=="absent"&&line.id in removedLineIds){delete removedLineIds[line.id];mutated=true;}
 
     if (nextState === "absent") {
       // Line was cleared to empty text or is an image
@@ -249,25 +262,32 @@ export function recordProjectDiffFootprints(
     if (prevState !== nextState && existing?.state === nextState && existing.label === fullLabel && existing.leafText === leafText) {
       return;
     }
-    if (prevState !== nextState) {
+    if (changedStage) {
       const baseline: FootprintBaselineState = existing ? existing.baselineState : prevState;
+      const prevLeaf=prevLine?cleanLineText(prevLine.html).replace(/^[•\-*\s]+/,"").trim():"";
+      const baselineLeaf=existing?.prevLeafText??existing?.leafText??prevLeaf;
+      const baselineTaskStatus=existing?existing.baselineTaskStatus:prevStage;
       const isReentered =
         typeof existing?.isReentered === "boolean"
           ? existing.isReentered
           : Boolean(baseline === "absent" && createdYmd && createdYmd < ymd);
       // Same-day net-zero check: if user cycled back to the exact baseline state at start of day, cancel!
-      if (baseline !== "absent" && nextState === baseline && !existing?.prevLeafText) {
-        if (existing) {
-          delete nextItems[line.id];
-          mutated = true;
-        }
+      if (baseline !== "absent" && nextState === baseline && leafText===baselineLeaf &&
+        (!baselineTaskStatus||baselineTaskStatus===nextStage)) {
+        delete nextItems[line.id];
+        markNetZero(line.id);
       } else {
+        clearNetZero(line.id);
         nextItems[line.id] = {
           lineId: line.id,
           baselineState: baseline,
           state: nextState as FootprintCurrentState,
+          ...(baselineTaskStatus?{baselineTaskStatus}:{}),
+          ...(nextStage?{taskStatus:nextStage}:{}),
           label: fullLabel,
           leafText,
+          ...(baseline!=="absent"&&baselineLeaf!==leafText?{prevLeafText:baselineLeaf}:{}),
+          ...(nextState==="todo"&&baseline===nextState&&baselineLeaf!==leafText?{textEdited:true}:{}),
           ancestorPath,
           ts: nowStamp,
           ...(origCreatedAt ? { createdAt: origCreatedAt } : {}),
@@ -282,11 +302,12 @@ export function recordProjectDiffFootprints(
       if (
         existing.baselineState === nextState &&
         existing.state === nextState &&
+        (!existing.baselineTaskStatus||existing.baselineTaskStatus===nextStage)&&
         existing.prevLeafText !== undefined &&
         leafText === existing.prevLeafText
       ) {
         delete nextItems[line.id];
-        mutated = true;
+        markNetZero(line.id);
         return;
       }
       // Status unchanged, but refresh label/timestamp if text or parent breadcrumb was refined
@@ -327,10 +348,13 @@ export function recordProjectDiffFootprints(
       // so activity views don't falsely treat them as in-progress!
       const prevLeaf = cleanLineText(prevLine.html).replace(/^[•\-*\s]+/, "").trim();
       if (prevLeaf && leafText && prevLeaf !== leafText) {
+        clearNetZero(line.id);
         nextItems[line.id] = {
           lineId: line.id,
           baselineState: nextState,
           state: nextState as FootprintCurrentState,
+          ...(prevStage?{baselineTaskStatus:prevStage}:{}),
+          ...(nextStage?{taskStatus:nextStage}:{}),
           label: fullLabel,
           leafText,
           prevLeafText: prevLeaf,
@@ -342,10 +366,24 @@ export function recordProjectDiffFootprints(
           seq: 1
         };
         mutated = true;
+      } else if(prevLeaf===leafText&&(nextState==="doing"||nextState==="done")&&
+        (prevLine.doingAt!==line.doingAt||prevLine.doneAt!==line.doneAt)) {
+        // A debounced commit can skip the intermediate click entirely.
+        // Same state + same text is not a new daily accomplishment.
+        markNetZero(line.id);
       }
     }
   });
 
+  // A known old row that leaves the working outline is structural history,
+  // not a retraction of an independently established result.
+  for(const previous of prevProj?.lines||[]){
+    if(nextSeenIds.has(previous.id)||getEffectiveLineState(previous)==="absent")continue;
+    const todayNew=nextItems[previous.id]?.baselineState==="absent"&&
+      extractStampYmd(previous.createdAt||previous.origin||"",ymdYear)===ymd;
+    if(!todayNew){removedLineIds[previous.id]=nowMs;mutated=true;}
+    clearNetZero(previous.id);
+  }
   // Clean up lines deleted from `nextProj.lines`
   for (const existingId of Object.keys(nextItems)) {
     if (!nextSeenIds.has(existingId)) {
@@ -386,13 +424,15 @@ export function recordProjectDiffFootprints(
 
   const nextDayBucket = { ...prevDayBucket };
   const hasAnyContent = Object.keys(nextItems).length > 0 || Boolean(nextNoteUpdate);
-  if (hasAnyContent || prevEntry) {
+  if (hasAnyContent || prevEntry || Object.keys(netZeroLineIds).length||Object.keys(removedLineIds).length) {
     // When `prevEntry` existed and was net-zero cleared (`!hasAnyContent`), keep an empty items shell
     // with `updatedAtMs: nowMs` so `get_changes_since` still sees that `ymd`'s footprint changed!
     nextDayBucket[nextProj.id] = {
       projectId: nextProj.id,
       projectTitle: nextTitle,
       items: nextItems,
+      ...(Object.keys(netZeroLineIds).length?{netZeroLineIds}:{}),
+      ...(Object.keys(removedLineIds).length?{removedLineIds}:{}),
       ...(nextNoteUpdate ? { noteUpdate: nextNoteUpdate } : {}),
       updatedAtMs: nowMs
     };
@@ -446,14 +486,15 @@ export function recordCrossDayLineRevisions(
     const prevDate = extractStampYmd(prevStamp, yearStr);
     if (!prevDate || prevDate >= todayYmd) continue;
 
-    const key = `${nextProj.id}:${nextLine.id}`;
-    const existing = (nextByLine || prevLedger.byLine)[key];
+    const records=nextByLine||prevLedger.byLine;
+    const key=findLineRecordKey(records,nextProj.id,nextLine.id)||`${nextProj.id}:${nextLine.id}`;
+    const existing=records[key];
     const existingRevs = existing?.revisions || [];
     if (existingRevs.some((r) => r.date === prevDate)) continue;
 
     if (!nextByLine) nextByLine = { ...prevLedger.byLine };
     nextByLine[key] = {
-      projectId: nextProj.id,
+      projectId: existing?.projectId||nextProj.id,
       lineId: nextLine.id,
       ...(existing?.currentAttemptId ? { currentAttemptId: existing.currentAttemptId } : {}),
       attempts: existing?.attempts || [],
@@ -726,7 +767,7 @@ export function buildDayProjectFootprintGroups(
 
     // 2. Fallback scan of `proj.lines` timestamps for pre-v2.1.8 history or external file edits
     proj.lines.forEach((ln, idx) => {
-      if (coveredLineIds.has(ln.id)) return;
+      if (coveredLineIds.has(ln.id)||persisted?.netZeroLineIds?.[ln.id]) return;
       if (ln.type === "image") return;
       const txt = cleanLineText(ln.html);
       if (!txt) return;

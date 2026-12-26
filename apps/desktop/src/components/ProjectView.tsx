@@ -121,6 +121,8 @@ import {
   TASK_STATUS_OPTIONS,
   applyLineTaskStatus,
   applyExplicitOutlineStatus,
+  shouldSyncOutlineObservation,
+  findTaskRunLedgerKey,
   collectRolledUpParentChanges,
   getTaskStatusSpec,
   isTaskStatusKey,
@@ -333,22 +335,24 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const runsByLineId = useMemo(() => {
     const map = new Map<string, TaskRunAttempt[]>();
     if (!taskRunsByLine) return map;
-    for (const rec of Object.values(taskRunsByLine)) {
-      if (rec.projectId !== project.id || !rec.lineId || !rec.attempts?.length) continue;
-      map.set(rec.lineId, rec.attempts.map(currentEvidence));
+    for (const line of project.lines) {
+      const key=findTaskRunLedgerKey({schemaVersion:1,byLine:taskRunsByLine},project.id,line.id);
+      const rec=key?taskRunsByLine[key]:undefined;
+      if(rec?.attempts?.length)map.set(line.id,rec.attempts.map(currentEvidence));
     }
     return map;
-  }, [taskRunsByLine, project.id]);
+  }, [taskRunsByLine, project.id, project.lines]);
 
   const latestRunByLineId = useMemo(() => {
     const map = new Map<string, TaskRunAttempt>();
     runsByLineId.forEach((attempts, lid) => {
-      const pointer = taskRunsByLine?.[`${project.id}:${lid}`]?.currentAttemptId;
+      const key=taskRunsByLine?findTaskRunLedgerKey({schemaVersion:1,byLine:taskRunsByLine},project.id,lid):null;
+      const pointer = key?taskRunsByLine?.[key]?.currentAttemptId:undefined;
       const active = attempts.find(a => a.attemptId === pointer) || attempts.at(-1);
       if (active) map.set(lid, active);
     });
     return map;
-  }, [runsByLineId]);
+  }, [runsByLineId, taskRunsByLine, project.id]);
 
   const clearRadialTimers = () => {
     if (radialOpenTimerRef.current !== null) {
@@ -834,6 +838,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       skipRollupLineId?: string | null;
       forceRollupLineIds?: string[];
       statusOverrides?: Record<string, TaskStatusKey>;
+      syncExplicitCompletion?: boolean;
     }
   ) => {
     const stamp = nowProjectStamp();
@@ -868,11 +873,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             for (const ch of changes) {
               const existingRun = latestRunByLineId.get(ch.lineId);
               // Sync task-runs.json for ancestors that track run history so ledger & UI never desync
-              if (existingRun && !existingRun.jobId && existingRun.status !== ch.nextStatus) {
+              if (existingRun && shouldSyncOutlineObservation(prev.lines,opts?.skipRollupLineId||"",ch.lineId,ch.nextStatus,existingRun,opts?.syncExplicitCompletion)) {
                 onRecordTaskRun(ch.lineId, {
                   jobId: existingRun.jobId,
                   status: ch.nextStatus,
-                  summary: "子项状态变动自动同步"
+                  summary: existingRun.jobId ? "任务状态联动（非作业回执）" : "任务状态联动"
                 });
               }
             }
@@ -1175,7 +1180,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       {
         skipRollupLineId: lineId,
         forceRollupLineIds: [lineId],
-        statusOverrides: { [lineId]: nextStatus }
+        statusOverrides: { [lineId]: nextStatus },
+        syncExplicitCompletion: source!=="drawer"&&nextStatus==="succeeded"
       }
     );
 

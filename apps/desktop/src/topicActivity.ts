@@ -78,10 +78,16 @@ export function getTopicActivity(tasks: ProjectTask[], footprints?: ProjectFootp
       if (!line.html?.replace(/<[^>]*>|&nbsp;/g, "").trim() && line.type !== "image") continue;
       const created = dayNumber(line.createdAt);
       if (created !== null && start !== null && created > start) record(task.id, created);
-      record(task.id, dayNumber(line.doingAt));
-      record(task.id, dayNumber(line.doneAt));
+      const recordStage=(stamp?:string)=>{
+        const n=dayNumber(stamp);
+        const d=n===null?undefined:new Date(n*DAY).toISOString().slice(0,10);
+        if(d&&footprints?.[d]?.[task.id]?.netZeroLineIds?.[line.id]&&!footprints[d][task.id].items?.[line.id])return;
+        record(task.id,n);
+      };
+      recordStage(line.doingAt);
+      recordStage(line.doneAt);
       // Older files sometimes preserve the state and the last edit but omit its transition stamp.
-      if ((line.done && !line.doneAt) || (line.doing && !line.doingAt)) record(task.id, dayNumber(line.updatedAt));
+      if ((line.done && !line.doneAt) || (line.doing && !line.doingAt)) recordStage(line.updatedAt);
       if (line.memo?.trim()) {
         record(task.id, dayNumber(line.memoCreatedAt));
         record(task.id, dayNumber(line.memoUpdatedAt));

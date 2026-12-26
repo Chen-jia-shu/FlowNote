@@ -1,4 +1,4 @@
-import { activeStatus, currentEvidence, excludedNumber, hasTerminalReceipt, jobMismatch } from "./jobEvidence.js";
+import { activeStatus, currentEvidence, excludedNumber, hasTerminalReceipt, jobMismatch, findLineRecordKey, hasIndependentRunEvidence } from "./jobEvidence.js";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -104,7 +104,7 @@ export interface DailyEventDelta {
   changeType: "added" | "revised" | "retracted";
   /** Explains why this date surfaced: new today, same-day edit, backfill of an earlier date, historical revision, or retracted */
   changeReason: EventChangeReason;
-  kind: "task" | "run" | "log" | "note_heading";
+  kind: "task" | "run" | "log" | "note_heading" | "lifecycle";
   projectId: string;
   lineId?: string;
   attemptId?: string;
@@ -112,6 +112,7 @@ export interface DailyEventDelta {
   reviewHint?: string;
   artifactStatus?: TaskArtifactStatus;
   state?: string;
+  taskStatus?: TaskRunStatus;
   textEdited?: boolean;
   eventDate: string;
   /** Calendar date (YYYY-MM-DD) the work actually occurred */
@@ -1011,13 +1012,14 @@ export class FlowNoteStore {
             version: number;
             changeType: "added" | "revised" | "retracted";
             changeReason?: EventChangeReason;
-            kind: "task" | "run" | "log" | "note_heading";
+            kind: "task" | "run" | "log" | "note_heading" | "lifecycle";
             lineId?: string;
             attemptId?: string;
             jobId?: string;
             reviewHint?: string;
             artifactStatus?: TaskArtifactStatus;
             state?: string;
+            taskStatus?: TaskRunStatus;
             textEdited?: boolean;
             occurredAt: string;
             recordedAtMs?: number;
@@ -1130,7 +1132,8 @@ export class FlowNoteStore {
     date: string
   ): string | undefined {
     if (!lineId) return undefined;
-    const rec = ledger.byLine[`${projectId}:${lineId}`];
+    const key=findLineRecordKey(ledger.byLine,projectId,lineId);
+    const rec=key?ledger.byLine[key]:undefined;
     if (!rec?.revisions || rec.revisions.length === 0) return undefined;
     const exact = rec.revisions.find((r) => r.date === date);
     if (exact?.text) return exact.text;
@@ -1151,6 +1154,7 @@ export class FlowNoteStore {
         runStatus?: TaskRunStatus;
         artifactStatus?: TaskArtifactStatus;
         statusConflict: boolean;
+        lineDisposition?: "moved" | "removed";
         reviewHint?: string;
         durationKnown?: boolean;
         durationMinutes?: number;
@@ -1176,7 +1180,7 @@ export class FlowNoteStore {
       if (!idM) continue;
       const trimmed = rawLn.trimStart();
       const boxM = trimmed.match(/^-\s*\[([ xX\-~])\]\s*/);
-      const checked = Boolean(boxM && boxM[1].toLowerCase() === "x");
+      const checked = Boolean(boxM && boxM[1].toLowerCase() === "x")||(!boxM&&/<!--\s*status:succeeded\s*-->/.test(trimmed));
       const text = trimmed
         .replace(/^-\s*(\[[ xX\-~]\]\s*)?/, "")
         .replace(/^\d+\.\s+/, "")
@@ -1185,6 +1189,8 @@ export class FlowNoteStore {
       lineStateMap.set(idM[1].trim(), { checked, text });
     }
 
+    const removals=this.loadFootprintsMap();
+    const moves=this.getMigrations({sourceKind:"project",sourceId:id});
     const counted = new Map<string, { success: boolean; verified: boolean }>();
     let mergedCount = 0, verified = 0, unnumberedRecords = 0;
     let totalSubmissions = 0;
@@ -1192,8 +1198,10 @@ export class FlowNoteStore {
     let rawAttemptCount = 0;
     let needsReviewCount = 0;
 
-    const lines = Object.values(ledger.byLine)
-      .filter((r) => r.projectId === id)
+    const currentKeys=new Set([...lineStateMap.keys()].map(lid=>findLineRecordKey(ledger.byLine,id,lid)).filter(Boolean));
+    const lines = Object.entries(ledger.byLine)
+      .filter(([key,r])=>r.projectId===id||currentKeys.has(key))
+      .map(([,r])=>r)
       .map((rec) => {
         const attempts = (rec.attempts || []).map(currentEvidence);
         const deduplicatedRuns = deduplicateLineRuns(attempts);
@@ -1207,7 +1215,9 @@ export class FlowNoteStore {
         let submissionCount = 0, succeededJobCount = 0;
         const hints = new Set<string>();
         if (reconciled.reviewHint) hints.add(reconciled.reviewHint);
-        if (!live && attempts.length) hints.add("历史行未匹配，保留原记录，暂不计入");
+        const moved=!live&&moves.some(m=>m.items?.some(it=>it.id===rec.lineId));
+        const removed=!live&&!moved&&Object.values(removals).some(bucket=>bucket[id]?.removedLineIds?.[rec.lineId]);
+        if (!live && attempts.length&&!moved&&!removed) hints.add("历史行未匹配，保留原记录，暂不计入");
         for (const run of deduplicatedRuns) {
           if (!run.jobId) { unnumberedRecords++; continue; }
           if (!live || excludedNumber(live.text, run.jobId)) continue;
@@ -1237,6 +1247,7 @@ export class FlowNoteStore {
         if (hints.size || deduplicatedRuns.some(d => d.needsReview)) needsReviewCount++;
         return {
           ...rec, attempts, deduplicatedRuns, ...reconciled, submissionCount, succeededJobCount,
+          ...(moved||removed?{lineDisposition:moved?"moved" as const:"removed" as const}:{}),
           ...(!live ? { runStatus: undefined, artifactStatus: undefined, durationKnown: false, durationMinutes: undefined, durationDisplay: undefined } : {}),
           ...(hints.size ? { statusConflict: true, reviewHint: [...hints].join("；") } : {})
         };
@@ -1404,6 +1415,7 @@ export class FlowNoteStore {
       ancestorPath?: string;
       createdAt?: string;
       textEdited?: boolean;
+      previousLeafText?:string;
     },
     now: Date = this.getNow()
   ): void {
@@ -1423,6 +1435,19 @@ export class FlowNoteStore {
     };
     const prevItem = existing.items?.[params.lineId];
     const baselineState = prevItem?.baselineState ?? params.baselineState;
+    const baselineLeaf=prevItem?.prevLeafText??prevItem?.leafText??params.previousLeafText;
+    const netZeroLineIds={...(existing.netZeroLineIds||{})};
+    const items={...(existing.items||{})};
+    if(baselineState!=="absent"&&params.state===baselineState&&baselineLeaf===params.leafText){
+      delete items[params.lineId];
+      netZeroLineIds[params.lineId]=nowMs;
+      dayBucket[projectId]={...existing,projectId,projectTitle,items,netZeroLineIds,updatedAtMs:nowMs};
+      map[ymd]=dayBucket;
+      this.atomicWrite(this.footprintsPath,JSON.stringify(map,null,2));
+      this.syncFileMtimeIfCustomClock(this.footprintsPath,now);
+      return;
+    }
+    delete netZeroLineIds[params.lineId];
     const prevMaxSeq = Object.values<any>(existing.items || {}).reduce(
       (acc, it) => (Number.isFinite(it?.seq) ? Math.max(acc, Number(it.seq)) : acc),
       0
@@ -1438,12 +1463,14 @@ export class FlowNoteStore {
       ...existing,
       projectId,
       projectTitle,
+      netZeroLineIds,
       items: {
-        ...(existing.items || {}),
+        ...items,
         [params.lineId]: {
           lineId: params.lineId,
           baselineState,
           state: params.state,
+          ...(baselineLeaf!==undefined&&baselineLeaf!==params.leafText?{prevLeafText:baselineLeaf}:{}),
           ...(isTextEdited ? { textEdited: true } : {}),
           label,
           leafText: params.leafText,
@@ -1600,7 +1627,8 @@ export class FlowNoteStore {
             dayDeduplicatedRuns: [] as DeduplicatedJobRun[]
           };
         }
-        const rec = taskRunsLedger.byLine[`${id}:${lineId}`];
+        const key=findLineRecordKey(taskRunsLedger.byLine,id,lineId);
+        const rec=key?taskRunsLedger.byLine[key]:undefined;
         if (!rec?.attempts?.length) {
           return {
             finalStatus: undefined,
@@ -1734,7 +1762,7 @@ export class FlowNoteStore {
       }
 
       parsedRows.forEach((row, idx) => {
-        if (row.lineId && coveredIds.has(row.lineId)) return;
+        if (row.lineId && (coveredIds.has(row.lineId)||persisted?.netZeroLineIds?.[row.lineId])) return;
         const historicalLeaf = this.resolveHistoricalLineText(taskRunsLedger, id, row.lineId, date);
         const liveLabel = buildBreadcrumb(idx);
         const label = historicalLeaf ? buildBreadcrumb(idx, historicalLeaf) : liveLabel;
@@ -1815,6 +1843,7 @@ export class FlowNoteStore {
         if (rec.projectId !== id || coveredIds.has(rec.lineId)) continue;
         const dayRunInfo = resolveDayEndRunStatus(rec.attempts || [], date);
         if (dayRunInfo.dayAttempts.length === 0) continue;
+        if(persisted?.netZeroLineIds?.[rec.lineId]&&!dayRunInfo.dayAttempts.some(hasIndependentRunEvidence))continue;
         coveredIds.add(rec.lineId);
         const rowIdx = parsedRows.findIndex((r) => r.lineId === rec.lineId);
         const historicalLeaf = this.resolveHistoricalLineText(taskRunsLedger, id, rec.lineId, date);
@@ -2375,13 +2404,14 @@ export class FlowNoteStore {
 
       type FactEntry = {
         eventId: string;
-        kind: "task" | "run" | "log" | "note_heading";
+        kind: "task" | "run" | "log" | "note_heading" | "lifecycle";
         lineId?: string;
         attemptId?: string;
         jobId?: string;
         reviewHint?: string;
         artifactStatus?: TaskArtifactStatus;
         state?: string;
+        taskStatus?: TaskRunStatus;
         textEdited?: boolean;
         occurredAt: string;
         factSig: string;
@@ -2496,6 +2526,7 @@ export class FlowNoteStore {
             seenSet = new Set<string>();
             coveredFpLinesByDate.set(fpDate, seenSet);
           }
+          for(const lid of Object.keys(entry.netZeroLineIds||{}))seenSet.add(lid);
           for (const fp of Object.values<any>(entry.items)) {
             if (!fp || !fp.lineId) continue;
             const lid = String(fp.lineId);
@@ -2503,6 +2534,9 @@ export class FlowNoteStore {
             const state: "todo" | "doing" | "done" =
               fp.state === "done" ? "done" : fp.state === "doing" ? "doing" : "todo";
             const isTextEdited = state === "todo" && Boolean(fp.textEdited);
+            const transfer=allMigrations.find(m=>m.targetKind==="project"&&m.targetId===id&&formatYMD(new Date(m.epochMs))===fpDate&&m.items?.some(it=>it.id===lid));
+            const transferred=transfer?.items.find(it=>it.id===lid);
+            if(transferred&&fp.baselineState==="absent"&&state===(transferred.done?"done":transferred.doing?"doing":"todo")&&fp.leafText===transferred.text)continue;
             const rawTs = String(fp.ts || fpDate);
             const eff = extractStampYmdAndHm(rawTs);
             const occurredAt = eff?.normalized || rawTs;
@@ -2518,12 +2552,22 @@ export class FlowNoteStore {
               kind: "task",
               lineId: lid,
               state,
+              ...(fp.taskStatus?{taskStatus:fp.taskStatus}:{}),
               ...(isTextEdited ? { textEdited: true } : {}),
               occurredAt,
               ...(recMs !== undefined ? { recordedAtMs: recMs } : {}),
-              factSig: `task|${lid}|${state}|${isTextEdited ? "edited|" : ""}${occurredAt}|${snapLeaf}`
+              factSig: `task|${lid}|${state}|${isTextEdited ? "edited|" : ""}${occurredAt}|${snapLeaf}${fp.taskStatus?"|"+fp.taskStatus:""}`
             });
           }
+        }
+        for(const [lid,t] of Object.entries(entry.removedLineIds||{})){
+          if(!Number.isFinite(t)||parsedRows.some(r=>r.lineId===lid))continue;
+          const moved=allMigrations.some(m=>m.sourceKind==="project"&&m.sourceId===id&&m.items?.some(it=>it.id===lid));
+          recordFact(fpDate,"",{
+            eventId:`lifecycle:${id}:${lid}`,kind:"lifecycle",lineId:lid,state:moved?"moved":"removed",
+            occurredAt:formatYMD(new Date(Number(t))),recordedAtMs:Number(t),
+            factSig:`lifecycle|${lid}|${moved?"moved":"removed"}`
+          });
         }
         if (entry.noteUpdate && typeof entry.noteUpdate === "object") {
           coveredFpNoteDates.add(fpDate);
@@ -2606,7 +2650,11 @@ export class FlowNoteStore {
             if (!day || !DATE_RE.test(day)) continue;
             const attempt = resolveDayEndRunStatus([raw], day).dayAttempts[0];
             if (!attempt) continue;
-            const reviewHint = live ? jobMismatch(this.resolveHistoricalLineText(taskRunsLedger, id, rec.lineId, day) || live.text, attempt.jobId) : "历史行未匹配，保留原记录";
+            const dayEntry=fpMap[day]?.[id];
+            if(dayEntry?.netZeroLineIds?.[rec.lineId]&&!dayEntry?.items?.[rec.lineId]&&!hasIndependentRunEvidence(attempt))continue;
+            const knownDeparture=allMigrations.some(m=>m.sourceKind==="project"&&m.sourceId===id&&m.items?.some(it=>it.id===rec.lineId))||
+              Object.values(fpMap).some(bucket=>bucket[id]?.removedLineIds?.[rec.lineId]);
+            const reviewHint = live ? jobMismatch(this.resolveHistoricalLineText(taskRunsLedger, id, rec.lineId, day) || live.text, attempt.jobId) : knownDeparture?undefined:"历史行未匹配，保留原记录";
 
             const dayStamp = [attempt.startedAt, attempt.endedAt, attempt.statusHistory?.at(-1)?.at]
               .find(stamp => stamp?.startsWith(day));
@@ -2709,6 +2757,7 @@ export class FlowNoteStore {
               ...(ev.reviewHint ? { reviewHint: ev.reviewHint } : {}),
               ...(ev.artifactStatus ? { artifactStatus: ev.artifactStatus } : {}),
               ...(ev.state ? { state: ev.state } : {}),
+              ...(ev.taskStatus?{taskStatus:ev.taskStatus}:{}),
               ...(ev.textEdited ? { textEdited: true } : {}),
               occurredAt: ev.occurredAt,
               recordedAtMs,
@@ -2737,6 +2786,7 @@ export class FlowNoteStore {
               ...(ev.reviewHint ? { reviewHint: ev.reviewHint } : {}),
               ...(ev.artifactStatus ? { artifactStatus: ev.artifactStatus } : {}),
               ...(ev.state ? { state: ev.state } : {}),
+              ...(ev.taskStatus?{taskStatus:ev.taskStatus}:{}),
               ...(ev.textEdited ? { textEdited: true } : {}),
               occurredAt: ev.occurredAt,
               recordedAtMs,
@@ -2862,6 +2912,7 @@ export class FlowNoteStore {
               ...(evMeta.reviewHint ? { reviewHint: evMeta.reviewHint } : {}),
               ...(evMeta.artifactStatus ? { artifactStatus: evMeta.artifactStatus } : {}),
               ...(evMeta.state ? { state: evMeta.state } : {}),
+              ...(evMeta.taskStatus?{taskStatus:evMeta.taskStatus}:{}),
               ...(evMeta.textEdited ? { textEdited: true } : {}),
               eventDate: d,
               occurredDate: d,
@@ -2922,6 +2973,7 @@ export class FlowNoteStore {
               ...(evMeta.reviewHint ? { reviewHint: evMeta.reviewHint } : {}),
               ...(evMeta.artifactStatus ? { artifactStatus: evMeta.artifactStatus } : {}),
                   ...(evMeta.state ? { state: evMeta.state } : {}),
+              ...(evMeta.taskStatus?{taskStatus:evMeta.taskStatus}:{}),
                   eventDate: existingDate,
                   occurredDate: existingDate,
                   occurredAt: evMeta.occurredAt || existingDate,
@@ -2977,6 +3029,7 @@ export class FlowNoteStore {
               ...(evMeta.reviewHint ? { reviewHint: evMeta.reviewHint } : {}),
               ...(evMeta.artifactStatus ? { artifactStatus: evMeta.artifactStatus } : {}),
                   ...(evMeta.state ? { state: evMeta.state } : {}),
+              ...(evMeta.taskStatus?{taskStatus:evMeta.taskStatus}:{}),
                   eventDate: existingDate,
                   occurredDate: existingDate,
                   occurredAt: evMeta.occurredAt || existingDate,
@@ -4047,7 +4100,7 @@ export class FlowNoteStore {
     // (e.g. 106713 -> 107038) NEVER retroactively overwrites Day N even for Markdown-only tasks!
     if (textChanged && prevDateYmd && prevDateYmd !== todayYmd) {
       const ledger = this.loadTaskRunsLedger();
-      const key = `${id}:${lineId}`;
+      const key=findLineRecordKey(ledger.byLine,id,lineId)||`${id}:${lineId}`;
       const existingRec: TaskLineRunRecord = ledger.byLine[key] || {
         projectId: id,
         lineId,
@@ -4088,7 +4141,8 @@ export class FlowNoteStore {
         {
           lineId,
           state: nextStatus,
-          baselineState: todoMatch ? prevTodoState : "absent",
+          baselineState: prevTodoState,
+          previousLeafText:currentBody,
           leafText: nextBody,
           ancestorPath,
           createdAt: createdVal,
@@ -4179,7 +4233,7 @@ export class FlowNoteStore {
             : formatYMD(now);
 
     const ledger = this.loadTaskRunsLedger();
-    const key = `${id}:${lineId}`;
+    const key=findLineRecordKey(ledger.byLine,id,lineId)||`${id}:${lineId}`;
     const rec: TaskLineRunRecord = ledger.byLine[key]
       ? {
           ...ledger.byLine[key],
@@ -4825,6 +4879,19 @@ export class FlowNoteStore {
     const nextRaw = this.joinProjectOutlineSections(prefixPart, nextOutline, suffixPart);
     this.recordHistory("delete_project_item", id, prevRaw, nextRaw);
     this.atomicWrite(filePath, nextRaw);
+    const now=this.getNow(),ymd=formatYMD(now),ms=now.getTime();
+    const map=this.loadFootprintsMap(),bucket={...(map[ymd]||{})};
+    const entry=bucket[id]||{projectId:id,projectTitle,items:{}};
+    const items={...(entry.items||{})},removedLineIds={...(entry.removedLineIds||{})},netZeroLineIds={...(entry.netZeroLineIds||{})};
+    for(const ln of outlineLines.slice(targetIdx,deleteEnd)){
+      const lid=ln.match(/<!--\s*id:([A-Za-z0-9_-]+)\s*-->/)?.[1];
+      if(!lid)continue;
+      if(items[lid]?.baselineState!=="absent")removedLineIds[lid]=ms;
+      delete items[lid];delete netZeroLineIds[lid];
+    }
+    bucket[id]={...entry,items,removedLineIds,netZeroLineIds,updatedAtMs:ms};
+    map[ymd]=bucket;this.atomicWrite(this.footprintsPath,JSON.stringify(map,null,2));
+    this.syncFileMtimeIfCustomClock(this.footprintsPath,now);
 
     return {
       id,

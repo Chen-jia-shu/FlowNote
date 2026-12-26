@@ -8,6 +8,12 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.9.9": {
+    version: "2.9.9", date: "2026-12-26", headline: "通用任务阶段性记录与身份延续",
+    major: ["日内误点撤回和改名回退不计为新推进；已存在的手动状态记录随父子联动对齐。"],
+    improvements: ["转移保留稳定任务身份，复制获新身份；普通任务、笔记、真实作业回执分开理解。"],
+    fixes: ["独立窗口补记移交来源，移除任务不自动否定历史证据。"]
+  },
   "2.9.8": {
     version: "2.9.8", date: "2026-12-25", headline: "常用语保存与多级大纲勾选修复",
     major: ["手动将父项标记为已完成时，同步完成可参与进度的未完成后代；取消项不变，不伪造作业回执。"],

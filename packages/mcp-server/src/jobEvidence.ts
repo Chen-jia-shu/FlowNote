@@ -52,3 +52,23 @@ export function currentEvidence<T extends Evidence & {endedAt?: string}>(a: T): 
   const verified = a.statusHistory?.some(e => e.artifactStatus === "complete" && (e.source === "mcp_receipt" || e.receipt));
   return { ...a, endedAt: undefined, artifactStatus: a.artifactStatus === "complete" && !verified ? "unknown" : a.artifactStatus };
 }
+
+/** A line's owner can change without changing its identity. Exact owner wins; an
+ * unambiguous prior owner can supply history after a move. Never guess where
+ * legacy duplicate IDs have conflicting records. */
+export function findLineRecordKey<T extends {projectId:string;lineId:string}>(
+  records:Record<string,T>, projectId:string, lineId:string
+):string|undefined {
+  const direct=`${projectId}:${lineId}`;
+  if(records[direct]) return direct;
+  const same=Object.entries(records).filter(([,r])=>r.projectId===projectId&&r.lineId===lineId);
+  if(same.length===1) return same[0][0];
+  if(same.length>1) return;
+  const prior=Object.entries(records).filter(([,r])=>r.lineId===lineId);
+  return prior.length===1?prior[0][0]:undefined;
+}
+/** A human changing a checklist is not a new scheduler observation. */
+export function hasIndependentRunEvidence(a:Evidence):boolean {
+  return a.source==="mcp_receipt" || Boolean(a.receipt) ||
+    Boolean(a.statusHistory?.some(e=>e.source==="mcp_receipt"||e.receipt));
+}

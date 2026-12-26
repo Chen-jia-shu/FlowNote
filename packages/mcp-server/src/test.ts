@@ -3337,3 +3337,43 @@ test("v2.9.7: crashed lock owner can be recovered without deleting the next lock
   assert.equal(fs.readdirSync(path.join(root,".flownote")).filter(x=>x.startsWith(".write-lock-abandoned-")).length,1);
  }finally{child?.kill();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test("v2.9.9: MCP stage net-zero, independent receipt, stable move and removal",()=>{
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"flow-stage-"));
+ try {
+  let now=new Date(2026,11,24,21,22);
+  const store=new FlowNoteStore(tmp,{now:()=>now});
+  const a=store.createProject({title:"Planning"}).id,b=store.createProject({title:"Research"}).id;
+  const lid=store.addProjectItem(a,{content:"QE 123456",status:"doing"}).lineId;
+  const note=store.addProjectItem(a,{content:"Read a chapter",status:"doing"}).lineId;
+  const run=store.recordTaskRun(a,{lineId:lid,jobId:"123456",status:"running",source:"ui_click"});
+  const before=new Date(2026,11,26,9,0).toISOString();
+  now=new Date(2026,11,26,10,35);
+  const toggle=(lineId:string,status:"doing"|"done")=>store.updateProjectItem(a,{lineId,status});
+  toggle(note,"done");toggle(note,"doing");
+  const raw=JSON.parse(fs.readFileSync(store.footprintsPath,"utf8"));
+  assert.ok(raw["2026-12-26"][a].netZeroLineIds[note]);
+  assert.equal(raw["2026-12-26"][a].items[note],undefined);
+  assert.ok(!store.getDayFull("2026-12-26").projectFootprints?.find(p=>p.projectId===a)?.items.find(i=>i.lineId===note));
+  toggle(lid,"done");toggle(lid,"doing");
+  store.recordTaskRun(a,{lineId:lid,jobId:"123456",status:"succeeded",artifactStatus:"complete",source:"mcp_receipt",receipt:"synthetic verification"});
+  assert.equal(store.getProjectTaskRuns(a).summary.jobSummary.confirmedSuccess,1);
+  const dest=path.join(store.projectsDir,b+".md"),src=path.join(store.projectsDir,a+".md");
+  const lines=fs.readFileSync(src,"utf8").split(/\r?\n/);
+  const row=lines.find(l=>l.includes("id:"+lid))!;
+  assert.ok(row);
+  fs.writeFileSync(src,lines.filter(l=>l!==row).join("\n"));
+  fs.appendFileSync(dest,"\n"+row+"\n");
+  store.recordMigration({ts:now.toISOString(),epochMs:now.getTime(),action:"move_to_project",sourceKind:"project",sourceId:a,targetKind:"project",targetId:b,items:[{id:lid,type:"todo",text:"QE 123456",indent:0,done:false,doing:true}]});
+  assert.equal(store.getProjectTaskRuns(a).summary.jobSummary.registered,0);
+  assert.equal(store.getProjectTaskRuns(b).summary.jobSummary.registered,1);
+  assert.equal(store.getProjectTaskRuns(b).summary.jobSummary.confirmedSuccess,1);
+  const again=store.recordTaskRun(b,{lineId:lid,jobId:"123456",status:"succeeded",artifactStatus:"complete",source:"mcp_receipt",receipt:"synthetic verification"});
+  assert.equal(again.attempt.attemptId,run.attempt.attemptId);
+  now=new Date(2026,11,26,10,40);
+  store.deleteProjectItem(a,{lineId:note});
+  const changes=store.getChangesReportSince(before);
+  assert.ok(changes.items.some(i=>i.events?.some(e=>e.kind==="lifecycle"&&e.lineId===note&&e.state==="removed")));
+  assert.equal(store.getProjectTaskRuns(b).summary.jobSummary.verified,1);
+ }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
