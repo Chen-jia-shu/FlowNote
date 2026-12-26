@@ -1,11 +1,15 @@
 # 进行中方案与演进路线图（ROADMAP）
 
-> **当前正式版本**：[v2.9.10](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.9.10)（2026-12-26）；精准搜索与三分区阅读字号专项正式交付。
+> **当前正式版本为 [v2.9.11](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.9.11)**（2026-12-27）。笔记大纲已上线，120 项自动化及候选与正式 Windows 便携包通过验收。详见[发布记录](../RELEASE-v2.9.11.md)。
 > **v2.9.10 正式验收**：113 项自动化，候选 [CI #102](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51908356664) 与正式 [CI #103](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51909460344) 成功，真实 Windows 候选/正式便携包各21/21、4资产及三包清单核验、Latest 确认，详见 [v2.9.10 说明](../RELEASE-v2.9.10.md)。
 > **v2.9.8 已验收**：99 项自动化、11 项 Windows 隔离原生验收、正式版 CI 与四个发布资产核验通过。
 > **v2.9.9 正式验收**：106 项自动化、9 项 Windows 原生隔离与 MCP 验收、[候选 CI](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51892582647) 与正式 CI/分发资产核验通过，详见 [v2.9.9 说明](../RELEASE-v2.9.9.md)。
 
 ---
+
+## 笔记大纲与多笔记方案
+
+先试用已发布的大纲，观察重名定位、窄窗、图文长文、短文入口与跨次回读。多笔记自由白板仍在讨论，不能从用户认可大纲推断其也确认了白板的交互或数据迁移。父子关系、跨任务待办引用和可恢复的完整备份须一起验证。见[专项交接第 4、5 节](../CODEX_RELEASE_v2.9.11.md)。
 
 ## 一、正在讨论中的核心新功能
 

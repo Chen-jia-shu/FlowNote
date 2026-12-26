@@ -22,3 +22,19 @@
 自动化通过 120 项（MCP 36、桌面 84），TypeScript 和生产构建通过。已在独立合成资料中检查浏览器交互。Windows 发行文件的验收结果单独记录。
 
 候选 [Windows 构建 #104](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51953528771) 通过。已校验三个包，实际便携程序在隔离环境中通过导航、独立窗、正文未变检查和新增标题保存重启验证。
+
+## 2026-12-27 正式发布核验
+
+- GitHub Latest 指向 [v2.9.11](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.9.11)，正式标签对应 [d3a4ba7](https://github.com/Chen-jia-shu/FlowNote/commit/d3a4ba76464adb0a3fd32496d69c4232bdd2e25d)，与 Windows 候选 f99f73f 只差四份 Markdown。[正式构建 #105](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51986874460) 成功。
+- 从正式页下载便携 ZIP、Setup、MSI 和校验清单。四份文件的 SHA-256 与 GitHub 记录相符。清单中的三个文件名及摘要全部匹配。
+- 正式便携包的 FlowNote.exe 产品版本 2.9.11，SHA-256 为 bcb0f0d000936850307e1bf587758c93c79c8a19077b90a48a96f7f9011381e4。与候选对比，两者不同，正式包已独立复测。
+- Windows WebView2 在 125% 缩放、隔离配置与合成数据下，复测同名章节、章节范围、返回、搜索与层级、预览和分屏、编辑、每日段落、行级随记、窄窗、独立窗。导航前后核对模拟文件哈希，随后主动添加一个标题并重启核实保存。
+- 未安装 Setup 或 MSI，未替换正式客户端，未对个人笔记执行迁移。连续中文输入、大量图片延迟加载和跨屏缩放仍需要实际使用反馈。
+
+### 正式包 SHA-256
+
+~~~
+379b8682b6ca0382108add01fdd4be449dbc5b3adeac7a110d1351d05321d7d0  FlowNote_2.9.11_x64_en-US.msi
+c80b12b9f52b2b46ac46c39d79ea9bf2e4501903745e26f542f25525bb432194  FlowNote_2.9.11_x64-setup.exe
+36c309c157f17ee4471d9c1f0f57834d026670d70ba91b65e8388e4a12ac3f44  FlowNote-Portable-win-x64-v2.9.11.zip
+~~~
