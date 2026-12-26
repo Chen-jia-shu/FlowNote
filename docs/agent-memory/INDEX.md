@@ -67,3 +67,5 @@
 ---
 
 *最后更新：2026-12-26（正式基线 [v2.9.10](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.9.10)）*
+
+- [v2.9.11 笔记大纲候选](../RELEASE-v2.9.11.md) 已加入 12 月 26 日记录。

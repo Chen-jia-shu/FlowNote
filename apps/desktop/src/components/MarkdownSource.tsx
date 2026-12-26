@@ -72,6 +72,7 @@ export interface SourceHandle {
   readonly element: HTMLElement;
   readonly focused: boolean;
   lineTop(index: number): number;
+  gotoLine(index: number): void;
   revealSearchRange(line: number, from: number, to: number): void;
   clearSearchRange(): void;
 }
@@ -165,6 +166,11 @@ export function MarkdownSource(props: Props) {
         view.dispatch({effects:[setSearchRange.of({line,from,to}),EditorView.scrollIntoView(l.from,{y:"center"})]});
       },
       clearSearchRange() { if(!disposed)view.dispatch({effects:setSearchRange.of(null)}); },
+      gotoLine(index) {
+        if (disposed || index < 0 || index >= view.state.doc.lines) return;
+        const pos = view.state.doc.line(index+1).from;
+        view.dispatch({selection:{anchor:pos},effects:EditorView.scrollIntoView(pos,{y:"start",yMargin:12})});
+      },
       lineTop(index) {
         if (index >= view.state.doc.lines) return view.contentHeight;
         return view.lineBlockAt(view.state.doc.line(Math.max(1,index + 1)).from).top + view.documentPadding.top;

@@ -8,6 +8,12 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.9.11": {
+    version: "2.9.11", date: "2026-12-26", headline: "每一篇笔记都有大纲",
+    major: ["长任务笔记、每日笔记与随记完整编辑器新增笔记大纲。长文宽屏自动展开，短篇按需打开。没有标题时按段落首句定位。"],
+    improvements: ["支持目录搜索、层级筛选、分支折叠、同名标题区分、拖动调宽与返回。只看本节可连同下级标题一起阅读，返回全文继续编辑。"],
+    fixes: ["编辑、预览、分屏使用同一份行号定位。代码围栏里的注释不会进入标题目录。"]
+  },
   "2.9.10": {
     version: "2.9.10", date: "2026-12-26", headline: "精准搜索跳转与三分区阅读字号",
     major: ["浅色搜索框白底，深色适配；结果直接定位到原长任务行、手记、随记、任务笔记或每日记录，自动展开父项并高亮。","Ctrl+滚轮仅调鼠标所在的侧边导航、大纲/时间流、笔记正文阅读字号，90%–130%，Ctrl+0 复位该区。"],

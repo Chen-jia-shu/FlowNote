@@ -1,4 +1,5 @@
 import { MarkdownSource, type SourceHandle } from "./MarkdownSource";
+import { NoteOutline } from "./NoteOutline";
 import { resolveMarkdownAnchor, revealSearchElement, SEARCH_HIGHLIGHT_MS, type NoteSearchJump } from "../searchNavigation";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1701,6 +1702,9 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
           </div>
 
           {/* Resizable Split / Edit / Live-Editable Preview Body */}
+          <NoteOutline key={projectId} value={value} mode={mode} light={bgIsLight} accent={accentColor}
+            source={textareaRef} preview={previewScrollRef} dir={flowNoteDir} searchToken={searchToken}
+            pauseSync={searchRevealUntilRef}>
           <div
             ref={splitBodyRef}
             data-reading-region="note"
@@ -1843,6 +1847,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
               />
             )}
           </div>
+          </NoteOutline>
         </div>
       )}
 
