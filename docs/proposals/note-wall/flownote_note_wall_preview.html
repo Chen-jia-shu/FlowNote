@@ -1,0 +1,1480 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FlowNote · 多笔记便签墙 & 笔记树 交互预览</title>
+  <style id="inlined-tailwind">
+*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.inset-0{inset:0px}.bottom-3{bottom:0.75rem}.bottom-5{bottom:1.25rem}.left-1\/2{left:50%}.right-3{right:0.75rem}.top-3{top:0.75rem}.z-10{z-index:10}.z-50{z-index:50}.z-\[60\]{z-index:60}.m-2\.5{margin:0.625rem}.mx-auto{margin-left:auto;margin-right:auto}.mb-1{margin-bottom:0.25rem}.mb-0\.5{margin-bottom:0.125rem}.mt-0\.5{margin-top:0.125rem}.mt-auto{margin-top:auto}.mb-1\.5{margin-bottom:0.375rem}.mb-2{margin-bottom:0.5rem}.mt-1{margin-top:0.25rem}.mt-1\.5{margin-top:0.375rem}.mt-2{margin-top:0.5rem}.mt-3{margin-top:0.75rem}.mt-2\.5{margin-top:0.625rem}.line-clamp-3{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-11{height:2.75rem}.h-5{height:1.25rem}.h-screen{height:100vh}.h-1\.5{height:0.375rem}.h-2{height:0.5rem}.h-full{height:100%}.h-4{height:1rem}.max-h-\[84vh\]{max-height:84vh}.min-h-0{min-height:0px}.min-h-\[80px\]{min-height:80px}.min-h-full{min-height:100%}.min-h-\[155px\]{min-height:155px}.w-5{width:1.25rem}.w-56{width:14rem}.w-\[min\(780px\2c 94vw\)\]{width:min(780px,94vw)}.w-\[min\(920px\2c calc\(100vw-40px\)\)\]{width:min(920px,calc(100vw - 40px))}.w-screen{width:100vw}.w-1\.5{width:0.375rem}.w-52{width:13rem}.w-\[330px\]{width:330px}.w-full{width:100%}.w-2{width:0.5rem}.w-80{width:20rem}.w-4{width:1rem}.min-w-0{min-width:0px}.max-w-\[165px\]{max-width:165px}.max-w-\[420px\]{max-width:420px}.max-w-full{max-width:100%}.max-w-3xl{max-width:48rem}.max-w-\[160px\]{max-width:160px}.max-w-6xl{max-width:72rem}.max-w-4xl{max-width:56rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.-translate-x-1\/2{--tw-translate-x:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.scale-125{--tw-scale-x:1.25;--tw-scale-y:1.25;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-pointer{cursor:pointer}.cursor-grab{cursor:grab}.resize-none{resize:none}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-0\.5{gap:0.125rem}.gap-1\.5{gap:0.375rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.divide-x > :not([hidden]) ~ :not([hidden]){--tw-divide-x-reverse:0;border-right-width:calc(1px * var(--tw-divide-x-reverse));border-left-width:calc(1px * calc(1 - var(--tw-divide-x-reverse)))}.self-stretch{align-self:stretch}.overflow-auto{overflow:auto}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-pre-line{white-space:pre-line}.whitespace-pre-wrap{white-space:pre-wrap}.break-words{overflow-wrap:break-word}.rounded-2xl{border-radius:1rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.rounded-md{border-radius:0.375rem}.rounded{border-radius:0.25rem}.rounded-\[4\.5px\]{border-radius:4.5px}.rounded-t-lg{border-top-left-radius:0.5rem;border-top-right-radius:0.5rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-r{border-right-width:1px}.border-t{border-top-width:1px}.border-l-2{border-left-width:2px}.border-dashed{border-style:dashed}.bg-black\/25{background-color:rgb(0 0 0 / 0.25)}.bg-black\/30{background-color:rgb(0 0 0 / 0.3)}.bg-transparent{background-color:transparent}.p-2\.5{padding:0.625rem}.p-4{padding:1rem}.p-0\.5{padding:0.125rem}.p-3{padding:0.75rem}.p-3\.5{padding:0.875rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.px-4{padding-left:1rem;padding-right:1rem}.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-4{padding-top:1rem;padding-bottom:1rem}.pb-1\.5{padding-bottom:0.375rem}.pt-3{padding-top:0.75rem}.pt-0\.5{padding-top:0.125rem}.pt-2{padding-top:0.5rem}.pb-1{padding-bottom:0.25rem}.pb-2{padding-bottom:0.5rem}.pl-1{padding-left:0.25rem}.pr-2\.5{padding-right:0.625rem}.pt-1{padding-top:0.25rem}.pt-4{padding-top:1rem}.text-left{text-align:left}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xs{font-size:0.75rem;line-height:1rem}.text-\[10\.5px\]{font-size:10.5px}.text-\[12\.5px\]{font-size:12.5px}.text-\[13px\]{font-size:13px}.text-\[14\.5px\]{font-size:14.5px}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-\[15px\]{font-size:15px}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-\[13\.5px\]{font-size:13.5px}.text-base{font-size:1rem;line-height:1.5rem}.text-2xl{font-size:1.5rem;line-height:2rem}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-semibold{font-weight:600}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal) var(--tw-slashed-zero) var(--tw-numeric-figure) var(--tw-numeric-spacing) var(--tw-numeric-fraction)}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.leading-7{line-height:1.75rem}.leading-none{line-height:1}.tracking-tight{letter-spacing:-0.025em}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.text-red-600{--tw-text-opacity:1;color:rgb(220 38 38 / var(--tw-text-opacity, 1))}.opacity-0{opacity:0}.opacity-70{opacity:0.7}.opacity-75{opacity:0.75}.opacity-40{opacity:0.4}.opacity-85{opacity:0.85}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.outline-none{outline:2px solid transparent;outline-offset:2px}.ring-2{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.ring-offset-1{--tw-ring-offset-width:1px}.backdrop-blur-\[2px\]{--tw-backdrop-blur:blur(2px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-\[3px\]{--tw-backdrop-blur:blur(3px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-colors{transition-property:color, background-color, border-color, fill, stroke, -webkit-text-decoration-color;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, -webkit-text-decoration-color;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-opacity{transition-property:opacity;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-200{transition-duration:200ms}.hover\:border-current:hover{border-color:currentColor}.hover\:underline:hover{-webkit-text-decoration-line:underline;text-decoration-line:underline}.hover\:opacity-100:hover{opacity:1}.hover\:opacity-80:hover{opacity:0.8}.hover\:opacity-85:hover{opacity:0.85}.active\:scale-95:active{--tw-scale-x:.95;--tw-scale-y:.95;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}@media (min-width: 640px){.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}}@media (min-width: 768px){.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}}@media (min-width: 1280px){.xl\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}}
+  </style>
+  <style>
+    :root {
+      --fn-bg: #F7F4EE;
+      --fn-surface: #FCFBF8;
+      --fn-sidebar: #EFEBE2;
+      --fn-card: rgba(255, 253, 249, 0.92);
+      --fn-border: rgba(120, 102, 82, 0.14);
+      --fn-border-strong: rgba(120, 102, 82, 0.24);
+      --fn-text: #27221D;
+      --fn-muted: #786D62;
+      --fn-accent: #9E3B33;
+      --fn-accent-soft: rgba(158, 59, 51, 0.10);
+      --fn-dot: rgba(120, 102, 82, 0.17);
+      --fn-shadow: 0 8px 26px -10px rgba(48, 36, 24, 0.12), 0 1px 3px rgba(48, 36, 24, 0.05);
+      --fn-shadow-hover: 0 18px 38px -12px rgba(48, 36, 24, 0.18), 0 2px 8px rgba(48, 36, 24, 0.08);
+    }
+    html.fn-dark {
+      --fn-bg: #171615;
+      --fn-surface: #1E1C1A;
+      --fn-sidebar: #1B1917;
+      --fn-card: rgba(36, 33, 30, 0.92);
+      --fn-border: rgba(235, 224, 208, 0.11);
+      --fn-border-strong: rgba(235, 224, 208, 0.22);
+      --fn-text: #EFEAE2;
+      --fn-muted: #9D9387;
+      --fn-accent: #D46B60;
+      --fn-accent-soft: rgba(212, 107, 96, 0.16);
+      --fn-dot: rgba(235, 224, 208, 0.11);
+      --fn-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.48), 0 1px 2px rgba(0, 0, 0, 0.35);
+      --fn-shadow-hover: 0 22px 44px -12px rgba(0, 0, 0, 0.65), 0 4px 12px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--fn-bg);
+      color: var(--fn-text);
+      font-family: "LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      overflow: hidden;
+      height: 100vh;
+      user-select: none;
+    }
+    .font-ui {
+      font-family: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    }
+    .font-mono-code {
+      font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, monospace;
+    }
+    .wall-dots {
+      background-image: radial-gradient(var(--fn-dot) 1.15px, transparent 1.15px);
+      background-size: 20px 20px;
+    }
+    .sticky-card {
+      background: var(--fn-card);
+      border: 1px solid var(--fn-border);
+      box-shadow: var(--fn-shadow);
+      backdrop-filter: blur(12px);
+      transition: transform 240ms cubic-bezier(0.34, 1.48, 0.64, 1),
+                  box-shadow 220ms ease,
+                  border-color 180ms ease;
+    }
+    .sticky-card:hover {
+      transform: translateY(-2.5px);
+      box-shadow: var(--fn-shadow-hover);
+      border-color: var(--fn-border-strong);
+    }
+    .sticky-card.is-drop-parent {
+      outline: 2px dashed var(--fn-accent);
+      outline-offset: 2px;
+      transform: scale(1.02);
+    }
+    .sticky-card.is-dragging {
+      opacity: 0.45;
+      transform: scale(0.97);
+    }
+    .canvas-card {
+      position: absolute;
+      width: 268px;
+      background: var(--fn-card);
+      border: 1px solid var(--fn-border);
+      box-shadow: var(--fn-shadow);
+      backdrop-filter: blur(14px);
+      transition: box-shadow 180ms ease, border-color 180ms ease;
+    }
+    .canvas-card:hover {
+      box-shadow: var(--fn-shadow-hover);
+      border-color: var(--fn-border-strong);
+    }
+    .canvas-card.is-moving {
+      box-shadow: 0 26px 52px -12px rgba(48, 36, 24, 0.28);
+      z-index: 40;
+      cursor: grabbing !important;
+    }
+    .drawer-enter {
+      animation: drawerSlideIn 260ms cubic-bezier(0.22, 1.18, 0.36, 1) forwards;
+    }
+    @keyframes drawerSlideIn {
+      from { transform: translateX(40px); opacity: 0; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    @keyframes cardPop {
+      0% { opacity: 0; transform: translateY(14px) scale(0.95); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .card-pop {
+      animation: cardPop 340ms cubic-bezier(0.34, 1.42, 0.64, 1) both;
+    }
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(158, 59, 51, 0.45); background-color: var(--fn-accent-soft); }
+      70% { box-shadow: 0 0 0 10px rgba(158, 59, 51, 0); background-color: var(--fn-accent-soft); }
+      100% { box-shadow: 0 0 0 0 rgba(158, 59, 51, 0); }
+    }
+    .flash-highlight {
+      animation: pulseRing 1.3s ease-out 2;
+      border-radius: 10px;
+    }
+    .pill-btn {
+      border: 1px solid var(--fn-border);
+      background: var(--fn-surface);
+      color: var(--fn-text);
+      transition: all 150ms ease;
+    }
+    .pill-btn:hover {
+      border-color: var(--fn-border-strong);
+      background: var(--fn-accent-soft);
+    }
+    .pill-btn.active {
+      border-color: var(--fn-accent);
+      background: var(--fn-accent-soft);
+      color: var(--fn-accent);
+      font-weight: 600;
+    }
+    .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: rgba(128,112,96,0.25); border-radius: 99px; }
+    .scroll-thin::-webkit-scrollbar-track { background: transparent; }
+    textarea, input { user-select: text; }
+  </style>
+</head>
+<body>
+  <div id="app" class="h-screen w-screen flex flex-col overflow-hidden">
+    <!-- Top Bar -->
+    <header class="h-11 shrink-0 px-3.5 flex items-center justify-between border-b font-ui text-xs"
+            style="background: var(--fn-surface); border-color: var(--fn-border);">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
+             style="background: var(--fn-accent);">F</div>
+        <span class="font-semibold tracking-tight text-sm">FlowNote</span>
+        <span class="px-2 py-0.5 rounded-full text-[11px] font-medium"
+              style="background: var(--fn-accent-soft); color: var(--fn-accent);">
+          多笔记便签墙 &amp; 笔记树 · 交互原型体验版
+        </span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnSplitDemo" class="pill-btn px-2.5 py-1 rounded-lg text-[11px] cursor-pointer flex items-center gap-1"
+                title="体验把你贴出的原始 4 段长笔记一键按 # 一级标题拆成 4 张便利贴">
+          <span>✨ 演练：一键拆旧长笔记</span>
+        </button>
+        <button id="btnTheme" class="pill-btn px-2.5 py-1 rounded-lg text-[11px] cursor-pointer">
+          🌙 暗墨模式
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="flex-1 flex min-h-0 overflow-hidden">
+      <!-- Left Sidebar -->
+      <aside class="w-56 shrink-0 border-r flex flex-col font-ui text-xs"
+             style="background: var(--fn-sidebar); border-color: var(--fn-border);">
+        <div class="px-3 pt-3 pb-1.5 text-[11px] font-medium" style="color: var(--fn-muted);">
+          长任务与课题（点击切换体验跨任务跳转）
+        </div>
+        <div id="sidebarProjects" class="px-2 space-y-1 flex-1 overflow-y-auto scroll-thin"></div>
+
+        <!-- Mini Guide Card -->
+        <div class="m-2.5 p-2.5 rounded-xl border text-[11px] leading-relaxed"
+             style="background: var(--fn-card); border-color: var(--fn-border); color: var(--fn-muted);">
+          <div class="font-semibold mb-1" style="color: var(--fn-text);">💡 建议试玩路径</div>
+          <div>1. 顶部切换 <b style="color:var(--fn-text)">便签墙 / 笔记树 / 自由画布</b></div>
+          <div>2. <b style="color:var(--fn-text)">单击任意便签</b> 打开双栏编辑与关联待办</div>
+          <div>3. <b style="color:var(--fn-text)">点击便签底部的 🔗 待办</b> 跨项目直跳并看反向链接</div>
+          <div>4. 点右上角 <b style="color:var(--fn-accent)">✨ 一键拆旧长笔记</b> 看无损拆分动画</div>
+        </div>
+      </aside>
+
+      <!-- Main Canvas Area -->
+      <main id="mainPane" class="flex-1 flex flex-col min-w-0 overflow-hidden relative"></main>
+    </div>
+  </div>
+
+  <!-- Slide-over Note Editor Drawer -->
+  <div id="editorOverlay" class="fixed inset-0 z-50 hidden">
+    <div id="editorBackdrop" class="absolute inset-0 bg-black/25 backdrop-blur-[2px]"></div>
+    <div id="editorDrawer"
+         class="drawer-enter absolute top-3 right-3 bottom-3 w-[min(920px,calc(100vw-40px))] rounded-2xl border flex flex-col overflow-hidden"
+         style="background: var(--fn-surface); border-color: var(--fn-border-strong); box-shadow: 0 28px 70px -14px rgba(0,0,0,0.34);">
+    </div>
+  </div>
+
+  <!-- Split Legacy Note Modal -->
+  <div id="splitModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4">
+    <div id="splitBackdrop" class="absolute inset-0 bg-black/30 backdrop-blur-[3px]"></div>
+    <div id="splitCard"
+         class="relative z-10 w-[min(780px,94vw)] max-h-[84vh] rounded-2xl border flex flex-col overflow-hidden"
+         style="background: var(--fn-surface); border-color: var(--fn-border-strong); box-shadow: 0 28px 70px -14px rgba(0,0,0,0.36);">
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast"
+       class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] px-3.5 py-2 rounded-xl text-xs font-ui font-medium shadow-lg pointer-events-none opacity-0 transition-all duration-200"
+       style="background: var(--fn-text); color: var(--fn-surface);"></div>
+
+  <script>
+    // ===================== Palette & Data =====================
+    const NOTE_COLORS = [
+      { id: "cinnabar", name: "朱砂 · 功能构想", bar: "#9E3B33", bgLight: "rgba(158,59,51,0.08)", bgDark: "rgba(212,107,96,0.14)" },
+      { id: "jade",     name: "松石 · 方法论",   bar: "#2E7D6B", bgLight: "rgba(46,125,107,0.08)", bgDark: "rgba(74,179,154,0.14)" },
+      { id: "amber",    name: "琥珀 · 方案草案", bar: "#C2781A", bgLight: "rgba(194,120,26,0.08)", bgDark: "rgba(229,159,68,0.14)" },
+      { id: "indigo",   name: "黛青 · 调研参考", bar: "#3E5C8A", bgLight: "rgba(62,92,138,0.08)",  bgDark: "rgba(104,142,201,0.15)" },
+      { id: "plum",     name: "绛紫 · 视觉灵感", bar: "#7E4B7C", bgLight: "rgba(126,75,124,0.08)", bgDark: "rgba(176,121,174,0.15)" },
+      { id: "ink",      name: "素墨 · 通用笔记", bar: "#6B6258", bgLight: "rgba(107,98,88,0.08)",  bgDark: "rgba(168,158,146,0.14)" }
+    ];
+
+    const STATUS_META = {
+      not_started: { label: "未开始", color: "#78716C", bg: "rgba(120,113,108,0.12)" },
+      queued:      { label: "排队中", color: "#6366F1", bg: "rgba(99,102,241,0.12)" },
+      running:     { label: "进行中", color: "#D97706", bg: "rgba(217,119,6,0.13)" },
+      succeeded:   { label: "已完成", color: "#16A34A", bg: "rgba(22,163,74,0.13)" }
+    };
+
+    const COLUMNS = [
+      { id: "col_design", title: "功能构想与方案", desc: "产品迭代想法与架构草案" },
+      { id: "col_method", title: "方法论与复盘", desc: "可跨项目复用的个人工作台心法" },
+      { id: "col_ref",    title: "调研与参考",   desc: "优秀工具拆解与视觉锚点" }
+    ];
+
+    const state = {
+      dark: false,
+      activeProjectId: "proj_flownote",
+      viewMode: "wall",        // "wall" | "tree" | "canvas"
+      wallLayout: "columns",   // "columns" | "grid"
+      outlineMode: "collapsed",// "collapsed" | "expanded" | "hidden"
+      filterText: "",
+      filterColor: "all",
+      filterLinkedOnly: false,
+      selectedTreeNoteId: "n_multinote",
+      editingNoteId: null,
+      editorSplit: true,
+      flashLineId: null,
+      projects: [
+        {
+          id: "proj_flownote",
+          title: "FlowNote",
+          badge: "便签墙",
+          kind: "note-wall",
+          updatedAt: "2026-12-26 13:47",
+          lines: [
+            { id: "l_gp9slonn", text: "FlowNote 新增思维导图 / 知识库可视化功能", status: "running", indent: 0 },
+            { id: "l_fn_wall",  text: "敲定「多笔记便签墙 & 笔记树」交互预览方案", status: "running", indent: 0 }
+          ]
+        },
+        {
+          id: "proj_gwbse",
+          title: "GW-BSE Rebuild 体系计算",
+          badge: "执行态",
+          kind: "execution",
+          updatedAt: "2026-12-25 19:20",
+          lines: [
+            { id: "l_gw_1", text: "01：Rebuild 四体系前四态平均密度验收", status: "succeeded", indent: 0 },
+            { id: "l_gw_2", text: "02：109596 · S3 激子波函数与谷权重分析", status: "running", indent: 1 },
+            { id: "l_gw_3", text: "03：103276 · qchen QP 数据库收敛核验", status: "queued", indent: 1 },
+            { id: "l_gw_4", text: "04：整理三体系四固定点实空间对照图", status: "not_started", indent: 0 }
+          ]
+        },
+        {
+          id: "proj_paper",
+          title: "论文主线 · 层序与阈下吸收",
+          badge: "执行态",
+          kind: "execution",
+          updatedAt: "2026-12-24 21:10",
+          lines: [
+            { id: "l_pp_1", text: "1. 梳理层序、空间分布与阈下吸收强弱证据链", status: "running", indent: 0 },
+            { id: "l_pp_2", text: "2. 汇总 15 个代表态平均密度与条件波函数配图", status: "running", indent: 1 },
+            { id: "l_pp_3", text: "3. 用「红黑榜截图法」打磨论文主图视觉层次", status: "not_started", indent: 0 }
+          ]
+        }
+      ],
+      notes: [
+        {
+          id: "n_root",
+          projectId: "proj_flownote",
+          parentNoteId: null,
+          columnId: "col_design",
+          color: "cinnabar",
+          title: "FlowNote 演进总纲",
+          tags: ["总纲", "产品定位"],
+          updatedAt: "12.26 13:47",
+          x: 368, y: 28,
+          linkedTodos: [
+            { projectId: "proj_flownote", lineId: "l_fn_wall" }
+          ],
+          content: `## 核心定位\nFlowNote 既是科研执行台（大纲 + 6 态推进 + MCP 事实底座），也是个人思考与知识沉淀的轻量书房。\n\n### 当前三条演进支线\n- **灵感池**：接住零碎念头与临时备忘\n- **多笔记便签墙**：让重笔记长任务摆脱单一长草稿纸\n- **时序可视化**：待原子笔记与关联边沉淀成熟后自然生长`
+        },
+        {
+          id: "n_multinote",
+          projectId: "proj_flownote",
+          parentNoteId: "n_root",
+          columnId: "col_design",
+          color: "amber",
+          title: "新增多笔记功能 · 空白墙与便利贴",
+          tags: ["进行中", "架构草案"],
+          updatedAt: "12.26 13:47",
+          x: 56, y: 285,
+          linkedTodos: [
+            { projectId: "proj_flownote", lineId: "l_fn_wall" },
+            { projectId: "proj_gwbse",    lineId: "l_gw_2" }
+          ],
+          content: `## 核心需求\n有的长任务不需要像 GW-BSE 计算推进那样列很多待办，而是需要把不同主题整理成一张张独立笔记：\n- 像一面空白的墙，上面贴着一片片便利贴\n- 点开便利贴就能完整双栏编辑\n- 每张笔记还能跨长任务链接到任意待办项\n- 笔记之间支持父子层级，长成有体系的**笔记树**\n\n> [!NOTE] 设计原则\n> 一张便签对应一个本地 \`.md\` 文件，零冲突、全备份、MCP 可精准读写。`
+        },
+        {
+          id: "n_inspiration",
+          projectId: "proj_flownote",
+          parentNoteId: "n_root",
+          columnId: "col_design",
+          color: "cinnabar",
+          title: "灵感池 Inspiration Pool（已落地 v2.9.0）",
+          tags: ["已上线", "备忘"],
+          updatedAt: "12.21 18:30",
+          x: 368, y: 285,
+          linkedTodos: [],
+          content: `## 解决的痛点\n零星想起来一个想法，或别人交代了一件小事，单开长任务没必要，记进别的长任务又容易被搁置遗忘。\n\n### 核心闭环\n1. 顶栏一键弹出独立悬浮窗随手记\n2. 一键归属到现有长任务，或单开新课题/长任务\n3. 自定义提醒时间 + 每日首次打开追踪汇总`
+        },
+        {
+          id: "n_viz",
+          projectId: "proj_flownote",
+          parentNoteId: "n_root",
+          columnId: "col_ref",
+          color: "plum",
+          title: "可视化：立体导图 × 时序知识图谱",
+          tags: ["暂缓调研", "可视化"],
+          updatedAt: "12.23 20:10",
+          x: 680, y: 285,
+          linkedTodos: [
+            { projectId: "proj_flownote", lineId: "l_gp9slonn" }
+          ],
+          content: `## 初步愿景\n像立体思维导图或 Obsidian 知识图谱在时间轴上不断壮大。\n\n### 阶段共识\n- 2D 清晰导图 + 3D 星图双模 + 时间轴生长回放\n- 先以「多笔记便签墙 + 笔记树」沉淀真实的原子卡片与关联边，图谱才有血有肉！`
+        },
+        {
+          id: "n_method",
+          projectId: "proj_flownote",
+          parentNoteId: "n_viz",
+          columnId: "col_method",
+          color: "jade",
+          title: "做个人工具如何表达想要的效果？",
+          tags: ["方法论", "审美锚定"],
+          updatedAt: "12.23 22:15",
+          x: 620, y: 565,
+          linkedTodos: [
+            { projectId: "proj_paper", lineId: "l_pp_3" }
+          ],
+          content: `## 从模糊直觉 → 清晰方案的四步法\n1. **抓触发瞬间**：先别想长什么样，先记下「哪一刻我真想点开它」\n2. **看真实画面**：直接收藏 Heptabase / Milanote / Kinopio / Pinterest 的真实界面截图\n3. **红黑榜截图 + 圈一笔**：2–3 张正例图 + 1–2 张反例图，比 3000 字说明书更准\n4. **四把感觉阀门**：气质 / 第一眼信息量 / 时间存在方式 / 动静感`
+        },
+        {
+          id: "n_benchmarks",
+          projectId: "proj_flownote",
+          parentNoteId: "n_multinote",
+          columnId: "col_ref",
+          color: "indigo",
+          title: "竞品拆解：Milanote / Heptabase / Kinopio",
+          tags: ["调研", "空间笔记"],
+          updatedAt: "12.26 14:50",
+          x: 96, y: 565,
+          linkedTodos: [
+            { projectId: "proj_paper", lineId: "l_pp_1" }
+          ],
+          content: `## 取精华、去臃肿\n- **Milanote**：空白墙 + 便签 + 分栏收纳，随手贴也能随时理整齐\n- **Heptabase**：卡片独立于白板存在，跨主题引用、一处改处处同步\n- **Kinopio**：点击空白即贴卡，拖拽连线自然长出关联\n- **Obsidian Canvas**：每张卡都是纯本地 Markdown，永久掌控数据`
+        }
+      ]
+    };
+
+    // ===================== Helpers =====================
+    const colorSpec = (id) => NOTE_COLORS.find(c => c.id === id) || NOTE_COLORS[0];
+    const getProject = (pid) => state.projects.find(p => p.id === pid);
+    const getTodo = (pid, lid) => {
+      const p = getProject(pid);
+      if (!p) return null;
+      const line = p.lines.find(l => l.id === lid);
+      return line ? { project: p, line } : null;
+    };
+    const getChildNotes = (noteId) => state.notes.filter(n => n.parentNoteId === noteId);
+    const getBacklinkNotes = (projectId, lineId) =>
+      state.notes.filter(n => n.linkedTodos.some(ref => ref.projectId === projectId && ref.lineId === lineId));
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.opacity = "1";
+      el.style.transform = "translate(-50%, -4px)";
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.style.opacity = "0";
+        el.style.transform = "translate(-50%, 6px)";
+      }, 2200);
+    }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    function renderMiniMarkdown(md) {
+      const lines = (md || "").split(/\r?\n/);
+      let html = "";
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line) { html += '<div class="h-2"></div>'; continue; }
+        if (line.startsWith("### ")) {
+          html += `<h4 class="font-semibold text-[13px] mt-2.5 mb-1">${inlineMd(line.slice(4))}</h4>`;
+        } else if (line.startsWith("## ")) {
+          html += `<h3 class="font-bold text-[15px] mt-3 mb-1.5 pb-1 border-b" style="border-color:var(--fn-border)">${inlineMd(line.slice(3))}</h3>`;
+        } else if (line.startsWith("# ")) {
+          html += `<h2 class="font-bold text-[17px] mt-2 mb-2">${inlineMd(line.slice(2))}</h2>`;
+        } else if (line.startsWith("> [!NOTE]")) {
+          html += `<div class="px-3 py-1.5 rounded-t-lg text-xs font-semibold mt-2" style="background:var(--fn-accent-soft);color:var(--fn-accent)">📌 ${escapeHtml(line.replace("> [!NOTE]","").trim() || "提示")}</div>`;
+        } else if (line.startsWith("> ")) {
+          html += `<div class="px-3 py-1.5 text-xs border-l-2 mb-1" style="border-color:var(--fn-accent);background:var(--fn-accent-soft)">${inlineMd(line.slice(2))}</div>`;
+        } else if (/^[-*] /.test(line)) {
+          html += `<div class="flex gap-1.5 text-[13px] leading-relaxed pl-1"><span style="color:var(--fn-accent)">•</span><span>${inlineMd(line.slice(2))}</span></div>`;
+        } else if (/^\d+\. /.test(line)) {
+          const m = line.match(/^(\d+\.) (.*)$/);
+          html += `<div class="flex gap-1.5 text-[13px] leading-relaxed pl-1"><span class="font-semibold tabular-nums" style="color:var(--fn-accent)">${m[1]}</span><span>${inlineMd(m[2])}</span></div>`;
+        } else {
+          html += `<p class="text-[13px] leading-relaxed">${inlineMd(line)}</p>`;
+        }
+      }
+      return html;
+    }
+
+    function inlineMd(s) {
+      return escapeHtml(s)
+        .replace(/`([^`]+)`/g, '<code class="font-mono-code px-1 py-0.5 rounded text-[11px]" style="background:var(--fn-accent-soft);color:var(--fn-accent)">$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong class="font-semibold">$1</strong>');
+    }
+
+    function plainPreview(md) {
+      return (md || "")
+        .replace(/^#+\s*/gm, "")
+        .replace(/^>\s*(\[!NOTE\])?\s*/gm, "")
+        .replace(/\*\*/g, "")
+        .replace(/`/g, "")
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .filter(Boolean)
+        .slice(0, 3)
+        .join("\n");
+    }
+
+    // ===================== Render Sidebar =====================
+    function renderSidebar() {
+      const wrap = document.getElementById("sidebarProjects");
+      wrap.innerHTML = state.projects.map(p => {
+        const active = p.id === state.activeProjectId;
+        const noteCount = state.notes.filter(n => n.projectId === p.id).length;
+        const doneCount = p.lines.filter(l => l.status === "succeeded").length;
+        return `
+          <button data-proj="${p.id}"
+            class="w-full text-left px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 cursor-pointer transition-all"
+            style="background:${active ? "var(--fn-card)" : "transparent"};
+                   border:1px solid ${active ? "var(--fn-border-strong)" : "transparent"};
+                   box-shadow:${active ? "var(--fn-shadow)" : "none"};">
+            <div class="min-w-0">
+              <div class="font-medium truncate text-[12.5px]" style="color:${active ? "var(--fn-accent)" : "var(--fn-text)"}">
+                ${p.kind === "note-wall" ? "🗒️" : "📌"} ${escapeHtml(p.title)}
+              </div>
+              <div class="text-[10.5px] mt-0.5" style="color:var(--fn-muted)">
+                ${p.kind === "note-wall" ? `${noteCount} 张便签 · ${p.lines.length} 条大纲` : `待办 ${doneCount}/${p.lines.length}`}
+              </div>
+            </div>
+            <span class="px-1.5 py-0.5 rounded-md text-[10px] shrink-0"
+                  style="background:${p.kind === "note-wall" ? "var(--fn-accent-soft)" : "rgba(120,113,108,0.12)"};
+                         color:${p.kind === "note-wall" ? "var(--fn-accent)" : "var(--fn-muted)"}">
+              ${p.badge}
+            </span>
+          </button>
+        `;
+      }).join("");
+
+      wrap.querySelectorAll("[data-proj]").forEach(btn => {
+        btn.onclick = () => {
+          state.activeProjectId = btn.dataset.proj;
+          state.flashLineId = null;
+          render();
+        };
+      });
+    }
+
+    // ===================== Render Sticky Card =====================
+    function renderStickyCardHTML(note, opts = {}) {
+      const c = colorSpec(note.color);
+      const children = getChildNotes(note.id);
+      const parent = note.parentNoteId ? state.notes.find(n => n.id === note.parentNoteId) : null;
+      const isCanvas = opts.canvas === true;
+      const cardClass = isCanvas
+        ? "canvas-card rounded-2xl overflow-hidden cursor-grab"
+        : "sticky-card card-pop rounded-2xl overflow-hidden cursor-pointer flex flex-col";
+      const posStyle = isCanvas ? `left:${note.x}px; top:${note.y}px;` : "";
+
+      const linksHTML = note.linkedTodos.map(ref => {
+        const found = getTodo(ref.projectId, ref.lineId);
+        if (!found) return "";
+        const st = STATUS_META[found.line.status] || STATUS_META.not_started;
+        return `
+          <button type="button" data-jump-proj="${ref.projectId}" data-jump-line="${ref.lineId}"
+            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-ui max-w-full cursor-pointer transition-opacity hover:opacity-80"
+            style="background:${st.bg}; color:${st.color}; border:1px solid ${st.color}33;"
+            title="点击直接跳转到「${escapeHtml(found.project.title)}」的该条待办">
+            <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${st.color}"></span>
+            <span class="truncate max-w-[165px]">${escapeHtml(found.project.title.split(" ")[0])} · ${escapeHtml(found.line.text)}</span>
+            <span class="opacity-70">↗</span>
+          </button>
+        `;
+      }).join("");
+
+      return `
+        <article class="${cardClass}" data-note-id="${note.id}" style="${posStyle}">
+          <div class="h-1.5 w-full" style="background:${c.bar}; opacity:0.88;"></div>
+          <div class="p-3.5 flex-1 flex flex-col gap-2">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                ${parent ? `<div class="text-[10.5px] font-ui mb-0.5 truncate" style="color:var(--fn-muted)">↳ 归属：${escapeHtml(parent.title)}</div>` : ""}
+                <h3 class="font-semibold text-[14.5px] leading-snug break-words">${escapeHtml(note.title)}</h3>
+              </div>
+              <span class="text-[10px] font-ui tabular-nums shrink-0 mt-0.5" style="color:var(--fn-muted)">${note.updatedAt}</span>
+            </div>
+
+            <div class="text-[12.5px] leading-relaxed whitespace-pre-line line-clamp-3" style="color:var(--fn-muted)">${escapeHtml(plainPreview(note.content))}</div>
+
+            ${linksHTML ? `<div class="flex flex-wrap gap-1 pt-0.5">${linksHTML}</div>` : ""}
+
+            <div class="pt-2 mt-auto border-t flex items-center justify-between gap-2 font-ui text-[10.5px]"
+                 style="border-color:var(--fn-border); color:var(--fn-muted);">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${note.tags.slice(0, 2).map(t => `<span class="px-1.5 py-0.5 rounded-md" style="background:${state.dark ? c.bgDark : c.bgLight}; color:${c.bar}">${escapeHtml(t)}</span>`).join("")}
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                ${children.length > 0 ? `<span class="px-1.5 py-0.5 rounded-md font-medium" style="background:var(--fn-accent-soft); color:var(--fn-accent)">🌿 ${children.length} 子笔记</span>` : ""}
+                <span class="opacity-70">点开编辑 →</span>
+              </div>
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    // ===================== Render Note Wall Project =====================
+    function renderNoteWallProject(project) {
+      const main = document.getElementById("mainPane");
+      const allNotes = state.notes.filter(n => n.projectId === project.id);
+      const q = state.filterText.trim().toLowerCase();
+      const filteredNotes = allNotes.filter(n => {
+        if (state.filterColor !== "all" && n.color !== state.filterColor) return false;
+        if (state.filterLinkedOnly && n.linkedTodos.length === 0) return false;
+        if (q && !(n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q) || n.tags.some(t => t.toLowerCase().includes(q)))) return false;
+        return true;
+      });
+
+      const outlineBarHTML = (() => {
+        if (state.outlineMode === "hidden") return "";
+        if (state.outlineMode === "collapsed") {
+          return `
+            <div class="px-5 py-2 border-b flex items-center justify-between gap-3 font-ui text-xs shrink-0"
+                 style="background:var(--fn-surface); border-color:var(--fn-border);">
+              <button id="btnToggleOutline" class="flex items-center gap-2 cursor-pointer hover:opacity-80">
+                <span class="px-2 py-0.5 rounded-md font-medium" style="background:var(--fn-accent-soft); color:var(--fn-accent)">▸ 顶部大纲 · ${project.lines.length} 项</span>
+                <span class="truncate max-w-[420px]" style="color:var(--fn-muted)">${escapeHtml(project.lines.map(l => l.text).join("  ·  "))}</span>
+              </button>
+              <button id="btnHideOutline" class="text-[11px] cursor-pointer hover:underline" style="color:var(--fn-muted)">切为纯便签墙（隐藏大纲）</button>
+            </div>
+          `;
+        }
+        return `
+          <div class="px-5 py-3 border-b shrink-0 font-ui text-xs space-y-2"
+               style="background:var(--fn-surface); border-color:var(--fn-border);">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold">任务大纲（可随时收折，把整面空间留给便签墙）</span>
+              <div class="flex items-center gap-2">
+                <button id="btnToggleOutline" class="pill-btn px-2 py-0.5 rounded-md text-[11px] cursor-pointer">▾ 收折成胶囊条</button>
+                <button id="btnHideOutline" class="pill-btn px-2 py-0.5 rounded-md text-[11px] cursor-pointer">隐藏大纲</button>
+              </div>
+            </div>
+            <div class="space-y-1.5">
+              ${project.lines.map(line => renderTodoRowHTML(project.id, line)).join("")}
+            </div>
+          </div>
+        `;
+      })();
+
+      main.innerHTML = `
+        <!-- Project Toolbar -->
+        <div class="px-5 py-3 border-b flex flex-wrap items-center justify-between gap-3 shrink-0 font-ui"
+             style="background:var(--fn-surface); border-color:var(--fn-border);">
+          <div class="flex items-center gap-3 min-w-0">
+            <h1 class="text-lg font-bold tracking-tight">${escapeHtml(project.title)}</h1>
+            <span class="text-xs px-2 py-0.5 rounded-full" style="background:var(--fn-accent-soft); color:var(--fn-accent)">
+              ${allNotes.length} 张便签笔记
+            </span>
+            ${state.outlineMode === "hidden" ? `<button id="btnShowOutline" class="pill-btn px-2 py-0.5 rounded-md text-[11px] cursor-pointer">显示大纲条</button>` : ""}
+          </div>
+
+          <!-- View Switcher: Wall / Tree / Free Canvas -->
+          <div class="flex items-center gap-2 flex-wrap">
+            <div class="inline-flex p-0.5 rounded-xl border gap-0.5" style="background:var(--fn-bg); border-color:var(--fn-border);">
+              <button data-view="wall" class="px-2.5 py-1 rounded-lg text-xs cursor-pointer transition-all ${state.viewMode === "wall" ? "font-semibold shadow-sm" : ""}"
+                      style="${state.viewMode === "wall" ? "background:var(--fn-surface); color:var(--fn-accent);" : "color:var(--fn-muted);"}">
+                🧱 便签墙
+              </button>
+              <button data-view="tree" class="px-2.5 py-1 rounded-lg text-xs cursor-pointer transition-all ${state.viewMode === "tree" ? "font-semibold shadow-sm" : ""}"
+                      style="${state.viewMode === "tree" ? "background:var(--fn-surface); color:var(--fn-accent);" : "color:var(--fn-muted);"}">
+                🌿 笔记树
+              </button>
+              <button data-view="canvas" class="px-2.5 py-1 rounded-lg text-xs cursor-pointer transition-all ${state.viewMode === "canvas" ? "font-semibold shadow-sm" : ""}"
+                      style="${state.viewMode === "canvas" ? "background:var(--fn-surface); color:var(--fn-accent);" : "color:var(--fn-muted);"}">
+                🗺️ 自由白板
+              </button>
+            </div>
+
+            <button id="btnNewNote"
+              class="px-3 py-1.5 rounded-xl text-xs font-semibold text-white cursor-pointer shadow-sm transition-transform active:scale-95"
+              style="background:var(--fn-accent);">
+              + 贴一张新便签
+            </button>
+          </div>
+        </div>
+
+        ${outlineBarHTML}
+
+        <!-- Filter & Sub-Controls Bar -->
+        ${state.viewMode !== "tree" ? `
+        <div class="px-5 py-2 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 font-ui text-xs"
+             style="background:var(--fn-bg); border-color:var(--fn-border);">
+          <div class="flex items-center gap-2 flex-wrap">
+            <input id="filterInput" value="${escapeHtml(state.filterText)}" placeholder="搜索便签标题、正文或标签…"
+                   class="px-2.5 py-1 rounded-lg border text-xs w-52 outline-none"
+                   style="background:var(--fn-surface); border-color:var(--fn-border); color:var(--fn-text);" />
+            <div class="flex items-center gap-1">
+              <button data-fcolor="all" class="pill-btn px-2 py-0.5 rounded-md text-[11px] cursor-pointer ${state.filterColor === "all" ? "active" : ""}">全部色系</button>
+              ${NOTE_COLORS.map(c => `
+                <button data-fcolor="${c.id}" title="${c.name}"
+                  class="w-5 h-5 rounded-full cursor-pointer flex items-center justify-center transition-transform ${state.filterColor === c.id ? "scale-110 ring-2 ring-offset-1" : "opacity-75 hover:opacity-100"}"
+                  style="background:${c.bar}; --tw-ring-color:${c.bar};"></button>
+              `).join("")}
+            </div>
+            <button id="btnLinkedOnly" class="pill-btn px-2 py-0.5 rounded-md text-[11px] cursor-pointer ${state.filterLinkedOnly ? "active" : ""}">
+              🔗 仅看已关联待办
+            </button>
+          </div>
+          <div class="flex items-center gap-2 text-[11px]" style="color:var(--fn-muted);">
+            ${state.viewMode === "wall" ? `
+              <span>排布：</span>
+              <button data-wlayout="columns" class="pill-btn px-2 py-0.5 rounded-md cursor-pointer ${state.wallLayout === "columns" ? "active" : ""}">分栏收纳</button>
+              <button data-wlayout="grid" class="pill-btn px-2 py-0.5 rounded-md cursor-pointer ${state.wallLayout === "grid" ? "active" : ""}">纯网格墙</button>
+            ` : `
+              <span>拖动任意便签自由摆放 · 连线自动同步笔记树</span>
+              <button id="btnAutoArrange" class="pill-btn px-2 py-0.5 rounded-md cursor-pointer">✨ 自动整理成树</button>
+            `}
+          </div>
+        </div>` : ""}
+
+        <!-- View Body -->
+        <div id="viewBody" class="flex-1 min-h-0 overflow-auto scroll-thin wall-dots relative"></div>
+      `;
+
+      // Wire toolbar events
+      main.querySelectorAll("[data-view]").forEach(btn => {
+        btn.onclick = () => { state.viewMode = btn.dataset.view; render(); };
+      });
+      const btnNew = document.getElementById("btnNewNote");
+      if (btnNew) btnNew.onclick = () => createNewNote();
+
+      const btnToggleOutline = document.getElementById("btnToggleOutline");
+      if (btnToggleOutline) btnToggleOutline.onclick = () => {
+        state.outlineMode = state.outlineMode === "collapsed" ? "expanded" : "collapsed";
+        render();
+      };
+      const btnHideOutline = document.getElementById("btnHideOutline");
+      if (btnHideOutline) btnHideOutline.onclick = () => { state.outlineMode = "hidden"; render(); };
+      const btnShowOutline = document.getElementById("btnShowOutline");
+      if (btnShowOutline) btnShowOutline.onclick = () => { state.outlineMode = "collapsed"; render(); };
+
+      const filterInput = document.getElementById("filterInput");
+      if (filterInput) {
+        filterInput.oninput = (e) => {
+          state.filterText = e.target.value;
+          renderViewBody(project, allNotes);
+        };
+      }
+      main.querySelectorAll("[data-fcolor]").forEach(btn => {
+        btn.onclick = () => { state.filterColor = btn.dataset.fcolor; render(); };
+      });
+      const btnLinked = document.getElementById("btnLinkedOnly");
+      if (btnLinked) btnLinked.onclick = () => { state.filterLinkedOnly = !state.filterLinkedOnly; render(); };
+      main.querySelectorAll("[data-wlayout]").forEach(btn => {
+        btn.onclick = () => { state.wallLayout = btn.dataset.wlayout; render(); };
+      });
+      const btnAuto = document.getElementById("btnAutoArrange");
+      if (btnAuto) btnAuto.onclick = () => { autoArrangeCanvas(project.id); showToast("✨ 已按笔记树层级自动排布"); render(); };
+
+      bindTodoRowEvents(main);
+      renderViewBody(project, allNotes);
+    }
+
+    function renderViewBody(project, allNotes) {
+      const body = document.getElementById("viewBody");
+      const q = state.filterText.trim().toLowerCase();
+      const filteredNotes = allNotes.filter(n => {
+        if (state.filterColor !== "all" && n.color !== state.filterColor) return false;
+        if (state.filterLinkedOnly && n.linkedTodos.length === 0) return false;
+        if (q && !(n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q) || n.tags.some(t => t.toLowerCase().includes(q)))) return false;
+        return true;
+      });
+
+      if (state.viewMode === "wall") {
+        renderStickyWallBody(body, filteredNotes);
+      } else if (state.viewMode === "tree") {
+        renderTreeBody(body, allNotes);
+      } else {
+        renderFreeCanvasBody(body, filteredNotes);
+      }
+    }
+
+    // ---------- View 1: Sticky Wall (Columns or Grid) ----------
+    function renderStickyWallBody(body, notes) {
+      if (state.wallLayout === "grid") {
+        body.innerHTML = `
+          <div id="wallSurface" class="p-6 min-h-full">
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 max-w-6xl mx-auto">
+              ${notes.map(n => renderStickyCardHTML(n)).join("")}
+              <button id="wallQuickAdd"
+                class="rounded-2xl border-2 border-dashed p-6 flex flex-col items-center justify-center gap-2 text-xs font-ui cursor-pointer transition-all hover:opacity-100 opacity-70 min-h-[155px]"
+                style="border-color:var(--fn-border-strong); color:var(--fn-muted); background:rgba(128,128,128,0.03);">
+                <span class="text-2xl leading-none">+</span>
+                <span>双击墙面或点此贴一张新便签</span>
+              </button>
+            </div>
+          </div>
+        `;
+      } else {
+        body.innerHTML = `
+          <div id="wallSurface" class="p-5 min-h-full flex gap-4 items-start overflow-x-auto">
+            ${COLUMNS.map(col => {
+              const colNotes = notes.filter(n => n.columnId === col.id);
+              return `
+                <section data-col-id="${col.id}"
+                  class="w-[330px] shrink-0 rounded-2xl border p-3 flex flex-col gap-3"
+                  style="background:rgba(128,116,100,0.055); border-color:var(--fn-border);">
+                  <div class="flex items-center justify-between px-1 font-ui">
+                    <div>
+                      <div class="font-semibold text-[13px]">${col.title}</div>
+                      <div class="text-[10.5px]" style="color:var(--fn-muted)">${col.desc}</div>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full text-[11px] font-medium"
+                          style="background:var(--fn-surface); color:var(--fn-muted); border:1px solid var(--fn-border);">
+                      ${colNotes.length}
+                    </span>
+                  </div>
+                  <div class="space-y-3 min-h-[80px]">
+                    ${colNotes.map(n => renderStickyCardHTML(n)).join("")}
+                  </div>
+                  <button data-add-col="${col.id}"
+                    class="w-full py-2 rounded-xl border border-dashed text-xs font-ui cursor-pointer transition-colors hover:opacity-100 opacity-70"
+                    style="border-color:var(--fn-border-strong); color:var(--fn-muted);">
+                    + 在本栏贴一张便签
+                  </button>
+                </section>
+              `;
+            }).join("")}
+          </div>
+        `;
+      }
+
+      const quickAdd = document.getElementById("wallQuickAdd");
+      if (quickAdd) quickAdd.onclick = () => createNewNote();
+      body.querySelectorAll("[data-add-col]").forEach(btn => {
+        btn.onclick = () => createNewNote(btn.dataset.addCol);
+      });
+      const wallSurface = document.getElementById("wallSurface");
+      if (wallSurface) {
+        wallSurface.ondblclick = (e) => {
+          if (e.target === wallSurface) createNewNote();
+        };
+      }
+
+      bindStickyCardInteractions(body, false);
+    }
+
+    // ---------- View 2: Hierarchical Note Tree ----------
+    function renderTreeBody(body, allNotes) {
+      if (!allNotes.some(n => n.id === state.selectedTreeNoteId) && allNotes.length > 0) {
+        state.selectedTreeNoteId = allNotes[0].id;
+      }
+      const selected = allNotes.find(n => n.id === state.selectedTreeNoteId) || allNotes[0];
+
+      function buildTreeBranch(parentId, depth) {
+        const items = allNotes.filter(n => (n.parentNoteId || null) === parentId);
+        return items.map(n => {
+          const c = colorSpec(n.color);
+          const isSel = selected && selected.id === n.id;
+          const kids = buildTreeBranch(n.id, depth + 1);
+          return `
+            <div>
+              <button data-tree-note="${n.id}"
+                class="w-full text-left py-2 pr-2.5 rounded-xl flex items-center justify-between gap-2 cursor-pointer transition-all font-ui text-xs"
+                style="padding-left:${12 + depth * 20}px;
+                       background:${isSel ? "var(--fn-card)" : "transparent"};
+                       border:1px solid ${isSel ? "var(--fn-accent)" : "transparent"};">
+                <div class="flex items-center gap-2 min-w-0">
+                  ${depth > 0 ? `<span class="opacity-40 text-[11px]">└</span>` : ""}
+                  <span class="w-2 h-2 rounded-full shrink-0" style="background:${c.bar}"></span>
+                  <span class="truncate ${isSel ? "font-semibold" : ""}">${escapeHtml(n.title)}</span>
+                </div>
+                <div class="flex items-center gap-1 shrink-0 text-[10px]" style="color:var(--fn-muted)">
+                  ${n.linkedTodos.length ? `<span style="color:var(--fn-accent)">🔗${n.linkedTodos.length}</span>` : ""}
+                </div>
+              </button>
+              ${kids}
+            </div>
+          `;
+        }).join("");
+      }
+
+      body.innerHTML = `
+        <div class="h-full flex min-h-0" style="background:var(--fn-bg);">
+          <!-- Left Tree Outline -->
+          <div class="w-80 shrink-0 border-r p-3.5 overflow-y-auto scroll-thin space-y-1"
+               style="background:var(--fn-surface); border-color:var(--fn-border);">
+            <div class="px-2 pb-2 mb-1 border-b flex items-center justify-between font-ui text-[11px]"
+                 style="border-color:var(--fn-border); color:var(--fn-muted);">
+              <span>笔记树层级（共 ${allNotes.length} 篇）</span>
+              <span>点卡片可改父节点</span>
+            </div>
+            ${buildTreeBranch(null, 0)}
+          </div>
+
+          <!-- Right Reading & Action Preview -->
+          <div class="flex-1 p-6 overflow-y-auto scroll-thin">
+            ${selected ? (() => {
+              const c = colorSpec(selected.color);
+              const children = getChildNotes(selected.id);
+              return `
+                <div class="max-w-3xl mx-auto rounded-2xl border overflow-hidden"
+                     style="background:var(--fn-surface); border-color:var(--fn-border); box-shadow:var(--fn-shadow);">
+                  <div class="h-1.5 w-full" style="background:${c.bar}"></div>
+                  <div class="p-6 space-y-4">
+                    <div class="flex items-start justify-between gap-4">
+                      <div>
+                        <h2 class="text-xl font-bold">${escapeHtml(selected.title)}</h2>
+                        <div class="flex items-center gap-2 mt-1.5 font-ui text-xs" style="color:var(--fn-muted)">
+                          <span>更新于 ${selected.updatedAt}</span>
+                          ${selected.tags.map(t => `<span class="px-2 py-0.5 rounded-md text-[11px]" style="background:${state.dark ? c.bgDark : c.bgLight}; color:${c.bar}">${escapeHtml(t)}</span>`).join("")}
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-2 font-ui">
+                        <button id="btnAddChildFromTree" class="pill-btn px-2.5 py-1.5 rounded-xl text-xs cursor-pointer">+ 新增子笔记</button>
+                        <button id="btnEditFromTree" class="px-3 py-1.5 rounded-xl text-xs font-semibold text-white cursor-pointer" style="background:var(--fn-accent)">编辑此便签</button>
+                      </div>
+                    </div>
+
+                    ${selected.linkedTodos.length ? `
+                      <div class="p-3 rounded-xl border font-ui text-xs space-y-1.5" style="background:var(--fn-bg); border-color:var(--fn-border);">
+                        <div class="font-medium" style="color:var(--fn-muted)">🔗 已锚定的跨项目待办（点击直跳）</div>
+                        <div class="flex flex-wrap gap-1.5">
+                          ${selected.linkedTodos.map(ref => {
+                            const f = getTodo(ref.projectId, ref.lineId);
+                            if (!f) return "";
+                            const st = STATUS_META[f.line.status];
+                            return `<button data-jump-proj="${ref.projectId}" data-jump-line="${ref.lineId}"
+                              class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg cursor-pointer hover:opacity-80"
+                              style="background:${st.bg}; color:${st.color}; border:1px solid ${st.color}33;">
+                              <span class="w-1.5 h-1.5 rounded-full" style="background:${st.color}"></span>
+                              <span>${escapeHtml(f.project.title)} · ${escapeHtml(f.line.text)}</span>
+                              <span>↗</span>
+                            </button>`;
+                          }).join("")}
+                        </div>
+                      </div>
+                    ` : ""}
+
+                    <div class="pt-1">${renderMiniMarkdown(selected.content)}</div>
+
+                    ${children.length ? `
+                      <div class="pt-4 border-t font-ui" style="border-color:var(--fn-border);">
+                        <div class="text-xs font-medium mb-2" style="color:var(--fn-muted)">🌿 下级子笔记（${children.length}）</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          ${children.map(ch => `
+                            <button data-tree-note="${ch.id}" class="text-left p-3 rounded-xl border cursor-pointer hover:border-current transition-all"
+                                    style="background:var(--fn-bg); border-color:var(--fn-border);">
+                              <div class="font-semibold text-xs">${escapeHtml(ch.title)}</div>
+                              <div class="text-[11px] truncate mt-1" style="color:var(--fn-muted)">${escapeHtml(plainPreview(ch.content))}</div>
+                            </button>
+                          `).join("")}
+                        </div>
+                      </div>
+                    ` : ""}
+                  </div>
+                </div>
+              `;
+            })() : ""}
+          </div>
+        </div>
+      `;
+
+      body.querySelectorAll("[data-tree-note]").forEach(btn => {
+        btn.onclick = () => { state.selectedTreeNoteId = btn.dataset.treeNote; renderViewBody(getProject(state.activeProjectId), allNotes); };
+      });
+      const btnEdit = document.getElementById("btnEditFromTree");
+      if (btnEdit && selected) btnEdit.onclick = () => openEditor(selected.id);
+      const btnChild = document.getElementById("btnAddChildFromTree");
+      if (btnChild && selected) btnChild.onclick = () => createNewNote(selected.columnId, selected.id);
+      bindJumpButtons(body);
+    }
+
+    // ---------- View 3: Free Spatial Whiteboard Canvas ----------
+    function renderFreeCanvasBody(body, notes) {
+      const maxX = Math.max(1060, ...notes.map(n => (n.x || 0) + 340));
+      const maxY = Math.max(700, ...notes.map(n => (n.y || 0) + 260));
+
+      body.innerHTML = `
+        <div id="freeCanvas" class="relative" style="width:${maxX}px; height:${maxY}px;">
+          <svg id="canvasEdges" class="absolute inset-0 pointer-events-none" width="${maxX}" height="${maxY}"></svg>
+          ${notes.map(n => renderStickyCardHTML(n, { canvas: true })).join("")}
+        </div>
+      `;
+
+      drawCanvasEdges(notes);
+      bindStickyCardInteractions(body, true);
+
+      const fc = document.getElementById("freeCanvas");
+      fc.ondblclick = (e) => {
+        if (e.target === fc) {
+          const r = fc.getBoundingClientRect();
+          createNewNote("col_design", null, { x: Math.max(24, Math.round(e.clientX - r.left - 120)), y: Math.max(24, Math.round(e.clientY - r.top - 40)) });
+        }
+      };
+    }
+
+    function drawCanvasEdges(notes) {
+      const svg = document.getElementById("canvasEdges");
+      if (!svg) return;
+      const byId = new Map(notes.map(n => [n.id, n]));
+      let paths = `
+        <defs>
+          <marker id="fnArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--fn-accent)" opacity="0.65"></path>
+          </marker>
+        </defs>
+      `;
+      for (const child of notes) {
+        if (!child.parentNoteId) continue;
+        const parent = byId.get(child.parentNoteId);
+        if (!parent) continue;
+        const pEl = document.querySelector(`.canvas-card[data-note-id="${parent.id}"]`);
+        const cEl = document.querySelector(`.canvas-card[data-note-id="${child.id}"]`);
+        const pw = pEl ? pEl.offsetWidth : 268;
+        const ph = pEl ? pEl.offsetHeight : 148;
+        const cw = cEl ? cEl.offsetWidth : 268;
+        const x1 = parent.x + pw / 2;
+        const y1 = parent.y + ph;
+        const x2 = child.x + cw / 2;
+        const y2 = child.y;
+        const dy = Math.max(40, Math.abs(y2 - y1) * 0.55);
+        const d = `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
+        paths += `<path d="${d}" fill="none" stroke="var(--fn-accent)" stroke-width="2" stroke-opacity="0.45" marker-end="url(#fnArrow)" />`;
+      }
+      svg.innerHTML = paths;
+    }
+
+    function autoArrangeCanvas(projectId) {
+      const projNotes = state.notes.filter(n => n.projectId === projectId);
+      const roots = projNotes.filter(n => !n.parentNoteId || !projNotes.some(p => p.id === n.parentNoteId));
+      const levels = [];
+      const visited = new Set();
+      function visit(node, depth) {
+        if (visited.has(node.id)) return;
+        visited.add(node.id);
+        if (!levels[depth]) levels[depth] = [];
+        levels[depth].push(node);
+        projNotes.filter(c => c.parentNoteId === node.id).forEach(c => visit(c, depth + 1));
+      }
+      roots.forEach(r => visit(r, 0));
+      projNotes.forEach(n => { if (!visited.has(n.id)) visit(n, 0); });
+      levels.forEach((row, depth) => {
+        const totalW = row.length * 304 - 36;
+        const startX = Math.max(48, (980 - totalW) / 2);
+        row.forEach((n, idx) => {
+          n.x = Math.round(startX + idx * 308);
+          n.y = 28 + depth * 272;
+        });
+      });
+    }
+
+    // ---------- Pointer Events Dragging (Zero HTML5 draggable!) ----------
+    function bindStickyCardInteractions(container, isCanvas) {
+      bindJumpButtons(container);
+
+      container.querySelectorAll("[data-note-id]").forEach(cardEl => {
+        const noteId = cardEl.dataset.noteId;
+        const note = state.notes.find(n => n.id === noteId);
+        if (!note) return;
+
+        cardEl.onpointerdown = (e) => {
+          if (e.button !== 0 || e.target.closest("button")) return;
+          const startX = e.clientX;
+          const startY = e.clientY;
+          const origX = note.x;
+          const origY = note.y;
+          let moved = false;
+
+          const onMove = (ev) => {
+            const dx = ev.clientX - startX;
+            const dy = ev.clientY - startY;
+            if (!moved && Math.hypot(dx, dy) > 6) {
+              moved = true;
+              cardEl.classList.add(isCanvas ? "is-moving" : "is-dragging");
+            }
+            if (!moved) return;
+
+            if (isCanvas) {
+              note.x = Math.max(16, Math.round(origX + dx));
+              note.y = Math.max(16, Math.round(origY + dy));
+              cardEl.style.left = note.x + "px";
+              cardEl.style.top = note.y + "px";
+              drawCanvasEdges(state.notes.filter(n => n.projectId === state.activeProjectId));
+            } else {
+              // Highlight drop target card (drop onto another card = set as child!) or column
+              container.querySelectorAll(".is-drop-parent").forEach(el => el.classList.remove("is-drop-parent"));
+              const hit = document.elementsFromPoint(ev.clientX, ev.clientY)
+                .find(el => el.matches && el.matches(".sticky-card") && el.dataset.noteId !== noteId);
+              if (hit) hit.classList.add("is-drop-parent");
+            }
+          };
+
+          const onUp = (ev) => {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            cardEl.classList.remove("is-moving", "is-dragging");
+            container.querySelectorAll(".is-drop-parent").forEach(el => el.classList.remove("is-drop-parent"));
+
+            if (!moved) {
+              openEditor(noteId);
+              return;
+            }
+            if (!isCanvas) {
+              const stack = document.elementsFromPoint(ev.clientX, ev.clientY);
+              const targetCard = stack.find(el => el.matches && el.matches(".sticky-card") && el.dataset.noteId !== noteId);
+              const targetCol = stack.find(el => el.matches && el.matches("[data-col-id]"));
+              if (targetCard) {
+                const targetId = targetCard.dataset.noteId;
+                if (!isDescendant(targetId, noteId)) {
+                  note.parentNoteId = targetId;
+                  const targetNote = state.notes.find(n => n.id === targetId);
+                  if (targetNote) note.columnId = targetNote.columnId;
+                  showToast(`🌿 已将「${note.title}」设为「${targetNote?.title || ""}」的子笔记`);
+                  render();
+                }
+              } else if (targetCol && targetCol.dataset.colId !== note.columnId) {
+                note.columnId = targetCol.dataset.colId;
+                const colObj = COLUMNS.find(c => c.id === note.columnId);
+                showToast(`已移入分栏「${colObj?.title || ""}」`);
+                render();
+              }
+            }
+          };
+
+          window.addEventListener("pointermove", onMove);
+          window.addEventListener("pointerup", onUp);
+        };
+      });
+    }
+
+    function isDescendant(candidateId, ancestorId) {
+      let cur = state.notes.find(n => n.id === candidateId);
+      let guard = 0;
+      while (cur && cur.parentNoteId && guard++ < 20) {
+        if (cur.parentNoteId === ancestorId) return true;
+        cur = state.notes.find(n => n.id === cur.parentNoteId);
+      }
+      return false;
+    }
+
+    function bindJumpButtons(root) {
+      root.querySelectorAll("[data-jump-proj]").forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          closeEditor();
+          state.activeProjectId = btn.dataset.jumpProj;
+          state.flashLineId = btn.dataset.jumpLine;
+          if (state.activeProjectId === "proj_flownote") {
+            state.outlineMode = "expanded";
+          }
+          render();
+          const found = getTodo(btn.dataset.jumpProj, btn.dataset.jumpLine);
+          if (found) showToast(`↗ 已跳转到「${found.project.title}」的关联待办`);
+        };
+      });
+    }
+
+    // ===================== Render Execution Project (with Backlink Badges!) =====================
+    function renderTodoRowHTML(projectId, line) {
+      const st = STATUS_META[line.status] || STATUS_META.not_started;
+      const backlinks = getBacklinkNotes(projectId, line.id);
+      const isFlash = state.flashLineId === line.id;
+      return `
+        <div class="flex items-center justify-between gap-3 px-3 py-2 rounded-xl border transition-all ${isFlash ? "flash-highlight" : ""}"
+             style="margin-left:${(line.indent || 0) * 24}px; background:var(--fn-card); border-color:${isFlash ? "var(--fn-accent)" : "var(--fn-border)"};">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <button data-cycle-proj="${projectId}" data-cycle-line="${line.id}"
+              class="w-4 h-4 rounded-[4.5px] shrink-0 flex items-center justify-center cursor-pointer transition-all"
+              style="border:1.5px solid ${st.color}; background:${line.status === "succeeded" ? st.color : st.bg}; color:${line.status === "succeeded" ? "#fff" : st.color};"
+              title="点击切换状态（关联便签上的状态色点会自动同步）">
+              ${line.status === "succeeded" ? "✓" : line.status === "running" ? "●" : line.status === "queued" ? "◷" : ""}
+            </button>
+            <span class="text-[13.5px] truncate">${escapeHtml(line.text)}</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0 font-ui">
+            <span class="px-1.5 py-0.5 rounded-md text-[10.5px]" style="background:${st.bg}; color:${st.color}">${st.label}</span>
+            ${backlinks.map(bn => `
+              <button data-open-backlink="${bn.id}"
+                class="px-2 py-0.5 rounded-md text-[10.5px] cursor-pointer transition-all hover:opacity-85 flex items-center gap-1"
+                style="background:var(--fn-accent-soft); color:var(--fn-accent); border:1px solid var(--fn-accent)33;"
+                title="反向链接：点击直接打开「${escapeHtml(bn.title)}」便签">
+                <span>📝 ${escapeHtml(bn.title.slice(0, 12))}${bn.title.length > 12 ? "…" : ""}</span>
+              </button>
+            `).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    function bindTodoRowEvents(root) {
+      root.querySelectorAll("[data-cycle-line]").forEach(btn => {
+        btn.onclick = () => {
+          const p = getProject(btn.dataset.cycleProj);
+          const l = p?.lines.find(x => x.id === btn.dataset.cycleLine);
+          if (!l) return;
+          const order = ["not_started", "queued", "running", "succeeded"];
+          l.status = order[(order.indexOf(l.status) + 1) % order.length];
+          showToast(`已更新为「${STATUS_META[l.status].label}」· 关联便签实时同步`);
+          render();
+        };
+      });
+      root.querySelectorAll("[data-open-backlink]").forEach(btn => {
+        btn.onclick = () => {
+          openEditor(btn.dataset.openBacklink);
+        };
+      });
+    }
+
+    function renderExecutionProject(project) {
+      const main = document.getElementById("mainPane");
+      main.innerHTML = `
+        <div class="px-6 py-4 border-b flex items-center justify-between font-ui shrink-0"
+             style="background:var(--fn-surface); border-color:var(--fn-border);">
+          <div>
+            <h1 class="text-lg font-bold">${escapeHtml(project.title)}</h1>
+            <div class="text-xs mt-0.5" style="color:var(--fn-muted)">
+              经典执行态长任务 · 带有 <span style="color:var(--fn-accent)">📝 徽标</span> 的行表示已被便签墙里的笔记反向锚定（点徽标直接回看笔记）
+            </div>
+          </div>
+          <button id="btnBackToWall" class="pill-btn px-3 py-1.5 rounded-xl text-xs cursor-pointer">← 返回 FlowNote 便签墙</button>
+        </div>
+        <div class="flex-1 p-6 overflow-y-auto scroll-thin space-y-2.5 max-w-4xl">
+          ${project.lines.map(l => renderTodoRowHTML(project.id, l)).join("")}
+        </div>
+      `;
+      document.getElementById("btnBackToWall").onclick = () => {
+        state.activeProjectId = "proj_flownote";
+        state.flashLineId = null;
+        render();
+      };
+      bindTodoRowEvents(main);
+    }
+
+    // ===================== Slide-Over Dual-Pane Editor Drawer =====================
+    function openEditor(noteId) {
+      state.editingNoteId = noteId;
+      document.getElementById("editorOverlay").classList.remove("hidden");
+      renderEditorDrawer();
+    }
+    function closeEditor() {
+      state.editingNoteId = null;
+      document.getElementById("editorOverlay").classList.add("hidden");
+      render();
+    }
+
+    function renderEditorDrawer() {
+      const note = state.notes.find(n => n.id === state.editingNoteId);
+      if (!note) return;
+      const c = colorSpec(note.color);
+      const drawer = document.getElementById("editorDrawer");
+      const siblingOptions = state.notes.filter(n => n.projectId === note.projectId && n.id !== note.id && !isDescendant(n.id, note.id));
+
+      // All todos across all projects for linking
+      const allTodoChoices = [];
+      for (const p of state.projects) {
+        for (const l of p.lines) {
+          const linked = note.linkedTodos.some(r => r.projectId === p.id && r.lineId === l.id);
+          allTodoChoices.push({ project: p, line: l, linked });
+        }
+      }
+
+      drawer.innerHTML = `
+        <div class="h-1.5 w-full shrink-0" style="background:${c.bar}"></div>
+        <!-- Drawer Top Header -->
+        <div class="px-5 py-3 border-b flex items-center justify-between gap-3 shrink-0 font-ui"
+             style="border-color:var(--fn-border);">
+          <div class="flex items-center gap-2 flex-1 min-w-0">
+            <input id="edTitle" value="${escapeHtml(note.title)}"
+              class="text-base font-bold bg-transparent outline-none flex-1 min-w-0"
+              style="color:var(--fn-text);" placeholder="输入便签标题…" />
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button id="edInsertTime" class="pill-btn px-2 py-1 rounded-lg text-[11px] cursor-pointer" title="按设置的时间戳格式插入">🕒 时间</button>
+            <button id="edToggleSplit" class="pill-btn px-2 py-1 rounded-lg text-[11px] cursor-pointer ${state.editorSplit ? "active" : ""}">分屏预览</button>
+            <button id="edDelete" class="pill-btn px-2 py-1 rounded-lg text-[11px] cursor-pointer text-red-600">删除</button>
+            <button id="edClose" class="px-3 py-1 rounded-lg text-xs font-semibold text-white cursor-pointer" style="background:var(--fn-accent)">完成 ✓</button>
+          </div>
+        </div>
+
+        <!-- Metadata Bar: Color + Parent Tree + Column + Linked Todos -->
+        <div class="px-5 py-2.5 border-b space-y-2 shrink-0 font-ui text-xs"
+             style="background:var(--fn-bg); border-color:var(--fn-border);">
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="flex items-center gap-1.5">
+              <span style="color:var(--fn-muted)">便签色条：</span>
+              ${NOTE_COLORS.map(co => `
+                <button data-ed-color="${co.id}" title="${co.name}"
+                  class="w-4 h-4 rounded-full cursor-pointer transition-transform ${note.color === co.id ? "scale-125 ring-2 ring-offset-1" : "opacity-70 hover:opacity-100"}"
+                  style="background:${co.bar}; --tw-ring-color:${co.bar};"></button>
+              `).join("")}
+            </div>
+
+            <div class="flex items-center gap-1.5">
+              <span style="color:var(--fn-muted)">🌿 父笔记：</span>
+              <select id="edParent" class="px-2 py-0.5 rounded-lg border text-xs outline-none cursor-pointer"
+                      style="background:var(--fn-surface); border-color:var(--fn-border); color:var(--fn-text);">
+                <option value="">（根节点 · 顶层便签）</option>
+                ${siblingOptions.map(o => `<option value="${o.id}" ${note.parentNoteId === o.id ? "selected" : ""}>${escapeHtml(o.title)}</option>`).join("")}
+              </select>
+            </div>
+
+            <div class="flex items-center gap-1.5">
+              <span style="color:var(--fn-muted)">归属分栏：</span>
+              <select id="edColumn" class="px-2 py-0.5 rounded-lg border text-xs outline-none cursor-pointer"
+                      style="background:var(--fn-surface); border-color:var(--fn-border); color:var(--fn-text);">
+                ${COLUMNS.map(col => `<option value="${col.id}" ${note.columnId === col.id ? "selected" : ""}>${col.title}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+
+          <!-- Cross-Project Todo Link Picker -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span style="color:var(--fn-muted)">🔗 关联待办（可跨长任务多选）：</span>
+            ${allTodoChoices.map(ch => {
+              const st = STATUS_META[ch.line.status];
+              return `
+                <button data-toggle-link-proj="${ch.project.id}" data-toggle-link-line="${ch.line.id}"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] cursor-pointer transition-all"
+                  style="background:${ch.linked ? st.bg : "var(--fn-surface)"};
+                         color:${ch.linked ? st.color : "var(--fn-muted)"};
+                         border:1px solid ${ch.linked ? st.color : "var(--fn-border)"};">
+                  <span>${ch.linked ? "✓" : "+"}</span>
+                  <span class="truncate max-w-[160px]">${escapeHtml(ch.project.title.split(" ")[0])} · ${escapeHtml(ch.line.text)}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        </div>
+
+        <!-- Dual-Pane Markdown Editor -->
+        <div class="flex-1 min-h-0 flex divide-x" style="border-color:var(--fn-border);">
+          <div class="flex-1 flex flex-col min-w-0">
+            <textarea id="edContent"
+              class="flex-1 w-full p-5 bg-transparent outline-none resize-none text-[13.5px] leading-7 font-mono-code scroll-thin"
+              style="color:var(--fn-text);" placeholder="像 Notion / Markdown 一样自由书写这篇独立便签…">${escapeHtml(note.content)}</textarea>
+          </div>
+          ${state.editorSplit ? `
+            <div id="edPreview" class="flex-1 p-5 overflow-y-auto scroll-thin" style="background:var(--fn-bg); border-color:var(--fn-border);">
+              ${renderMiniMarkdown(note.content)}
+            </div>
+          ` : ""}
+        </div>
+
+        <!-- Footer Status -->
+        <div class="px-5 py-2 border-t flex items-center justify-between font-ui text-[11px] shrink-0"
+             style="background:var(--fn-bg); border-color:var(--fn-border); color:var(--fn-muted);">
+          <span>独立存储路径：<code class="font-mono-code">notes/${note.id}.md</code> · 多窗口并发 0 冲突 · 自动纳入 SHA-256 备份</span>
+          <span>已关联 ${note.linkedTodos.length} 条待办</span>
+        </div>
+      `;
+
+      document.getElementById("edClose").onclick = closeEditor;
+      document.getElementById("edTitle").oninput = (e) => { note.title = e.target.value; note.updatedAt = "刚刚"; };
+      document.getElementById("edContent").oninput = (e) => {
+        note.content = e.target.value;
+        note.updatedAt = "刚刚";
+        const pv = document.getElementById("edPreview");
+        if (pv) pv.innerHTML = renderMiniMarkdown(note.content);
+      };
+      document.getElementById("edInsertTime").onclick = () => {
+        const ta = document.getElementById("edContent");
+        const stamp = "\n> **12.26 15:02 · 丙午年 冬月十八 申时** — ";
+        note.content = (note.content || "") + stamp;
+        ta.value = note.content;
+        const pv = document.getElementById("edPreview");
+        if (pv) pv.innerHTML = renderMiniMarkdown(note.content);
+        ta.focus();
+      };
+      document.getElementById("edToggleSplit").onclick = () => { state.editorSplit = !state.editorSplit; renderEditorDrawer(); };
+      document.getElementById("edParent").onchange = (e) => {
+        note.parentNoteId = e.target.value || null;
+        showToast(note.parentNoteId ? "🌿 已更新笔记树父节点" : "已设为顶层根便签");
+        renderEditorDrawer();
+      };
+      document.getElementById("edColumn").onchange = (e) => { note.columnId = e.target.value; };
+      drawer.querySelectorAll("[data-ed-color]").forEach(btn => {
+        btn.onclick = () => { note.color = btn.dataset.edColor; renderEditorDrawer(); };
+      });
+      drawer.querySelectorAll("[data-toggle-link-line]").forEach(btn => {
+        btn.onclick = () => {
+          const pid = btn.dataset.toggleLinkProj;
+          const lid = btn.dataset.toggleLinkLine;
+          const idx = note.linkedTodos.findIndex(r => r.projectId === pid && r.lineId === lid);
+          if (idx >= 0) note.linkedTodos.splice(idx, 1);
+          else note.linkedTodos.push({ projectId: pid, lineId: lid });
+          renderEditorDrawer();
+        };
+      });
+      document.getElementById("edDelete").onclick = () => {
+        if (state.notes.length <= 1) { showToast("至少保留 1 张体验便签"); return; }
+        state.notes.forEach(n => { if (n.parentNoteId === note.id) n.parentNoteId = note.parentNoteId; });
+        state.notes = state.notes.filter(n => n.id !== note.id);
+        showToast(`已移入回收站：${note.title}`);
+        closeEditor();
+      };
+    }
+
+    // ===================== Create New Note =====================
+    function createNewNote(columnId = "col_design", parentNoteId = null, pos = null) {
+      const id = "n_" + Math.random().toString(36).slice(2, 7);
+      const count = state.notes.length;
+      const newNote = {
+        id,
+        projectId: "proj_flownote",
+        parentNoteId,
+        columnId,
+        color: NOTE_COLORS[count % NOTE_COLORS.length].id,
+        title: parentNoteId ? "新建子笔记" : "新建便签笔记",
+        tags: ["随手贴"],
+        updatedAt: "刚刚",
+        x: pos ? pos.x : 110 + (count % 3) * 290,
+        y: pos ? pos.y : 120 + Math.floor(count / 3) * 190,
+        linkedTodos: [],
+        content: "## 核心想法\n在这里记下独立成篇的思路，顶部可随时挂钩到其他长任务的任意待办…"
+      };
+      state.notes.push(newNote);
+      render();
+      openEditor(id);
+    }
+
+    // ===================== Split Legacy Note Demo Modal =====================
+    function openSplitDemo() {
+      const modal = document.getElementById("splitModal");
+      const card = document.getElementById("splitCard");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+
+      const sections = [
+        { title: "新增功能：命名为灵感池 Inspiration Pool", lines: "约 12 行 · 自动归类「功能构想」", color: "cinnabar" },
+        { title: "新增功能：可视化（时间脉络、知识图谱）", lines: "约 8 行 · 自动归类「调研参考」", color: "plum" },
+        { title: "新增多笔记功能 · Prompt", lines: "约 9 行 · 自动归类「方案草案」", color: "amber" },
+        { title: "做个人工具如何表达出自己想要的效果？", lines: "约 38 行 · 自动归类「方法论」", color: "jade" }
+      ];
+
+      card.innerHTML = `
+        <div class="px-5 py-3.5 border-b flex items-center justify-between font-ui" style="border-color:var(--fn-border);">
+          <div>
+            <div class="font-bold text-sm">✨ 老长笔记一键无损拆分（以你贴出的 FlowNote.md 为例）</div>
+            <div class="text-xs mt-0.5" style="color:var(--fn-muted)">检测到 4 个 <code># 一级标题</code>，拆分前自动备份原文件，可随时撤回</div>
+          </div>
+          <button id="closeSplit" class="pill-btn px-2.5 py-1 rounded-lg text-xs cursor-pointer">关闭</button>
+        </div>
+        <div class="p-5 grid grid-cols-1 md:grid-cols-2 gap-4 overflow-y-auto scroll-thin font-ui text-xs">
+          <div class="p-3.5 rounded-xl border space-y-2" style="background:var(--fn-bg); border-color:var(--fn-border);">
+            <div class="font-semibold" style="color:var(--fn-muted)">拆分前：单篇长文档（projects/FlowNote.md）</div>
+            <pre class="font-mono-code text-[11px] leading-relaxed whitespace-pre-wrap opacity-85">## 任务笔记
+
+# 新增功能：命名为灵感池 Inspiration Pool
+我想新增一个零碎信息备忘功能…
+
+# 新增功能：可视化（时间脉络、知识图谱）
+课题组长任务以思维导图或者知识图谱…
+
+# 新增多笔记功能
+现在是一个长任务对应一个笔记…
+
+# 做个人工具如何表达出自己想要的效果？
+做个人工具最常遇到的就是这种状态…</pre>
+          </div>
+          <div class="space-y-2.5">
+            <div class="font-semibold" style="color:var(--fn-accent)">拆分后：4 张独立便利贴（notes/*.md）</div>
+            ${sections.map((s, idx) => {
+              const co = colorSpec(s.color);
+              return `
+                <div class="p-3 rounded-xl border flex items-start gap-2.5 card-pop"
+                     style="animation-delay:${idx * 65}ms; background:var(--fn-card); border-color:var(--fn-border);">
+                  <div class="w-1.5 self-stretch rounded-full shrink-0" style="background:${co.bar}"></div>
+                  <div class="min-w-0">
+                    <div class="font-semibold text-[12.5px]">${s.title}</div>
+                    <div class="text-[11px] mt-0.5" style="color:var(--fn-muted)">${s.lines}</div>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        </div>
+        <div class="px-5 py-3 border-t flex items-center justify-between font-ui text-xs" style="background:var(--fn-bg); border-color:var(--fn-border);">
+          <span style="color:var(--fn-muted)">原 Markdown 附件、公式与图片相对路径 100% 保持原样</span>
+          <button id="confirmSplit" class="px-4 py-1.5 rounded-xl font-semibold text-white cursor-pointer" style="background:var(--fn-accent)">
+            立即体验拆成便签墙 →
+          </button>
+        </div>
+      `;
+
+      const hide = () => { modal.classList.add("hidden"); modal.classList.remove("flex"); };
+      document.getElementById("closeSplit").onclick = hide;
+      document.getElementById("splitBackdrop").onclick = hide;
+      document.getElementById("confirmSplit").onclick = () => {
+        hide();
+        state.activeProjectId = "proj_flownote";
+        state.viewMode = "wall";
+        showToast("✨ 已按一级标题无损拆分为独立便签（原长笔记已自动快照备份）");
+        render();
+      };
+    }
+
+    // ===================== Main Render =====================
+    function render() {
+      renderSidebar();
+      const proj = getProject(state.activeProjectId);
+      if (proj.kind === "note-wall") renderNoteWallProject(proj);
+      else renderExecutionProject(proj);
+    }
+
+    document.getElementById("btnTheme").onclick = () => {
+      state.dark = !state.dark;
+      document.documentElement.classList.toggle("fn-dark", state.dark);
+      document.getElementById("btnTheme").textContent = state.dark ? "☀️ 暖纸模式" : "🌙 暗墨模式";
+      render();
+      if (state.editingNoteId) renderEditorDrawer();
+    };
+    document.getElementById("btnSplitDemo").onclick = openSplitDemo;
+    document.getElementById("editorBackdrop").onclick = closeEditor;
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.editingNoteId) closeEditor();
+    });
+
+    render();
+  </script>
+</body>
+</html>
