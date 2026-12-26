@@ -1127,7 +1127,7 @@ export default function App() {
   }, []);
 
   const headerTier: "wide" | "standard" | "narrow" =
-    windowWidth >= 720 ? "wide" : windowWidth >= 440 ? "standard" : "narrow";
+    windowWidth / Math.max(1, effectiveUiScale) >= 720 ? "wide" : windowWidth / Math.max(1, effectiveUiScale) >= 440 ? "standard" : "narrow";
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [floatDrawerOpen, setFloatDrawerOpen] = useState(false);
 
@@ -3209,7 +3209,7 @@ export default function App() {
     return revealSearchElement(
       ()=>mainScrollRef.current?.querySelector<HTMLElement>('[data-outline-row-key="'+CSS.escape(h.ownerId+":"+h.lineId)+'"]')??null,
       onSearchMiss,
-      ()=>{if(h.kind==="daily-memo"&&h.anchor&&h.lineId)setWeeklyFocusMemo({ymd:h.ownerId,lineId:h.lineId,logId:h.logId,search:{anchor:h.anchor,seq:j.seq,onMiss:onSearchMiss}});}
+      h.kind==="daily-memo"?()=>{if(h.anchor&&h.lineId)setWeeklyFocusMemo({ymd:h.ownerId,lineId:h.lineId,logId:h.logId,search:{anchor:h.anchor,seq:j.seq,onMiss:onSearchMiss}});}:undefined
     );
   }, [searchJump,activePageTab,onSearchMiss]);
 

@@ -684,7 +684,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     return revealSearchElement(
       ()=>document.querySelector<HTMLElement>('[data-outline-row-id="'+CSS.escape(h.lineId||"")+'"]'),
       onSearchMiss,
-      ()=>{if(h.kind==="project-memo"&&h.anchor&&h.lineId)setFocusMemoTarget({lineId:h.lineId,logId:h.logId,search:{anchor:h.anchor,seq:searchJump.seq,onMiss:onSearchMiss}});}
+      h.kind==="project-memo"?()=>{if(h.anchor&&h.lineId)setFocusMemoTarget({lineId:h.lineId,logId:h.logId,search:{anchor:h.anchor,seq:searchJump.seq,onMiss:onSearchMiss}});}:undefined
     );
   }, [searchJump,onSearchMiss]);
 

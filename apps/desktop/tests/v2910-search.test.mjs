@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import {test,after} from "node:test";
 import {createServer} from "vite";
@@ -55,4 +56,22 @@ test("reading scales are bounded to 90-130 in 2% steps, default is 100",()=>{
  assert.equal(zoom.wheelReadingStep(90,120),90);
  assert.equal(zoom.clampReadingScale(200),130);
  assert.deepEqual(zoom.READING_REGIONS,["nav","outline","note"]);
+});
+
+test("compact formatting footer wraps intact controls without clipping upward color palette",()=>{
+ const css=readFileSync(new URL("../src/index.css",import.meta.url),"utf8");
+ assert.match(css,/footer:has\(> div > \[data-inline-color-control\]\) \{height:auto;min-height:2.25rem/);
+ assert.match(css,/footer:has\(> div > \[data-inline-color-control\]\) > div:first-child \{flex:1 1 auto;min-width:0;flex-wrap:wrap/);
+ assert.match(css,/\.glass-popover\[data-inline-color-control\] \{left:\.35rem;right:auto;bottom:calc/);
+ assert.doesNotMatch(css,/footer:has\(> div > \[data-inline-color-control\]\)[^{]*\{[^}]*overflow[^}]*}/);
+});
+
+test("wide/standard/narrow top bar responds to enlarged UI baseline; scoped jumps stop on user navigation",()=>{
+ const app=readFileSync(new URL("../src/App.tsx",import.meta.url),"utf8");
+ const nav=readFileSync(new URL("../src/searchNavigation.ts",import.meta.url),"utf8");
+ assert.match(app,/windowWidth \/ Math.max\(1, effectiveUiScale\) >= 720/);
+ assert.match(nav,/if\(!visible\(current\)\)scroll\(current\)/);
+ assert.match(nav,/addEventListener\("wheel",cancelSettle/);
+ assert.match(nav,/addEventListener\("pointerdown",cancelSettle/);
+ assert.match(nav,/settle\(performance.now\(\)\+1200\)/);
 });

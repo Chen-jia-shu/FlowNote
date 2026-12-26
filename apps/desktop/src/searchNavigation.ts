@@ -135,27 +135,57 @@ export function previewSearchText(text:string,query:string) {
 export const SEARCH_HIGHLIGHT_MS=5500;
 /** Cancellable, scoped, render-aware navigation. Never focus an editable field. */
 export function revealSearchElement(find:()=>HTMLElement|null, onMiss?:()=>void, onFound?:(el:HTMLElement)=>void) {
-  let frame=0, timer=0, element:HTMLElement|null=null, disposed=false;
+  let frame=0, timer=0, settleTimer=0, element:HTMLElement|null=null, disposed=false,userNavigated=false;
   const started=performance.now();
+  const cancelSettle=()=>{userNavigated=true;clearTimeout(settleTimer);};
+  const visible=(el:HTMLElement)=>{
+    const rect=el.getBoundingClientRect();let top=0,bottom=window.innerHeight;
+    for(let p=el.parentElement;p;p=p.parentElement){
+      if(["auto","scroll","hidden","clip"].includes(getComputedStyle(p).overflowY)){
+        const box=p.getBoundingClientRect();top=Math.max(top,box.top);bottom=Math.min(bottom,box.bottom);
+      }
+    }
+    return rect.bottom>top+8 && rect.top<bottom-8;
+  };
+  const scroll=(target:HTMLElement)=>target.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
+  const settle=(until:number)=>{
+    if(disposed||userNavigated||performance.now()>until)return;
+    const current=find();
+    if(current?.isConnected&&current.getClientRects().length){
+      if(element!==current){element?.removeAttribute("data-search-highlight");element=current;current.setAttribute("data-search-highlight","true");}
+      // Native window undocking/resize and late collapse hydration can reflow
+      // after the initial frame. Only correct a target that left its scrollport.
+      if(!visible(current))scroll(current);
+    }
+    settleTimer=window.setTimeout(()=>settle(until),65);
+  };
   const poll=()=>{
-    if(disposed)return;
+    if(disposed||userNavigated)return;
     element=find();
     if(element&&element.isConnected&&element.getClientRects().length){
       const target=element;
-      target.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
-      // A newly expanded outline or hover controls can reflow one frame later.
+      scroll(target);
       frame=requestAnimationFrame(()=>{
-        if(disposed||!target.isConnected)return;
-        const rect=target.getBoundingClientRect();
-        if(rect.bottom<=0||rect.top>=window.innerHeight || (rect.height<window.innerHeight-20 && (rect.top<0||rect.bottom>window.innerHeight)))
-          target.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
+        if(disposed||userNavigated||!target.isConnected)return;
+        if(!visible(target))scroll(target);
         target.setAttribute("data-search-highlight","true");
         onFound?.(target);
-        timer=window.setTimeout(()=>target.removeAttribute("data-search-highlight"),SEARCH_HIGHLIGHT_MS);
+        // A memo/preview callback takes over the precise nested positioning.
+        // For plain outline/log/title hits stabilize briefly, never for the
+        // duration of the highlight, and stop immediately on user navigation.
+        if(!onFound)settle(performance.now()+1200);
+        timer=window.setTimeout(()=>element?.removeAttribute("data-search-highlight"),SEARCH_HIGHLIGHT_MS);
       });
     }else if(performance.now()-started<2200)frame=requestAnimationFrame(poll);
     else onMiss?.();
   };
+  window.addEventListener("wheel",cancelSettle,{passive:true,capture:true});
+  window.addEventListener("pointerdown",cancelSettle,true);
+  window.addEventListener("keydown",cancelSettle,true);
   frame=requestAnimationFrame(poll);
-  return()=>{disposed=true;cancelAnimationFrame(frame);clearTimeout(timer);element?.removeAttribute("data-search-highlight");};
+  return()=>{disposed=true;cancelAnimationFrame(frame);clearTimeout(timer);clearTimeout(settleTimer);element?.removeAttribute("data-search-highlight");
+    window.removeEventListener("wheel",cancelSettle,true);
+    window.removeEventListener("pointerdown",cancelSettle,true);
+    window.removeEventListener("keydown",cancelSettle,true);
+  };
 }
