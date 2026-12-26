@@ -1,7 +1,8 @@
 # 进行中方案与演进路线图（ROADMAP）
 
-> **当前正式版本**：[v2.9.8](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.9.8)（2026-12-25）；候选 v2.9.9 阶段一致性专项正在隔离验收。
+> **当前正式版本**：[v2.9.8](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.9.8)（2026-12-25）；v2.9.9 阶段一致性专项已通过隔离验收并获正式发布批准，待正式 CI 和分发资产核验。
 > **v2.9.8 已验收**：99 项自动化、11 项 Windows 隔离原生验收、正式版 CI 与四个发布资产核验通过。
+> **v2.9.9 候选已验收**：106 项自动化、9 项 Windows 原生隔离与 MCP 验收、[候选 CI](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51892582647) 通过，详见 [v2.9.9 说明](../RELEASE-v2.9.9.md)。
 
 ---
 
