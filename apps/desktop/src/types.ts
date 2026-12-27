@@ -100,6 +100,8 @@ export interface ProjectLogEntry {
 export type ProjectKind = "task" | "topic";
 
 export interface ProjectTask {
+  board?: import("./noteBoard").Board;
+  boardRaw?: string;
   id: string;
   title: string;
   /** "topic" = 课题收纳容器（可配细色条+分栏进度总览+总笔记）；默认 "task" = 具体长任务 */

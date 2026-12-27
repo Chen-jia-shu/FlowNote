@@ -12,6 +12,7 @@ export interface MarkdownSearchAnchor {
   signature: string;
 }
 export interface SearchHit {
+  cardId?: string;
   key: string;
   kind: SearchKind;
   ownerId: string;
@@ -101,7 +102,15 @@ export function buildSearchHits(projects: Record<string,ProjectTask>, notes: Rec
     if(match(p.title))add("project-title",p.id,base,p.title);
     if(p.kind!=="topic")outline(p.id,base,p.lines,"project");
     for(const log of p.logs)if(match(log.text))add("project-log",p.id,"进展手记 · "+p.title+" · "+log.ts,log.text,undefined,log.id);
-    if(p.notes)md("project-note",p.id,"笔记 · "+p.title,p.notes);
+    if(p.notes&&!p.board?.main?.archived)md("project-note",p.id,"笔记 · "+p.title,p.notes);
+    for(const c of Object.values(p.board||{})){
+      if(c.archived)continue;
+      const label=p.title+" · "+(c.title||"白板笔记");
+      const start=hits.length;
+      if(match(c.title))add("project-note",p.id,label,c.title);
+      if(c.body)md("project-note",p.id,label,c.body);
+      for(let i=start;i<hits.length;i++){hits[i].cardId=c.id;hits[i].key+=":"+c.id}
+    }
   }
   for(const [date,markdown] of Object.entries(dailyNotes).sort(([a],[b])=>b.localeCompare(a)))if(markdown)md("daily-note",date,"每日笔记 · "+date,markdown);
   for(const [date,lines] of Object.entries(notes).sort(([a],[b])=>b.localeCompare(a)))outline(date,date,lines,"daily");
@@ -117,7 +126,12 @@ export function validateSearchHit(hit:SearchHit, projects:Record<string,ProjectT
     case "project-title":content=p?.title;break;
     case "project-line":case "daily-line":content=line?stripHtml(line.html):undefined;break;
     case "project-log":content=p?.logs.find(l=>l.id===hit.logId)?.text;break;
-    case "project-note":content=p?.notes;break;
+    case "project-note":{
+      const c=p?.board?.[hit.cardId||"main"];
+      if(c?.archived)return false;
+      content=hit.cardId?(hit.anchor?c?.body:c?.title):p?.notes;
+      break;
+    }
     case "daily-note":content=dailyNotes[hit.ownerId];break;
     case "project-memo":case "daily-memo":content=hit.logId?line?.memoLogs?.find(l=>l.id===hit.logId)?.text:line?.memo;break;
   }

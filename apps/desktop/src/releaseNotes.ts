@@ -8,6 +8,12 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.10.0": {
+    version: "2.10.0", date: "2026-12-27", headline: "课题和长任务默认打开笔记白板",
+    major: ["一张卡片一篇笔记。双击空白处新建，点击卡片打开完整编辑器。旧笔记保留在主卡。"],
+    improvements: ["支持自由摆放、父子笔记、关联待办和搜索定位。升级前请完整备份，所有写入端请同步升级，旧客户端保存会丢失新增卡片。"],
+    fixes: ["篇内大纲仍在编辑器中，日记与随记入口不变。"]
+  },
   "2.9.11": {
     version: "2.9.11", date: "2026-12-26", headline: "每一篇笔记都有大纲",
     major: ["长任务笔记、每日笔记与随记完整编辑器新增笔记大纲。长文宽屏自动展开，短篇按需打开。没有标题时按段落首句定位。"],

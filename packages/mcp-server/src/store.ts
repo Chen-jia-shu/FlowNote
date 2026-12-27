@@ -361,7 +361,30 @@ function normalizeCandidateAssetPath(rawCandidate: string, baseDir?: string): st
   return s;
 }
 
+type ReadCard={id:string;body?:string;title:string;archived?:boolean;parent?:string};
+function readProjectCards(raw:string):ReadCard[]{
+  const token=raw.match(/^<!--\s*project-meta:[^>\n]*?\sboardV1=(\S+)\s[^>\n]*-->/m)?.[1];
+  if(!token)return [];
+  try{
+    const board=JSON.parse(Buffer.from(token,"base64").toString("utf8"));
+    if(!board||Array.isArray(board)||typeof board!=="object")throw Error("schema");
+    const cards=Object.values(board) as ReadCard[];
+    if(cards.some(c=>typeof c?.id!=="string"||typeof c.title!=="string"||(c.id!=="main"&&typeof c.body!=="string")))throw Error("schema");
+    return cards.filter(c=>!c.archived);
+  }catch{return [{id:"warning",title:"白板无法解析，请保留原文件并在桌面检查。",body:""}]}
+}
+// Presentation only. Store mutations MUST continue to use getProject().content unchanged.
+export function presentProject(raw:string){
+  const cards=readProjectCards(raw);
+  const body=raw.replace(/^(<!--\s*project-meta:[^>\n]*?)\sboardV1=\S+(?=\s)/m,"$1");
+  if(!cards.length)return body;
+  return body.trimEnd()+"\n\n## 白板笔记（主笔记原文见上方）\n\n"+cards.map(c=>
+    "### "+(c.title||"未命名笔记")+" ["+c.id+"]"+(c.parent?" · 上级 "+c.parent:"")+
+    (c.id==="main"?"":"\n\n"+c.body)).join("\n\n")+"\n";
+}
+
 export function extractAssetPaths(raw: string, baseDir?: string): string[] {
+  if(raw.includes(" boardV1="))raw=presentProject(raw);
   if (!raw) return [];
   const found = new Set<string>();
   const addCandidate = (candidate: string | undefined) => {
@@ -3587,7 +3610,7 @@ export class FlowNoteStore {
           .replace(/^##\s*任务笔记\s*/m, "")
           .trim();
       }
-      const notesChars = notesBody.length;
+      const notesChars = notesBody.length+readProjectCards(raw).reduce((sum,c)=>sum+(c.body?.length||0),0);
       const hasNotes = notesChars > 0;
 
       const logSplit = beforeNotes.indexOf("\n## 进展手记");

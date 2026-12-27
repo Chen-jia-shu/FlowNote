@@ -5,6 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { lockedStore } from "./dataLock.js";
 import {
+  presentProject,
   FlowNoteStore,
   formatYMD,
   type ProjectDayFootprintSummary,
@@ -14,7 +15,7 @@ import {
 const store = lockedStore(new FlowNoteStore());
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.9.11";
+const MCP_VERSION = "2.10.0";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -1104,7 +1105,7 @@ server.tool(
     const runsInfo = store.getProjectTaskRuns(proj.id);
     const linesWithRuns = runsInfo.lines.filter((r) => r.attempts.length > 0);
     if (linesWithRuns.length === 0) {
-      return { content: [{ type: "text", text: proj.content }] };
+      return { content: [{ type: "text", text: presentProject(proj.content) }] };
     }
     const runsBlock = [
       "",
@@ -1125,7 +1126,7 @@ server.tool(
       ])
     ].join("\n");
     return {
-      content: [{ type: "text", text: `${proj.content.trimEnd()}\n${runsBlock}\n` }]
+      content: [{ type: "text", text: `${presentProject(proj.content).trimEnd()}\n${runsBlock}\n` }]
     };
   }
 );

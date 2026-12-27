@@ -86,6 +86,7 @@ interface ProjectWindowAppProps {
 
 export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId }) => {
   const [allProjects, setAllProjects] = useState<Record<string, ProjectTask>>({});
+  const [boardJump,setBoardJump] = useState<{projectId:string;lineId:string;seq:number}|null>(null);
   const [activeProjectId, setActiveProjectId] = useState<string>(projectId);
   const [footprints, setFootprints] = useState<ProjectFootprintsMap>({});
   const [taskRunLedger, setTaskRunLedger] = useState<TaskRunLedger>({ schemaVersion: 1, byLine: {} });
@@ -960,6 +961,11 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
             }
             onUpdateProject={handleUpdateActiveProject}
             onOpenProject={handleOpenProjectInWindow}
+            jumpTargetSignal={boardJump?.projectId===activeProjectId?boardJump:null}
+            onBoardLine={(projectId,lineId)=>{
+              handleOpenProjectInWindow(projectId);
+              setBoardJump(prev=>({projectId,lineId,seq:(prev?.seq??0)+1}));
+            }}
             onCreateTaskInTopic={handleCreateTaskInTopic}
             onAssignTaskToTopic={handleAssignTaskToTopic}
             onSetTopicColor={handleSetTopicColor}

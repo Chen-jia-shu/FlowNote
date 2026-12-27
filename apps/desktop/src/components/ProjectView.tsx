@@ -1,3 +1,6 @@
+import { SUMMARY,editCard,ensureSummary } from "../noteBoard";
+import {sourceNotes} from "../noteSummary";
+import { NoteBoard } from "./NoteBoard";
 import { readLedgerWarning } from "../storage";
 import { ancestorIds, revealSearchElement, type SearchJump, type NoteSearchJump } from "../searchNavigation";
 import { currentEvidence, jobMismatch, outlineJobId, excludedNumber } from "../taskStatusUtils";
@@ -179,6 +182,7 @@ interface ProjectViewProps {
   onUpdateProject: (updater: (prev: ProjectTask) => ProjectTask) => void;
   onDeleteProject: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
+  onBoardLine?: (pid:string,line:string)=>void;
   onCreateTaskInTopic?: (topicId: string, queueId?: string) => void;
   onAssignTaskToTopic?: (taskId: string, topicId: string | null) => void;
   onUpdateTopicQueueLayout?: (topicId: string, next: TopicQueueLayout) => void;
@@ -217,7 +221,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onTransferToProject,
   onUpdateProject,
   onDeleteProject,
-  onOpenProject,
+  onOpenProject, onBoardLine,
   onCreateTaskInTopic,
   onAssignTaskToTopic,
   onUpdateTopicQueueLayout,
@@ -306,7 +310,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [focusMemoTarget, setFocusMemoTarget] = useState<{ lineId: string; logId?: string; search?: NoteSearchJump } | null>(null);
   const [memoDirectMenuOpen, setMemoDirectMenuOpen] = useState(false);
   const [memoAiMenuOpen, setMemoAiMenuOpen] = useState(false);
-  const [memoAiWriteMode, setMemoAiWriteMode] = useState<MemoAiWriteMode>("merge");
+  const [memoAiWriteMode, setMemoAiWriteMode] = useState<MemoAiWriteMode>("append");
   const [memoAiBusy, setMemoAiBusy] = useState<MemoAiModeId | TopicAiModeId | null>(null);
   const [memoAiError, setMemoAiError] = useState<string | null>(null);
   const [memoToast, setMemoToast] = useState<string | null>(null);
@@ -506,6 +510,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     }
   };
 
+  const [showSummary,setShowSummary]=useState(0);
+  const writeSummary = (body:string) => {
+    onUpdateProject(prev=>prev.id===project.id
+      ? editCard(ensureSummary(prev),SUMMARY,{body},nowProjectStamp()) : prev);
+    setShowSummary(v=>v+1);
+  };
   const pushNotesUndo = (snapshot: string) => {
     setNotesUndoStack((prev) => {
       if (prev.length > 0 && prev[prev.length - 1] === snapshot) return prev;
@@ -517,11 +527,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     if (notesUndoStack.length === 0) return;
     const prevSnapshot = notesUndoStack[notesUndoStack.length - 1];
     setNotesUndoStack((prev) => prev.slice(0, -1));
-    onUpdateProject((prev) => ({
-      ...prev,
-      updatedAt: nowProjectStamp(),
-      notes: prevSnapshot
-    }));
+    writeSummary(prevSnapshot);
     showMemoToast("已一键还原至上一版笔记 ✓");
   };
 
@@ -535,18 +541,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       showMemoToast(onlyDate ? "今日暂无新增或更新的随记" : "大纲中暂无可汇总的随记");
       return;
     }
-    const existing = project.notes || "";
+    const existing = project.board?.[SUMMARY]?.body || "";
     pushNotesUndo(existing);
     const nextNotes =
       kind === "all-overwrite" || !existing.trim()
         ? `${markdown}\n`
         : `${existing.trimEnd()}\n\n---\n\n${markdown}\n`;
-    onUpdateProject((prev) => ({
-      ...prev,
-      updatedAt: nowProjectStamp(),
-      notes: nextNotes
-    }));
-    showMemoToast(`已汇总 ${count} 条随记到任务笔记 ✓（可一键还原）`);
+    writeSummary(nextNotes);
+    showMemoToast(`已汇总 ${count} 条随记到总结笔记 ✓（可一键还原）`);
   };
 
   const handleAiSummarizeMemos = async (modeId: MemoAiModeId) => {
@@ -556,7 +558,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       setMemoAiError("尚未配置 AI 模型接口，请先在「设置 → 接入 AI 助手」配置（支持 DeepSeek / 智谱 / Ollama 等）。");
       return;
     }
-    const existing = project.notes || "";
+    const existing = project.board?.[SUMMARY]?.body || "";
     const { systemPrompt, userPrompt, memoCount } = buildMemoAiPrompts({
       projectTitle: project.title,
       lines: project.lines,
@@ -584,17 +586,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         systemPrompt,
         userPrompt
       });
+      if(projectRef.current.id!==project.id||projectRef.current.board?.[SUMMARY]?.body!==existing){
+        setMemoAiError("生成期间总结已变化或切换了项目，未覆盖笔记。请重新生成。");
+        return;
+      }
       pushNotesUndo(existing);
       const cleanOut = result.trim();
       const nextNotes =
         memoAiWriteMode === "append" && existing.trim()
           ? `${existing.trimEnd()}\n\n---\n\n### ✦ AI ${modeSpec.label}\n\n${cleanOut}\n`
           : `${cleanOut}\n`;
-      onUpdateProject((prev) => ({
-        ...prev,
-        updatedAt: nowProjectStamp(),
-        notes: nextNotes
-      }));
+      writeSummary(nextNotes);
       showMemoToast(`AI「${modeSpec.label}」已写入 ✓（可一键还原）`);
     } catch (err) {
       setMemoAiError(String(err));
@@ -2076,24 +2078,20 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     }
     const { markdown, taskCount, notesCount } = buildDirectTopicSummaryMarkdown(
       project,
-      topicChildTasks,
+      topicChildTasks.map(t=>({...t,notes:sourceNotes(t,true)})),
       kind
     );
     if (!markdown) {
       showMemoToast("旗下长任务暂未填写「任务笔记」，可尝试「汇总全部（笔记 + 大纲/手记）」或「AI 梳理课题」");
       return;
     }
-    const existing = project.notes || "";
+    const existing = project.board?.[SUMMARY]?.body || "";
     pushNotesUndo(existing);
     const nextNotes =
       kind === "draft-overwrite" || !existing.trim()
         ? `${markdown}\n`
         : `${existing.trimEnd()}\n\n---\n\n${markdown}\n`;
-    onUpdateProject((prev) => ({
-      ...prev,
-      updatedAt: nowProjectStamp(),
-      notes: nextNotes
-    }));
+    writeSummary(nextNotes);
     const countMsg =
       kind === "notes-append"
         ? `已汇总 ${notesCount}/${taskCount} 个长任务的笔记 ✓（可一键还原）`
@@ -2115,10 +2113,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       setMemoAiError("该课题下还没有长任务或课题手记，请先新建/归入长任务后再进行 AI 梳理。");
       return;
     }
-    const existing = project.notes || "";
+    const existing = project.board?.[SUMMARY]?.body || "";
     const { systemPrompt, userPrompt, sourceCount } = buildTopicAiPrompts({
       topic: project,
-      childTasks: topicChildTasks,
+      childTasks: topicChildTasks.map(t=>({...t,notes:sourceNotes(t,true)})),
       existingNotes: existing,
       modeId,
       writeMode: memoAiWriteMode,
@@ -2143,17 +2141,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         systemPrompt,
         userPrompt
       });
+      if(projectRef.current.id!==project.id||projectRef.current.board?.[SUMMARY]?.body!==existing){
+        setMemoAiError("生成期间总结已变化或切换了项目，未覆盖笔记。请重新生成。");
+        return;
+      }
       pushNotesUndo(existing);
       const cleanOut = result.trim();
       const nextNotes =
         memoAiWriteMode === "append" && existing.trim()
           ? `${existing.trimEnd()}\n\n---\n\n### ✦ AI ${modeSpec.label}\n\n${cleanOut}\n`
           : `${cleanOut}\n`;
-      onUpdateProject((prev) => ({
-        ...prev,
-        updatedAt: nowProjectStamp(),
-        notes: nextNotes
-      }));
+      writeSummary(nextNotes);
       showMemoToast(`AI「${modeSpec.label}」已写入 ✓（可一键还原）`);
     } catch (err) {
       setMemoAiError(String(err));
@@ -3100,14 +3098,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDirectSummarizeMemos("all-append")}
-                          title="将大纲里所有待办的随记一键追加汇入下方「任务笔记」"
+                          title="将大纲里所有待办的随记一键追加汇入「总结笔记」"
                           className="px-1.5 py-0.5 rounded border cursor-pointer shrink-0 text-[0.65625rem] font-medium transition-colors"
                           style={{
                             borderColor: hexToRgba(settings.headerColor, 0.35),
                             backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.08 : 0.14)
                           }}
                         >
-                          ↘ 汇入笔记
+                          ↘ 汇入总结
                         </button>
                       </>
                     );
@@ -4621,24 +4619,21 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             </button>
           </div>
         )}
-        <ProjectNotesEditor
-          projectId={project.id}
-          searchJump={searchJump?.hit.kind==="project-note" && searchJump.hit.anchor ? {anchor:searchJump.hit.anchor,seq:searchJump.seq,onMiss:onSearchMiss} : null}
+        <NoteBoard key={project.id} showSummary={showSummary} project={project} projects={allProjects} accent={settings.headerColor}
+          light={bgIsLight} update={onUpdateProject} jump={searchJump} onLine={onBoardLine}
+          focus={notesFocusMode} exitFocus={()=>setNotesFocusMode(false)}>
+          {(cardId,cardBody,saveCard)=><ProjectNotesEditor
+          projectId={cardId==="main"?project.id:project.id+":"+cardId}
+          searchJump={searchJump?.hit.kind==="project-note" && (searchJump.hit.cardId||"main")===cardId && searchJump.hit.anchor ? {anchor:searchJump.hit.anchor,seq:searchJump.seq,onMiss:onSearchMiss} : null}
           projectTitle={project.title}
-          titleLabel={isTopic ? "课题笔记（课题说明 · 长任务汇总）" : undefined}
+          titleLabel={cardId===SUMMARY?"总结正文":cardId!=="main"?"笔记正文":isTopic ? "课题笔记（课题说明 · 长任务汇总）" : undefined}
           placeholder={
-            isTopic
-              ? "描述这个课题是做什么的、核心目标与整体思路，或点击右上角「汇总长任务 / AI 梳理课题」自动整理旗下长任务的笔记与进展…"
+            cardId===SUMMARY?"在这里写自己的总结，或把上方概览追加到正文…":isTopic && cardId==="main"
+              ? "记录课题目标与整体思路。需要汇总时请从白板打开「总结笔记」…"
               : undefined
           }
-          value={project.notes || ""}
-          onChange={(nextNotes) =>
-            onUpdateProject((prev) => ({
-              ...prev,
-              updatedAt: nowProjectStamp(),
-              notes: nextNotes
-            }))
-          }
+          value={cardBody}
+          onChange={saveCard}
           flowNoteDir={flowNoteDir}
           accentColor={settings.headerColor}
           bgIsLight={bgIsLight}
@@ -4651,10 +4646,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           onSaveSnippet={onSaveSnippet}
           timestampConfig={settings.notesTimestamp}
           onExportProjectMd={() => {
-            const md = projectToMarkdown(project);
-            navigator.clipboard?.writeText(md).catch(() => {});
+            navigator.clipboard?.writeText(cardBody).catch(() => {});
           }}
-          headerExtra={
+          headerExtra={cardId===SUMMARY&&
             <>
               {memoToast && (
                 <span
@@ -4689,7 +4683,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         setMemoAiMenuOpen(false);
                         setMemoDirectMenuOpen((v) => !v);
                       }}
-                      title="汇总旗下全部长任务的笔记与进展并写入课题笔记"
+                      title="汇总旗下全部长任务的笔记与进展并写入总结笔记"
                       className="px-1.5 py-0.5 rounded border border-current/20 text-[0.65625rem] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer font-medium"
                     >
                       ↙ 汇总长任务 ▾
@@ -4773,7 +4767,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           }}
                         >
                           <div className="flex items-center justify-between pb-1 border-b border-current/10">
-                            <span className="font-semibold">✦ AI 梳理课题</span>
+                            <span className="font-semibold">✦ AI 梳理课题（会将子任务及其笔记发送到配置的接口）</span>
                             <span className="text-[0.625rem] opacity-55">
                               综合 {topicChildTasks.length} 个长任务笔记与进展
                             </span>
@@ -4854,7 +4848,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         setMemoAiMenuOpen(false);
                         setMemoDirectMenuOpen((v) => !v);
                       }}
-                      title="将大纲中各条待办的「随记」按层级直接汇总写入任务笔记"
+                      title="将大纲中各条待办的「随记」按层级直接汇总写入总结笔记"
                       className="px-1.5 py-0.5 rounded border border-current/20 text-[0.65625rem] opacity-85 hover:opacity-100 hover:bg-current/10 cursor-pointer font-medium"
                     >
                       ↙ 汇总随记 ▾
@@ -4915,7 +4909,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         setMemoDirectMenuOpen(false);
                         setMemoAiMenuOpen((v) => !v);
                       }}
-                      title="调用已配置的 AI 模型将大纲中的「随记」汇总梳理并写入任务笔记"
+                      title="调用已配置的 AI 模型将大纲中的「随记」汇总梳理并写入总结笔记"
                       className="px-2 py-0.5 rounded text-[0.65625rem] font-medium text-white cursor-pointer transition-opacity hover:opacity-95 disabled:opacity-65"
                       style={{ backgroundColor: settings.headerColor }}
                     >
@@ -4938,7 +4932,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           }}
                         >
                           <div className="flex items-center justify-between pb-1 border-b border-current/10">
-                            <span className="font-semibold">✦ AI 整理随记</span>
+                            <span className="font-semibold">✦ AI 整理随记（将随记和大纲发送到配置的接口）</span>
                             <span className="text-[0.625rem] opacity-55">自动保留原公式/图片</span>
                           </div>
 
@@ -5009,7 +5003,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               )}
             </>
           }
-        />
+        />}
+        </NoteBoard>
       </div>
 
       {focusMemoTarget && (() => {

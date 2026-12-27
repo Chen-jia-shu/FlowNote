@@ -43,7 +43,7 @@ function mergeProject(id:string,base:string|null,local:string,remote:string|null
   const parse=(v:string)=>{
     const p=clean(markdownToProject(id,v));
     // Logs' ids are generated on reading old Markdown; compare the actual persisted fields.
-    return {...p,logs:p.logs.map(l=>({ts:l.ts,text:l.text}))};
+    return {...p,board:p.board||{},logs:p.logs.map(l=>({ts:l.ts,text:l.text}))};
   };
   const merged=merge3(parse(base),parse(local),parse(remote));
   return projectToMarkdown(merged);
@@ -888,7 +888,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.9.11";
+  return "2.10.0";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -903,7 +903,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.9.11");
+  const current = await getAppVersion().catch(() => "2.10.0");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");

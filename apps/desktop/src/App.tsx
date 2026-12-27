@@ -7058,6 +7058,10 @@ export default function App() {
             onUpdateProject={(updater) => mutateProject(activePageTab, updater)}
             onDeleteProject={handleDeleteProject}
             onOpenProject={(pid) => setActivePageTab(pid)}
+            onBoardLine={(projectId,lineId)=>{
+              setSearchJump(null);setActivePageTab(projectId);
+              setProjectJumpSignal(prev=>({projectId,lineId,seq:(prev?.seq??0)+1}));
+            }}
             onCreateTaskInTopic={(tid, qid) => {
               const newId = createNewProject("新建长任务", undefined, tid);
               const layouts = settingsRef.current.topicQueueLayouts || {};

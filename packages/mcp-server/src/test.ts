@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { FlowNoteStore, extractAssetPaths } from "./store.js";
+import { FlowNoteStore, extractAssetPaths, presentProject } from "./store.js";
 
 test("FlowNoteStore full read/write, archive grouping, search, and history log", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-test-"));
@@ -3376,4 +3376,22 @@ test("v2.9.9: MCP stage net-zero, independent receipt, stable move and removal",
   assert.ok(changes.items.some(i=>i.events?.some(e=>e.kind==="lifecycle"&&e.lineId===note&&e.state==="removed")));
   assert.equal(store.getProjectTaskRuns(b).summary.jobSummary.verified,1);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+
+test("project board is readable without polluting task counts or losing cards on append",()=>{
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"fn-board-"));
+ try{
+  const store=new FlowNoteStore(tmp);
+  const token=Buffer.from(JSON.stringify({n1:{id:"n1",title:"Demo",body:"- [x] inside card\n![pic](assets/img_demo.png)"}})).toString("base64");
+  const raw="# Example\n<!-- project-meta: created=2026-01-02 archived=false boardV1="+token+" -->\n\n## 任务大纲\n- [ ] Item\n";
+  fs.mkdirSync(path.join(tmp,"projects"),{recursive:true});
+  fs.writeFileSync(path.join(tmp,"projects","sample.md"),raw);
+  store.appendProjectNote("sample","primary");
+  const saved=store.getProject("sample").content;
+  assert.ok(saved.includes(token));assert.ok(saved.includes("primary"));
+  assert.ok(!presentProject(saved).includes(token));
+  assert.ok(presentProject(saved).includes("inside card"));
+  assert.ok(extractAssetPaths(saved).some(p=>p.includes("img_demo.png")));
+  assert.equal(store.listProjects()[0].totalTodos,1);
+ }finally{fs.rmSync(tmp,{recursive:true,force:true})}
 });

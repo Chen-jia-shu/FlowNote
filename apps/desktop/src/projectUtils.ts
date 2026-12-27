@@ -376,6 +376,7 @@ const NOTES_ANCHOR = "<!-- flownote:notes-start -->";
 const NOTES_SECTION_HEADER = "## 任务笔记";
 
 /** Serialize a ProjectTask into a clean, human & Codex readable Markdown file */
+import { boardToken, readBoard } from "./noteBoard";
 export function projectToMarkdown(proj: ProjectTask): string {
   const parts: string[] = [];
   parts.push(`# ${(proj.title || (proj.kind === "topic" ? "未命名课题" : "未命名长任务")).trim()}`);
@@ -395,7 +396,7 @@ export function projectToMarkdown(proj: ProjectTask): string {
   const numStyleToken =
     proj.rootNumberStyle && proj.rootNumberStyle !== "arabic" ? ` numStyle=${proj.rootNumberStyle}` : "";
   parts.push(
-    `<!-- project-meta: created=${createdToken}${updatedToken} archived=${proj.archived ? "true" : "false"}${kindToken}${topicToken}${colorToken}${rootModeToken}${numStyleToken} -->`
+    `<!-- project-meta: created=${createdToken}${updatedToken} archived=${proj.archived ? "true" : "false"}${kindToken}${topicToken}${colorToken}${rootModeToken}${numStyleToken}${boardToken(proj)} -->`
   );
   parts.push("");
   parts.push("## 任务大纲");
@@ -517,6 +518,7 @@ export function markdownToProject(id: string, md: string): ProjectTask {
     lines,
     logs,
     notes,
+    ...readBoard(metaBlockMatch?.[1]||""),
     rootLineMode,
     rootNumberStyle
   }, "project:"+id, md);
