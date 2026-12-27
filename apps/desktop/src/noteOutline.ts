@@ -72,3 +72,11 @@ export function sectionAt(length: number, before: (i: number) => boolean) {
   }
   return lo - 1;
 }
+
+// The live preview creates one editable DOM subtree per block. On very
+// fragmented documents defer that cost until the user explicitly asks.
+export function preferSourceOnOpen(text:string){
+  let count=0;
+  for(let i=0;i<text.length;i++)if(text.charCodeAt(i)===10&&++count>=3200)return true;
+  return false;
+}

@@ -1,6 +1,7 @@
 import { MarkdownSource, type SourceHandle } from "./MarkdownSource";
 import { NoteOutline } from "./NoteOutline";
 import { resolveMarkdownAnchor, revealSearchElement, SEARCH_HIGHLIGHT_MS, type NoteSearchJump } from "../searchNavigation";
+import {preferSourceOnOpen} from "../noteOutline";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   importFileAssetFromPath,
@@ -396,7 +397,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     const ro = new ResizeObserver((entries) => {
       if (userPickedMode) return;
       const w = entries[0]?.contentRect.width || 0;
-      if (w >= 620) {
+      if (w >= 620 && !preferSourceOnOpen(valueRef.current)) {
         setMode("split");
       } else {
         setMode((prev) => (prev === "split" ? "edit" : prev));

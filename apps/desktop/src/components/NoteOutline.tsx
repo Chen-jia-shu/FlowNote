@@ -35,7 +35,7 @@ export function NoteOutline({value, dir, accent, light, mode, source, preview, s
   const frame = useRef(0);
   const drag = useRef(0);
   const wide = space >= (mode === "split" ? 980 : 680);
-  const long = entries.length > 1 && (entries.length >= 6 || value.length >= 3000);
+  const long = entries.length > 1 && entries.length <= 1200 && (entries.length >= 6 || value.length >= 3000);
   const dock = wide && (pin ?? long);
   const show = opened ?? dock;
   const current = entries[active];

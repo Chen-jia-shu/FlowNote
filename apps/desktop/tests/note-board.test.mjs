@@ -63,3 +63,9 @@ test("export includes all live cards once, skips archived and raw metadata",()=>
  assert.ok(!md.includes('boardV1='));
  assert.ok(!exportBoardText(editCard(b,'n1',{archived:true})).includes('img_b.png'));
 });
+
+test("defer automatic preview on highly fragmented manuscripts, not by character count",async()=>{
+ const {preferSourceOnOpen}=await server.ssrLoadModule('/src/noteOutline.ts');
+ assert.equal(preferSourceOnOpen("段落\n\n".repeat(9800)),true);
+ assert.equal(preferSourceOnOpen(("字".repeat(100)+"\n\n").repeat(800)),false);
+});
