@@ -99,3 +99,21 @@ export function ensureSummary(p:ProjectTask){
  const y=Math.min(0,...active.map(n=>n.y)),x=active.length?Math.max(...active.map(n=>n.x))+322:0;
  return addCard(p,{id:SUMMARY,title:"总结笔记",body:"",x,y});
 }
+
+/** Human-facing export. Never leak the encoded storage envelope or archived notes. */
+export function exportBoardText(p:ProjectTask){
+  if(!p.board)return p.notes||"";
+  const b=cards(p);
+  const all=Object.values(b).filter(n=>!n.archived);
+  const out:string[]=[];
+  function visit(n:Card,depth:number){
+    const body=bodyOf(p,n);
+    if(body.trim()||n.title.trim()){
+      if(n.id!==PRIMARY||n.title.trim())out.push("#".repeat(Math.min(6,3+depth))+" "+cardTitle(p,n));
+      if(body.trim())out.push(body.trim());
+    }
+    all.filter(c=>c.parent===n.id).forEach(c=>visit(c,depth+1));
+  }
+  all.filter(n=>!n.parent||b[n.parent]?.archived).forEach(n=>visit(n,0));
+  return out.join("\n\n");
+}

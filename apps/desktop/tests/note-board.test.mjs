@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {createServer} from 'vite';
 const server=await createServer({root:fileURLToPath(new URL('../',import.meta.url)),configFile:false,logLevel:'error',server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true}});
 after(()=>server.close());
-const {addCard,editCard,cards,layout,readBoard,validParent,resolveLink}=await server.ssrLoadModule('/src/noteBoard.ts');
+const {ensureSummary,exportBoardText,addCard,editCard,cards,layout,readBoard,validParent,resolveLink}=await server.ssrLoadModule('/src/noteBoard.ts');
 const {summaryText}=await server.ssrLoadModule('/src/noteSummary.ts');
 const {projectToMarkdown:write,markdownToProject:parse,importMarkdownAsProject}=await server.ssrLoadModule('/src/projectUtils.ts');
 const {buildSearchHits,validateSearchHit}=await server.ssrLoadModule('/src/searchNavigation.ts');
@@ -53,4 +53,13 @@ test("linked todo uses identity, not matching text",()=>{
  const t={...p,lines:[{id:"line1",html:"A"}]},l={project:"sample",line:"line1"};
  assert.equal(resolveLink([t],l).row.html,"A");
  assert.equal(resolveLink([{...t,id:'b'},{...t,id:'c'}],l),undefined);
+});
+
+test("export includes all live cards once, skips archived and raw metadata",()=>{
+ const b=ensureSummary(a);
+ assert.equal(ensureSummary(b),b);
+ const md=exportBoardText(editCard(b,'nSummary',{body:'Manual digest'}));
+ assert.ok(md.includes('Manual digest')&&md.includes('assets/img_b.png')&&md.includes('assets/img_a.png'));
+ assert.ok(!md.includes('boardV1='));
+ assert.ok(!exportBoardText(editCard(b,'n1',{archived:true})).includes('img_b.png'));
 });

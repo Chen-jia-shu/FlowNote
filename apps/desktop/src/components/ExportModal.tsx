@@ -1,3 +1,4 @@
+import {exportBoardText} from "../noteBoard";
 import React, { useMemo, useState } from "react";
 import type {
   AiApiConfig,
@@ -653,7 +654,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const next = new Set<string>();
     for (const p of projects) {
       if (preset === "with_notes") {
-        if ((p.notes || "").trim().length > 0) next.add(p.id);
+        if (exportBoardText(p).trim().length > 0) next.add(p.id);
       } else {
         next.add(p.id);
       }
@@ -668,8 +669,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const stats = computeProjectStats(p.lines || []);
       parts.push(`${headingPrefix} ${p.title}${isTopicProject(p) ? "（课题）" : `（进度 ${stats.percent}%）`}`);
 
-      if (incProjNotes && (p.notes || "").trim()) {
-        parts.push("", (p.notes || "").trim());
+      if (incProjNotes && exportBoardText(p).trim()) {
+        parts.push("", exportBoardText(p).trim());
       }
 
       if (incProjOutline) {
@@ -1421,9 +1422,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                                 style={{ accentColor: stripe }}
                               />
                               <span className="font-medium">◈ 课题总览笔记</span>
-                              {(topic.notes || "").trim() ? (
+                              {exportBoardText(topic).trim() ? (
                                 <span className="text-[0.59375rem] px-1.5 py-0.2 rounded bg-current/10 opacity-75">
-                                  含正文 {(topic.notes || "").trim().length} 字
+                                  含正文 {exportBoardText(topic).trim().length} 字
                                 </span>
                               ) : (
                                 <span className="text-[0.59375rem] opacity-45">暂无正文</span>
@@ -1432,7 +1433,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
                             {children.map((ch) => {
                               const st = computeProjectStats(ch.lines || []);
-                              const hasNotes = (ch.notes || "").trim().length > 0;
+                              const hasNotes = exportBoardText(ch).trim().length > 0;
                               return (
                                 <label
                                   key={ch.id}
@@ -1487,7 +1488,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                         <div className="p-2.5 space-y-1.5">
                           {projectExportTree.soloTasks.map((solo) => {
                             const st = computeProjectStats(solo.lines || []);
-                            const hasNotes = (solo.notes || "").trim().length > 0;
+                            const hasNotes = exportBoardText(solo).trim().length > 0;
                             return (
                               <label
                                 key={solo.id}
