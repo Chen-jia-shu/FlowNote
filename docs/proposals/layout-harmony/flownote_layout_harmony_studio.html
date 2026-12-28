@@ -1,0 +1,1250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FlowNote · 大小窗全局布局与视觉和谐重整方案（跨 Agent 交互规范台）</title>
+  <style id="inlined-tailwind">
+*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.inset-0{inset:0px}.bottom-5{bottom:1.25rem}.left-1\/2{left:50%}.bottom-4{bottom:1rem}.bottom-3{bottom:0.75rem}.z-50{z-index:50}.z-30{z-index:30}.mx-1{margin-left:0.25rem;margin-right:0.25rem}.mx-auto{margin-left:auto;margin-right:auto}.mx-0\.5{margin-left:0.125rem;margin-right:0.125rem}.ml-3\.5{margin-left:0.875rem}.mr-1{margin-right:0.25rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-2{margin-top:0.5rem}.mb-4{margin-bottom:1rem}.ml-1{margin-left:0.25rem}.line-clamp-2{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-12{height:3rem}.h-screen{height:100vh}.h-1{height:0.25rem}.h-1\.5{height:0.375rem}.h-2{height:0.5rem}.h-2\.5{height:0.625rem}.h-3\.5{height:0.875rem}.h-6{height:1.5rem}.h-7{height:1.75rem}.h-8{height:2rem}.h-\[38px\]{height:38px}.h-full{height:100%}.h-4{height:1rem}.h-5{height:1.25rem}.min-h-0{min-height:0px}.min-h-\[40px\]{min-height:40px}.w-1\.5{width:0.375rem}.w-2{width:0.5rem}.w-2\.5{width:0.625rem}.w-36{width:9rem}.w-6{width:1.5rem}.w-7{width:1.75rem}.w-8{width:2rem}.w-\[210px\]{width:210px}.w-\[372px\]{width:372px}.w-\[3px\]{width:3px}.w-px{width:1px}.w-full{width:100%}.w-\[276px\]{width:276px}.w-4{width:1rem}.w-3\.5{width:0.875rem}.min-w-0{min-width:0px}.max-w-\[1220px\]{max-width:1220px}.max-w-6xl{max-width:72rem}.max-w-\[840px\]{max-width:840px}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.-translate-x-1\/2{--tw-translate-x:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.-rotate-90{--tw-rotate:-90deg;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-pointer{cursor:pointer}.cursor-text{cursor:text}.select-none{-webkit-user-select:none;user-select:none}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.items-stretch{align-items:stretch}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-0\.5{gap:0.125rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-4{gap:1rem}.gap-1{gap:0.25rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-6{gap:1.5rem}.space-y-0\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.125rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.125rem * var(--tw-space-y-reverse))}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.overflow-auto{overflow:auto}.overflow-hidden{overflow:hidden}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-nowrap{white-space:nowrap}.rounded-lg{border-radius:0.5rem}.rounded-md{border-radius:0.375rem}.rounded-xl{border-radius:0.75rem}.rounded{border-radius:0.25rem}.rounded-full{border-radius:9999px}.rounded-\[4\.5px\]{border-radius:4.5px}.rounded-\[4px\]{border-radius:4px}.border{border-width:1px}.border-b{border-bottom-width:1px}.border-l{border-left-width:1px}.border-t{border-top-width:1px}.border-l-2{border-left-width:2px}.p-0\.5{padding:0.125rem}.p-3\.5{padding:0.875rem}.p-2\.5{padding:0.625rem}.p-6{padding:1.5rem}.p-4{padding:1rem}.p-3{padding:0.75rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.pb-1\.5{padding-bottom:0.375rem}.pb-2{padding-bottom:0.5rem}.pb-2\.5{padding-bottom:0.625rem}.pb-3{padding-bottom:0.75rem}.pl-1{padding-left:0.25rem}.pl-2\.5{padding-left:0.625rem}.pr-0\.5{padding-right:0.125rem}.pt-1{padding-top:0.25rem}.pt-2{padding-top:0.5rem}.pt-3{padding-top:0.75rem}.pt-4{padding-top:1rem}.pb-4{padding-bottom:1rem}.pl-3\.5{padding-left:0.875rem}.pb-14{padding-bottom:3.5rem}.text-left{text-align:left}.text-\[11px\]{font-size:11px}.text-xs{font-size:0.75rem;line-height:1rem}.text-\[10\.5px\]{font-size:10.5px}.text-\[10px\]{font-size:10px}.text-\[11\.5px\]{font-size:11.5px}.text-\[12\.5px\]{font-size:12.5px}.text-\[12px\]{font-size:12px}.text-\[13\.5px\]{font-size:13.5px}.text-\[13px\]{font-size:13px}.text-\[14\.5px\]{font-size:14.5px}.text-\[15\.5px\]{font-size:15.5px}.text-\[19px\]{font-size:19px}.text-\[9\.5px\]{font-size:9.5px}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-\[15px\]{font-size:15px}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-base{font-size:1rem;line-height:1.5rem}.text-\[14px\]{font-size:14px}.font-medium{font-weight:500}.font-semibold{font-weight:600}.font-bold{font-weight:700}.italic{font-style:italic}.leading-none{line-height:1}.leading-snug{line-height:1.375}.leading-relaxed{line-height:1.625}.tracking-tight{letter-spacing:-0.025em}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.underline{-webkit-text-decoration-line:underline;text-decoration-line:underline}.opacity-0{opacity:0}.opacity-60{opacity:0.6}.opacity-75{opacity:0.75}.shadow-xl{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.outline-none{outline:2px solid transparent;outline-offset:2px}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-200{transition-duration:200ms}.hover\:bg-black\/5:hover{background-color:rgb(0 0 0 / 0.05)}.hover\:underline:hover{-webkit-text-decoration-line:underline;text-decoration-line:underline}.hover\:opacity-100:hover{opacity:1}@media (min-width: 768px){.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}}@media (min-width: 1024px){.lg\:col-span-4{grid-column:span 4 / span 4}.lg\:col-span-8{grid-column:span 8 / span 8}.lg\:grid-cols-12{grid-template-columns:repeat(12, minmax(0, 1fr))}.lg\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}}@media (min-width: 1280px){.xl\:inline{display:inline}.xl\:flex{display:flex}}@media (min-width: 1536px){.\32xl\:inline{display:inline}}
+  </style>
+  <style>
+    :root {
+      --sh-bg: #EFE6DC;
+      --sh-bg-grad: linear-gradient(180deg, #F3E6D8 0%, #EFE7DE 100%);
+      --cv-bg: #FAF8F4;
+      --card-bg: #FFFFFF;
+      --well-bg: rgba(60, 44, 28, 0.032);
+      --line-subtle: rgba(62, 45, 30, 0.085);
+      --line-strong: rgba(62, 45, 30, 0.16);
+      --ink-1: #1F1C18;
+      --ink-2: #575047;
+      --ink-3: #8C8277;
+      --brand: #B84A32;
+      --brand-soft: rgba(184, 74, 50, 0.10);
+      --topic: #2D8A61;
+      --topic-soft: rgba(45, 138, 97, 0.10);
+      --amber: #D47A17;
+      --indigo: #5266D9;
+      --danger: #D14343;
+      --elev-canvas: 0 4px 20px -6px rgba(42, 30, 18, 0.07), 0 1px 2px rgba(42, 30, 18, 0.04);
+      --elev-card: 0 1px 2px rgba(42, 30, 18, 0.04);
+      --elev-card-hover: 0 8px 20px -8px rgba(42, 30, 18, 0.12), 0 1px 3px rgba(42, 30, 18, 0.06);
+      --elev-float: 0 14px 34px -8px rgba(28, 20, 12, 0.22), 0 2px 6px rgba(28, 20, 12, 0.08);
+      --font-ui: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+      --font-book: "LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "Songti SC", Georgia, serif;
+    }
+
+    html.dark-theme {
+      --sh-bg: #141416;
+      --sh-bg-grad: linear-gradient(180deg, #171618 0%, #131315 100%);
+      --cv-bg: #1C1C1F;
+      --card-bg: #242428;
+      --well-bg: rgba(255, 255, 255, 0.032);
+      --line-subtle: rgba(255, 255, 255, 0.08);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --ink-1: #F2EFEA;
+      --ink-2: #B0AAA0;
+      --ink-3: #78726A;
+      --brand: #E06D53;
+      --brand-soft: rgba(224, 109, 83, 0.15);
+      --topic: #3FB37F;
+      --topic-soft: rgba(63, 179, 127, 0.15);
+      --amber: #E89638;
+      --indigo: #7C8DF2;
+      --danger: #EB6A6A;
+      --elev-canvas: 0 8px 28px -8px rgba(0, 0, 0, 0.55);
+      --elev-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+      --elev-card-hover: 0 10px 24px -8px rgba(0, 0, 0, 0.55);
+      --elev-float: 0 18px 42px -8px rgba(0, 0, 0, 0.72);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      height: 100vh;
+      overflow: hidden;
+      background: #E5DFD6;
+      color: var(--ink-1);
+      font-family: var(--font-ui);
+      -webkit-font-smoothing: antialiased;
+    }
+    html.dark-theme body { background: #0C0C0E; }
+
+    /* Font Discipline Modes */
+    .typo-hybrid .fn-ui { font-family: var(--font-ui); }
+    .typo-hybrid .fn-content { font-family: var(--font-book); }
+
+    .typo-sans .fn-ui,
+    .typo-sans .fn-content { font-family: var(--font-ui); }
+
+    .typo-legacy .fn-ui,
+    .typo-legacy .fn-content { font-family: var(--font-book); }
+
+    .tnum { font-variant-numeric: tabular-nums; }
+
+    /* Concentric Surface System: R_window=16 -> R_canvas=12 -> R_card=10 -> R_control=6 */
+    .fn-window {
+      background: var(--sh-bg-grad);
+      border-radius: 16px;
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 22px 54px -14px rgba(32, 22, 12, 0.24), 0 2px 8px rgba(32, 22, 12, 0.08);
+      overflow: hidden;
+    }
+    .fn-canvas {
+      background: var(--cv-bg);
+      border-radius: 12px;
+      border: 1px solid var(--line-subtle);
+      box-shadow: var(--elev-canvas);
+    }
+    .fn-card {
+      background: var(--card-bg);
+      border-radius: 10px;
+      border: 1px solid var(--line-subtle);
+      box-shadow: var(--elev-card);
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                  box-shadow 180ms ease,
+                  border-color 160ms ease;
+    }
+    .fn-card:hover {
+      transform: translateY(-1px);
+      border-color: var(--line-strong);
+      box-shadow: var(--elev-card-hover);
+    }
+    .fn-ctrl {
+      border-radius: 6px;
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .fn-dot-grid {
+      background-image: radial-gradient(var(--line-strong) 1px, transparent 1px);
+      background-size: 18px 18px;
+    }
+    .scroll-clean::-webkit-scrollbar { width: 5px; height: 5px; }
+    .scroll-clean::-webkit-scrollbar-thumb { background: rgba(130, 116, 102, 0.24); border-radius: 99px; }
+    .scroll-clean::-webkit-scrollbar-track { background: transparent; }
+
+    @keyframes capsuleUp {
+      from { opacity: 0; transform: translate(-50%, 10px) scale(0.97); }
+      to   { opacity: 1; transform: translate(-50%, 0) scale(1); }
+    }
+    .capsule-enter {
+      animation: capsuleUp 220ms cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
+    }
+  </style>
+</head>
+<body class="typo-hybrid flex flex-col h-screen select-none">
+
+  <!-- Studio Control Header (Designer & Cross-Agent Switchboard) -->
+  <div class="h-12 shrink-0 px-3.5 flex items-center justify-between gap-2 border-b text-xs fn-ui"
+       style="background: var(--cv-bg); border-color: var(--line-subtle);">
+    <div class="flex items-center gap-2 min-w-0">
+      <span class="px-2 py-0.5 rounded-md font-semibold text-[11px] whitespace-nowrap"
+            style="background: var(--brand-soft); color: var(--brand);">
+        FlowNote v2.11 空间与视觉重整规范台
+      </span>
+      <span class="hidden 2xl:inline text-[11px] truncate" style="color: var(--ink-3);">
+        基线 v2.10.0 · 三级纯净表面 · 同心圆角 (16→12→10→6) · UI无衬线/正文楷体分工 · 零闲置工具栏
+      </span>
+    </div>
+
+    <div class="flex items-center gap-1.5 shrink-0">
+      <!-- Viewport Mode -->
+      <div class="inline-flex p-0.5 rounded-lg border gap-0.5" style="background: var(--well-bg); border-color: var(--line-subtle);">
+        <button data-vp="both" class="vp-btn px-2 py-1 rounded-md text-[11px] cursor-pointer font-semibold whitespace-nowrap">双窗同屏</button>
+        <button data-vp="wide" class="vp-btn px-2 py-1 rounded-md text-[11px] cursor-pointer whitespace-nowrap">宽屏工作台</button>
+        <button data-vp="small" class="vp-btn px-2 py-1 rounded-md text-[11px] cursor-pointer whitespace-nowrap">桌面小窗</button>
+        <button data-vp="spec" class="vp-btn px-2 py-1 rounded-md text-[11px] cursor-pointer whitespace-nowrap">📐 Agent 参数与前后对比</button>
+      </div>
+
+      <!-- Font Pairing Toggle -->
+      <select id="typoSelect" class="px-2 py-1 rounded-lg border text-[11px] cursor-pointer outline-none"
+              style="background: var(--card-bg); border-color: var(--line-subtle); color: var(--ink-1);"
+              title="切换对比 UI 无衬线骨架 + 书卷楷体正文的分工效果">
+        <option value="typo-hybrid">字感：UI无衬线 + 正文楷体（推荐）</option>
+        <option value="typo-sans">字感：全现代无衬线（Linear风）</option>
+        <option value="typo-legacy">字感：全楷体（旧版按钮易拥挤）</option>
+      </select>
+
+      <button id="btnCopyPrompt" class="px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer whitespace-nowrap font-medium"
+              style="background: var(--card-bg); border-color: var(--line-subtle); color: var(--ink-1);"
+              title="一键复制给其他 Agent（Codex / Claude / Cursor）的完整架构评审提示词">
+        📋 复制 Agent 提示词
+      </button>
+
+      <button id="btnDownloadOffline" class="px-2.5 py-1 rounded-lg text-[11px] cursor-pointer whitespace-nowrap font-semibold text-white"
+              style="background: var(--brand);"
+              title="导出为 100% 离线单文件 HTML，无任何外链依赖，直接发给其他 Agent 或浏览器双击打开">
+        ⬇ 下载离线 HTML
+      </button>
+
+      <!-- Theme Toggle -->
+      <button id="themeBtn" class="px-2 py-1 rounded-lg border text-[11px] cursor-pointer whitespace-nowrap"
+              style="background: var(--card-bg); border-color: var(--line-subtle);">
+        🌙 暗墨
+      </button>
+    </div>
+  </div>
+
+  <!-- Studio Stage -->
+  <div id="stage" class="flex-1 min-h-0 p-3.5 flex items-stretch justify-center gap-4 overflow-hidden"></div>
+
+  <!-- Toast -->
+  <div id="toast"
+       class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl text-xs fn-ui font-medium shadow-xl pointer-events-none opacity-0 transition-all duration-200"
+       style="background: var(--ink-1); color: var(--cv-bg);"></div>
+
+  <script>
+    const state = {
+      viewport: "both",       // "both" | "wide" | "small" | "spec"
+      typo: "typo-hybrid",
+      dark: false,
+      widePage: "topic",      // "topic" | "timeflow"
+      wideStage: "kanban",    // "kanban" | "board" | "outline"
+      wideFilter: "all",      // "all" | "running" | "todo"
+      smallFilter: "all",
+      smallStage: "kanban",   // "kanban" | "outline" | "timeflow"
+      smallNavOpen: false,
+      smallViewMenu: false,
+      activeOutlineId: null   // Non-null shows on-demand floating format capsule
+    };
+
+    // Clean, generic, privacy-safe illustrative research & engineering dataset
+    const TOPIC_DATA = {
+      title: "多体体系计算主线",
+      code: "课题 A",
+      totalTasks: 14,
+      done: 231,
+      total: 311,
+      running: 46,
+      queued: 1,
+      blocked: 3,
+      percent: 74,
+      lanes: [
+        {
+          id: "lane_core",
+          name: "核心计算与收敛分析",
+          color: "#2D8A61",
+          tasks: [
+            { id: "t1", title: "前四态平均密度基准分析", done: 27, total: 32, running: 2, pct: 84, updated: "5天前", status: "running" },
+            { id: "t2", title: "边界条件下收敛异常排查", done: 19, total: 37, running: 15, pct: 51, updated: "今天", status: "running" },
+            { id: "t3", title: "四体系波函数重算与对照验收", done: 112, total: 112, running: 0, pct: 100, updated: "3天前", status: "done" },
+            { id: "t4", title: "能带窗口扩宽的基准测试", done: 9, total: 29, running: 16, pct: 31, updated: "今天", status: "running" },
+            { id: "t5", title: "论文主图与空间分布证据编排", done: 10, total: 21, running: 9, pct: 48, updated: "4天前", status: "running" },
+            { id: "t6", title: "辐射寿命理论推导与试算", done: 0, total: 4, running: 0, pct: 0, updated: "20天前", status: "todo" },
+            { id: "t7", title: "截断能与网格密度敏感性验证", done: 0, total: 2, running: 1, pct: 0, updated: "12天前", status: "running" }
+          ]
+        },
+        {
+          id: "lane_learn",
+          name: "方法调研与脚本工具",
+          color: "#4A72C4",
+          tasks: [
+            { id: "t8", title: "投影能带自动化后处理脚本", done: 2, total: 5, running: 2, pct: 40, updated: "18天前", status: "running" },
+            { id: "t9", title: "光谱展宽重建算法复现", done: 0, total: 7, running: 0, pct: 0, updated: "14天前", status: "todo" },
+            { id: "t10", title: "跃迁组分批处理绘图模板", done: 0, total: 1, running: 0, pct: 0, updated: "11天前", status: "todo" },
+            { id: "t11", title: "第一性原理基础流程标准化", done: 0, total: 1, running: 0, pct: 0, updated: "9天前", status: "todo" }
+          ]
+        }
+      ],
+      boardCards: [
+        { id: "c1", tag: "主笔记", color: "#B84A32", title: "层序对称性与阈下吸收主线假设", snippet: "四个代表体系前四态平均密度全部验收完毕，下一步围绕实空间分布与偏层权重组织论文核心证据链…", links: 2, kids: 2, x: 42, y: 34 },
+        { id: "c2", tag: "子笔记", color: "#2D8A61", title: "结构对称性核验与目录命名规范", snippet: "确认第 3 态固定点坐标归一化系数无误，统一输出目录命名避免多批次队列回执混淆…", links: 1, kids: 0, x: 352, y: 34 },
+        { id: "c3", tag: "自动概览 · 总结", color: "#D47A17", title: "课题阶段总结快照（独立总结卡）", snippet: "收纳 14 个长任务（231/311 已完成，46 进行中），本周核心推进集中在能带窗口扩宽与主图排版…", links: 0, kids: 0, x: 662, y: 34 },
+        { id: "c4", tag: "子笔记", color: "#5266D9", title: "高维对角化节点内存预留经验", snippet: "大矩阵并行节点需预留 18% 内存余量，拆分为两步提交可显著降低长队列等待时间…", links: 1, kids: 0, x: 196, y: 234 }
+      ],
+      sampleOutline: [
+        { id: "o1", indent: 0, num: "1.", text: "前四态平均密度全量验收（16 态 / 32 份结果文件）", status: "done", job: null, note: "2 篇随记" },
+        { id: "o2", indent: 0, num: "2.", text: "激子波函数与实空间固定点对照分析", status: "running", job: "#20451", note: "1 篇白板卡关联" },
+        { id: "o3", indent: 1, num: "2.1", text: "提取偏层权重分布曲线并核对归一化积分", status: "done", job: "#20448", note: null },
+        { id: "o4", indent: 1, num: "2.2", text: "绘制三体系四固定点等值面拼图（点击此行体验底部悬浮格式胶囊！）", status: "running", job: "#20489", note: null },
+        { id: "o5", indent: 0, num: "3.", text: "补充收敛性附录表格与审稿预判要点", status: "todo", job: null, note: null }
+      ],
+      timeFlowDays: [
+        {
+          date: "12.28", weekday: "周一", isToday: true,
+          todos: [
+            { text: "核对能带窗口扩宽批次 #20489 输出日志与收敛曲线", status: "running", badge: "今日重点" },
+            { text: "整理周五组会 3 张实空间波函数对照主图", status: "todo", badge: null }
+          ],
+          footprints: [
+            { topic: "多体体系计算主线", task: "前四态平均密度基准分析", summary: "推进 2 项子任务 · 更新 1 篇白板子笔记", count: "27/32" }
+          ]
+        },
+        {
+          date: "12.27", weekday: "周日", isToday: false,
+          todos: [
+            { text: "归档上周文献阅读笔记并更新方法对比表", status: "done", badge: "已完成" }
+          ],
+          footprints: [
+            { topic: "方法调研与脚本工具", task: "投影能带自动化后处理脚本", summary: "完成批处理导出参数校准", count: "2/5" }
+          ]
+        }
+      ]
+    };
+
+    const SIDEBAR_TOPICS = [
+      { title: "多体体系计算主线", count: "231/311", color: "#2D8A61", active: true, open: false, children: [] },
+      { title: "集群调度与脚本工具", count: "41/48", color: "#4A72C4", active: false, open: false, children: [] },
+      { title: "文献精读与周会汇报", count: "4/7", color: "#C2781A", active: false, open: false, children: [] },
+      {
+        title: "个人工具与工作流研发", count: "3 项", color: "#B84A32", active: false, open: true,
+        children: ["FlowNote 空间布局重整", "多笔记白板与大纲联动", "自动化验收守卫体系"]
+      },
+      { title: "学术写作与表达积累", count: "5/13", color: "#3E828A", active: false, open: false, children: [] }
+    ];
+
+    const AGENT_PROMPT_TEXT = `请评审 FlowNote 下一版（v2.11，基于当前最新 v2.10.0 基线）的「大小窗全局布局与视觉和谐重整方案」：
+
+【背景与痛点】
+FlowNote 从 380px 桌面置顶待办小窗一路演进为含 Time Flow、课题分类泳道、10 级任务大纲、双栏 Markdown 与 NoteBoard 自由白板的综合科研工作台。目前功能完备，但存在 5 个结构性视觉失调：
+1. 边框套娃（6层框套框）：外窗 → 主画布 → 绿底课题头大框（内部竟嵌套了整个 TopicSwimlanePool）→ 泳道框 → 任务卡 → 底部常驻工具栏。
+2. 小窗（<560px）有效内容被吞噬：双层顶栏(92px) + 折成3排的大号筛选胶囊 + 折成2排的常驻底部格式栏(88px)，导致首屏连 1 张完整任务卡都露不出来。
+3. 宽屏（>=1080px）横向拉面条、纵向四段硬叠：进度条与单列卡片被拉到 800~1600px 宽（中间大片死白）；垂直方向把「统计头+泳道+手记+NoteBoard白板」4段硬叠，导致 v2.10.0 默认白板在底下只露一条窄缝。
+4. 幽灵工具栏与重复状态：浏览看板/白板时底部大纲格式栏依然常驻；在课题页顶栏仍显示 Time Flow 周切换箭头；左下与右下同时出现两个「已保存」。
+5. 字体分工缺失：UI 筛选按钮与徽标混入了正文楷体与 7 种零碎字号，小窗按钮显得拥挤出框。
+
+【核心重整架构（保持全部现有功能、零额外操作与数据安全契约 100% 不变）】
+1. 三级纯净表面 + 同心圆角律：将 TopicSwimlanePool 从课题头卡片解耦；确立 Surface 0(外壳/侧栏) → Surface 1(主画布 R=12px) → Surface 2(单层卡片 R=10px)，控件统一 R=6px。
+2. 双字体严格分工：UI 骨架/导航/按钮/数字统计固定使用现代无衬线字体 + tabular-nums（4级字阶：11 / 12.5 / 14.5 / 18-20px）；用户书写的标题/大纲/随记/笔记正文保留所选楷体/书卷字体。
+3. 小窗高密度便签态（<560px）：顶栏与页面切换融合为单行 38px（胶囊抽屉切页）；课题抬头压至 52px；筛选条收敛为单行 34px（低频项收入「整理▾」）；小窗首屏直接露出 6~7 张任务卡。
+4. 宽屏黄金比例工作台（>=1080px）：课题抬头压至单行 54px（右侧配 144px 精致进度条）；宽泳道内部按 minmax(300px,1fr) 自动排布双列任务卡消灭死白；将「任务看板 / 课题白板 / 进展手记」改为同级分段舞台（切到白板即享 80% 满屏高度）；长任务大纲居中约束 860px 黄金阅读版心。
+5. 按需隐身与上下文顶栏：底部格式栏改为仅在大纲行聚焦编辑时浮出的「单行悬浮磨砂胶囊」，失焦零占地；顶栏仅在 Time Flow 显示周切换，在课题/任务页显示干净面包屑；全局仅保留 1 处静默同步微点。
+
+请结合离线预览文件 flownote_layout_harmony_studio.html 与 FlowNote v2.10.0 源码（App.tsx / ProjectView.tsx / TopicSwimlanePool.tsx / AppSidebar.tsx / NoteBoard.tsx），评估这套重整方案的视觉合理性、交互连贯性、响应式边界与分步落地建议。`;
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.opacity = "1";
+      el.style.transform = "translate(-50%, -4px)";
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.style.opacity = "0";
+        el.style.transform = "translate(-50%, 6px)";
+      }, 2400);
+    }
+
+    function filterTaskList(tasks, f) {
+      if (f === "running") return tasks.filter(t => t.status === "running");
+      if (f === "todo") return tasks.filter(t => t.status === "todo");
+      return tasks;
+    }
+
+    function renderMiniRing(pct, color) {
+      const r = 12.5;
+      const c = 2 * Math.PI * r;
+      const offset = c * (1 - pct / 100);
+      return `
+        <div class="relative w-8 h-8 flex items-center justify-center shrink-0 tnum">
+          <svg width="32" height="32" class="-rotate-90">
+            <circle cx="16" cy="16" r="${r}" fill="none" stroke="currentColor" stroke-opacity="0.10" stroke-width="2.4"></circle>
+            <circle cx="16" cy="16" r="${r}" fill="none" stroke="${pct === 100 ? "#2D8A61" : color}"
+                    stroke-width="2.5" stroke-linecap="round"
+                    stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"></circle>
+          </svg>
+          <span class="absolute text-[9.5px] font-semibold fn-ui" style="color: var(--ink-2);">${pct}%</span>
+        </div>
+      `;
+    }
+
+    function renderFloatingFormatCapsule(small = false) {
+      if (!state.activeOutlineId) return "";
+      return `
+        <div class="capsule-enter absolute bottom-3 left-1/2 z-30 px-2.5 py-1.5 rounded-full border flex items-center gap-1 fn-ui text-xs whitespace-nowrap"
+             style="background: var(--card-bg); border-color: var(--line-strong); box-shadow: var(--elev-float);">
+          <span class="px-1.5 py-0.5 rounded text-[10.5px] font-medium" style="background: var(--brand-soft); color: var(--brand);">编辑中</span>
+          <button class="fn-ctrl w-6 h-6 font-bold hover:bg-black/5 cursor-pointer">B</button>
+          <button class="fn-ctrl w-6 h-6 italic hover:bg-black/5 cursor-pointer">I</button>
+          <button class="fn-ctrl w-6 h-6 underline hover:bg-black/5 cursor-pointer">U</button>
+          <button class="fn-ctrl w-6 h-6 font-semibold hover:bg-black/5 cursor-pointer" style="color: var(--brand);">A</button>
+          ${!small ? `
+            <span class="w-px h-3.5 mx-0.5" style="background: var(--line-strong);"></span>
+            <button class="fn-ctrl px-1.5 h-6 text-[11px] hover:bg-black/5 cursor-pointer">☑ 待办</button>
+            <button class="fn-ctrl px-1.5 h-6 text-[11px] hover:bg-black/5 cursor-pointer">⇥ 缩进</button>
+            <button class="fn-ctrl px-1.5 h-6 text-[11px] hover:bg-black/5 cursor-pointer">🖼 贴图</button>
+          ` : `
+            <button class="fn-ctrl px-1.5 h-6 text-[11px] hover:bg-black/5 cursor-pointer">⇥</button>
+            <button class="fn-ctrl px-1.5 h-6 text-[11px] hover:bg-black/5 cursor-pointer">🖼</button>
+          `}
+          <button data-blur-outline="1" class="fn-ctrl ml-1 px-1.5 h-6 text-[10.5px] cursor-pointer" style="color: var(--ink-3);" title="失焦后自动隐身，把垂直空间100%还给内容">收起 ✕</button>
+        </div>
+      `;
+    }
+
+    // ==================== 1. SMALL WINDOW (372px Companion) ====================
+    function renderSmallWindowHTML() {
+      const stageLabel =
+        state.smallStage === "kanban" ? "课题 · 多体计算主线" :
+        state.smallStage === "outline" ? "任务 · 密度基准分析" : "◎ Time Flow";
+
+      return `
+        <div class="fn-window w-[372px] shrink-0 flex flex-col h-full relative">
+          <!-- Single Unified 38px Top Bar -->
+          <header class="h-[38px] px-2.5 flex items-center justify-between gap-1.5 shrink-0 fn-ui text-xs">
+            <div class="flex items-center gap-1 min-w-0">
+              <button id="smMenuBtn" class="fn-ctrl w-7 h-7 flex items-center justify-center hover:bg-black/5 cursor-pointer" title="展开抽屉切换视图">
+                ☰
+              </button>
+              <button id="smNavPill" class="fn-ctrl px-2 h-7 flex items-center gap-1.5 font-semibold text-[12.5px] hover:bg-black/5 cursor-pointer truncate">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background: ${state.smallStage === "timeflow" ? "var(--brand)" : "var(--topic)"};"></span>
+                <span class="truncate">${stageLabel}</span>
+                <span class="text-[10px]" style="color: var(--ink-3);">▾</span>
+              </button>
+            </div>
+
+            <div class="flex items-center gap-0.5 shrink-0" style="color: var(--ink-2);">
+              <button id="smCycleStage" class="fn-ctrl px-1.5 h-6 text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
+                      style="background: var(--brand-soft); color: var(--brand);"
+                      title="在小窗依次切换体验：课题看板 → 任务大纲 → Time Flow">
+                切视图 ↻
+              </button>
+              <button class="fn-ctrl w-6 h-6 flex items-center justify-center hover:bg-black/5 cursor-pointer" title="全局搜索">🔍</button>
+              <button class="fn-ctrl w-6 h-6 flex items-center justify-center hover:bg-black/5 cursor-pointer">─</button>
+              <button class="fn-ctrl w-6 h-6 flex items-center justify-center hover:bg-black/5 cursor-pointer">✕</button>
+            </div>
+          </header>
+
+          ${state.smallNavOpen ? `
+            <div class="mx-2 mb-1.5 p-1.5 rounded-xl border fn-ui text-xs grid grid-cols-3 gap-1 shrink-0"
+                 style="background: var(--card-bg); border-color: var(--line-strong); box-shadow: var(--elev-card-hover);">
+              <button data-sm-go="timeflow" class="fn-ctrl py-1.5 text-center cursor-pointer ${state.smallStage === "timeflow" ? "font-semibold" : ""}"
+                      style="${state.smallStage === "timeflow" ? "background: var(--brand-soft); color: var(--brand);" : "color: var(--ink-2);"}">◎ Time Flow</button>
+              <button data-sm-go="kanban" class="fn-ctrl py-1.5 text-center cursor-pointer ${state.smallStage === "kanban" ? "font-semibold" : ""}"
+                      style="${state.smallStage === "kanban" ? "background: var(--topic-soft); color: var(--topic);" : "color: var(--ink-2);"}">● 课题看板</button>
+              <button data-sm-go="outline" class="fn-ctrl py-1.5 text-center cursor-pointer ${state.smallStage === "outline" ? "font-semibold" : ""}"
+                      style="${state.smallStage === "outline" ? "background: var(--brand-soft); color: var(--brand);" : "color: var(--ink-2);"}">📄 任务大纲</button>
+            </div>
+          ` : ""}
+
+          <!-- Clean Inner Canvas -->
+          <div class="px-1.5 pb-1.5 flex-1 min-h-0 flex flex-col">
+            <div class="fn-canvas flex-1 min-h-0 flex flex-col overflow-hidden relative">
+
+              ${state.smallStage === "kanban" ? `
+                <!-- Compact 52px Topic Summary Header -->
+                <div class="px-3.5 pt-3 pb-2.5 border-b shrink-0" style="border-color: var(--line-subtle);">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="px-1.5 py-0.5 rounded text-[10.5px] font-semibold fn-ui shrink-0"
+                            style="background: var(--topic-soft); color: var(--topic);">课题</span>
+                      <h2 class="text-[15.5px] font-bold leading-none fn-content truncate">${TOPIC_DATA.title}</h2>
+                    </div>
+                    <span class="text-[12px] font-bold fn-ui tnum shrink-0" style="color: var(--topic);">231/311 · 74%</span>
+                  </div>
+                  <div class="mt-2 flex items-center gap-2.5">
+                    <div class="flex-1 h-1 rounded-full overflow-hidden flex" style="background: var(--well-bg);">
+                      <div style="width: 74%; background: var(--topic);"></div>
+                      <div style="width: 15%; background: var(--amber);"></div>
+                      <div style="width: 2%; background: var(--danger);"></div>
+                    </div>
+                    <div class="flex items-center gap-2 text-[10.5px] fn-ui tnum shrink-0" style="color: var(--ink-2);">
+                      <span style="color: var(--amber);">● 46</span>
+                      <span style="color: var(--indigo);">● 1</span>
+                      <span style="color: var(--danger);">● 3</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Single-Row 34px Filter Strip -->
+                <div class="px-3 py-1.5 border-b flex items-center justify-between gap-1 shrink-0 fn-ui text-[11.5px] relative"
+                     style="border-color: var(--line-subtle); background: var(--well-bg);">
+                  <div class="flex items-center gap-0.5">
+                    ${[
+                      { id: "all", label: "全部 14" },
+                      { id: "running", label: "推进中 8" },
+                      { id: "todo", label: "待启动 5" }
+                    ].map(tab => `
+                      <button data-sm-filter="${tab.id}"
+                        class="fn-ctrl px-2 py-0.5 cursor-pointer whitespace-nowrap ${state.smallFilter === tab.id ? "font-semibold shadow-2xs" : ""}"
+                        style="${state.smallFilter === tab.id ? "background: var(--card-bg); color: var(--ink-1);" : "color: var(--ink-3);"}">
+                        ${tab.label}
+                      </button>
+                    `).join("")}
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button id="smMoreOps" class="fn-ctrl px-1.5 py-0.5 border text-[11px] cursor-pointer whitespace-nowrap"
+                            style="border-color: var(--line-subtle); background: var(--card-bg); color: var(--ink-2);">
+                      整理 ▾
+                    </button>
+                    <button class="fn-ctrl px-2 py-0.5 font-semibold text-white text-[11px] cursor-pointer whitespace-nowrap"
+                            style="background: var(--topic);">
+                      + 任务
+                    </button>
+                  </div>
+
+                  ${state.smallViewMenu ? `
+                    <div class="absolute right-2 top-9 z-30 w-36 p-1 rounded-xl border text-[11.5px] space-y-0.5"
+                         style="background: var(--card-bg); border-color: var(--line-strong); box-shadow: var(--elev-float);">
+                      <div class="px-2 py-1 text-[10px]" style="color: var(--ink-3);">低频操作按需收纳</div>
+                      <button class="w-full text-left px-2 py-1 rounded hover:bg-black/5 cursor-pointer">⇅ 按进度置顶</button>
+                      <button class="w-full text-left px-2 py-1 rounded hover:bg-black/5 cursor-pointer">+ 新建分类泳道</button>
+                      <button class="w-full text-left px-2 py-1 rounded hover:bg-black/5 cursor-pointer">📥 归入已有任务</button>
+                    </div>
+                  ` : ""}
+                </div>
+
+                <!-- Clean Task Stream: 6+ cards immediately visible! -->
+                <div class="flex-1 overflow-y-auto scroll-clean p-2.5 space-y-2">
+                  ${TOPIC_DATA.lanes.map(lane => {
+                    const lt = filterTaskList(lane.tasks, state.smallFilter);
+                    if (!lt.length) return "";
+                    return `
+                      <div class="space-y-1.5">
+                        <div class="px-1 pt-1 flex items-center justify-between text-[11px] fn-ui">
+                          <span class="font-semibold flex items-center gap-1.5" style="color: var(--ink-2);">
+                            <span class="w-1.5 h-1.5 rounded-full" style="background: ${lane.color};"></span>
+                            ${lane.name}
+                          </span>
+                          <span class="tnum" style="color: var(--ink-3);">${lt.length}</span>
+                        </div>
+                        ${lt.map(t => `
+                          <div data-open-sm-outline="1" class="fn-card px-3 py-2 flex items-center justify-between gap-2.5 cursor-pointer">
+                            <div class="min-w-0 flex-1">
+                              <div class="text-[13.5px] font-medium leading-snug truncate fn-content">${t.title}</div>
+                              <div class="mt-1 flex items-center gap-2 text-[11px] fn-ui tnum" style="color: var(--ink-3);">
+                                <span>${t.done}/${t.total}</span>
+                                ${t.running > 0 ? `<span style="color: var(--amber);">● ${t.running} 进行中</span>` : ""}
+                                <span>· ${t.updated}</span>
+                              </div>
+                            </div>
+                            ${renderMiniRing(t.pct, lane.color)}
+                          </div>
+                        `).join("")}
+                      </div>
+                    `;
+                  }).join("")}
+                </div>
+
+              ` : state.smallStage === "outline" ? `
+                <!-- Small Window Outline Editing Mode -->
+                <div class="px-3.5 py-2.5 border-b flex items-center justify-between shrink-0" style="border-color: var(--line-subtle);">
+                  <div>
+                    <div class="text-[10.5px] fn-ui" style="color: var(--topic);">多体计算主线 · 核心计算</div>
+                    <div class="text-[15px] font-bold fn-content">前四态平均密度基准分析</div>
+                  </div>
+                  <span class="text-xs font-semibold fn-ui tnum" style="color: var(--topic);">84%</span>
+                </div>
+                <div class="px-3 py-1.5 text-[11px] border-b fn-ui" style="background: var(--well-bg); border-color: var(--line-subtle); color: var(--ink-3);">
+                  💡 点击任意行聚焦 → 浮出单行格式胶囊；点收起则零占地
+                </div>
+                <div class="flex-1 overflow-y-auto scroll-clean p-2.5 pb-14 space-y-1.5">
+                  ${TOPIC_DATA.sampleOutline.map(row => {
+                    const active = state.activeOutlineId === row.id;
+                    return `
+                      <div data-focus-outline="${row.id}"
+                           class="px-2.5 py-2 rounded-lg border cursor-text transition-all flex items-start gap-2"
+                           style="margin-left: ${row.indent * 16}px;
+                                  background: ${active ? "var(--card-bg)" : "transparent"};
+                                  border-color: ${active ? "var(--brand)" : "transparent"};">
+                        <span class="mt-0.5 w-3.5 h-3.5 rounded-[4px] shrink-0 flex items-center justify-center text-[10px] fn-ui"
+                              style="border: 1.4px solid ${row.status === "done" ? "var(--topic)" : row.status === "running" ? "var(--amber)" : "var(--ink-3)"};
+                                     background: ${row.status === "done" ? "var(--topic)" : "transparent"};
+                                     color: #fff;">
+                          ${row.status === "done" ? "✓" : ""}
+                        </span>
+                        <div class="min-w-0 flex-1">
+                          <div class="text-[13.5px] leading-relaxed fn-content">${row.text}</div>
+                          ${row.job ? `<span class="inline-block mt-0.5 px-1.5 py-0.2 rounded text-[10px] fn-ui tnum" style="background: var(--well-bg); color: var(--amber);">${row.job}</span>` : ""}
+                        </div>
+                      </div>
+                    `;
+                  }).join("")}
+                </div>
+                ${renderFloatingFormatCapsule(true)}
+
+              ` : `
+                <!-- Small Window Time Flow Mode -->
+                <div class="px-3 py-2 border-b flex items-center justify-between fn-ui text-xs shrink-0"
+                     style="border-color: var(--line-subtle); background: var(--well-bg);">
+                  <span class="font-semibold" style="color: var(--brand);">◎ 今天 · 12.28 周一</span>
+                  <span class="text-[11px] tnum" style="color: var(--ink-3);">‹ 12.22–12.28 ›</span>
+                </div>
+                <div class="flex-1 overflow-y-auto scroll-clean p-3 space-y-3">
+                  ${TOPIC_DATA.timeFlowDays.map(d => `
+                    <div class="space-y-2">
+                      <div class="flex items-center gap-2 fn-ui">
+                        <span class="text-[14px] font-bold tnum" style="color: ${d.isToday ? "var(--brand)" : "var(--ink-1)"};">${d.date} ${d.weekday}</span>
+                        ${d.isToday ? `<span class="px-1.5 py-0.2 rounded text-[10px] font-semibold" style="background: var(--brand-soft); color: var(--brand);">今天</span>` : ""}
+                      </div>
+                      ${d.todos.map(td => `
+                        <div class="fn-card px-3 py-2 flex items-start gap-2">
+                          <span class="mt-0.5 w-3.5 h-3.5 rounded-[4px] shrink-0 flex items-center justify-center text-[10px]"
+                                style="border: 1.4px solid ${td.status === "done" ? "var(--topic)" : "var(--amber)"};
+                                       background: ${td.status === "done" ? "var(--topic)" : "transparent"}; color:#fff;">
+                            ${td.status === "done" ? "✓" : ""}
+                          </span>
+                          <span class="text-[13.5px] leading-snug fn-content">${td.text}</span>
+                        </div>
+                      `).join("")}
+                      ${d.footprints.map(fp => `
+                        <div class="px-3 py-2 rounded-lg border text-xs fn-ui"
+                             style="background: var(--well-bg); border-color: var(--line-subtle);">
+                          <div class="flex items-center justify-between font-medium" style="color: var(--topic);">
+                            <span>↳ 足迹 · ${fp.task}</span>
+                            <span class="tnum">${fp.count}</span>
+                          </div>
+                          <div class="mt-0.5 text-[11px]" style="color: var(--ink-3);">${fp.summary}</div>
+                        </div>
+                      `).join("")}
+                    </div>
+                  `).join("")}
+                </div>
+              `}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // ==================== 2. WIDE DESKTOP WORKSPACE ====================
+    function renderWideWindowHTML() {
+      const isTF = state.widePage === "timeflow";
+      return `
+        <div class="fn-window flex-1 min-w-0 flex flex-col h-full">
+          <!-- Context-Aware 38px Top Bar -->
+          <header class="h-[38px] px-3.5 flex items-center justify-between gap-4 shrink-0 fn-ui text-xs">
+            <div class="flex items-center gap-2 min-w-0">
+              <div class="flex items-center gap-1.5 font-semibold text-[12.5px]">
+                <span class="w-2.5 h-2.5 rounded-full inline-block" style="background: var(--brand);"></span>
+                <span>FlowNote</span>
+              </div>
+              <span style="color: var(--line-strong);">/</span>
+              ${isTF ? `
+                <!-- Week Switcher ONLY appears when viewing Time Flow! -->
+                <div class="flex items-center gap-1.5 text-xs tnum">
+                  <button class="fn-ctrl px-1.5 h-6 hover:bg-black/5 cursor-pointer">‹</button>
+                  <span class="font-semibold">12.22 – 12.28</span>
+                  <button class="fn-ctrl px-1.5 h-6 hover:bg-black/5 cursor-pointer">›</button>
+                  <button class="fn-ctrl px-2 h-5 text-[11px] font-medium cursor-pointer" style="background: var(--brand-soft); color: var(--brand);">定位今日</button>
+                </div>
+              ` : `
+                <!-- Clean Contextual Breadcrumb in Topic / Project Views -->
+                <div class="flex items-center gap-1.5 text-[12px] truncate" style="color: var(--ink-2);">
+                  <span class="w-2 h-2 rounded-full" style="background: var(--topic);"></span>
+                  <span class="font-medium" style="color: var(--ink-1);">课题 · ${TOPIC_DATA.title}</span>
+                  ${state.wideStage === "outline" ? `
+                    <span style="color: var(--ink-3);">›</span>
+                    <span class="font-medium" style="color: var(--ink-1);">前四态平均密度基准分析</span>
+                  ` : ""}
+                </div>
+              `}
+            </div>
+
+            <!-- Quiet Ambient Clock -->
+            <div class="hidden xl:flex items-center gap-2 text-[11.5px] tnum" style="color: var(--ink-3);">
+              <span>39.90°N · 116.40°E</span>
+              <span>·</span>
+              <span class="font-medium" style="color: var(--ink-2);">12.28 08:30</span>
+            </div>
+
+            <!-- Unified Utility Cluster + Single Quiet Sync Dot -->
+            <div class="flex items-center gap-1 shrink-0" style="color: var(--ink-2);">
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap" style="color: var(--ink-3);"
+                    title="全局仅保留一处静默状态点，消除左下+右下双份已保存重复">
+                <span class="w-1.5 h-1.5 rounded-full" style="background: var(--topic);"></span>
+                已同步
+              </span>
+              <button class="fn-ctrl px-2 h-6 flex items-center gap-1 border text-[11px] hover:bg-black/5 cursor-pointer whitespace-nowrap"
+                      style="border-color: var(--line-subtle); background: var(--card-bg);">
+                <span>🔍 搜索</span>
+                <span class="text-[10px] opacity-60">Ctrl+F</span>
+              </button>
+              <button class="fn-ctrl w-6 h-6 hover:bg-black/5 cursor-pointer" title="灵感池">✦</button>
+              <button class="fn-ctrl w-6 h-6 hover:bg-black/5 cursor-pointer" title="常用语剪贴板">📋</button>
+              <button class="fn-ctrl w-6 h-6 hover:bg-black/5 cursor-pointer" title="窗口置顶">📌</button>
+              <span class="w-px h-3.5 mx-1" style="background: var(--line-subtle);"></span>
+              <button class="fn-ctrl w-6 h-6 hover:bg-black/5 cursor-pointer">─</button>
+              <button class="fn-ctrl w-6 h-6 hover:bg-black/5 cursor-pointer">□</button>
+              <button class="fn-ctrl w-6 h-6 hover:bg-black/5 cursor-pointer">✕</button>
+            </div>
+          </header>
+
+          <!-- Workspace Body -->
+          <div class="flex-1 min-h-0 px-2 pb-2 flex gap-2">
+            <!-- Left Sidebar (Surface 0) -->
+            <aside class="w-[210px] shrink-0 flex flex-col justify-between py-1.5 px-1.5 fn-ui text-[12.5px] select-none">
+              <div class="space-y-3 overflow-y-auto scroll-clean pr-0.5">
+                <div class="space-y-0.5">
+                  <div data-wide-page="timeflow"
+                       class="fn-ctrl h-7 px-2.5 flex items-center justify-between cursor-pointer ${isTF ? "font-semibold" : "hover:bg-black/5"}"
+                       style="${isTF ? "background: var(--card-bg); color: var(--brand); box-shadow: var(--elev-card);" : "color: var(--ink-2);"}">
+                    <span class="flex items-center gap-2"><span class="text-[11px]">◎</span><span>Time Flow</span></span>
+                    <span class="text-[11px] tnum" style="color: var(--ink-3);">今天</span>
+                  </div>
+                  ${[
+                    { icon: "📓", name: "每日笔记", meta: "12.28" },
+                    { icon: "▦", name: "时间线总览", meta: "" },
+                    { icon: "✦", name: "周期周报", meta: "" }
+                  ].map(item => `
+                    <div data-wide-page="topic" class="fn-ctrl h-7 px-2.5 flex items-center justify-between cursor-pointer hover:bg-black/5" style="color: var(--ink-2);">
+                      <span class="flex items-center gap-2"><span class="text-[11px] opacity-75">${item.icon}</span><span>${item.name}</span></span>
+                      <span class="text-[11px] tnum" style="color: var(--ink-3);">${item.meta}</span>
+                    </div>
+                  `).join("")}
+                </div>
+
+                <!-- Topics Tree -->
+                <div class="space-y-1 pt-2 border-t" style="border-color: var(--line-subtle);">
+                  <div class="px-2.5 flex items-center justify-between text-[11px] font-medium" style="color: var(--ink-3);">
+                    <span>课题与长任务</span>
+                    <button class="hover:opacity-100 opacity-75 cursor-pointer text-xs">＋</button>
+                  </div>
+
+                  <div class="space-y-0.5">
+                    ${SIDEBAR_TOPICS.map(tp => {
+                      const isAct = !isTF && tp.active;
+                      return `
+                        <div>
+                          <div data-wide-page="topic"
+                               class="fn-ctrl h-7 px-2 flex items-center justify-between gap-1.5 cursor-pointer ${isAct ? "font-semibold" : "hover:bg-black/5"}"
+                               style="${isAct ? "background: var(--card-bg); color: var(--ink-1); box-shadow: var(--elev-card);" : "color: var(--ink-2);"}">
+                            <span class="flex items-center gap-1.5 min-w-0">
+                              <span class="w-[3px] h-3.5 rounded-full shrink-0" style="background: ${tp.color};"></span>
+                              <span class="truncate">${tp.title}</span>
+                            </span>
+                            <span class="text-[10.5px] tnum shrink-0" style="color: var(--ink-3);">${tp.count}</span>
+                          </div>
+                          ${tp.open ? `
+                            <div class="ml-3.5 pl-2.5 mt-0.5 space-y-0.5 border-l" style="border-color: var(--line-strong);">
+                              ${tp.children.map(ch => `
+                                <div data-goto-outline="1" class="fn-ctrl h-6 px-2 flex items-center text-[11.5px] truncate cursor-pointer hover:bg-black/5" style="color: var(--ink-2);">
+                                  ${ch}
+                                </div>
+                              `).join("")}
+                            </div>
+                          ` : ""}
+                        </div>
+                      `;
+                    }).join("")}
+                  </div>
+                </div>
+              </div>
+
+              <div class="pt-2 border-t px-1 flex items-center justify-between text-[11.5px]" style="border-color: var(--line-subtle); color: var(--ink-2);">
+                <button class="fn-ctrl px-2 py-1 hover:bg-black/5 cursor-pointer flex items-center gap-1.5">
+                  <span>⚙</span><span>外观与设置</span>
+                </button>
+                <span class="text-[10.5px] tnum" style="color: var(--ink-3);">v2.11</span>
+              </div>
+            </aside>
+
+            <!-- Main Canvas (Surface 1) -->
+            <main class="fn-canvas flex-1 min-w-0 flex flex-col overflow-hidden relative">
+              ${isTF ? renderWideTimeFlowStage() : renderWideTopicWorkspace()}
+            </main>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderWideTopicWorkspace() {
+      return `
+        <!-- Compact 54px Topic Header -->
+        <div class="px-6 pt-4 pb-3 border-b flex flex-wrap items-center justify-between gap-4 shrink-0"
+             style="border-color: var(--line-subtle);">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="px-2 py-0.5 rounded-md text-[11px] font-semibold fn-ui shrink-0"
+                  style="background: var(--topic-soft); color: var(--topic);">课题</span>
+            <h1 class="text-[19px] font-bold tracking-tight fn-content leading-none truncate">${TOPIC_DATA.title}</h1>
+            <div class="hidden xl:flex items-center gap-2 text-xs fn-ui tnum pl-1 whitespace-nowrap" style="color: var(--ink-3);">
+              <span>14 个长任务</span>
+              <span>·</span>
+              <span>已完成 <b style="color: var(--ink-1);">231</b>/311</span>
+              <span style="color: var(--amber);">· ● 进行中 46</span>
+              <span style="color: var(--indigo);">· ● 排队 1</span>
+              <span style="color: var(--danger);">· ● 阻塞 3</span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-3 shrink-0 fn-ui">
+            <div class="flex items-center gap-2">
+              <div class="w-36 h-1.5 rounded-full overflow-hidden flex" style="background: var(--well-bg);">
+                <div style="width: 74%; background: var(--topic);"></div>
+                <div style="width: 15%; background: var(--amber);"></div>
+                <div style="width: 2%; background: var(--danger);"></div>
+              </div>
+              <span class="text-xs font-bold tnum" style="color: var(--topic);">74%</span>
+            </div>
+            <button class="fn-ctrl px-2.5 h-7 border text-xs cursor-pointer hover:bg-black/5 whitespace-nowrap"
+                    style="border-color: var(--line-subtle); color: var(--ink-2);">
+              ↗ 独立窗
+            </button>
+          </div>
+        </div>
+
+        <!-- Unified 40px Stage & Filter Bar -->
+        <div class="px-6 min-h-[40px] py-1 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 fn-ui text-xs relative"
+             style="border-color: var(--line-subtle); background: var(--well-bg);">
+          <div class="flex items-center gap-1 shrink-0">
+            ${[
+              { id: "kanban", label: "⊞ 任务看板", badge: "14" },
+              { id: "board",  label: "▦ 课题白板", badge: "4" },
+              { id: "outline",label: "📄 任务大纲示例", badge: "" }
+            ].map(tab => {
+              const active = state.wideStage === tab.id;
+              return `
+                <button data-wide-stage="${tab.id}"
+                  class="fn-ctrl px-2.5 h-7 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${active ? "font-semibold shadow-2xs" : ""}"
+                  style="${active ? "background: var(--card-bg); color: var(--ink-1); border: 1px solid var(--line-subtle);" : "color: var(--ink-2);"}">
+                  <span>${tab.label}</span>
+                  ${tab.badge ? `<span class="text-[10.5px] tnum px-1.5 py-0.2 rounded-full whitespace-nowrap" style="background: var(--well-bg); color: var(--ink-3);">${tab.badge}</span>` : ""}
+                </button>
+              `;
+            }).join("")}
+          </div>
+
+          ${state.wideStage === "kanban" ? `
+            <div class="flex items-center gap-1.5 shrink-0">
+              <div class="hidden xl:flex items-center gap-0.5 mr-1">
+                ${[
+                  { id: "all", label: "全部" },
+                  { id: "running", label: "推进中" },
+                  { id: "todo", label: "待启动" }
+                ].map(f => `
+                  <button data-wide-filter="${f.id}"
+                    class="fn-ctrl px-2 h-6 text-[11.5px] cursor-pointer whitespace-nowrap shrink-0 ${state.wideFilter === f.id ? "font-semibold" : ""}"
+                    style="${state.wideFilter === f.id ? "color: var(--topic); background: var(--topic-soft);" : "color: var(--ink-3);"}">
+                    ${f.label}
+                  </button>
+                `).join("")}
+              </div>
+              <button class="fn-ctrl px-2.5 h-7 border cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+                      style="background: var(--card-bg); border-color: var(--line-subtle); color: var(--ink-2);">
+                <span>视图与分类</span><span class="text-[10px]">▾</span>
+              </button>
+              <button class="fn-ctrl px-3 h-7 font-semibold text-white cursor-pointer whitespace-nowrap shrink-0"
+                      style="background: var(--topic);">
+                + 新建任务
+              </button>
+            </div>
+          ` : state.wideStage === "board" ? `
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="text-[11px] hidden xl:inline whitespace-nowrap" style="color: var(--ink-3);">白板独享完整视口高度，不再被挤在页面底端</span>
+              <button class="fn-ctrl px-2.5 h-7 border cursor-pointer whitespace-nowrap shrink-0" style="background: var(--card-bg); border-color: var(--line-subtle);">≡ 总结笔记</button>
+              <button class="fn-ctrl px-3 h-7 font-semibold text-white cursor-pointer whitespace-nowrap shrink-0" style="background: var(--brand);">+ 新笔记卡</button>
+            </div>
+          ` : `
+            <div class="flex items-center gap-2 text-[11px] whitespace-nowrap" style="color: var(--ink-3);">
+              <span>点击大纲行聚焦 → 浮出单行格式胶囊；失焦自动隐身</span>
+            </div>
+          `}
+        </div>
+
+        ${state.wideStage === "kanban" ? renderWideKanbanStage() :
+          state.wideStage === "board"  ? renderWideBoardStage() :
+                                         renderWideOutlineStage()}
+      `;
+    }
+
+    function renderWideKanbanStage() {
+      return `
+        <div class="flex-1 overflow-y-auto scroll-clean p-6">
+          <div class="max-w-[1220px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <section class="lg:col-span-8 space-y-3">
+              <div class="flex items-center justify-between px-1 fn-ui">
+                <div class="flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full" style="background: #2D8A61;"></span>
+                  <h3 class="text-[13px] font-semibold">${TOPIC_DATA.lanes[0].name}</h3>
+                  <span class="text-xs tnum" style="color: var(--ink-3);">${filterTaskList(TOPIC_DATA.lanes[0].tasks, state.wideFilter).length}</span>
+                </div>
+                <button class="text-xs fn-ui hover:underline cursor-pointer" style="color: var(--ink-3);">+ 添加</button>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                ${filterTaskList(TOPIC_DATA.lanes[0].tasks, state.wideFilter).map(t => renderBalancedTaskCard(t, "#2D8A61")).join("")}
+              </div>
+            </section>
+
+            <section class="lg:col-span-4 space-y-3">
+              <div class="flex items-center justify-between px-1 fn-ui">
+                <div class="flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full" style="background: #4A72C4;"></span>
+                  <h3 class="text-[13px] font-semibold">${TOPIC_DATA.lanes[1].name}</h3>
+                  <span class="text-xs tnum" style="color: var(--ink-3);">${filterTaskList(TOPIC_DATA.lanes[1].tasks, state.wideFilter).length}</span>
+                </div>
+                <button class="text-xs fn-ui hover:underline cursor-pointer" style="color: var(--ink-3);">+ 添加</button>
+              </div>
+              <div class="space-y-3">
+                ${filterTaskList(TOPIC_DATA.lanes[1].tasks, state.wideFilter).map(t => renderBalancedTaskCard(t, "#4A72C4")).join("")}
+              </div>
+            </section>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderBalancedTaskCard(t, accent) {
+      return `
+        <article data-goto-outline="1" class="fn-card p-3.5 flex flex-col justify-between gap-2.5 cursor-pointer">
+          <div class="flex items-start justify-between gap-2.5">
+            <h4 class="text-[14.5px] font-semibold leading-snug fn-content">${t.title}</h4>
+            ${renderMiniRing(t.pct, accent)}
+          </div>
+          <div class="flex items-center justify-between gap-2 pt-1 border-t text-[11.5px] fn-ui tnum"
+               style="border-color: var(--line-subtle); color: var(--ink-3);">
+            <div class="flex items-center gap-2">
+              <span class="font-medium" style="color: var(--ink-2);">${t.done}/${t.total}</span>
+              ${t.running > 0 ? `<span style="color: var(--amber);">● ${t.running} 进行中</span>` :
+                t.pct === 100 ? `<span style="color: var(--topic);">✓ 已完成</span>` : `<span>待启动</span>`}
+            </div>
+            <span>${t.updated}</span>
+          </div>
+        </article>
+      `;
+    }
+
+    function renderWideBoardStage() {
+      return `
+        <div class="flex-1 min-h-0 relative fn-dot-grid overflow-auto scroll-clean p-6">
+          <svg class="absolute inset-0 pointer-events-none" width="980" height="460">
+            <path d="M 180 182 C 180 212, 332 206, 332 234" fill="none" stroke="var(--brand)" stroke-width="1.8" stroke-opacity="0.45"></path>
+          </svg>
+          ${TOPIC_DATA.boardCards.map(c => `
+            <article class="fn-card absolute w-[276px] p-4 flex flex-col gap-2 cursor-pointer"
+                     style="left: ${c.x}px; top: ${c.y}px; border-top: 3px solid ${c.color};">
+              <div class="flex items-center justify-between text-[11px] font-semibold fn-ui" style="color: ${c.color};">
+                <span>${c.tag}</span>
+                <span style="color: var(--ink-3);">⠿</span>
+              </div>
+              <h3 class="text-[15px] font-bold leading-snug fn-content">${c.title}</h3>
+              <p class="text-[12.5px] leading-relaxed line-clamp-2 fn-content" style="color: var(--ink-2);">${c.snippet}</p>
+              <div class="pt-2 mt-1 border-t flex items-center justify-between text-[11px] fn-ui"
+                   style="border-color: var(--line-subtle); color: var(--ink-3);">
+                <span>${c.links ? `↗ ${c.links} 条关联待办` : "独立沉淀"}</span>
+                <span>${c.kids ? `▾ ${c.kids} 篇子笔记` : "点击编辑 →"}</span>
+              </div>
+            </article>
+          `).join("")}
+
+          <div class="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-xl border flex items-center gap-3 text-xs fn-ui whitespace-nowrap"
+               style="background: var(--card-bg); border-color: var(--line-strong); box-shadow: var(--elev-card-hover);">
+            <button class="cursor-pointer">−</button>
+            <span class="tnum font-medium">100% 全览</span>
+            <button class="cursor-pointer">＋</button>
+            <span class="w-px h-3.5" style="background: var(--line-subtle);"></span>
+            <button class="cursor-pointer" style="color: var(--brand);">按树排列</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderWideOutlineStage() {
+      return `
+        <div id="outlineBackdrop" class="flex-1 overflow-y-auto scroll-clean p-6 relative">
+          <div class="max-w-[840px] mx-auto space-y-2">
+            <div class="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <h2 class="text-lg font-bold fn-content">前四态平均密度基准分析 · 任务大纲</h2>
+                <p class="text-xs fn-ui mt-0.5" style="color: var(--ink-3);">居中约束 840px 黄金阅读版心，视线无需横跨整块宽屏；点击任一行唤出底部单行格式胶囊</p>
+              </div>
+              <button data-wide-stage="kanban" class="fn-ctrl px-2.5 h-7 border text-xs fn-ui cursor-pointer whitespace-nowrap"
+                      style="border-color: var(--line-subtle);">← 返回课题看板</button>
+            </div>
+
+            ${TOPIC_DATA.sampleOutline.map(row => {
+              const active = state.activeOutlineId === row.id;
+              return `
+                <div data-focus-outline="${row.id}"
+                     class="fn-card px-3.5 py-2.5 flex items-center justify-between gap-3 cursor-text"
+                     style="margin-left: ${row.indent * 24}px;
+                            border-color: ${active ? "var(--brand)" : "var(--line-subtle)"};
+                            box-shadow: ${active ? "0 0 0 3px var(--brand-soft)" : "var(--elev-card)"};">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="text-xs font-semibold fn-ui tnum w-6 shrink-0" style="color: var(--brand);">${row.num}</span>
+                    <span class="w-4 h-4 rounded-[4.5px] shrink-0 flex items-center justify-center text-[10px] fn-ui"
+                          style="border: 1.5px solid ${row.status === "done" ? "var(--topic)" : row.status === "running" ? "var(--amber)" : "var(--ink-3)"};
+                                 background: ${row.status === "done" ? "var(--topic)" : "transparent"}; color: #fff;">
+                      ${row.status === "done" ? "✓" : ""}
+                    </span>
+                    <span class="text-[14.5px] fn-content truncate">${row.text}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0 fn-ui text-[11px] tnum whitespace-nowrap">
+                    ${row.note ? `<span class="px-2 py-0.5 rounded-md" style="background: var(--brand-soft); color: var(--brand);">📝 ${row.note}</span>` : ""}
+                    ${row.job ? `<span class="px-2 py-0.5 rounded-md" style="background: var(--well-bg); color: var(--amber);">${row.job}</span>` : ""}
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+          ${renderFloatingFormatCapsule(false)}
+        </div>
+      `;
+    }
+
+    function renderWideTimeFlowStage() {
+      return `
+        <div class="flex-1 overflow-y-auto scroll-clean p-6">
+          <div class="max-w-[840px] mx-auto space-y-5">
+            <div class="flex items-center justify-between pb-3 border-b fn-ui" style="border-color: var(--line-subtle);">
+              <div>
+                <h1 class="text-lg font-bold">Time Flow · 本周时间流</h1>
+                <div class="text-xs mt-0.5" style="color: var(--ink-3);">居中 840px 黄金阅读区 · 每日待办与长任务今日推进足迹层次分明</div>
+              </div>
+              <button data-wide-page="topic" class="fn-ctrl px-2.5 h-7 border text-xs cursor-pointer" style="border-color: var(--line-subtle);">切回课题看板 →</button>
+            </div>
+            ${TOPIC_DATA.timeFlowDays.map(d => `
+              <section class="space-y-2.5 pl-3.5 border-l-2" style="border-color: ${d.isToday ? "var(--brand)" : "var(--line-strong)"};">
+                <div class="flex items-center gap-2 fn-ui">
+                  <span class="text-base font-bold tnum" style="color: ${d.isToday ? "var(--brand)" : "var(--ink-1)"};">2026.${d.date}</span>
+                  <span class="text-xs font-medium" style="color: var(--ink-2);">${d.weekday}</span>
+                  ${d.isToday ? `<span class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold" style="background: var(--brand-soft); color: var(--brand);">今天</span>` : ""}
+                </div>
+                <div class="space-y-1.5">
+                  ${d.todos.map(td => `
+                    <div class="fn-card px-3.5 py-2.5 flex items-center justify-between gap-3">
+                      <div class="flex items-center gap-2.5">
+                        <span class="w-4 h-4 rounded-[4.5px] flex items-center justify-center text-[10px]"
+                              style="border: 1.5px solid ${td.status === "done" ? "var(--topic)" : "var(--amber)"};
+                                     background: ${td.status === "done" ? "var(--topic)" : "transparent"}; color:#fff;">
+                          ${td.status === "done" ? "✓" : ""}
+                        </span>
+                        <span class="text-[14.5px] fn-content">${td.text}</span>
+                      </div>
+                      ${td.badge ? `<span class="px-2 py-0.5 rounded text-[11px] fn-ui" style="background: var(--well-bg); color: var(--ink-2);">${td.badge}</span>` : ""}
+                    </div>
+                  `).join("")}
+                </div>
+                ${d.footprints.map(fp => `
+                  <div class="px-3.5 py-2.5 rounded-xl border flex items-center justify-between text-xs fn-ui"
+                       style="background: var(--well-bg); border-color: var(--line-subtle);">
+                    <div class="flex items-center gap-2">
+                      <span class="px-1.5 py-0.5 rounded font-semibold text-[10.5px]" style="background: var(--topic-soft); color: var(--topic);">长任务足迹</span>
+                      <span class="font-semibold">${fp.topic} / ${fp.task}</span>
+                      <span style="color: var(--ink-3);">· ${fp.summary}</span>
+                    </div>
+                    <span class="tnum font-semibold" style="color: var(--topic);">${fp.count}</span>
+                  </div>
+                `).join("")}
+              </section>
+            `).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    // ==================== 3. AGENT SPEC & BEFORE/AFTER MATRIX ====================
+    function renderSpecAndAuditHTML() {
+      const audits = [
+        {
+          num: "01",
+          title: "去套娃：从「6 层框套框」收敛为「三级纯净表面」",
+          before: "外窗 → 浮窗画布 → 绿底课题头大框（ProjectView.tsx 把 TopicSwimlanePool 嵌在绿框内部）→ 白色分类泳道框 → 任务卡片框 → 底部工具栏框。6 层边框与不同圆角层层挤压。",
+          after: "拆出 TopicSwimlanePool，严格执行三级表面：Surface 0（外壳/侧栏）→ Surface 1（纯净纸感画布 R=12px）→ Surface 2（单层任务卡片 R=10px），控件统一 R=6px 同心圆角。"
+        },
+        {
+          num: "02",
+          title: "救小窗（< 560px）：首屏有效内容率从 0% 提至 78%",
+          before: "380px 小窗下：双层顶栏 (92px) + 课题统计与 3 排折行大胶囊 + 底部双行常驻格式栏 (88px) 占满 100% 视口，首屏连 1 张完整任务卡都看不到。",
+          after: "单行融合顶栏 (38px，胶囊抽屉切页) + 紧凑抬头 (52px) + 单行筛选条 (34px，低频项入「整理▾」) + 浏览态零底部栏。同样小窗首屏直接清晰展示 6～7 张任务卡。"
+        },
+        {
+          num: "03",
+          title: "治宽屏（>= 1080px）：告别「1600px 拉面条」与「纵向四段硬叠」",
+          before: "全屏下进度条与单列任务卡被拉到 800～1600px 宽，中间 500px 死白；垂直方向把「统计+泳道+手记+NoteBoard白板」4 段硬叠，底下 v2.10.0 白板只露一条缝。",
+          after: "课题抬头压至 54px（右侧配 144px 精致进度条）；宽泳道按 minmax(300px,1fr) 自动排双列卡片；「任务看板 / 课题白板 / 进展手记」改为同级舞台秒切，白板独享 80% 视口高度；大纲与时间流居中约束 840px 黄金阅读版心。"
+        },
+        {
+          num: "04",
+          title: "立字规 & 消噪音：UI 骨架无衬线 + 正文楷体 + 按需悬浮胶囊",
+          before: "UI 按钮混用楷体导致拥挤出框；底部格式栏在看板/白板页空转占地；课题页顶栏仍挂着周切换器；左下+右下同时出现两个「已保存」。",
+          after: "导航/按钮/徽标/统计固定现代 UI 无衬线 + tabular-nums（4 级字阶 11/12.5/14.5/19px），标题与正文保留楷体书卷气；底部格式栏改为聚焦大纲行才浮出的单行磨砂胶囊；顶栏按页面上下文显隐周切换；全局仅保留 1 处静默同步点。"
+        }
+      ];
+
+      return `
+        <div class="fn-canvas flex-1 max-w-6xl mx-auto p-6 overflow-y-auto scroll-clean space-y-6 fn-ui">
+          <div class="flex flex-wrap items-start justify-between gap-4 pb-4 border-b" style="border-color: var(--line-subtle);">
+            <div>
+              <span class="px-2.5 py-1 rounded-md text-xs font-semibold" style="background: var(--brand-soft); color: var(--brand);">跨 Agent 评审参数单（基线 v2.10.0）</span>
+              <h2 class="text-xl font-bold mt-2">FlowNote 空间布局与视觉和谐重整规范</h2>
+              <p class="text-xs mt-1" style="color: var(--ink-2);">在不改动任何数据格式、并发锁、备份与「零额外操作」交互习惯的前提下，纯展示层与壳层容器重整清单。</p>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+              <span class="px-2.5 py-1 rounded-lg border" style="background: var(--well-bg); border-color: var(--line-subtle);">零数据迁移风险</span>
+              <span class="px-2.5 py-1 rounded-lg border" style="background: var(--well-bg); border-color: var(--line-subtle);">保留 23 套主题与三分区阅读缩放</span>
+            </div>
+          </div>
+
+          <!-- 4 Core Transformations -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${audits.map(it => `
+              <div class="fn-card p-4 space-y-2.5">
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded text-xs font-bold tnum" style="background: var(--topic-soft); color: var(--topic);">${it.num}</span>
+                  <h3 class="font-bold text-sm">${it.title}</h3>
+                </div>
+                <div class="p-2.5 rounded-lg text-xs leading-relaxed" style="background: rgba(209,67,67,0.06); color: var(--ink-2);">
+                  <b style="color: var(--danger);">现版症结：</b>${it.before}
+                </div>
+                <div class="p-2.5 rounded-lg text-xs leading-relaxed" style="background: var(--topic-soft); color: var(--ink-1);">
+                  <b style="color: var(--topic);">重整方案：</b>${it.after}
+                </div>
+              </div>
+            `).join("")}
+          </div>
+
+          <!-- Quantitative Design Tokens & Codebase File Map for Agents -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+            <div class="fn-card p-4 space-y-2">
+              <div class="font-bold text-sm">📏 量化设计标尺（Design Tokens & Breakpoints）</div>
+              <table class="w-full text-left border-collapse tnum">
+                <tbody class="divide-y" style="border-color: var(--line-subtle);">
+                  <tr><td class="py-1.5 font-medium" style="color:var(--ink-2)">同心圆角阶梯</td><td class="py-1.5">外窗 <code>16px</code> → 主画布 <code>12px</code> → 卡片 <code>10px</code> → 控件 <code>6px</code></td></tr>
+                  <tr><td class="py-1.5 font-medium" style="color:var(--ink-2)">4 级黄金字阶</td><td class="py-1.5">徽标 <code>11px</code> · 控件/侧栏 <code>12.5px</code> · 卡片/大纲 <code>14.5px</code> · 标题 <code>18–20px</code></td></tr>
+                  <tr><td class="py-1.5 font-medium" style="color:var(--ink-2)">三档响应式断点</td><td class="py-1.5">小窗便签 <code>&lt;560px</code> · 中窗单栏 <code>560–1024px</code> · 宽屏双栏工作台 <code>&gt;1024px</code></td></tr>
+                  <tr><td class="py-1.5 font-medium" style="color:var(--ink-2)">控件高度三档制</td><td class="py-1.5">紧凑操作 <code>24px</code> · 标准按钮/导航行 <code>28px</code> · 顶栏 <code>38px</code></td></tr>
+                  <tr><td class="py-1.5 font-medium" style="color:var(--ink-2)">最大阅读版心</td><td class="py-1.5">看板总宽 <code>1240px</code> · 大纲/TimeFlow <code>840–880px</code> · 泳道双列阈值 <code>&gt;560px</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="fn-card p-4 space-y-2">
+              <div class="font-bold text-sm">🗂️ 对应 v2.10.0 源码改造落点（供开发/评审 Agent 核对）</div>
+              <ul class="space-y-1.5 leading-relaxed" style="color: var(--ink-2);">
+                <li>• <code>apps/desktop/src/App.tsx</code>：窄窗融合单行顶栏切换胶囊；顶栏周切换器按 <code>activePageTab === "weekly"</code> 条件显隐；底部 <code>&lt;footer&gt;</code> 改为聚焦大纲/编辑态浮出的单行悬浮胶囊；合并重复保存状态点。</li>
+                <li>• <code>apps/desktop/src/components/ProjectView.tsx</code>：把 <code>TopicSwimlanePool</code> 移出课题 Header Card 外框；课题头压缩为 54px 单行抬头；新增「任务看板 / 课题白板 / 进展手记」分段舞台切换（可选分屏）。</li>
+                <li>• <code>apps/desktop/src/components/TopicSwimlanePool.tsx</code>：11 个工具按钮收敛为单行筛选 +「视图与分类 ▾」菜单；泳道容器支持 <code>grid-template-columns: repeat(auto-fill, minmax(290px, 1fr))</code> 自动双列卡片。</li>
+                <li>• <code>apps/desktop/src/components/NoteBoard.tsx</code> &amp; <code>noteBoard.css</code>：在分段舞台下自适应占满剩余视口高度 <code>flex-1 min-h-[420px]</code>，对齐 <code>10px</code> 卡片圆角与双字体变量。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // ==================== Main Render & Event Wiring ====================
+    function render() {
+      document.body.classList.remove("typo-hybrid", "typo-sans", "typo-legacy");
+      document.body.classList.add(state.typo);
+      document.documentElement.classList.toggle("dark-theme", state.dark);
+
+      document.querySelectorAll(".vp-btn").forEach(btn => {
+        const active = btn.dataset.vp === state.viewport;
+        btn.style.background = active ? "var(--card-bg)" : "transparent";
+        btn.style.color = active ? "var(--brand)" : "var(--ink-2)";
+        btn.style.boxShadow = active ? "var(--elev-card)" : "none";
+      });
+
+      const stage = document.getElementById("stage");
+      if (state.viewport === "both") {
+        stage.innerHTML = renderSmallWindowHTML() + renderWideWindowHTML();
+      } else if (state.viewport === "wide") {
+        stage.innerHTML = renderWideWindowHTML();
+      } else if (state.viewport === "small") {
+        stage.innerHTML = renderSmallWindowHTML();
+      } else {
+        stage.innerHTML = renderSpecAndAuditHTML();
+      }
+
+      // Small window events
+      const smNavPill = document.getElementById("smNavPill");
+      if (smNavPill) smNavPill.onclick = () => { state.smallNavOpen = !state.smallNavOpen; render(); };
+      const smMenuBtn = document.getElementById("smMenuBtn");
+      if (smMenuBtn) smMenuBtn.onclick = () => { state.smallNavOpen = !state.smallNavOpen; render(); };
+      stage.querySelectorAll("[data-sm-go]").forEach(b => {
+        b.onclick = () => {
+          state.smallStage = b.dataset.smGo;
+          state.smallNavOpen = false;
+          state.activeOutlineId = state.smallStage === "outline" ? "o4" : null;
+          render();
+        };
+      });
+      const smMoreOps = document.getElementById("smMoreOps");
+      if (smMoreOps) smMoreOps.onclick = (e) => { e.stopPropagation(); state.smallViewMenu = !state.smallViewMenu; render(); };
+      const smCycleStage = document.getElementById("smCycleStage");
+      if (smCycleStage) smCycleStage.onclick = () => {
+        const order = ["kanban", "outline", "timeflow"];
+        state.smallStage = order[(order.indexOf(state.smallStage) + 1) % order.length];
+        state.activeOutlineId = state.smallStage === "outline" ? "o4" : null;
+        render();
+      };
+      stage.querySelectorAll("[data-sm-filter]").forEach(b => {
+        b.onclick = () => { state.smallFilter = b.dataset.smFilter; render(); };
+      });
+      stage.querySelectorAll("[data-open-sm-outline]").forEach(b => {
+        b.onclick = () => { state.smallStage = "outline"; state.activeOutlineId = "o4"; render(); };
+      });
+
+      // Wide window events
+      stage.querySelectorAll("[data-wide-page]").forEach(b => {
+        b.onclick = () => { state.widePage = b.dataset.widePage; render(); };
+      });
+      stage.querySelectorAll("[data-wide-stage]").forEach(b => {
+        b.onclick = () => {
+          state.widePage = "topic";
+          state.wideStage = b.dataset.wideStage;
+          state.activeOutlineId = state.wideStage === "outline" ? "o4" : null;
+          render();
+        };
+      });
+      stage.querySelectorAll("[data-wide-filter]").forEach(b => {
+        b.onclick = () => { state.wideFilter = b.dataset.wideFilter; render(); };
+      });
+      stage.querySelectorAll("[data-goto-outline]").forEach(b => {
+        b.onclick = () => {
+          state.widePage = "topic";
+          state.wideStage = "outline";
+          state.activeOutlineId = "o4";
+          render();
+        };
+      });
+      stage.querySelectorAll("[data-focus-outline]").forEach(b => {
+        b.onclick = (e) => { e.stopPropagation(); state.activeOutlineId = b.dataset.focusOutline; render(); };
+      });
+      stage.querySelectorAll("[data-blur-outline]").forEach(b => {
+        b.onclick = (e) => { e.stopPropagation(); state.activeOutlineId = null; render(); };
+      });
+      const outlineBackdrop = document.getElementById("outlineBackdrop");
+      if (outlineBackdrop) {
+        outlineBackdrop.onclick = () => { if (state.activeOutlineId) { state.activeOutlineId = null; render(); } };
+      }
+    }
+
+    document.querySelectorAll(".vp-btn").forEach(btn => {
+      btn.onclick = () => { state.viewport = btn.dataset.vp; render(); };
+    });
+    document.getElementById("typoSelect").onchange = (e) => {
+      state.typo = e.target.value;
+      render();
+    };
+    document.getElementById("themeBtn").onclick = () => {
+      state.dark = !state.dark;
+      document.getElementById("themeBtn").textContent = state.dark ? "☀️ 暖纸" : "🌙 暗墨";
+      render();
+    };
+    document.getElementById("btnCopyPrompt").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(AGENT_PROMPT_TEXT);
+        showToast("📋 已复制跨 Agent 评审提示词，可直接粘贴给其他 Agent！");
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = AGENT_PROMPT_TEXT;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        showToast("📋 已复制跨 Agent 评审提示词！");
+      }
+    };
+    document.getElementById("btnDownloadOffline").onclick = () => {
+      const clone = document.documentElement.cloneNode(true);
+      clone.querySelectorAll('script[src*="tailwindcss"]').forEach(el => el.remove());
+      const dlBtn = clone.querySelector("#btnDownloadOffline");
+      if (dlBtn) dlBtn.remove();
+      const html = "<!DOCTYPE html>\n" + clone.outerHTML;
+      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "flownote_layout_harmony_studio.html";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast("⬇ 已导出 100% 离线单文件 flownote_layout_harmony_studio.html");
+    };
+
+    render();
+  </script>
+</body>
+</html>
