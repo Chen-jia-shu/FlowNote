@@ -9,10 +9,13 @@ import {
   computeRunDuration,
   deduplicateLineRuns,
   findMatchingSubmissionAttempt,
+  normalizeReviewHint,
   reconcileLineStatus,
   resolveDayEndRunStatus,
+  stripReviewPrefix,
   type DeduplicatedJobRun,
   type LineStatusReconciliation,
+  type ReviewReasonCode,
   type RunDurationInfo,
   type TaskRunStatusEvent
 } from "./taskRunReconciler.js";
@@ -20,6 +23,7 @@ import {
 export type {
   DeduplicatedJobRun,
   LineStatusReconciliation,
+  ReviewReasonCode,
   RunDurationInfo,
   TaskRunStatusEvent
 };
@@ -27,8 +31,10 @@ export {
   buildSubmissionKey,
   computeRunDuration,
   deduplicateLineRuns,
+  normalizeReviewHint,
   reconcileLineStatus,
-  resolveDayEndRunStatus
+  resolveDayEndRunStatus,
+  stripReviewPrefix
 };
 
 export type WeekMode = "rolling" | "natural";
@@ -210,10 +216,13 @@ export interface ProjectDayFootprintSummary {
     runs?: TaskRunAttempt[];
     deduplicatedRuns?: DeduplicatedJobRun[];
     userChecked?: boolean;
+    historicalCheckKnown?: boolean;
+    currentLiveState?: "todo" | "doing" | "done";
     runStatus?: TaskRunStatus;
     artifactStatus?: TaskArtifactStatus;
     succeededJobCount?: number;
     statusConflict?: boolean;
+    reviewCodes?: ReviewReasonCode[];
     reviewHint?: string;
     durationKnown?: boolean;
     durationMinutes?: number;
@@ -245,6 +254,42 @@ export type ChangeReason =
   | "project_footprint"
   | "content_and_footprint";
 
+export type BoardCardKind = "main" | "summary" | "note";
+
+export interface RawBoardCardLink {
+  project: string;
+  line: string;
+}
+
+export interface ResolvedBoardLink {
+  project: string;
+  line: string;
+  status: "matched" | "needs_review";
+  source: "direct" | "migrated_unique" | "ambiguous" | "unmatched";
+  resolvedProjectId?: string;
+  lineState?: "todo" | "doing" | "done";
+  label: string;
+}
+
+export interface ChangedCardEntry {
+  cardId: string;
+  kind: BoardCardKind;
+  changeType: "added" | "updated" | "archived" | "restored";
+  version: number;
+  title?: string;
+  parent?: string;
+  links?: ResolvedBoardLink[];
+  contentSha256?: string;
+  isSummaryCard?: boolean;
+}
+
+export type BoardLinkResolver = (link: RawBoardCardLink) => ResolvedBoardLink;
+
+export interface PresentProjectOptions {
+  projectId?: string;
+  linkResolver?: BoardLinkResolver;
+}
+
 export interface ChangedFileEntry {
   kind: "daily" | "project";
   id: string;
@@ -270,6 +315,14 @@ export interface ChangedFileEntry {
     occurredAt: string;
     text: string;
   }>;
+  /** Card-level incremental changes for NoteBoard projects (active edits/adds/restores + body-free archive retractions) */
+  changedCards?: ChangedCardEntry[];
+  /** True when NoteBoard card coordinates (x, y) moved */
+  boardLayoutChanged?: boolean;
+  /** True when ONLY card coordinates moved with zero card text/link/archive changes */
+  boardLayoutOnly?: boolean;
+  /** Explicit read-only warning if boardV1 metadata could not be decoded */
+  boardWarning?: string;
   sha256: string;
   bundleSha256: string;
   outlineCount?: number;
@@ -361,30 +414,288 @@ function normalizeCandidateAssetPath(rawCandidate: string, baseDir?: string): st
   return s;
 }
 
-type ReadCard={id:string;body?:string;title:string;archived?:boolean;parent?:string};
-function readProjectCards(raw:string):ReadCard[]{
-  const token=raw.match(/^<!--\s*project-meta:[^>\n]*?\sboardV1=(\S+)\s[^>\n]*-->/m)?.[1];
-  if(!token)return [];
-  try{
-    const board=JSON.parse(Buffer.from(token,"base64").toString("utf8"));
-    if(!board||Array.isArray(board)||typeof board!=="object")throw Error("schema");
-    const cards=Object.values(board) as ReadCard[];
-    if(cards.some(c=>typeof c?.id!=="string"||typeof c.title!=="string"||(c.id!=="main"&&typeof c.body!=="string")))throw Error("schema");
-    return cards.filter(c=>!c.archived);
-  }catch{return [{id:"warning",title:"白板无法解析，请保留原文件并在桌面检查。",body:""}]}
+export interface ParsedBoardCard {
+  id: string;
+  kind: BoardCardKind;
+  title: string;
+  body?: string;
+  archived: boolean;
+  parent?: string;
+  effectiveParent?: string;
+  links: RawBoardCardLink[];
+  x?: number;
+  y?: number;
 }
-// Presentation only. Store mutations MUST continue to use getProject().content unchanged.
-export function presentProject(raw:string){
-  const cards=readProjectCards(raw);
-  const body=raw.replace(/^(<!--\s*project-meta:[^>\n]*?)\sboardV1=\S+(?=\s)/m,"$1");
-  if(!cards.length)return body;
-  return body.trimEnd()+"\n\n## 白板笔记（主笔记原文见上方）\n\n"+cards.map(c=>
-    "### "+(c.title||"未命名笔记")+" ["+c.id+"]"+(c.parent?" · 上级 "+c.parent:"")+
-    (c.id==="main"?"":"\n\n"+c.body)).join("\n\n")+"\n";
+
+export interface ParsedProjectBoardResult {
+  hasBoard: boolean;
+  corrupted: boolean;
+  warning?: string;
+  strippedBody: string;
+  allCards: Record<string, ParsedBoardCard>;
+  activeCards: ParsedBoardCard[];
+}
+
+function classifyBoardCardKind(cardId: string): BoardCardKind {
+  if (cardId === "main") return "main";
+  if (cardId === "nSummary") return "summary";
+  return "note";
+}
+
+function stripBoardTokenFromProjectMeta(raw: string): string {
+  return raw.replace(/^<!--\s*project-meta:[^\n]*?-->/m, (metaComment) =>
+    metaComment.replace(/\s+boardV1=[^\s>]*(?=\s|-->)/g, "")
+  );
+}
+
+function parseSelfOutlineLines(rawWithoutBoard: string): Map<string, { state: "todo" | "doing" | "done"; text: string }> {
+  const notesAnchorIdx = rawWithoutBoard.indexOf("<!-- flownote:notes-start -->");
+  const notesHdrMatch = rawWithoutBoard.match(/\r?\n##\s+任务笔记(?:\r?\n|$)/);
+  const notesSplit =
+    notesAnchorIdx >= 0 ? notesAnchorIdx : (notesHdrMatch?.index ?? -1);
+  const beforeNotes = notesSplit >= 0 ? rawWithoutBoard.slice(0, notesSplit) : rawWithoutBoard;
+  const logSplit = beforeNotes.indexOf("\n## 进展手记");
+  const outlinePart = logSplit >= 0 ? beforeNotes.slice(0, logSplit) : beforeNotes;
+  const map = new Map<string, { state: "todo" | "doing" | "done"; text: string }>();
+  for (const ln of outlinePart.split(/\r?\n/)) {
+    const idM = ln.match(/<!--\s*id:([A-Za-z0-9_-]+)\s*-->/);
+    if (!idM) continue;
+    const trimmed = ln.trimStart();
+    const boxM = trimmed.match(/^-\s*\[([ xX\-~])\]\s*/);
+    const statusM = trimmed.match(/<!--\s*status:([a-z_]+)\s*-->/);
+    const state: "todo" | "doing" | "done" =
+      (boxM && boxM[1].toLowerCase() === "x") || statusM?.[1] === "succeeded"
+        ? "done"
+        : (boxM && (boxM[1] === "-" || boxM[1] === "~")) ||
+            statusM?.[1] === "running" ||
+            statusM?.[1] === "queued"
+          ? "doing"
+          : "todo";
+    const text = trimmed
+      .replace(/^-\s*(\[[ xX\-~]\]\s*)?/, "")
+      .replace(/^\d+\.\s+/, "")
+      .replace(/\s*<!--[^>]*-->/g, "")
+      .replace(/<[^>]+>/g, "")
+      .trim();
+    map.set(idM[1].trim(), { state, text });
+  }
+  return map;
+}
+
+export function parseProjectBoard(raw: string, projectId?: string): ParsedProjectBoardResult {
+  const strippedBody = stripBoardTokenFromProjectMeta(raw);
+  const metaComment = raw.match(/^<!--\s*project-meta:([^\n]*?)-->/m)?.[1];
+  const tokenMatch = metaComment?.match(/(?:^|\s)boardV1=([^\s>]*)/);
+  if (!tokenMatch) {
+    return {
+      hasBoard: false,
+      corrupted: false,
+      strippedBody,
+      allCards: {},
+      activeCards: []
+    };
+  }
+  const token = tokenMatch[1];
+  const projTag = projectId ? `项目 ${projectId} 的` : "";
+  try {
+    const stdB64 = token.replace(/-/g, "+").replace(/_/g, "/");
+    if (!stdB64 || stdB64.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(stdB64)) {
+      throw new Error("invalid_base64");
+    }
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(stdB64, "base64"));
+    const board = JSON.parse(decoded);
+    if (!board || Array.isArray(board) || typeof board !== "object") {
+      throw new Error("schema");
+    }
+
+    const allCards: Record<string, ParsedBoardCard> = {};
+    for (const [key, val] of Object.entries(board)) {
+      if (!val || typeof val !== "object" || Array.isArray(val)) throw new Error("schema");
+      const c = val as Record<string, unknown>;
+      if (typeof c.id !== "string" || !c.id || c.id !== key) throw new Error("schema");
+      if (typeof c.title !== "string") throw new Error("schema");
+      if (c.id === "main") {
+        if (c.body !== undefined && typeof c.body !== "string") throw new Error("schema");
+      } else if (typeof c.body !== "string") {
+        throw new Error("schema");
+      }
+      if (c.archived !== undefined && typeof c.archived !== "boolean") throw new Error("schema");
+      if (c.parent !== undefined && typeof c.parent !== "string") throw new Error("schema");
+      if (c.x !== undefined && (typeof c.x !== "number" || !Number.isFinite(c.x))) throw new Error("schema");
+      if (c.y !== undefined && (typeof c.y !== "number" || !Number.isFinite(c.y))) throw new Error("schema");
+      let links: RawBoardCardLink[] = [];
+      if (c.links !== undefined) {
+        if (
+          !Array.isArray(c.links) ||
+          c.links.some(
+            (l) =>
+              !l ||
+              typeof l !== "object" ||
+              typeof (l as RawBoardCardLink).project !== "string" ||
+              typeof (l as RawBoardCardLink).line !== "string"
+          )
+        ) {
+          throw new Error("schema");
+        }
+        links = (c.links as RawBoardCardLink[]).map((l) => ({
+          project: l.project.trim(),
+          line: l.line.trim()
+        })).filter((l) => l.project && l.line);
+      }
+      allCards[c.id] = {
+        id: c.id,
+        kind: classifyBoardCardKind(c.id),
+        title: c.title,
+        ...(typeof c.body === "string" ? { body: c.body } : {}),
+        archived: Boolean(c.archived),
+        ...(typeof c.parent === "string" && c.parent ? { parent: c.parent } : {}),
+        links,
+        ...(typeof c.x === "number" ? { x: c.x } : {}),
+        ...(typeof c.y === "number" ? { y: c.y } : {})
+      };
+    }
+
+    // Reject cyclic parent chains
+    for (const [cid, card] of Object.entries(allCards)) {
+      const seen = new Set<string>([cid]);
+      let cur = card.parent;
+      while (cur) {
+        if (seen.has(cur)) throw new Error("parent_cycle");
+        seen.add(cur);
+        cur = allCards[cur]?.parent;
+      }
+    }
+
+    // Compute effectiveParent: if parent does not exist or is archived, promote active child to root without leaking archived parent
+    const rawActive: ParsedBoardCard[] = [];
+    for (const card of Object.values(allCards)) {
+      if (card.archived) continue;
+      // Do not materialize an empty unsaved summary placeholder into authored output
+      if (
+        card.id === "nSummary" &&
+        !(card.body || "").trim() &&
+        card.links.length === 0 &&
+        (!card.title.trim() || card.title.trim() === "总结笔记")
+      ) {
+        continue;
+      }
+      const parentCard = card.parent ? allCards[card.parent] : undefined;
+      const effectiveParent = parentCard && !parentCard.archived ? parentCard.id : undefined;
+      rawActive.push({
+        ...card,
+        ...(effectiveParent ? { effectiveParent } : {})
+      });
+    }
+
+    // Deterministic hierarchical traversal (roots -> active children, keeping main first and nSummary last among roots)
+    const activeById = new Map(rawActive.map((c) => [c.id, c]));
+    const visited = new Set<string>();
+    const orderedActive: ParsedBoardCard[] = [];
+    const visit = (card: ParsedBoardCard) => {
+      if (visited.has(card.id)) return;
+      visited.add(card.id);
+      orderedActive.push(card);
+      for (const child of rawActive) {
+        if (child.effectiveParent === card.id) visit(child);
+      }
+    };
+    const roots = rawActive
+      .filter((c) => !c.effectiveParent || !activeById.has(c.effectiveParent))
+      .sort((a, b) => {
+        const rank = (x: ParsedBoardCard) => (x.id === "main" ? 0 : x.id === "nSummary" ? 2 : 1);
+        return rank(a) - rank(b);
+      });
+    for (const r of roots) visit(r);
+    for (const c of rawActive) visit(c);
+
+    return {
+      hasBoard: true,
+      corrupted: false,
+      strippedBody,
+      allCards,
+      activeCards: orderedActive
+    };
+  } catch {
+    return {
+      hasBoard: true,
+      corrupted: true,
+      warning: `${projTag}白板无法解析，请保留原文件并在桌面检查（未回传原始编码，原文件未修改）。`,
+      strippedBody,
+      allCards: {},
+      activeCards: []
+    };
+  }
+}
+
+function formatCardLinkLine(resolved: ResolvedBoardLink): string {
+  if (resolved.status === "matched") {
+    const srcText =
+      resolved.source === "migrated_unique"
+        ? `来源=迁移唯一匹配，原 ${resolved.project}#${resolved.line}`
+        : "来源=直接关联";
+    const stateText = resolved.lineState ? ` · 当前状态=${resolved.lineState}` : "";
+    return `- 关联待办: \`${resolved.resolvedProjectId || resolved.project}#${resolved.line}\`（${srcText}${stateText}）`;
+  }
+  const why = resolved.source === "ambiguous" ? "多处重号未消歧" : "未匹配目标行";
+  return `- 关联待核: \`${resolved.project}#${resolved.line}\`（来源=${why} · 不自动推断完成）`;
+}
+
+// Unified read-only presentation pipeline for both get_project and get_changes_since.
+// Store mutations MUST continue to use getProject().content unchanged.
+export function presentProject(raw: string, opts?: PresentProjectOptions): string {
+  const parsed = parseProjectBoard(raw, opts?.projectId);
+  const body = parsed.strippedBody;
+  if (parsed.corrupted && parsed.warning) {
+    return `${body.trimEnd()}\n\n## 白板笔记告警\n\n- ⚠️ ${parsed.warning}\n`;
+  }
+  if (!parsed.activeCards.length) return body;
+
+  let selfLines: Map<string, { state: "todo" | "doing" | "done"; text: string }> | undefined;
+  const resolveLink: BoardLinkResolver =
+    opts?.linkResolver ||
+    ((lnk: RawBoardCardLink): ResolvedBoardLink => {
+      if (!selfLines) selfLines = parseSelfOutlineLines(body);
+      if ((!opts?.projectId || lnk.project === opts.projectId) && selfLines.has(lnk.line)) {
+        const hit = selfLines.get(lnk.line)!;
+        return {
+          project: lnk.project,
+          line: lnk.line,
+          status: "matched",
+          source: "direct",
+          resolvedProjectId: opts?.projectId || lnk.project,
+          lineState: hit.state,
+          label: `${opts?.projectId || lnk.project}#${lnk.line}`
+        };
+      }
+      return {
+        project: lnk.project,
+        line: lnk.line,
+        status: "needs_review",
+        source: "unmatched",
+        label: `关联待核 ${lnk.project}#${lnk.line}`
+      };
+    });
+
+  const renderedCards = parsed.activeCards.map((c) => {
+    const titleLabel = c.title.trim() || "未命名笔记";
+    const parentSuffix = c.effectiveParent ? ` · 上级 ${c.effectiveParent}` : "";
+    const kindSuffix = c.id === "nSummary" ? " · 类型=总结笔记" : "";
+    const header = `### ${titleLabel} [${c.id}]${parentSuffix}${kindSuffix}`;
+    const linkLines = c.links.length > 0 ? c.links.map((l) => formatCardLinkLine(resolveLink(l))).join("\n") : "";
+    const cardBody = c.id === "main" ? "" : c.body ? c.body : "";
+    const parts = [header];
+    if (linkLines) parts.push(linkLines);
+    if (cardBody) parts.push(cardBody);
+    return parts.join("\n\n");
+  });
+
+  return `${body.trimEnd()}\n\n## 白板笔记（主笔记原文见上方）\n\n${renderedCards.join("\n\n")}\n`;
 }
 
 export function extractAssetPaths(raw: string, baseDir?: string): string[] {
-  if(raw.includes(" boardV1="))raw=presentProject(raw);
+  if (/^<!--\s*project-meta:[^\n]*?\sboardV1=/m.test(raw)) {
+    raw = presentProject(raw);
+  }
   if (!raw) return [];
   const found = new Set<string>();
   const addCandidate = (candidate: string | undefined) => {
@@ -1017,6 +1328,84 @@ export class FlowNoteStore {
     }
   }
 
+  public buildOutlineLineLookup(): Map<
+    string,
+    Map<string, { state: "todo" | "doing" | "done"; text: string }>
+  > {
+    this.ensureDirs();
+    const byProject = new Map<
+      string,
+      Map<string, { state: "todo" | "doing" | "done"; text: string }>
+    >();
+    for (const f of fs.readdirSync(this.projectsDir).filter((n) => n.endsWith(".md")).sort()) {
+      const pid = f.slice(0, -3);
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(pid)) continue;
+      try {
+        const raw = fs.readFileSync(path.join(this.projectsDir, f), "utf8");
+        byProject.set(pid, parseSelfOutlineLines(stripBoardTokenFromProjectMeta(raw)));
+      } catch {
+        // skip unreadable file
+      }
+    }
+    return byProject;
+  }
+
+  public createBoardLinkResolver(
+    lookup?: Map<string, Map<string, { state: "todo" | "doing" | "done"; text: string }>>
+  ): BoardLinkResolver {
+    const byProject = lookup ?? this.buildOutlineLineLookup();
+    return (lnk: RawBoardCardLink): ResolvedBoardLink => {
+      const directProj = byProject.get(lnk.project);
+      if (directProj && directProj.has(lnk.line)) {
+        const hit = directProj.get(lnk.line)!;
+        return {
+          project: lnk.project,
+          line: lnk.line,
+          status: "matched",
+          source: "direct",
+          resolvedProjectId: lnk.project,
+          lineState: hit.state,
+          label: `${lnk.project}#${lnk.line}`
+        };
+      }
+      const migratedHits: Array<{ projectId: string; state: "todo" | "doing" | "done" }> = [];
+      for (const [pid, lineMap] of byProject.entries()) {
+        if (lineMap.has(lnk.line)) {
+          migratedHits.push({ projectId: pid, state: lineMap.get(lnk.line)!.state });
+        }
+      }
+      if (migratedHits.length === 1) {
+        return {
+          project: lnk.project,
+          line: lnk.line,
+          status: "matched",
+          source: "migrated_unique",
+          resolvedProjectId: migratedHits[0].projectId,
+          lineState: migratedHits[0].state,
+          label: `${migratedHits[0].projectId}#${lnk.line}`
+        };
+      }
+      return {
+        project: lnk.project,
+        line: lnk.line,
+        status: "needs_review",
+        source: migratedHits.length > 1 ? "ambiguous" : "unmatched",
+        label: `关联待核 ${lnk.project}#${lnk.line}`
+      };
+    };
+  }
+
+  public presentProjectContent(
+    projectId: string,
+    raw: string,
+    lookup?: Map<string, Map<string, { state: "todo" | "doing" | "done"; text: string }>>
+  ): string {
+    return presentProject(raw, {
+      projectId,
+      linkResolver: this.createBoardLinkResolver(lookup)
+    });
+  }
+
   private loadFootprintDigestIndex(): {
     schemaVersion: number;
     lastSeq: number;
@@ -1053,7 +1442,32 @@ export class FlowNoteStore {
       }
     >;
     projectsSeen: Record<string, number>;
-    projectFileMeta: Record<string, { mtimeMs: number; sha256: string; seq: number }>;
+    projectFileMeta: Record<
+      string,
+      {
+        mtimeMs: number;
+        sha256: string;
+        seq: number;
+        boardCards?: Record<
+          string,
+          {
+            kind: BoardCardKind;
+            contentSha256: string;
+            metaSig: string;
+            archived: boolean;
+            x?: number;
+            y?: number;
+            version: number;
+            changedAtMs: number;
+            seq: number;
+            lastChangeType?: "added" | "updated" | "archived" | "restored";
+          }
+        >;
+        boardLayoutChangedAtMs?: number;
+        boardLayoutSeq?: number;
+        boardLayoutOnly?: boolean;
+      }
+    >;
     dailyFileMeta: Record<string, { mtimeMs: number; sha256: string; seq: number }>;
     lineCreatedAt: Record<string, string>;
   } {
@@ -1113,7 +1527,7 @@ export class FlowNoteStore {
     lastSeq?: number;
     byProjectDate: Record<string, any>;
     projectsSeen: Record<string, number>;
-    projectFileMeta?: Record<string, { mtimeMs: number; sha256: string; seq: number }>;
+    projectFileMeta?: Record<string, any>;
     dailyFileMeta?: Record<string, { mtimeMs: number; sha256: string; seq: number }>;
     lineCreatedAt: Record<string, string>;
   }): void {
@@ -1178,6 +1592,7 @@ export class FlowNoteStore {
         artifactStatus?: TaskArtifactStatus;
         statusConflict: boolean;
         lineDisposition?: "moved" | "removed";
+        reviewCodes?: ReviewReasonCode[];
         reviewHint?: string;
         durationKnown?: boolean;
         durationMinutes?: number;
@@ -1226,25 +1641,50 @@ export class FlowNoteStore {
       .filter(([key,r])=>r.projectId===id||currentKeys.has(key))
       .map(([,r])=>r)
       .map((rec) => {
-        const attempts = (rec.attempts || []).map(currentEvidence);
-        const deduplicatedRuns = deduplicateLineRuns(attempts);
+        const rawAttempts = (rec.attempts || []).map(currentEvidence);
+        const deduplicatedRuns = deduplicateLineRuns(rawAttempts);
         const current = deduplicatedRuns.find(d => rec.currentAttemptId && d.rawAttemptIds.includes(rec.currentAttemptId));
         if (current && current !== deduplicatedRuns.at(-1)) {
           deduplicatedRuns.splice(deduplicatedRuns.indexOf(current), 1);
           deduplicatedRuns.push(current);
         }
         const live = lineStateMap.get(rec.lineId);
-        const reconciled = reconcileLineStatus({ userChecked: live?.checked ?? false, deduplicatedRuns, leafText: live?.text });
+        // Reclassify legacy ui_click entries whose jobId came from an excluded reference (--dependency, URL, unit)
+        const effectiveDedupRuns = live
+          ? deduplicatedRuns.filter((d) => {
+              if (!d.jobId || !excludedNumber(live.text, d.jobId)) return true;
+              return rawAttempts.some(
+                (a) => d.rawAttemptIds.includes(a.attemptId) && hasIndependentRunEvidence(a)
+              );
+            })
+          : deduplicatedRuns;
+        const attempts = live
+          ? rawAttempts.map((a) =>
+              a.jobId && excludedNumber(live.text, a.jobId) && !hasIndependentRunEvidence(a)
+                ? { ...a, jobId: undefined }
+                : a
+            )
+          : rawAttempts;
+        const reconciled = reconcileLineStatus({
+          userChecked: live?.checked ?? false,
+          deduplicatedRuns: effectiveDedupRuns,
+          leafText: live?.text
+        });
+        const userCheckedBool = Boolean(reconciled.userChecked);
         let submissionCount = 0, succeededJobCount = 0;
         const hints = new Set<string>();
+        const reviewCodes = new Set<ReviewReasonCode>(reconciled.reviewCodes || []);
         if (reconciled.reviewHint) hints.add(reconciled.reviewHint);
         const moved=!live&&moves.some(m=>m.items?.some(it=>it.id===rec.lineId));
         const removed=!live&&!moved&&Object.values(removals).some(bucket=>bucket[id]?.removedLineIds?.[rec.lineId]);
-        if (!live && attempts.length&&!moved&&!removed) hints.add("历史行未匹配，保留原记录，暂不计入");
+        if (!live && rawAttempts.length&&!moved&&!removed) {
+          hints.add("历史行未匹配，保留原记录，暂不计入");
+          reviewCodes.add("unmatched_historical_line");
+        }
         for (const run of deduplicatedRuns) {
           if (!run.jobId) { unnumberedRecords++; continue; }
           if (!live || excludedNumber(live.text, run.jobId)) continue;
-          const prior = attempts.find(a => a.attemptId === run.continuedFromAttemptId);
+          const prior = rawAttempts.find(a => a.attemptId === run.continuedFromAttemptId);
           const explicitRetry = prior?.jobId && prior.jobId !== run.jobId &&
             (prior.status === "failed" || prior.status === "canceled") && live.text.includes(prior.jobId);
           if (!explicitRetry && run === deduplicatedRuns.at(-1) && jobMismatch(live.text, run.jobId)) continue;
@@ -1253,6 +1693,7 @@ export class FlowNoteStore {
           const previous = counted.get(key);
           if (previous) {
             hints.add(`作业 ${run.jobId} 重复关联，未重复计数`);
+            reviewCodes.add("duplicate_job_association");
             // Preserve stronger evidence on the same identity regardless of row ordering.
             if (run.confirmedSuccess && !previous.success) { previous.success = true; totalSucceeded++; }
             if (run.verifiedArtifact && !previous.verified) { previous.verified = true; verified++; }
@@ -1265,14 +1706,22 @@ export class FlowNoteStore {
         }
         totalSubmissions += submissionCount;
         totalSucceeded += succeededJobCount;
-        rawAttemptCount += attempts.length;
-        mergedCount += attempts.length - deduplicatedRuns.length;
-        if (hints.size || deduplicatedRuns.some(d => d.needsReview)) needsReviewCount++;
+        rawAttemptCount += rawAttempts.length;
+        mergedCount += rawAttempts.length - deduplicatedRuns.length;
+        const finalHint = normalizeReviewHint([...hints]);
+        if (finalHint || effectiveDedupRuns.some(d => d.needsReview)) needsReviewCount++;
         return {
-          ...rec, attempts, deduplicatedRuns, ...reconciled, submissionCount, succeededJobCount,
+          ...rec,
+          attempts,
+          deduplicatedRuns: effectiveDedupRuns,
+          ...reconciled,
+          userChecked: userCheckedBool,
+          submissionCount,
+          succeededJobCount,
           ...(moved||removed?{lineDisposition:moved?"moved" as const:"removed" as const}:{}),
           ...(!live ? { runStatus: undefined, artifactStatus: undefined, durationKnown: false, durationMinutes: undefined, durationDisplay: undefined } : {}),
-          ...(hints.size ? { statusConflict: true, reviewHint: [...hints].join("；") } : {})
+          ...(reviewCodes.size > 0 ? { reviewCodes: [...reviewCodes] } : {}),
+          ...(finalHint ? { statusConflict: true, reviewHint: finalHint } : {})
         };
       });
 
@@ -1664,13 +2113,131 @@ export class FlowNoteStore {
         return resolveDayEndRunStatus(rec.attempts, date);
       };
 
+      const extractStampYmd = (s?: string): string | undefined => {
+        if (!s) return undefined;
+        const trimmed = s.trim();
+        const mFull = trimmed.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+        if (mFull) {
+          return `${mFull[1]}-${mFull[2].padStart(2, "0")}-${mFull[3].padStart(2, "0")}`;
+        }
+        const mShort = trimmed.match(/^(\d{1,2})\.(\d{1,2})(?:\s|$)/);
+        if (mShort) {
+          return `${date.slice(0, 4)}-${mShort[1].padStart(2, "0")}-${mShort[2].padStart(2, "0")}`;
+        }
+        return undefined;
+      };
+
+      const getLiveRowState = (rowIdx: number): "done" | "doing" | "todo" | undefined => {
+        if (rowIdx < 0) return undefined;
+        const b = parsedRows[rowIdx]?.box;
+        if (b === "x") return "done";
+        if (b === "-" || b === "~") return "doing";
+        return "todo";
+      };
+
+      const resolveDayEndCheckState = (
+        lid: string,
+        rowIdx: number
+      ): {
+        checked: boolean | undefined;
+        known: boolean;
+        state?: "done" | "doing" | "todo";
+        liveState?: "done" | "doing" | "todo";
+      } => {
+        const liveState = getLiveRowState(rowIdx);
+        const row = rowIdx >= 0 ? parsedRows[rowIdx] : undefined;
+        const doneYmd = extractStampYmd(row?.doneStamp);
+        const doingYmd = extractStampYmd(row?.doingStamp);
+
+        if (lid) {
+          const datedEntries: Array<{ d: string; fp: any }> = [];
+          for (const [dKey, bucket] of Object.entries(fpMap)) {
+            if (!DATE_RE.test(dKey) || !bucket || typeof bucket !== "object") continue;
+            const fpItem = (bucket as Record<string, any>)[id]?.items?.[lid];
+            if (fpItem && typeof fpItem === "object") {
+              datedEntries.push({ d: dKey, fp: fpItem });
+            }
+          }
+          datedEntries.sort((a, b) => a.d.localeCompare(b.d));
+          const leEntries = datedEntries.filter((e) => e.d <= date);
+          const gtEntries = datedEntries.filter((e) => e.d > date);
+
+          if (leEntries.length > 0) {
+            const lastLe = leEntries[leEntries.length - 1];
+            let st: "done" | "doing" | "todo" =
+              lastLe.fp.state === "done"
+                ? "done"
+                : lastLe.fp.state === "doing"
+                  ? "doing"
+                  : "todo";
+            if (row?.box === "x" && doneYmd && doneYmd > lastLe.d && doneYmd <= date) {
+              st = "done";
+            }
+            return { checked: st === "done", known: true, state: st, liveState };
+          }
+
+          if (gtEntries.length > 0) {
+            const base = gtEntries[0].fp.baselineState;
+            if (base === "done") return { checked: true, known: true, state: "done", liveState };
+            if (base === "doing") return { checked: false, known: true, state: "doing", liveState };
+            return { checked: false, known: true, state: "todo", liveState };
+          }
+        }
+
+        if (!row) {
+          return { checked: undefined, known: false, liveState };
+        }
+        if (row.box === "x") {
+          if (doneYmd) {
+            if (doneYmd <= date) {
+              return { checked: true, known: true, state: "done", liveState };
+            }
+            const priorSt: "doing" | "todo" =
+              doingYmd && doingYmd <= date ? "doing" : "todo";
+            return { checked: false, known: true, state: priorSt, liveState };
+          }
+          if (matchesStamp(row.updStamp)) {
+            return { checked: true, known: true, state: "done", liveState };
+          }
+          // Snapshot-only [x] with no completion date or footprint history: historical check as of `date` is unknown
+          return { checked: undefined, known: false, liveState };
+        }
+        const st: "doing" | "todo" =
+          (row.box === "-" || row.box === "~") && (!doingYmd || doingYmd <= date)
+            ? "doing"
+            : "todo";
+        return { checked: false, known: true, state: st, liveState };
+      };
+
       const buildItemRunExtras = (
-        userChecked: boolean,
+        userChecked: boolean | undefined,
         dayRunInfo: ReturnType<typeof getDayRunInfo>,
-        leafText?: string
+        leafText?: string,
+        metaOpts?: {
+          historicalCheckKnown?: boolean;
+          currentLiveState?: "done" | "doing" | "todo";
+          effectiveState?: "done" | "doing" | "todo";
+        }
       ) => {
-        if (dayRunInfo.dayAttempts.length === 0) {
-          if (!userChecked) return {};
+        const liveDiffMeta = {
+          ...(metaOpts?.historicalCheckKnown === false ? { historicalCheckKnown: false } : {}),
+          ...(metaOpts?.currentLiveState &&
+          (metaOpts.historicalCheckKnown === false ||
+            metaOpts.currentLiveState !== metaOpts.effectiveState)
+            ? { currentLiveState: metaOpts.currentLiveState }
+            : {})
+        };
+        // Filter out non-receipt ui_click attempts whose jobId came from an excluded number (--dependency, unit, URL)
+        const effectiveDayAttempts = dayRunInfo.dayAttempts.filter(
+          (a) => !(a.jobId && excludedNumber(leafText || "", a.jobId) && !hasIndependentRunEvidence(a))
+        );
+        if (effectiveDayAttempts.length === 0) {
+          if (userChecked !== true) {
+            return {
+              ...(userChecked === false ? { userChecked: false } : {}),
+              ...liveDiffMeta
+            };
+          }
           const recon = reconcileLineStatus({
             userChecked: true,
             deduplicatedRuns: [],
@@ -1680,23 +2247,33 @@ export class FlowNoteStore {
             ? {
                 userChecked: true,
                 statusConflict: true,
-                ...(recon.reviewHint ? { reviewHint: recon.reviewHint } : {})
+                ...(recon.reviewCodes ? { reviewCodes: recon.reviewCodes } : {}),
+                ...(recon.reviewHint ? { reviewHint: recon.reviewHint } : {}),
+                ...liveDiffMeta
               }
-            : { userChecked: true };
+            : { userChecked: true, ...liveDiffMeta };
         }
+        const effectiveDedup =
+          effectiveDayAttempts.length === dayRunInfo.dayAttempts.length
+            ? dayRunInfo.dayDeduplicatedRuns
+            : deduplicateLineRuns(effectiveDayAttempts);
         const recon = reconcileLineStatus({
           userChecked,
-          deduplicatedRuns: dayRunInfo.dayDeduplicatedRuns,
+          deduplicatedRuns: effectiveDedup,
           leafText
         });
         return {
-          runs: dayRunInfo.dayAttempts.map(a => excludedNumber(leafText || "", a.jobId) ? { ...a, jobId: undefined } : a),
-          deduplicatedRuns: dayRunInfo.dayDeduplicatedRuns,
-          userChecked: recon.userChecked,
+          runs: effectiveDayAttempts.map((a) =>
+            excludedNumber(leafText || "", a.jobId) ? { ...a, jobId: undefined } : a
+          ),
+          deduplicatedRuns: effectiveDedup,
+          ...(recon.userChecked !== undefined ? { userChecked: recon.userChecked } : {}),
+          ...liveDiffMeta,
           ...(recon.runStatus ? { runStatus: recon.runStatus } : {}),
           ...(recon.artifactStatus ? { artifactStatus: recon.artifactStatus } : {}),
           succeededJobCount: recon.succeededJobCount,
           ...(recon.statusConflict ? { statusConflict: true } : {}),
+          ...(recon.reviewCodes ? { reviewCodes: recon.reviewCodes } : {}),
           ...(recon.reviewHint ? { reviewHint: recon.reviewHint } : {}),
           ...(recon.durationKnown !== undefined ? { durationKnown: recon.durationKnown } : {}),
           ...(recon.durationMinutes !== undefined ? { durationMinutes: recon.durationMinutes } : {}),
@@ -1735,15 +2312,7 @@ export class FlowNoteStore {
           const indexedCreStamp =
             digestIndex.lineCreatedAt[`${id}:${lid}`]?.trim() ?? "";
           const effectiveCreStamp = savedCreStamp || liveCreStamp || indexedCreStamp;
-          const creYmdMatch = effectiveCreStamp
-            ? effectiveCreStamp.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/) ||
-              effectiveCreStamp.match(/^(\d{1,2})\.(\d{1,2})(?:\s|$)/)
-            : null;
-          const createdYmd = creYmdMatch
-            ? creYmdMatch.length === 4
-              ? `${creYmdMatch[1]}-${creYmdMatch[2].padStart(2, "0")}-${creYmdMatch[3].padStart(2, "0")}`
-              : `${date.slice(0, 4)}-${creYmdMatch[1].padStart(2, "0")}-${creYmdMatch[2].padStart(2, "0")}`
-            : null;
+          const createdYmd = extractStampYmd(effectiveCreStamp) ?? null;
           const isReentered =
             typeof fp.isReentered === "boolean"
               ? fp.isReentered
@@ -1761,10 +2330,16 @@ export class FlowNoteStore {
           ) {
             effectiveState = "todo";
           }
-          const userChecked =
-            effectiveState === "done" ||
-            (rowIdx >= 0 && parsedRows[rowIdx].box === "x" && dayRunInfo.finalStatus !== "not_started");
-          const runExtras = buildItemRunExtras(userChecked, dayRunInfo, savedLeaf || snapshotLabel);
+          const checkInfo = resolveDayEndCheckState(lid, rowIdx);
+          if (checkInfo.known && checkInfo.state === "done" && dayRunInfo.finalStatus !== "not_started") {
+            effectiveState = "done";
+          }
+          const userChecked = effectiveState === "done";
+          const runExtras = buildItemRunExtras(userChecked, dayRunInfo, savedLeaf || snapshotLabel, {
+            historicalCheckKnown: true,
+            currentLiveState: checkInfo.liveState,
+            effectiveState
+          });
 
           items.push({
             lineId: lid,
@@ -1792,6 +2367,7 @@ export class FlowNoteStore {
         const anc = buildAncestorPath(idx);
         const currentLabel = historicalLeaf && liveLabel !== label ? liveLabel : undefined;
         const dayRunInfo = getDayRunInfo(row.lineId);
+        const liveState = getLiveRowState(idx);
 
         if (row.box === "x") {
           // Strict completion date check: if `doneStamp` exists, NEVER fall back to `updStamp`!
@@ -1801,7 +2377,11 @@ export class FlowNoteStore {
           if (matchedDone) {
             const hasExactDone = Boolean(row.doneStamp);
             if (row.lineId) coveredIds.add(row.lineId);
-            const runExtras = buildItemRunExtras(true, dayRunInfo, historicalLeaf || row.text);
+            const runExtras = buildItemRunExtras(true, dayRunInfo, historicalLeaf || row.text, {
+              historicalCheckKnown: true,
+              currentLiveState: liveState,
+              effectiveState: "done"
+            });
             items.push({
               lineId: row.lineId,
               state: "done",
@@ -1827,7 +2407,11 @@ export class FlowNoteStore {
             if (row.lineId) coveredIds.add(row.lineId);
             const effState: "doing" | "todo" =
               dayRunInfo.finalStatus === "not_started" ? "todo" : "doing";
-            const runExtras = buildItemRunExtras(false, dayRunInfo, historicalLeaf || row.text);
+            const runExtras = buildItemRunExtras(false, dayRunInfo, historicalLeaf || row.text, {
+              historicalCheckKnown: true,
+              currentLiveState: liveState,
+              effectiveState: effState
+            });
             items.push({
               lineId: row.lineId,
               state: effState,
@@ -1844,7 +2428,11 @@ export class FlowNoteStore {
           }
         } else if (matchesStamp(row.creStamp) && !matchesStamp(meta.createdAt)) {
           if (row.lineId) coveredIds.add(row.lineId);
-          const runExtras = buildItemRunExtras(false, dayRunInfo, historicalLeaf || row.text);
+          const runExtras = buildItemRunExtras(false, dayRunInfo, historicalLeaf || row.text, {
+            historicalCheckKnown: true,
+            currentLiveState: liveState,
+            effectiveState: "todo"
+          });
           items.push({
             lineId: row.lineId,
             state: "todo",
@@ -1867,32 +2455,57 @@ export class FlowNoteStore {
         const dayRunInfo = resolveDayEndRunStatus(rec.attempts || [], date);
         if (dayRunInfo.dayAttempts.length === 0) continue;
         if(persisted?.netZeroLineIds?.[rec.lineId]&&!dayRunInfo.dayAttempts.some(hasIndependentRunEvidence))continue;
-        coveredIds.add(rec.lineId);
         const rowIdx = parsedRows.findIndex((r) => r.lineId === rec.lineId);
         const historicalLeaf = this.resolveHistoricalLineText(taskRunsLedger, id, rec.lineId, date);
+        const leafForCheck =
+          historicalLeaf ||
+          (rowIdx >= 0
+            ? parsedRows[rowIdx].text
+            : dayRunInfo.dayAttempts[dayRunInfo.dayAttempts.length - 1].sourceText || "");
+        const effectiveAttempts = dayRunInfo.dayAttempts.filter(
+          (a) => !(a.jobId && excludedNumber(leafForCheck, a.jobId) && !hasIndependentRunEvidence(a))
+        );
+        if (effectiveAttempts.length === 0) continue;
+        coveredIds.add(rec.lineId);
         const liveLabel = rowIdx >= 0 ? buildBreadcrumb(rowIdx) : "";
         const label =
           (rowIdx >= 0
             ? historicalLeaf
-              ? buildBreadcrumb(rowIdx, historicalLeaf)
-              : liveLabel
+                ? buildBreadcrumb(rowIdx, historicalLeaf)
+                : liveLabel
             : historicalLeaf ||
-              dayRunInfo.dayAttempts[dayRunInfo.dayAttempts.length - 1].sourceText ||
+              effectiveAttempts[effectiveAttempts.length - 1].sourceText ||
               rec.lineId) || rec.lineId;
-        const latestRun = dayRunInfo.dayAttempts[dayRunInfo.dayAttempts.length - 1];
+        const latestRun = effectiveAttempts[effectiveAttempts.length - 1];
         const finalRunStatus = dayRunInfo.finalStatus ?? latestRun.status;
-        const liveChecked = rowIdx >= 0 && parsedRows[rowIdx].box === "x";
+        const checkInfo = resolveDayEndCheckState(rec.lineId, rowIdx);
         const inferredState: "done" | "doing" | "todo" =
           finalRunStatus === "not_started" || finalRunStatus === "canceled"
             ? "todo"
-            : liveChecked
+            : checkInfo.checked === true
               ? "done"
               : finalRunStatus === "succeeded"
                 ? "done"
                 : "doing";
-        const runExtras = rowIdx < 0 ? {
-          runs: dayRunInfo.dayAttempts, statusConflict: true, reviewHint: "历史行未匹配，保留原记录，暂不计入", succeededJobCount: 0
-        } : buildItemRunExtras(liveChecked, dayRunInfo, historicalLeaf || parsedRows[rowIdx].text);
+        const runExtras =
+          rowIdx < 0
+            ? {
+                runs: effectiveAttempts,
+                statusConflict: true,
+                reviewCodes: ["unmatched_historical_line" as const],
+                reviewHint: normalizeReviewHint(["历史行未匹配，保留原记录，暂不计入"]),
+                succeededJobCount: 0
+              }
+            : buildItemRunExtras(
+                checkInfo.checked,
+                dayRunInfo,
+                historicalLeaf || parsedRows[rowIdx].text,
+                {
+                  historicalCheckKnown: checkInfo.known,
+                  currentLiveState: checkInfo.liveState,
+                  effectiveState: inferredState
+                }
+              );
         items.push({
           lineId: rec.lineId,
           state: inferredState,
@@ -2363,6 +2976,9 @@ export class FlowNoteStore {
       return { ymd: m[1], hhmm, normalized: hhmm ? `${m[1]} ${hhmm}` : m[1] };
     };
 
+    const outlineLookup = this.buildOutlineLineLookup();
+    const boardLinkResolver = this.createBoardLinkResolver(outlineLookup);
+
     for (const f of fs.readdirSync(this.projectsDir).filter((name) => name.endsWith(".md"))) {
       const id = f.slice(0, -3);
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) continue;
@@ -2372,19 +2988,307 @@ export class FlowNoteStore {
       const meta = parseProjectMetaFlags(raw);
       if (!includeArchived && meta.archived) continue;
 
+      const parsedBoard = parseProjectBoard(raw, id);
+      const rawWithoutBoard = parsedBoard.strippedBody;
+      const nonBoardComparable = rawWithoutBoard.replace(
+        /^<!--\s*project-meta:[^\n]*?-->/m,
+        (metaComment) =>
+          metaComment
+            .replace(/\s+updated=[^\s>]*(?=\s|-->)/g, "")
+            .replace(/\s+-->/, "-->")
+            .replace(/\s+/g, " ")
+      );
+      const nonBoardSha = sha256Hex(nonBoardComparable);
+
+      const notesAnchorIdx = rawWithoutBoard.indexOf("<!-- flownote:notes-start -->");
+      const notesHdrMatch = rawWithoutBoard.match(/\r?\n##\s+任务笔记(?:\r?\n|$)/);
+      const notesHdrIdx = notesHdrMatch?.index ?? -1;
+      const notesSplit =
+        notesAnchorIdx >= 0 ? notesAnchorIdx : notesHdrIdx >= 0 ? notesHdrIdx : -1;
+      const beforeNotes = notesSplit >= 0 ? rawWithoutBoard.slice(0, notesSplit) : rawWithoutBoard;
+      const notesBody =
+        notesSplit >= 0
+          ? rawWithoutBoard
+              .slice(notesSplit)
+              .replace(/^<!--\s*flownote:notes-start\s*-->\s*/i, "")
+              .replace(/^\r?\n?##\s+任务笔记\s*/m, "")
+              .trim()
+          : "";
+      const logSplit = beforeNotes.indexOf("\n## 进展手记");
+      const mainBody = logSplit >= 0 ? beforeNotes.slice(0, logSplit) : beforeNotes;
+      const logBody = logSplit >= 0 ? beforeNotes.slice(logSplit) : "";
+
       const textSha = sha256Hex(raw);
-      const prevProjMeta = prevDigestIndex.projectFileMeta[id];
+      const prevProjMeta = prevDigestIndex.projectFileMeta[id] as
+        | (typeof prevDigestIndex.projectFileMeta)[string] & { nonBoardSha256?: string }
+        | undefined;
       const projShaChanged = Boolean(prevProjMeta && prevProjMeta.sha256 !== textSha);
       let projFileSeq = prevProjMeta?.seq ?? 0;
-      if (!prevProjMeta || projShaChanged || prevProjMeta.mtimeMs !== stat.mtimeMs) {
-        if (projShaChanged || (!prevProjMeta && stat.mtimeMs >= sinceMs)) {
-          projFileSeq = allocSeq();
+      if (projShaChanged || (!prevProjMeta && stat.mtimeMs >= sinceMs)) {
+        projFileSeq = allocSeq();
+      }
+
+      // Compute card-level incremental digests for NoteBoard projects
+      type StoredCardDigest = {
+        kind: BoardCardKind;
+        contentSha256: string;
+        metaSig: string;
+        archived: boolean;
+        x?: number;
+        y?: number;
+        version: number;
+        changedAtMs: number;
+        seq: number;
+        lastChangeType?: "added" | "updated" | "archived" | "restored";
+      };
+      const prevBoardCards = prevProjMeta?.boardCards;
+      let nextBoardCards: Record<string, StoredCardDigest> | undefined;
+      let boardLayoutChangedAtMs = prevProjMeta?.boardLayoutChangedAtMs;
+      let boardLayoutSeq = prevProjMeta?.boardLayoutSeq;
+      let boardLayoutOnlyFlag = Boolean(prevProjMeta?.boardLayoutOnly);
+      const resolvedCardMetaMap = new Map<
+        string,
+        { title: string; parent?: string; links: ResolvedBoardLink[] }
+      >();
+
+      if (parsedBoard.hasBoard && !parsedBoard.corrupted) {
+        nextBoardCards = {};
+        const currSnapshot: Record<
+          string,
+          {
+            kind: BoardCardKind;
+            contentSha256: string;
+            metaSig: string;
+            archived: boolean;
+            x?: number;
+            y?: number;
+          }
+        > = {};
+
+        for (const card of Object.values(parsedBoard.allCards)) {
+          if (
+            card.id === "nSummary" &&
+            !card.archived &&
+            !(card.body || "").trim() &&
+            card.links.length === 0 &&
+            (!card.title.trim() || card.title.trim() === "总结笔记")
+          ) {
+            continue;
+          }
+          const parentCard = card.parent ? parsedBoard.allCards[card.parent] : undefined;
+          const effectiveParent = parentCard && !parentCard.archived ? parentCard.id : undefined;
+          const resolvedLinks = card.links.map((l) => boardLinkResolver(l));
+          if (!card.archived) {
+            resolvedCardMetaMap.set(card.id, {
+              title: card.title.trim() || "未命名笔记",
+              ...(effectiveParent ? { parent: effectiveParent } : {}),
+              links: resolvedLinks
+            });
+          }
+          const effBody = card.id === "main" ? notesBody : card.body || "";
+          const contentSha256 = card.archived ? "" : sha256Hex(`${card.title.trim()}\n${effBody.trim()}`);
+          const metaSig = card.archived
+            ? ""
+            : JSON.stringify({
+                parent: effectiveParent || null,
+                links: card.links.map((l) => ({ project: l.project, line: l.line }))
+              });
+          currSnapshot[card.id] = {
+            kind: card.kind,
+            contentSha256,
+            metaSig,
+            archived: card.archived,
+            ...(card.x !== undefined ? { x: card.x } : {}),
+            ...(card.y !== undefined ? { y: card.y } : {})
+          };
         }
+
+        if (!prevProjMeta) {
+          const isInitialHit = !parsedCursor && stat.mtimeMs >= sinceMs;
+          for (const [cid, snap] of Object.entries(currSnapshot)) {
+            nextBoardCards[cid] = {
+              ...snap,
+              version: 1,
+              changedAtMs: stat.mtimeMs,
+              seq: !snap.archived && isInitialHit ? projFileSeq : 0,
+              ...(!snap.archived && isInitialHit ? { lastChangeType: "added" as const } : {})
+            };
+          }
+          boardLayoutOnlyFlag = false;
+        } else if (!prevBoardCards) {
+          // Seamless upgrade from v2.10.0 digest index: if file bytes did not change, seed silently with 0 re-imports!
+          if (!projShaChanged) {
+            for (const [cid, snap] of Object.entries(currSnapshot)) {
+              nextBoardCards[cid] = {
+                ...snap,
+                version: 1,
+                changedAtMs: prevProjMeta.mtimeMs,
+                seq: prevProjMeta.seq
+              };
+            }
+            boardLayoutOnlyFlag = false;
+            digestIndexDirty = true;
+          } else {
+            const cMs = Math.max(nowMs, stat.mtimeMs);
+            for (const [cid, snap] of Object.entries(currSnapshot)) {
+              if (snap.archived) {
+                nextBoardCards[cid] = {
+                  ...snap,
+                  version: 1,
+                  changedAtMs: stat.mtimeMs,
+                  seq: 0
+                };
+              } else {
+                const cSeq = allocSeq();
+                if (cSeq > projFileSeq) projFileSeq = cSeq;
+                nextBoardCards[cid] = {
+                  ...snap,
+                  version: 1,
+                  changedAtMs: cMs,
+                  seq: cSeq,
+                  lastChangeType: "updated"
+                };
+              }
+            }
+            boardLayoutOnlyFlag = false;
+          }
+        } else {
+          let anyCardSemanticChange = false;
+          let anyCoordMove = false;
+          const allCardIds = new Set([...Object.keys(prevBoardCards), ...Object.keys(currSnapshot)]);
+          for (const cid of allCardIds) {
+            const prevC = prevBoardCards[cid];
+            const currC = currSnapshot[cid];
+            if (!prevC && currC) {
+              if (currC.archived) {
+                nextBoardCards[cid] = {
+                  ...currC,
+                  version: 1,
+                  changedAtMs: stat.mtimeMs,
+                  seq: 0
+                };
+              } else {
+                anyCardSemanticChange = true;
+                const cSeq = allocSeq();
+                const cMs = Math.max(nowMs, stat.mtimeMs);
+                if (cSeq > projFileSeq) projFileSeq = cSeq;
+                nextBoardCards[cid] = {
+                  ...currC,
+                  version: 1,
+                  changedAtMs: cMs,
+                  seq: cSeq,
+                  lastChangeType: "added"
+                };
+              }
+            } else if (prevC && !currC) {
+              if (!prevC.archived) {
+                anyCardSemanticChange = true;
+                const cSeq = allocSeq();
+                const cMs = Math.max(nowMs, stat.mtimeMs);
+                if (cSeq > projFileSeq) projFileSeq = cSeq;
+                nextBoardCards[cid] = {
+                  kind: prevC.kind,
+                  contentSha256: "",
+                  metaSig: "",
+                  archived: true,
+                  version: (prevC.version || 1) + 1,
+                  changedAtMs: cMs,
+                  seq: cSeq,
+                  lastChangeType: "archived"
+                };
+              } else {
+                nextBoardCards[cid] = prevC;
+              }
+            } else if (prevC && currC) {
+              if (!prevC.archived && currC.archived) {
+                anyCardSemanticChange = true;
+                const cSeq = allocSeq();
+                const cMs = Math.max(nowMs, stat.mtimeMs);
+                if (cSeq > projFileSeq) projFileSeq = cSeq;
+                nextBoardCards[cid] = {
+                  kind: currC.kind,
+                  contentSha256: "",
+                  metaSig: "",
+                  archived: true,
+                  version: (prevC.version || 1) + 1,
+                  changedAtMs: cMs,
+                  seq: cSeq,
+                  lastChangeType: "archived"
+                };
+              } else if (prevC.archived && !currC.archived) {
+                anyCardSemanticChange = true;
+                const cSeq = allocSeq();
+                const cMs = Math.max(nowMs, stat.mtimeMs);
+                if (cSeq > projFileSeq) projFileSeq = cSeq;
+                nextBoardCards[cid] = {
+                  ...currC,
+                  version: (prevC.version || 1) + 1,
+                  changedAtMs: cMs,
+                  seq: cSeq,
+                  lastChangeType: "restored"
+                };
+              } else if (!prevC.archived && !currC.archived) {
+                if (
+                  prevC.contentSha256 !== currC.contentSha256 ||
+                  prevC.metaSig !== currC.metaSig
+                ) {
+                  anyCardSemanticChange = true;
+                  const cSeq = allocSeq();
+                  const cMs = Math.max(nowMs, stat.mtimeMs);
+                  if (cSeq > projFileSeq) projFileSeq = cSeq;
+                  nextBoardCards[cid] = {
+                    ...currC,
+                    version: (prevC.version || 1) + 1,
+                    changedAtMs: cMs,
+                    seq: cSeq,
+                    lastChangeType: "updated"
+                  };
+                } else {
+                  if (prevC.x !== currC.x || prevC.y !== currC.y) {
+                    anyCoordMove = true;
+                  }
+                  nextBoardCards[cid] = {
+                    ...prevC,
+                    ...(currC.x !== undefined ? { x: currC.x } : {}),
+                    ...(currC.y !== undefined ? { y: currC.y } : {})
+                  };
+                }
+              } else {
+                nextBoardCards[cid] = prevC;
+              }
+            }
+          }
+          if (projShaChanged) {
+            if (anyCoordMove) {
+              boardLayoutChangedAtMs = Math.max(nowMs, stat.mtimeMs);
+              boardLayoutSeq = projFileSeq;
+            }
+            const nonBoardUnchanged =
+              prevProjMeta.nonBoardSha256 !== undefined
+                ? prevProjMeta.nonBoardSha256 === nonBoardSha
+                : !anyCardSemanticChange;
+            boardLayoutOnlyFlag = Boolean(anyCoordMove && !anyCardSemanticChange && nonBoardUnchanged);
+          }
+        }
+      }
+
+      if (
+        !prevProjMeta ||
+        projShaChanged ||
+        prevProjMeta.mtimeMs !== stat.mtimeMs ||
+        (!prevBoardCards && nextBoardCards) ||
+        prevProjMeta.nonBoardSha256 !== nonBoardSha
+      ) {
         nextDigestIndex.projectFileMeta[id] = {
           mtimeMs: stat.mtimeMs,
           sha256: textSha,
-          seq: projFileSeq
-        };
+          seq: projFileSeq,
+          nonBoardSha256: nonBoardSha,
+          ...(nextBoardCards ? { boardCards: nextBoardCards } : {}),
+          ...(boardLayoutChangedAtMs !== undefined ? { boardLayoutChangedAtMs } : {}),
+          ...(boardLayoutSeq !== undefined ? { boardLayoutSeq } : {}),
+          ...(boardLayoutOnlyFlag ? { boardLayoutOnly: true } : {})
+        } as any;
         digestIndexDirty = true;
       }
 
@@ -2404,24 +3308,6 @@ export class FlowNoteStore {
       const migrationChanged = projMigrations.some((m) =>
         parsedCursor ? m.epochMs > parsedCursor.ms : m.epochMs >= sinceMs
       );
-
-      const notesAnchorIdx = raw.indexOf("<!-- flownote:notes-start -->");
-      const notesHdrMatch = raw.match(/\r?\n##\s+任务笔记(?:\r?\n|$)/);
-      const notesHdrIdx = notesHdrMatch?.index ?? -1;
-      const notesSplit =
-        notesAnchorIdx >= 0 ? notesAnchorIdx : notesHdrIdx >= 0 ? notesHdrIdx : -1;
-      const beforeNotes = notesSplit >= 0 ? raw.slice(0, notesSplit) : raw;
-      const notesBody =
-        notesSplit >= 0
-          ? raw
-              .slice(notesSplit)
-              .replace(/^<!--\s*flownote:notes-start\s*-->\s*/i, "")
-              .replace(/^\r?\n?##\s+任务笔记\s*/m, "")
-              .trim()
-          : "";
-      const logSplit = beforeNotes.indexOf("\n## 进展手记");
-      const mainBody = logSplit >= 0 ? beforeNotes.slice(0, logSplit) : beforeNotes;
-      const logBody = logSplit >= 0 ? beforeNotes.slice(logSplit) : "";
 
       const projectCreatedYmd = extractStampYmdAndHm(meta.createdAt)?.ymd ?? "";
 
@@ -2675,9 +3561,21 @@ export class FlowNoteStore {
             if (!attempt) continue;
             const dayEntry=fpMap[day]?.[id];
             if(dayEntry?.netZeroLineIds?.[rec.lineId]&&!dayEntry?.items?.[rec.lineId]&&!hasIndependentRunEvidence(attempt))continue;
+            const lineTextOnDay = live
+              ? this.resolveHistoricalLineText(taskRunsLedger, id, rec.lineId, day) || live.text
+              : "";
+            if (
+              live &&
+              attempt.jobId &&
+              excludedNumber(lineTextOnDay, attempt.jobId) &&
+              !hasIndependentRunEvidence(attempt)
+            ) {
+              continue;
+            }
             const knownDeparture=allMigrations.some(m=>m.sourceKind==="project"&&m.sourceId===id&&m.items?.some(it=>it.id===rec.lineId))||
               Object.values(fpMap).some(bucket=>bucket[id]?.removedLineIds?.[rec.lineId]);
-            const reviewHint = live ? jobMismatch(this.resolveHistoricalLineText(taskRunsLedger, id, rec.lineId, day) || live.text, attempt.jobId) : knownDeparture?undefined:"历史行未匹配，保留原记录";
+            const rawMismatch = live ? jobMismatch(lineTextOnDay, attempt.jobId) : knownDeparture ? undefined : "历史行未匹配，保留原记录";
+            const reviewHint = rawMismatch ? normalizeReviewHint([rawMismatch]) : undefined;
 
             const dayStamp = [attempt.startedAt, attempt.endedAt, attempt.statusHistory?.at(-1)?.at]
               .find(stamp => stamp?.startsWith(day));
@@ -2688,7 +3586,7 @@ export class FlowNoteStore {
               kind: "run",
               lineId: rec.lineId,
               attemptId: attempt.attemptId,
-              jobId: live && excludedNumber(live.text, attempt.jobId) ? undefined : attempt.jobId,
+              jobId: live && excludedNumber(lineTextOnDay, attempt.jobId) ? undefined : attempt.jobId,
               reviewHint, artifactStatus: attempt.artifactStatus,
               state: attempt.status,
               occurredAt,
@@ -3102,6 +4000,55 @@ export class FlowNoteStore {
         }
         const datedFootprintDates = Array.from(touchedDateSet).sort();
 
+        const changedCardsInWindow: ChangedCardEntry[] = [];
+        if (nextBoardCards) {
+          const orderedIds = [
+            ...parsedBoard.activeCards.map((c) => c.id),
+            ...Object.keys(nextBoardCards).filter(
+              (cid) => !parsedBoard.activeCards.some((c) => c.id === cid)
+            )
+          ];
+          for (const cid of orderedIds) {
+            const cMeta = nextBoardCards[cid];
+            if (!cMeta || !cMeta.lastChangeType) continue;
+            const hit = parsedCursor
+              ? passesWindow(cMeta.changedAtMs, cMeta.seq)
+              : cMeta.changedAtMs >= sinceMs;
+            if (!hit) continue;
+            noteReturnedMs(cMeta.changedAtMs);
+            if (cMeta.lastChangeType === "archived" || cMeta.archived) {
+              changedCardsInWindow.push({
+                cardId: cid,
+                kind: cMeta.kind,
+                changeType: "archived",
+                version: cMeta.version
+              });
+            } else {
+              const info = resolvedCardMetaMap.get(cid);
+              changedCardsInWindow.push({
+                cardId: cid,
+                kind: cMeta.kind,
+                changeType: cMeta.lastChangeType,
+                version: cMeta.version,
+                ...(info?.title ? { title: info.title } : {}),
+                ...(info?.parent ? { parent: info.parent } : {}),
+                ...(info?.links && info.links.length > 0 ? { links: info.links } : {}),
+                contentSha256: cMeta.contentSha256,
+                ...(cid === "nSummary" ? { isSummaryCard: true } : {})
+              });
+            }
+          }
+        }
+        const layoutHit = Boolean(
+          boardLayoutChangedAtMs !== undefined &&
+            (parsedCursor
+              ? passesWindow(boardLayoutChangedAtMs, boardLayoutSeq ?? 0)
+              : boardLayoutChangedAtMs >= sinceMs)
+        );
+        const isLayoutOnlyHit = Boolean(
+          layoutHit && boardLayoutOnlyFlag && changedCardsInWindow.length === 0
+        );
+
         entries.push({
           kind: "project",
           id,
@@ -3114,10 +4061,16 @@ export class FlowNoteStore {
           bundleSha256: computeBundleSha256(textSha, assets),
           ...(datedFootprintDates.length > 0 ? { datedFootprintDates } : {}),
           ...(projectEditedLinesInWindow.length > 0 ? { editedLines: projectEditedLinesInWindow } : {}),
+          ...(changedCardsInWindow.length > 0 ? { changedCards: changedCardsInWindow } : {}),
+          ...(layoutHit ? { boardLayoutChanged: true } : {}),
+          ...(isLayoutOnlyHit ? { boardLayoutOnly: true } : {}),
+          ...(parsedBoard.corrupted && parsedBoard.warning
+            ? { boardWarning: parsedBoard.warning }
+            : {}),
           assetPaths,
           assets,
           ...(projMigrations.length > 0 ? { migratedOut: projMigrations } : {}),
-          content: raw
+          content: this.presentProjectContent(id, raw, outlineLookup)
         });
       }
     }
@@ -3610,7 +4563,12 @@ export class FlowNoteStore {
           .replace(/^##\s*任务笔记\s*/m, "")
           .trim();
       }
-      const notesChars = notesBody.length+readProjectCards(raw).reduce((sum,c)=>sum+(c.body?.length||0),0);
+      const notesChars =
+        notesBody.length +
+        parseProjectBoard(raw, id).activeCards.reduce(
+          (sum, c) => sum + (c.id === "main" ? 0 : c.body?.length || 0),
+          0
+        );
       const hasNotes = notesChars > 0;
 
       const logSplit = beforeNotes.indexOf("\n## 进展手记");

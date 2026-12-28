@@ -618,7 +618,12 @@ export function recordTaskRunInLedger(
 
   const historyEvent = {
     status: patch.status,
-    ts: nowStamp, at: nowStamp, occurredDate: todayYmd, receipt: cleanReceipt,
+    ts: nowStamp,
+    at: nowStamp,
+    occurredDate: todayYmd,
+    receipt: cleanReceipt,
+    ...(patch.startedAt?.trim() ? { startedAt: patch.startedAt.trim() } : isActiveStart ? { startedAt: nowStamp } : {}),
+    ...(isTerminal ? { endedAt: patch.endedAt?.trim() || nowStamp } : {}),
     recordedAtMs: safeMs,
     seq: nextSeq,
     source,

@@ -3592,7 +3592,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                 />
                               )}
                               <span className="font-medium">{lineStatusSpec.label}</span>
-                              {identityHint && <span className="text-amber-600 max-w-[14rem] truncate" title={identityHint}>待核 · {identityHint}</span>}
+                              {identityHint && <span className="text-amber-600 max-w-[14rem] truncate" title={identityHint}>待核 · {identityHint.replace(/^待核(?:[：:\s·]+)?/, "")}</span>}
                               {!identityHint && latestRun?.jobId && !excludedNumber(stripHtml(line.html), latestRun.jobId) && (
                                 <span className="font-mono-code opacity-80">#{latestRun.jobId}</span>
                               )}

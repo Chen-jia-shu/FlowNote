@@ -3395,3 +3395,714 @@ test("project board is readable without polluting task counts or losing cards on
   assert.equal(store.listProjects()[0].totalTodos,1);
  }finally{fs.rmSync(tmp,{recursive:true,force:true})}
 });
+
+import { classifyLineJobEvidence, extractDependencyJobIds } from "./jobEvidence.js";
+
+test("v2.10.1 P0 & P2: get_project and get_changes_since share unified NoteBoard presentation, exclude archived bodies/assets, preserve file bytes, and emit changedCards", async () => {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const { fileURLToPath } = await import("node:url");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fn-v2101-p0-p2-"));
+  let client: InstanceType<typeof Client> | undefined;
+  try {
+    fs.mkdirSync(path.join(tmp, "projects"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "assets"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "assets", "active_card.png"), "png-active");
+    fs.writeFileSync(path.join(tmp, "assets", "archived_secret.png"), "png-archived");
+
+    // Linked target project
+    const pTargetPath = path.join(tmp, "projects", "p_example.md");
+    fs.writeFileSync(
+      pTargetPath,
+      "# Target Project\n<!-- project-meta: created=2026-12-20T10:00 archived=false -->\n\n## 任务大纲\n- [-] Linked task <!-- id:l_unique --> <!-- doing:2026-12-25 10:00 -->\n",
+      "utf8"
+    );
+
+    // Exact report §2 board object (+ multi-level child, empty title, Chinese & LaTeX formula, archived parent with active child, and unsaved summary check)
+    const boardObj = {
+      main: { id: "main", title: "main", x: 0, y: 0 },
+      n1: {
+        id: "n1",
+        title: "n1",
+        x: 0,
+        y: 0,
+        parent: "main",
+        body: "CHILD_CONTENT 中文与公式 $\\Sigma(\\omega) = iGW$ ![fig](assets/active_card.png)",
+        links: [
+          { project: "p_example", line: "l_unique" },
+          { project: "p_missing", line: "l_ghost" }
+        ]
+      },
+      n1_sub: { id: "n1_sub", title: "", x: 10, y: 40, parent: "n1", body: "DEEP_NESTED_CONTENT" },
+      nArchivedParent: { id: "nArchivedParent", title: "HiddenParentTitle", x: 0, y: 0, body: "HIDDEN_PARENT_BODY", archived: true },
+      nOrphanActive: { id: "nOrphanActive", title: "ActiveChildOfArchived", x: 20, y: 80, parent: "nArchivedParent", body: "PROMOTED_ACTIVE_CHILD" },
+      nSummary: { id: "nSummary", title: "nSummary", x: 0, y: 0, body: "SUMMARY_CONTENT" },
+      n2: {
+        id: "n2",
+        title: "n2",
+        x: 0,
+        y: 0,
+        body: "HIDDEN_CONTENT ![secret](assets/archived_secret.png)",
+        archived: true
+      }
+    };
+    const token = Buffer.from(JSON.stringify(boardObj), "utf8").toString("base64");
+    // Flush `-->` without trailing space to verify regex boundary resilience
+    const pBoardPath = path.join(tmp, "projects", "p_board.md");
+    const pBoardRaw = `# Board Project\n<!-- project-meta: created=2026-12-25T10:00 updated=2026-12-27T18:00 archived=false boardV1=${token}-->\n\n## 任务大纲\n- [ ] Outline item <!-- id:l_item1 -->\n\n<!-- flownote:notes-start -->\n## 任务笔记\n\nMAIN_CONTENT\n`;
+    fs.writeFileSync(pBoardPath, pBoardRaw, "utf8");
+
+    // Legacy boardless project + main-only board + corrupt board project
+    const pLegacyPath = path.join(tmp, "projects", "p_legacy.md");
+    fs.writeFileSync(
+      pLegacyPath,
+      "# Legacy Project\n<!-- project-meta: created=2026-12-20T09:00 archived=false -->\n\n## 任务大纲\n- [ ] Legacy todo <!-- id:l_leg -->\n\n<!-- flownote:notes-start -->\n## 任务笔记\n\nLEGACY_NOTE_ONLY\n",
+      "utf8"
+    );
+    const mainOnlyToken = Buffer.from(
+      JSON.stringify({
+        main: { id: "main", title: "", x: 0, y: 0 },
+        nSummary: { id: "nSummary", title: "总结笔记", x: 322, y: 0, body: "" }
+      }),
+      "utf8"
+    ).toString("base64");
+    const pMainOnlyPath = path.join(tmp, "projects", "p_main_only.md");
+    fs.writeFileSync(
+      pMainOnlyPath,
+      `# Main Only\n<!-- project-meta: created=2026-12-25T11:00 archived=false boardV1=${mainOnlyToken} -->\n\n## 任务大纲\n- [ ] Item <!-- id:l_m1 -->\n\n<!-- flownote:notes-start -->\n## 任务笔记\n\nONLY_MAIN_TEXT\n`,
+      "utf8"
+    );
+    const pCorruptPath = path.join(tmp, "projects", "p_corrupt.md");
+    const corruptRaw =
+      "# Corrupt Board\n<!-- project-meta: created=2026-12-25T12:00 archived=false boardV1=!!!NOT_VALID_BASE64!!! -->\n\n## 任务大纲\n- [ ] Item <!-- id:l_c1 -->\n\n<!-- flownote:notes-start -->\n## 任务笔记\n\nSAFE_MAIN_BODY\n";
+    fs.writeFileSync(pCorruptPath, corruptRaw, "utf8");
+
+    const bytesBeforeBoard = fs.readFileSync(pBoardPath);
+    const bytesBeforeCorrupt = fs.readFileSync(pCorruptPath);
+
+    client = new Client({ name: "v2101-qa", version: "1.0.0" });
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [fileURLToPath(new URL("./index.js", import.meta.url))],
+        env: {
+          ...Object.fromEntries(
+            Object.entries(process.env).filter((v): v is [string, string] => typeof v[1] === "string")
+          ),
+          FLOWNOTE_DIR: tmp,
+          FLOWNOTE_READONLY: "false"
+        }
+      })
+    );
+
+    const countOccurrences = (haystack: string, needle: string) =>
+      haystack.split(needle).length - 1;
+
+    const singleReadRes = await client.callTool({
+      name: "get_project",
+      arguments: { project_id_or_title: "p_board" }
+    });
+    const singleText = (singleReadRes.content as Array<{ text: string }>)[0].text;
+
+    const sinceIso = "2026-12-25T00:00:00+08:00";
+    const changesFullRes = await client.callTool({
+      name: "get_changes_since",
+      arguments: { since_iso: sinceIso, summary_only: false, include_archived: false }
+    });
+    const changesFullText = (changesFullRes.content as Array<{ text: string }>)[0].text;
+
+    // 1. Both single read and incremental full-text expose identical active card set & bodies once
+    for (const out of [singleText, changesFullText]) {
+      assert.equal(countOccurrences(out, "MAIN_CONTENT"), 1);
+      assert.equal(countOccurrences(out, "CHILD_CONTENT"), 1);
+      assert.equal(countOccurrences(out, "DEEP_NESTED_CONTENT"), 1);
+      assert.equal(countOccurrences(out, "PROMOTED_ACTIVE_CHILD"), 1);
+      assert.equal(countOccurrences(out, "SUMMARY_CONTENT"), 1);
+      assert.ok(out.includes("$\\Sigma(\\omega) = iGW$"));
+      assert.ok(out.includes("未命名笔记 [n1_sub] · 上级 n1"));
+      assert.ok(out.includes("关联待办: `p_example#l_unique`（来源=直接关联 · 当前状态=doing）"));
+      assert.ok(out.includes("关联待核: `p_missing#l_ghost`"));
+      // Zero leakage of raw boardV1, Base64 token, archived card body, archived parent body/title, or archived-only asset
+      assert.ok(!out.includes("boardV1"));
+      assert.ok(!out.includes(token));
+      assert.ok(!out.includes("HIDDEN_CONTENT"));
+      assert.ok(!out.includes("HIDDEN_PARENT_BODY"));
+      assert.ok(!out.includes("HiddenParentTitle"));
+      assert.ok(!out.includes("nArchivedParent"));
+      assert.ok(!out.includes("archived_secret.png"));
+    }
+
+    // Extract p_board section from get_changes_since and compare body directly to get_project
+    const rawSections = changesFullText.replace(/^[^\n]*\n\n/, "").split("\n\n---\n\n");
+    const boardSection = rawSections.find((s) => s.includes("(p_board，"))!;
+    assert.ok(boardSection);
+    const boardSectionBody = boardSection.slice(boardSection.indexOf("\n") + 1).trim();
+    assert.equal(boardSectionBody, singleText.trim());
+
+    // 2. Main-only board with empty unsaved nSummary placeholder does not materialize fake summary text
+    const mainOnlyText = (
+      (
+        await client.callTool({
+          name: "get_project",
+          arguments: { project_id_or_title: "p_main_only" }
+        })
+      ).content as Array<{ text: string }>
+    )[0].text;
+    assert.equal(countOccurrences(mainOnlyText, "ONLY_MAIN_TEXT"), 1);
+    assert.ok(!mainOnlyText.includes("[nSummary]"));
+
+    // 3. Legacy boardless project still works identically
+    const legacyText = (
+      (
+        await client.callTool({
+          name: "get_project",
+          arguments: { project_id_or_title: "p_legacy" }
+        })
+      ).content as Array<{ text: string }>
+    )[0].text;
+    assert.ok(legacyText.includes("LEGACY_NOTE_ONLY"));
+    assert.ok(!legacyText.includes("白板笔记"));
+
+    // 4. Corrupt boardV1 returns project ID + explicit warning without echoing raw token or mutating disk
+    const corruptText = (
+      (
+        await client.callTool({
+          name: "get_project",
+          arguments: { project_id_or_title: "p_corrupt" }
+        })
+      ).content as Array<{ text: string }>
+    )[0].text;
+    assert.ok(corruptText.includes("p_corrupt"));
+    assert.ok(corruptText.includes("白板无法解析"));
+    assert.ok(!corruptText.includes("!!!NOT_VALID_BASE64!!!"));
+    assert.ok(!corruptText.includes("boardV1="));
+
+    // 5. Original project files on disk are byte-for-byte untouched after reads
+    assert.equal(Buffer.compare(bytesBeforeBoard, fs.readFileSync(pBoardPath)), 0);
+    assert.equal(Buffer.compare(bytesBeforeCorrupt, fs.readFileSync(pCorruptPath)), 0);
+
+    // 6. P2 incremental manifest: changedCards, pure (x,y) drag, single child edit, archive retraction, restore once, link migration, cursor idempotency
+    const manifest1 = JSON.parse(
+      (
+        (
+          await client.callTool({
+            name: "get_changes_since",
+            arguments: { since_iso: sinceIso, summary_only: true, include_archived: false }
+          })
+        ).content as Array<{ text: string }>
+      )[0].text
+    );
+    const boardItem1 = manifest1.items.find((i: any) => i.id === "p_board");
+    assert.ok(boardItem1);
+    assert.deepEqual(boardItem1.assetPaths, ["assets/active_card.png"]);
+    assert.ok(!JSON.stringify(boardItem1).includes("HIDDEN_CONTENT"));
+    assert.ok(!JSON.stringify(boardItem1).includes("archived_secret.png"));
+    let cursor = manifest1.nextCursor;
+
+    // Immediate repeat with nextCursor -> empty
+    const repeatEmpty = JSON.parse(
+      (
+        (
+          await client.callTool({
+            name: "get_changes_since",
+            arguments: { since_iso: sinceIso, cursor, summary_only: true, include_archived: false }
+          })
+        ).content as Array<{ text: string }>
+      )[0].text
+    );
+    assert.equal(repeatEmpty.items.length, 0);
+
+    // 6a. Pure (x, y) drag on n1 -> no changedCards, boardLayoutOnly=true, zero daily progress events
+    boardObj.n1.x = 280;
+    boardObj.n1.y = 160;
+    const writeBoard = (b: typeof boardObj, updated = "2026-12-27T18:05") => {
+      const tok = Buffer.from(JSON.stringify(b), "utf8").toString("base64");
+      fs.writeFileSync(
+        pBoardPath,
+        `# Board Project\n<!-- project-meta: created=2026-12-25T10:00 updated=${updated} archived=false boardV1=${tok} -->\n\n## 任务大纲\n- [ ] Outline item <!-- id:l_item1 -->\n\n<!-- flownote:notes-start -->\n## 任务笔记\n\nMAIN_CONTENT\n`,
+        "utf8"
+      );
+    };
+    writeBoard(boardObj, "2026-12-27T18:05");
+    const dragManifest = JSON.parse(
+      (
+        (
+          await client.callTool({
+            name: "get_changes_since",
+            arguments: { since_iso: sinceIso, cursor, summary_only: true, include_archived: false }
+          })
+        ).content as Array<{ text: string }>
+      )[0].text
+    );
+    const dragProj = dragManifest.items.find((i: any) => i.id === "p_board");
+    assert.ok(dragProj);
+    assert.equal(dragProj.boardLayoutChanged, true);
+    assert.equal(dragProj.boardLayoutOnly, true);
+    assert.equal(dragProj.changedCards, undefined);
+    assert.equal(dragManifest.items.filter((i: any) => i.kind === "daily").length, 0);
+    cursor = dragManifest.nextCursor;
+
+    // 6b. Edit ONLY child card n1 -> changedCards contains ONLY n1
+    boardObj.n1.body = "CHILD_CONTENT_V2";
+    writeBoard(boardObj, "2026-12-27T18:10");
+    const editOneManifest = JSON.parse(
+      (
+        (
+          await client.callTool({
+            name: "get_changes_since",
+            arguments: { since_iso: sinceIso, cursor, summary_only: true, include_archived: false }
+          })
+        ).content as Array<{ text: string }>
+      )[0].text
+    );
+    const editOneProj = editOneManifest.items.find((i: any) => i.id === "p_board");
+    assert.equal(editOneProj.changedCards.length, 1);
+    assert.equal(editOneProj.changedCards[0].cardId, "n1");
+    assert.equal(editOneProj.changedCards[0].kind, "note");
+    assert.equal(editOneProj.changedCards[0].changeType, "updated");
+    assert.equal(editOneProj.changedCards[0].parent, "main");
+    assert.ok(editOneProj.changedCards[0].contentSha256);
+    cursor = editOneManifest.nextCursor;
+
+    // 6c. Archive n1_sub -> body-free retraction signal
+    (boardObj.n1_sub as any).archived = true;
+    writeBoard(boardObj, "2026-12-27T18:15");
+    const archManifest = JSON.parse(
+      (
+        (
+          await client.callTool({
+            name: "get_changes_since",
+            arguments: { since_iso: sinceIso, cursor, summary_only: true, include_archived: false }
+          })
+        ).content as Array<{ text: string }>
+      )[0].text
+    );
+    const archProj = archManifest.items.find((i: any) => i.id === "p_board");
+    assert.equal(archProj.changedCards.length, 1);
+    assert.deepEqual(archProj.changedCards[0], {
+      cardId: "n1_sub",
+      kind: "note",
+      changeType: "archived",
+      version: 2
+    });
+    assert.ok(!JSON.stringify(archManifest).includes("DEEP_NESTED_CONTENT"));
+    cursor = archManifest.nextCursor;
+
+    // 6d. Restore n1_sub -> emits restored once, then nextCursor returns 0 items
+    (boardObj.n1_sub as any).archived = false;
+    writeBoard(boardObj, "2026-12-27T18:20");
+    const restManifest = JSON.parse(
+      (
+        (
+          await client.callTool({
+            name: "get_changes_since",
+            arguments: { since_iso: sinceIso, cursor, summary_only: true, include_archived: false }
+          })
+        ).content as Array<{ text: string }>
+      )[0].text
+    );
+    const restProj = restManifest.items.find((i: any) => i.id === "p_board");
+    assert.equal(restProj.changedCards.length, 1);
+    assert.equal(restProj.changedCards[0].cardId, "n1_sub");
+    assert.equal(restProj.changedCards[0].changeType, "restored");
+    cursor = restManifest.nextCursor;
+
+    const afterRestEmpty = JSON.parse(
+      (
+        (
+          await client.callTool({
+            name: "get_changes_since",
+            arguments: { since_iso: sinceIso, cursor, summary_only: true, include_archived: false }
+          })
+        ).content as Array<{ text: string }>
+      )[0].text
+    );
+    assert.equal(afterRestEmpty.items.length, 0);
+
+    // 6e. Migrate linked line l_unique from p_example -> p_migrated: unique match continues association; duplicate becomes needs_review
+    fs.writeFileSync(
+      pTargetPath,
+      "# Target Project\n<!-- project-meta: created=2026-12-20T10:00 archived=false -->\n\n## 任务大纲\n",
+      "utf8"
+    );
+    const pMigratedPath = path.join(tmp, "projects", "p_migrated.md");
+    fs.writeFileSync(
+      pMigratedPath,
+      "# Migrated Destination\n<!-- project-meta: created=2026-12-21T10:00 archived=false -->\n\n## 任务大纲\n- [-] Linked task <!-- id:l_unique -->\n",
+      "utf8"
+    );
+    const afterMigRead = (
+      (
+        await client.callTool({
+          name: "get_project",
+          arguments: { project_id_or_title: "p_board" }
+        })
+      ).content as Array<{ text: string }>
+    )[0].text;
+    assert.ok(afterMigRead.includes("关联待办: `p_migrated#l_unique`（来源=迁移唯一匹配，原 p_example#l_unique"));
+
+    // Duplicate l_unique in a second project -> becomes ambiguous needs_review ("关联待核")
+    fs.writeFileSync(
+      path.join(tmp, "projects", "p_dup.md"),
+      "# Duplicate ID\n<!-- project-meta: created=2026-12-21T10:00 archived=false -->\n\n## 任务大纲\n- [ ] Dup <!-- id:l_unique -->\n",
+      "utf8"
+    );
+    const afterDupRead = (
+      (
+        await client.callTool({
+          name: "get_project",
+          arguments: { project_id_or_title: "p_board" }
+        })
+      ).content as Array<{ text: string }>
+    )[0].text;
+    assert.ok(afterDupRead.includes("关联待核: `p_example#l_unique`（来源=多处重号未消歧"));
+
+    // 7. Seamless upgrade from v2.10.0 digest index without boardCards -> untouched old projects do NOT re-import
+    const digestPath = path.join(tmp, ".flownote", "footprint-digest-index.json");
+    const rawDigest = JSON.parse(fs.readFileSync(digestPath, "utf8"));
+    delete rawDigest.projectFileMeta.p_board.boardCards;
+    delete rawDigest.projectFileMeta.p_board.nonBoardSha256;
+    fs.writeFileSync(digestPath, JSON.stringify(rawDigest, null, 2), "utf8");
+    const postUpgradeCheck = JSON.parse(
+      (
+        (
+          await client.callTool({
+            name: "get_changes_since",
+            arguments: { since_iso: sinceIso, cursor, summary_only: true, include_archived: false }
+          })
+        ).content as Array<{ text: string }>
+      )[0].text
+    );
+    assert.equal(
+      postUpgradeCheck.items.filter((i: any) => i.id === "p_board").length,
+      0,
+      "Upgrading from v2.10.0 index must not re-import untouched board projects"
+    );
+  } finally {
+    await client?.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("v2.10.1 P1-1: dependency flags and unit-suffixed numbers never miscount as jobs, while preserving learning footprints and real jobs", () => {
+  // Exact report §3 table + extended boundary cases
+  assert.equal(candidateJob("#SBATCH --dependency=afterok:109851", "QE"), undefined);
+  assert.deepEqual(extractDependencyJobIds("#SBATCH --dependency=afterok:109851"), ["109851"]);
+  assert.equal(candidateJob("#SBATCH --dependency=afterany:109851:109852,afternotok:109853", "QE"), undefined);
+  assert.deepEqual(
+    extractDependencyJobIds("#SBATCH --dependency=afterany:109851:109852,afternotok:109853"),
+    ["109851", "109852", "109853"]
+  );
+  assert.equal(candidateJob("BSE03 46656 维", "QE"), undefined);
+  assert.equal(candidateJob("BSE03 46656维", "QE"), undefined);
+  assert.equal(candidateJob("QE 100000 次", "QE"), undefined);
+  assert.equal(candidateJob("QE 100000次", "QE"), undefined);
+  assert.equal(candidateJob("31104 态", "QE"), undefined);
+  assert.equal(candidateJob("3.2.1 模型设置", "QE"), undefined);
+  assert.equal(
+    candidateJob("JobID 110407 https://example.com/3111026.html", "QE"),
+    "110407"
+  );
+  assert.equal(candidateJob("110407", "QE"), "110407");
+
+  // Same line containing BOTH new submission receipt/JobID AND dependency -> extracts ONLY the new job ID
+  const mixed1 = classifyLineJobEvidence(
+    "sbatch --dependency=afterok:109851 run.slurm -> Submitted batch job 110500",
+    "QE"
+  );
+  assert.equal(mixed1.submittedJobId, "110500");
+  assert.deepEqual(mixed1.dependencyJobIds, ["109851"]);
+
+  const mixed2 = classifyLineJobEvidence("JobID 110501 #SBATCH -d afterany:109851", "QE");
+  assert.equal(mixed2.submittedJobId, "110501");
+  assert.deepEqual(mixed2.dependencyJobIds, ["109851"]);
+
+  // Ensure compound word "次日" after a real job ID is NOT mis-masked as a unit
+  assert.equal(candidateJob("QE 108001 次日检查收敛", "QE"), "108001");
+
+  // Store integration: tutorial project registers 0 jobs & keeps learning footprint, while real project with same job number stays intact
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fn-v2101-p1-1-"));
+  try {
+    const now = new Date("2026-12-25T16:00:00+08:00");
+    const store = new FlowNoteStore(tmp, { now: () => now });
+
+    const realProj = store.createProject({ title: "GW 实算", id: "p_real" }).id;
+    const realLine = store.addProjectItem(realProj, { content: "GW 109851", status: "done" }).lineId;
+    store.recordTaskRun(realProj, {
+      lineId: realLine,
+      jobId: "109851",
+      cluster: "acctA",
+      status: "succeeded",
+      source: "mcp_receipt",
+      receipt: "slurm-109851.out",
+      artifactStatus: "complete"
+    });
+    // Same job number under a different account/cluster + resubmission two numbers
+    const otherAcctLine = store.addProjectItem(realProj, { content: "GW 109851", status: "running" as any }).lineId;
+    store.recordTaskRun(realProj, {
+      lineId: otherAcctLine,
+      jobId: "109851",
+      cluster: "acctB",
+      status: "running",
+      source: "mcp_receipt"
+    });
+    const retryLine = store.addProjectItem(realProj, { content: "BSE 108001 重提 108302", status: "doing" }).lineId;
+    store.recordTaskRun(realProj, { lineId: retryLine, jobId: "108001", status: "failed", source: "mcp_receipt" });
+    store.recordTaskRun(realProj, { lineId: retryLine, jobId: "108302", status: "running", source: "mcp_receipt" });
+
+    const tutProj = store.createProject({ title: "集群调度教程", id: "p_tutorial" }).id;
+    const tutLine = store.addProjectItem(tutProj, {
+      content: "设置任务依赖 #SBATCH --dependency=afterok:109851",
+      status: "done"
+    }).lineId;
+    // Simulate legacy ui_click record written by v2.10.0 before fix
+    store.recordTaskRun(tutProj, {
+      lineId: tutLine,
+      jobId: "109851",
+      status: "succeeded",
+      source: "ui_click"
+    });
+
+    const tutSummary = store.getProjectTaskRuns(tutProj).summary.jobSummary;
+    assert.equal(tutSummary.registered, 0);
+    assert.equal(tutSummary.confirmedSuccess, 0);
+    assert.equal(tutSummary.verified, 0);
+
+    const day25 = store.getDayFull("2026-12-25");
+    const tutFp = day25.projectFootprints?.find((p) => p.projectId === tutProj);
+    assert.ok(tutFp, "Tutorial learning footprint must be preserved");
+    assert.equal(tutFp!.items[0].state, "done");
+    assert.equal(tutFp!.items[0].runs, undefined, "Tutorial dependency line must not emit fake job run");
+
+    const realSummary = store.getProjectTaskRuns(realProj).summary.jobSummary;
+    assert.equal(realSummary.registered, 4, "acctA 109851 + acctB 109851 + 108001 + 108302 = 4 real submissions");
+    assert.equal(realSummary.confirmedSuccess, 1);
+    assert.equal(realSummary.verified, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("v2.10.1 P1-2: next-day checkbox completion never pollutes prior-day footprints, covers all 7 temporal cases, and emits 待核 only once", async () => {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const { fileURLToPath } = await import("node:url");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fn-v2101-p1-2-"));
+  let client: InstanceType<typeof Client> | undefined;
+  try {
+    let now = new Date("2026-12-25T14:42:00+08:00");
+    const makeStore = () => new FlowNoteStore(tmp, { now: () => now });
+
+    // 1. Minimal replay from report §4 (Dec 25 14:42 doing+running -> Dec 26 12:28 done+succeeded)
+    const store1 = makeStore();
+    const projId = store1.createProject({ title: "BSE Project", id: "p_bse" }).id;
+    const line110550 = store1.addProjectItem(projId, { content: "BSE02 110550", status: "doing" }).lineId;
+    store1.recordTaskRun(projId, {
+      lineId: line110550,
+      jobId: "110550",
+      status: "running",
+      startedAt: "2026-12-25 14:42",
+      source: "ui_click"
+    });
+    const d25Initial = store1.getDayFull("2026-12-25").projectFootprints?.find((p) => p.projectId === projId)?.items.find((i) => i.lineId === line110550);
+    assert.equal(d25Initial?.state, "doing");
+    assert.equal(d25Initial?.userChecked, false);
+    assert.equal(d25Initial?.runStatus, "running");
+    assert.equal(Boolean(d25Initial?.statusConflict), false);
+
+    // Next day Dec 26 12:28 check [x] + record succeeded
+    now = new Date("2026-12-26T12:28:00+08:00");
+    store1.updateProjectItem(projId, {
+      lineId: line110550,
+      status: "done",
+      expectedStatus: "doing"
+    });
+    store1.recordTaskRun(projId, {
+      lineId: line110550,
+      jobId: "110550",
+      status: "succeeded",
+      endedAt: "2026-12-26 12:28",
+      source: "ui_click"
+    });
+
+    // Reopen Store and re-query Dec 25 -> MUST remain doing / false / running with NO conflict!
+    const reopened = makeStore();
+    const d25After = reopened.getDayFull("2026-12-25").projectFootprints?.find((p) => p.projectId === projId)?.items.find((i) => i.lineId === line110550);
+    assert.equal(d25After?.state, "doing");
+    assert.equal(d25After?.userChecked, false);
+    assert.equal(d25After?.runStatus, "running");
+    assert.equal(Boolean(d25After?.statusConflict), false);
+    assert.equal(d25After?.reviewHint, undefined);
+    assert.equal(d25After?.currentLiveState, "done");
+
+    const d26After = reopened.getDayFull("2026-12-26").projectFootprints?.find((p) => p.projectId === projId)?.items.find((i) => i.lineId === line110550);
+    assert.equal(d26After?.state, "done");
+    assert.equal(d26After?.userChecked, true);
+    assert.equal(d26After?.runStatus, "succeeded");
+    assert.equal(d26After?.succeededJobCount, 0, "UI click without scheduler receipt keeps confirmed succeededJobCount=0");
+
+    // 2. True same-day conflict on Dec 25 (checked done while job still running)
+    now = new Date("2026-12-25T16:10:00+08:00");
+    const lineTrueConflict = makeStore().addProjectItem(projId, {
+      content: "BSE03 110551 运行中",
+      status: "done"
+    }).lineId;
+    makeStore().recordTaskRun(projId, {
+      lineId: lineTrueConflict,
+      jobId: "110551",
+      status: "running",
+      occurredDate: "2026-12-25",
+      source: "mcp_receipt"
+    });
+    const conflictItem = makeStore().getDayFull("2026-12-25").projectFootprints?.find((p) => p.projectId === projId)?.items.find((i) => i.lineId === lineTrueConflict);
+    assert.equal(conflictItem?.statusConflict, true);
+    assert.equal((conflictItem?.reviewHint?.match(/待核/g) || []).length, 1, "reviewHint itself must contain 待核 only once even with multiple reasons");
+
+    // 3. Next-day uncheck (checked on Dec 25, unchecked to doing on Dec 26)
+    now = new Date("2026-12-25T18:00:00+08:00");
+    const lineUncheck = makeStore().addProjectItem(projId, { content: "QE 110552", status: "done" }).lineId;
+    makeStore().recordTaskRun(projId, { lineId: lineUncheck, jobId: "110552", status: "succeeded", occurredDate: "2026-12-25", source: "ui_click" });
+    now = new Date("2026-12-26T09:15:00+08:00");
+    makeStore().updateProjectItem(projId, { lineId: lineUncheck, status: "doing", expectedStatus: "done" });
+    assert.equal(
+      makeStore().getDayFull("2026-12-25").projectFootprints?.find((p) => p.projectId === projId)?.items.find((i) => i.lineId === lineUncheck)?.userChecked,
+      true
+    );
+    assert.equal(
+      makeStore().getDayFull("2026-12-26").projectFootprints?.find((p) => p.projectId === projId)?.items.find((i) => i.lineId === lineUncheck)?.userChecked,
+      false
+    );
+
+    // 4. Cross-midnight job (Dec 25 23:50 running -> Dec 26 02:15 succeeded + checked)
+    now = new Date("2026-12-25T23:50:00+08:00");
+    const lineMidnight = makeStore().addProjectItem(projId, { content: "GW 110600", status: "doing" }).lineId;
+    makeStore().recordTaskRun(projId, {
+      lineId: lineMidnight,
+      jobId: "110600",
+      status: "running",
+      startedAt: "2026-12-25 23:50",
+      occurredDate: "2026-12-25",
+      source: "mcp_receipt"
+    });
+    now = new Date("2026-12-26T09:00:00+08:00");
+    makeStore().recordTaskRun(projId, {
+      lineId: lineMidnight,
+      jobId: "110600",
+      status: "succeeded",
+      startedAt: "2026-12-25 23:50",
+      endedAt: "2026-12-26 02:15",
+      occurredDate: "2026-12-26",
+      artifactStatus: "complete",
+      receipt: "slurm-110600.out",
+      source: "mcp_receipt"
+    });
+    makeStore().updateProjectItem(projId, { lineId: lineMidnight, status: "done", expectedStatus: "doing" });
+    const mid25 = makeStore().getDayFull("2026-12-25").projectFootprints?.find((p) => p.projectId === projId)?.items.find((i) => i.lineId === lineMidnight);
+    const mid26 = makeStore().getDayFull("2026-12-26").projectFootprints?.find((p) => p.projectId === projId)?.items.find((i) => i.lineId === lineMidnight);
+    assert.equal(mid25?.runStatus, "running");
+    assert.equal(mid25?.userChecked, false);
+    assert.equal(Boolean(mid25?.statusConflict), false);
+    assert.equal(mid26?.runStatus, "succeeded");
+    assert.equal(mid26?.durationMinutes, 145);
+
+    // 5. Resubmission with new job ID on next day (Dec 25 108001 failed -> Dec 26 edited to 108302 + done)
+    now = new Date("2026-12-25T11:00:00+08:00");
+    const lineResub = makeStore().addProjectItem(projId, { content: "GW 108001", status: "doing" }).lineId;
+    makeStore().recordTaskRun(projId, { lineId: lineResub, jobId: "108001", status: "failed", occurredDate: "2026-12-25", source: "mcp_receipt" });
+    now = new Date("2026-12-26T10:00:00+08:00");
+    makeStore().updateProjectItem(projId, { lineId: lineResub, newText: "GW 108302", expectedText: "GW 108001", status: "done", expectedStatus: "doing" });
+    makeStore().recordTaskRun(projId, { lineId: lineResub, jobId: "108302", status: "succeeded", occurredDate: "2026-12-26", source: "mcp_receipt", receipt: "108302.out" });
+    const resub25 = makeStore().getDayFull("2026-12-25").projectFootprints?.find((p) => p.projectId === projId)?.items.find((i) => i.lineId === lineResub);
+    assert.equal(resub25?.userChecked, false);
+    assert.equal(resub25?.runStatus, "failed");
+    assert.equal(Boolean(resub25?.statusConflict), false);
+
+    // 6. Snapshot-only undated [x] line (no footprints.json entry, no doneStamp) + historical running on Dec 20 -> unknown check, zero fake conflict
+    const pSnapPath = path.join(tmp, "projects", "p_snap.md");
+    fs.writeFileSync(
+      pSnapPath,
+      "# Snapshot Only\n<!-- project-meta: created=2026-12-15T10:00 archived=false -->\n\n## 任务大纲\n- [x] GW 110700 <!-- id:l_snap -->\n",
+      "utf8"
+    );
+    makeStore().recordTaskRun("p_snap", {
+      lineId: "l_snap",
+      jobId: "110700",
+      status: "running",
+      occurredDate: "2026-12-20",
+      source: "mcp_receipt"
+    });
+    const snap20 = makeStore().getDayFull("2026-12-20").projectFootprints?.find((p) => p.projectId === "p_snap")?.items.find((i) => i.lineId === "l_snap");
+    assert.equal(snap20?.userChecked, undefined);
+    assert.equal(snap20?.historicalCheckKnown, false);
+    assert.equal(snap20?.currentLiveState, "done");
+    assert.equal(Boolean(snap20?.statusConflict), false);
+
+    // 7. Backfilled historical run recorded on Dec 27 for effective date Dec 24
+    now = new Date("2026-12-27T09:00:00+08:00");
+    makeStore().recordTaskRun("p_snap", {
+      lineId: "l_snap",
+      jobId: "110700",
+      status: "succeeded",
+      startedAt: "2026-12-24 08:00",
+      endedAt: "2026-12-24 11:30",
+      occurredDate: "2026-12-24",
+      artifactStatus: "complete",
+      receipt: "110700.out",
+      source: "mcp_receipt"
+    });
+    const snap20AfterBackfill = makeStore().getDayFull("2026-12-20").projectFootprints?.find((p) => p.projectId === "p_snap")?.items.find((i) => i.lineId === "l_snap");
+    assert.equal(snap20AfterBackfill?.runStatus, "running", "Dec 20 must remain running even after Dec 24 completion backfill");
+    const backfilled24 = makeStore().getDayFull("2026-12-24").projectFootprints?.find((p) => p.projectId === "p_snap")?.items.find((i) => i.lineId === "l_snap");
+    assert.equal(backfilled24?.runStatus, "succeeded");
+    assert.equal(backfilled24?.durationMinutes, 210);
+
+    // Verify rendered MCP get_day_full and get_project output never contain duplicate "待核 · 待核"
+    client = new Client({ name: "v2101-p12", version: "1.0.0" });
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [fileURLToPath(new URL("./index.js", import.meta.url))],
+        env: {
+          ...Object.fromEntries(
+            Object.entries(process.env).filter((v): v is [string, string] => typeof v[1] === "string")
+          ),
+          FLOWNOTE_DIR: tmp,
+          FLOWNOTE_READONLY: "true"
+        }
+      })
+    );
+    const day25McpText = (
+      (
+        await client.callTool({
+          name: "get_day_full",
+          arguments: { date: "2026-12-25" }
+        })
+      ).content as Array<{ text: string }>
+    )[0].text;
+    assert.ok(!day25McpText.includes("待核 · 待核"));
+    const conflictLineRendered = day25McpText
+      .split("\n")
+      .find((l) => l.includes("事项已处理，但作业仍在进行中"));
+    assert.ok(conflictLineRendered);
+    assert.equal((conflictLineRendered!.match(/待核/g) || []).length, 1);
+
+    const projMcpText = (
+      (
+        await client.callTool({
+          name: "get_project",
+          arguments: { project_id_or_title: projId }
+        })
+      ).content as Array<{ text: string }>
+    )[0].text;
+    assert.ok(!projMcpText.includes("待核 · 待核"));
+    for (const ln of projMcpText.split("\n")) {
+      if (ln.trimStart().startsWith("- 待核 ")) {
+        assert.equal((ln.match(/待核/g) || []).length, 1);
+      }
+    }
+  } finally {
+    await client?.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+

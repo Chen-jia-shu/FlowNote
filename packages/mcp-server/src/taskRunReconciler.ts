@@ -51,12 +51,41 @@ export interface DeduplicatedJobRun {
   reviewReason?: string;
 }
 
+export type ReviewReasonCode =
+  | "job_id_mismatch"
+  | "run_needs_review"
+  | "checked_run_conflict"
+  | "succeeded_missing_artifact"
+  | "text_status_conflict"
+  | "unmatched_historical_line"
+  | "duplicate_job_association";
+
+export function stripReviewPrefix(raw?: string): string {
+  if (!raw) return "";
+  return raw
+    .trim()
+    .replace(/^待核(?:[：:\s·]+)?/, "")
+    .replace(/([；;]\s*)待核(?:[：:\s·]+)?/g, "$1")
+    .trim();
+}
+
+export function normalizeReviewHint(segments: Array<string | undefined>): string | undefined {
+  const cleaned: string[] = [];
+  for (const seg of segments) {
+    const c = stripReviewPrefix(seg);
+    if (c && !cleaned.includes(c)) cleaned.push(c);
+  }
+  if (cleaned.length === 0) return undefined;
+  return `待核：${cleaned.join("；")}`;
+}
+
 export interface LineStatusReconciliation {
-  userChecked: boolean;
+  userChecked: boolean | undefined;
   runStatus?: TaskRunStatus;
   artifactStatus?: TaskArtifactStatus;
   succeededJobCount: number;
   statusConflict: boolean;
+  reviewCodes?: ReviewReasonCode[];
   reviewHint?: string;
   durationKnown?: boolean;
   durationMinutes?: number;
@@ -463,18 +492,44 @@ export function resolveDayEndRunStatus(
   dayDeduplicatedRuns: DeduplicatedJobRun[];
 } {
   const dayAttempts = attempts.flatMap((a, idx) => {
-    const history = normalizeStatusEventsForAttempt(a, idx).filter(e => e.occurredDate === date);
+    const fullHistory = normalizeStatusEventsForAttempt(a, idx);
+    const upToDate = fullHistory.filter((e) => e.occurredDate && e.occurredDate <= date);
+    const history = upToDate.filter((e) => e.occurredDate === date);
     const ev = history.at(-1);
     if (!ev) return [];
-    const historical = a.occurredDate !== date;
-    return [currentEvidence({
-      ...a, occurredDate: date, status: ev.status, statusHistory: history,
-      ...(historical ? {
-        source: ev.source, receipt: ev.receipt, summary: ev.summary, failureReason: undefined,
-        startedAt: ev.startedAt, endedAt: ev.endedAt,
-        artifactStatus: ev.artifactStatus || "unknown" as const, recordedAtMs: ev.recordedAtMs, seq: ev.seq
-      } : {})
-    })];
+    const hasLaterEvent = fullHistory.some((e) => Boolean(e.occurredDate && e.occurredDate > date));
+    const historical = hasLaterEvent || a.occurredDate !== date;
+    const effStartedAt =
+      ev.startedAt ||
+      upToDate.find((h) => h.startedAt)?.startedAt ||
+      (a.startedAt && a.startedAt.slice(0, 10) <= date ? a.startedAt : undefined);
+    const effEndedAt = activeStatus(ev.status)
+      ? undefined
+      : ev.endedAt || (!historical && a.endedAt && a.endedAt.slice(0, 10) <= date ? a.endedAt : undefined);
+    return [
+      currentEvidence({
+        ...a,
+        occurredDate: date,
+        status: ev.status,
+        statusHistory: history,
+        ...(historical
+          ? {
+              source: ev.source,
+              receipt: ev.receipt,
+              summary: ev.summary,
+              failureReason: undefined,
+              startedAt: effStartedAt,
+              endedAt: effEndedAt,
+              artifactStatus: ev.artifactStatus || ("unknown" as const),
+              recordedAtMs: ev.recordedAtMs,
+              seq: ev.seq
+            }
+          : {
+              startedAt: effStartedAt ?? a.startedAt,
+              endedAt: effEndedAt
+            })
+      })
+    ];
   });
   if (dayAttempts.length === 0) {
     return { latestEventMs: 0, latestSeq: 0, dayAttempts: [], dayDeduplicatedRuns: [] };
@@ -513,28 +568,45 @@ export function resolveDayEndRunStatus(
  * three-dimensional view without ever mutating legacy user text.
  */
 export function reconcileLineStatus(params: {
-  userChecked: boolean;
+  userChecked: boolean | undefined;
   deduplicatedRuns: DeduplicatedJobRun[];
   leafText?: string;
 }): LineStatusReconciliation {
   const { userChecked, deduplicatedRuns, leafText } = params;
+  const checkedKnownTrue = userChecked === true;
   const latestRun =
     deduplicatedRuns.length > 0 ? deduplicatedRuns[deduplicatedRuns.length - 1] : undefined;
   const mismatch = jobMismatch(leafText || "", latestRun?.jobId);
   const hidden = mismatch || excludedNumber(leafText || "", latestRun?.jobId);
   const runStatus = hidden ? undefined : latestRun?.status;
   const artifactStatus = hidden ? undefined : latestRun?.artifactStatus;
-  const succeededJobCount = deduplicatedRuns.filter(r => r.jobId && r.confirmedSuccess && !(r === latestRun && hidden)).length;
+  const succeededJobCount = deduplicatedRuns.filter(
+    (r) => r.jobId && r.confirmedSuccess && !(r === latestRun && hidden)
+  ).length;
 
   let statusConflict = Boolean(mismatch);
-  const hints: string[] = mismatch ? [mismatch] : [];
+  const reviewCodes: ReviewReasonCode[] = [];
+  const rawHints: string[] = [];
+
+  if (mismatch) {
+    reviewCodes.push("job_id_mismatch");
+    rawHints.push(mismatch);
+  }
 
   if (latestRun?.reviewReason && activeStatus(latestRun.status)) {
     statusConflict = true;
-    hints.push(latestRun.reviewReason);
+    reviewCodes.push("run_needs_review");
+    rawHints.push(latestRun.reviewReason);
   }
-  if (userChecked && runStatus && runStatus !== "succeeded" && runStatus !== "not_started" && runStatus !== "unknown") {
+  if (
+    checkedKnownTrue &&
+    runStatus &&
+    runStatus !== "succeeded" &&
+    runStatus !== "not_started" &&
+    runStatus !== "unknown"
+  ) {
     statusConflict = true;
+    reviewCodes.push("checked_run_conflict");
     const runLabel =
       runStatus === "failed"
         ? "作业失败"
@@ -551,18 +623,27 @@ export function reconcileLineStatus(params: {
           : artifactStatus === "missing"
             ? "产物缺失"
             : "产物未知";
-    hints.push(`待核：事项已处理，但${runLabel}、${artLabel}（成功作业数 ${succeededJobCount}）`);
+    rawHints.push(`事项已处理，但${runLabel}、${artLabel}（成功作业数 ${succeededJobCount}）`);
   } else if (runStatus === "succeeded" && artifactStatus === "missing") {
     statusConflict = true;
-    hints.push("待核：作业记录为成功但产物缺失");
+    reviewCodes.push("succeeded_missing_artifact");
+    rawHints.push("作业记录为成功但产物缺失");
   }
 
   // Read-only wording conflict hint for legacy records (e.g. checked done while text still says "运行中"/"排队中")
   const txt = (leafText || "").trim();
-  if (userChecked && txt && /(?:运行中|排队中|running|queued)/i.test(txt) && !/(?:已完成|已结束|成功|done|succeeded)/i.test(txt)) {
+  if (
+    checkedKnownTrue &&
+    txt &&
+    /(?:运行中|排队中|running|queued)/i.test(txt) &&
+    !/(?:已完成|已结束|成功|done|succeeded)/i.test(txt)
+  ) {
     statusConflict = true;
-    hints.push("待核：正文仍含「运行中/排队中」字样但事项已标记完成（保留原文未自动改写）");
+    reviewCodes.push("text_status_conflict");
+    rawHints.push("正文仍含「运行中/排队中」字样但事项已标记完成（保留原文未自动改写）");
   }
+
+  const normalizedHint = normalizeReviewHint(rawHints);
 
   return {
     userChecked,
@@ -570,7 +651,8 @@ export function reconcileLineStatus(params: {
     ...(artifactStatus ? { artifactStatus } : {}),
     succeededJobCount,
     statusConflict,
-    ...(hints.length > 0 ? { reviewHint: hints.join("；") } : {}),
+    ...(reviewCodes.length > 0 ? { reviewCodes } : {}),
+    ...(normalizedHint ? { reviewHint: normalizedHint } : {}),
     ...(latestRun && !hidden
       ? {
           durationKnown: latestRun.durationKnown,

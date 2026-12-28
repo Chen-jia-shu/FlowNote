@@ -6,6 +6,7 @@ import { z } from "zod";
 import { lockedStore } from "./dataLock.js";
 import {
   presentProject,
+  stripReviewPrefix,
   FlowNoteStore,
   formatYMD,
   type ProjectDayFootprintSummary,
@@ -15,7 +16,7 @@ import {
 const store = lockedStore(new FlowNoteStore());
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.10.0";
+const MCP_VERSION = "2.10.1";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -95,7 +96,7 @@ function formatProjectFootprintsBlock(footprints?: ProjectDayFootprintSummary[])
         : item.ts;
       const idSuffix = item.lineId ? ` <!-- ref:project:${fp.projectId}#${item.lineId} -->` : "";
       lines.push(`  - ${stateTag} ${item.label} (${tsMeta})${idSuffix}`);
-      if (item.reviewHint) lines.push(`    - 待核 · ${item.reviewHint}`);
+      if (item.reviewHint) lines.push(`    - 待核 · ${stripReviewPrefix(item.reviewHint)}`);
       if (item.runs && item.runs.length > 0) {
         const statusZh: Record<string, string> = {
           queued: "排队中",
@@ -259,17 +260,23 @@ server.tool(
           kind: c.kind,
           id: c.id,
           title: c.title,
-          ...(c.kind === "project"
-            ? {
-                archived: Boolean(c.archived),
-                ...(c.datedFootprintDates && c.datedFootprintDates.length > 0
-                  ? { datedFootprintDates: c.datedFootprintDates }
-                  : {}),
-                ...(c.editedLines && c.editedLines.length > 0
-                  ? { editedLines: c.editedLines }
-                  : {})
-              }
-            : {}),
+            ...(c.kind === "project"
+              ? {
+                  archived: Boolean(c.archived),
+                  ...(c.datedFootprintDates && c.datedFootprintDates.length > 0
+                    ? { datedFootprintDates: c.datedFootprintDates }
+                    : {}),
+                  ...(c.editedLines && c.editedLines.length > 0
+                    ? { editedLines: c.editedLines }
+                    : {}),
+                  ...(c.changedCards && c.changedCards.length > 0
+                    ? { changedCards: c.changedCards }
+                    : {}),
+                  ...(c.boardLayoutChanged ? { boardLayoutChanged: true } : {}),
+                  ...(c.boardLayoutOnly ? { boardLayoutOnly: true } : {}),
+                  ...(c.boardWarning ? { boardWarning: c.boardWarning } : {})
+                }
+              : {}),
           changeReason: c.changeReason,
           lastModified: c.lastModified,
           ...(c.detectedAt ? { detectedAt: c.detectedAt } : {}),
@@ -377,8 +384,12 @@ server.tool(
           c.datedFootprintDates && c.datedFootprintDates.length > 0
             ? ` · 涉及日期=${c.datedFootprintDates.join(",")}`
             : "";
+        const presentedBody = presentProject(c.content || "", {
+          projectId: c.id,
+          linkResolver: store.createBoardLinkResolver()
+        }).trim();
         sections.push(
-          `## [长任务] ${archTag} ${c.title || c.id} (${c.id}，更新于 ${c.lastModified} · ${metaSuffix}${datesHint})\n${(c.content || "").trim()}`
+          `## [长任务] ${archTag} ${c.title || c.id} (${c.id}，更新于 ${c.lastModified} · ${metaSuffix}${datesHint})\n${presentedBody}`
         );
       }
     }
@@ -1102,10 +1113,13 @@ server.tool(
   },
   async ({ project_id_or_title }) => {
     const proj = store.getProject(project_id_or_title);
+    const presented = store.presentProjectContent(proj.id, proj.content);
     const runsInfo = store.getProjectTaskRuns(proj.id);
-    const linesWithRuns = runsInfo.lines.filter((r) => r.attempts.length > 0);
+    const linesWithRuns = runsInfo.lines.filter(
+      (r) => r.submissionCount > 0 || r.statusConflict || r.deduplicatedRuns.length > 0
+    );
     if (linesWithRuns.length === 0) {
-      return { content: [{ type: "text", text: presentProject(proj.content) }] };
+      return { content: [{ type: "text", text: presented }] };
     }
     const runsBlock = [
       "",
@@ -1113,7 +1127,7 @@ server.tool(
       "## 作业运行历史（结构化回执）",
       `登记 ${runsInfo.summary.totalSubmissions} · 成功回执 ${runsInfo.summary.succeededJobCount} · 产物验收 ${runsInfo.summary.jobSummary.verified} · 待核 ${runsInfo.summary.needsReviewCount}`,
       ...linesWithRuns.flatMap((rec) => [
-        ...(rec.reviewHint ? [`- 待核 ${rec.lineId} · ${rec.reviewHint}`] : []),
+        ...(rec.reviewHint ? [`- 待核 ${rec.lineId} · ${stripReviewPrefix(rec.reviewHint)}`] : []),
         `- 行 \`${rec.lineId}\`（当前运行: \`${rec.currentAttemptId || "无"}\`，共 ${rec.attempts.length} 次）：`,
         ...rec.attempts.map(
           (a) =>
@@ -1126,7 +1140,7 @@ server.tool(
       ])
     ].join("\n");
     return {
-      content: [{ type: "text", text: `${presentProject(proj.content).trimEnd()}\n${runsBlock}\n` }]
+      content: [{ type: "text", text: `${presented.trimEnd()}\n${runsBlock}\n` }]
     };
   }
 );

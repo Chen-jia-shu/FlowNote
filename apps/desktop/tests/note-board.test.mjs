@@ -69,3 +69,21 @@ test("defer automatic preview on highly fragmented manuscripts, not by character
  assert.equal(preferSourceOnOpen("段落\n\n".repeat(9800)),true);
  assert.equal(preferSourceOnOpen(("字".repeat(100)+"\n\n").repeat(800)),false);
 });
+
+test("v2.10.1: desktop outlineJobId ignores Slurm --dependency and unit-suffixed numbers while keeping explicit receipts and bare compute IDs",async()=>{
+ const {outlineJobId,excludedNumber}=await server.ssrLoadModule('/src/taskStatusUtils.ts');
+ const parent={id:"p0",html:"QE 计算",type:"todo",indent:0};
+ const dep={id:"c1",html:"#SBATCH --dependency=afterok:109851",type:"todo",indent:1};
+ const dim={id:"c2",html:"BSE03 46656 维",type:"todo",indent:1};
+ const iter={id:"c3",html:"QE 100000 次",type:"todo",indent:1};
+ const mixed={id:"c4",html:"sbatch --dependency=afterok:109851 run.sh -> Submitted batch job 110500",type:"todo",indent:1};
+ const bare={id:"c5",html:"110407",type:"todo",indent:1};
+ const lines=[parent,dep,dim,iter,mixed,bare];
+ assert.equal(outlineJobId(lines,dep),undefined);
+ assert.equal(excludedNumber(dep.html,"109851"),true);
+ assert.equal(outlineJobId(lines,dim),undefined);
+ assert.equal(outlineJobId(lines,iter),undefined);
+ assert.equal(outlineJobId(lines,mixed),"110500");
+ assert.equal(outlineJobId(lines,bare),"110407");
+});
+
