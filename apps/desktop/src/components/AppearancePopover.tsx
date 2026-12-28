@@ -15,6 +15,8 @@ import {
   THEME_CATEGORIES,
   THEME_PRESETS,
   buildEffectiveFontFamily,
+  LATIN_FONT_OPTIONS,
+  resolveLatinFontId,
   getCuratedThemeTokens,
   resolveCuratedTheme
 } from "../themes";
@@ -118,7 +120,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.11.1");
+  const [appVersion, setAppVersion] = useState<string>("2.11.2");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -765,13 +767,13 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 onClick={() => toggleFold("font")}
                 className="ap-row ap-row-btn"
               >
-                <span>字体</span>
+                <span>全局字体</span>
                 <span className="inline-flex items-center gap-1.5">
                   <span
                     className="text-[0.71875rem] font-medium truncate max-w-[120px]"
                     style={{
                       fontFamily: currentFont
-                        ? buildEffectiveFontFamily(currentFont, settings.latinTimesNewRoman)
+                        ? buildEffectiveFontFamily(currentFont, settings.latinTimesNewRoman, settings.latinFontId)
                         : undefined
                     }}
                   >
@@ -795,24 +797,28 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       >
                         <div
                           className="text-[0.8125rem] leading-snug truncate"
-                          style={{ fontFamily: buildEffectiveFontFamily(f, settings.latinTimesNewRoman) }}
+                          style={{ fontFamily: buildEffectiveFontFamily(f, settings.latinTimesNewRoman, settings.latinFontId) }}
                         >
                           {f.label}
                         </div>
                       </button>
                     ))}
                   </div>
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="flex flex-col">
-                      <span className="text-[0.6875rem]">英文与数字使用新罗马字体</span>
-                      <span className="text-[0.59375rem] ap-muted" style={{ fontFamily: '"Times New Roman", serif' }}>
-                        Times New Roman · 2026.12.08
-                      </span>
+                  <label className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
+                    <span className="flex flex-col min-w-0">
+                      <span className="text-[0.6875rem]">英文与数字字体（全局）</span>
+                      <span className="text-[0.59375rem] ap-muted">FlowNote · 2026.12.28 · 字体预览</span>
                     </span>
-                    {renderSwitch(settings.latinTimesNewRoman, () =>
-                      onUpdate({ latinTimesNewRoman: !settings.latinTimesNewRoman })
-                    )}
-                  </div>
+                    <select aria-label="英文与数字字体"
+                      className="min-w-0 max-w-full px-1.5 py-1 border rounded-md bg-transparent"
+                      value={resolveLatinFontId(settings.latinTimesNewRoman, settings.latinFontId)}
+                      onChange={(e) => {
+                        const selected = LATIN_FONT_OPTIONS.find((f) => f.id === e.target.value);
+                        if (selected) onUpdate({ latinFontId: selected.id, latinTimesNewRoman: selected.id === "times" });
+                      }}>
+                      {LATIN_FONT_OPTIONS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+                    </select>
+                  </label>
                 </div>
               )}
             </div>
@@ -1362,7 +1368,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   >
                     <span className="shrink-0">笔记时间戳格式</span>
                     <span className="inline-flex items-center gap-1.5 text-[0.65625rem] ap-muted min-w-0 ml-2">
-                      <span className="truncate max-w-[10.5rem] font-mono tabular-nums">
+                      <span className="truncate max-w-[10.5rem] font-ui tabular-nums">
                         {tsPreview}
                       </span>
                       <span className="text-[0.625rem] shrink-0">
@@ -1378,7 +1384,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       {/* Live inserted Markdown preview */}
                       <div
                         data-notes-ts-preview="true"
-                        className="px-2 py-1.5 rounded-lg text-[0.65625rem] font-mono tabular-nums break-all"
+                        className="px-2 py-1.5 rounded-lg text-[0.65625rem] font-ui tabular-nums break-all"
                         style={{
                           backgroundColor: bgIsLight
                             ? "rgba(0,0,0,0.038)"

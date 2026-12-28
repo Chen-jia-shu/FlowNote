@@ -673,7 +673,7 @@ export const InspirationPoolPanel: React.FC<InspirationPoolPanelProps> = ({
               );
             })}
             {draftRemind && (
-              <span className="font-mono-code opacity-65 text-[0.6rem]">{draftRemind.slice(5)}</span>
+              <span className="font-ui opacity-65 text-[0.6rem]">{draftRemind.slice(5)}</span>
             )}
           </div>
           <button
@@ -867,7 +867,7 @@ export const InspirationPoolPanel: React.FC<InspirationPoolPanelProps> = ({
 
                     {/* Status & Metadata Badges */}
                     <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[0.625rem]">
-                      <span className="opacity-45 font-mono-code">{it.createdAt.slice(5, 16)}</span>
+                      <span className="opacity-45 font-ui">{it.createdAt.slice(5, 16)}</span>
                       {it.remindAt && it.status !== "done" && it.status !== "linked" && (
                         <span
                           className="px-1.5 py-[1px] rounded-full font-medium"
@@ -1182,7 +1182,7 @@ export const InspirationPoolPanel: React.FC<InspirationPoolPanelProps> = ({
                     type="datetime-local"
                     value={customRemindInput}
                     onChange={(e) => setCustomRemindInput(e.target.value)}
-                    className="flex-1 px-2 py-1 rounded-lg border bg-transparent text-[0.71875rem] font-mono-code outline-none"
+                    className="flex-1 px-2 py-1 rounded-lg border bg-transparent text-[0.71875rem] font-ui outline-none"
                     style={{ borderColor: borderCol }}
                   />
                   <button

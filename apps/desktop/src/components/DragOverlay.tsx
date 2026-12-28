@@ -87,7 +87,7 @@ export const ProjectItemTimeTag: React.FC<ProjectItemTimeTagProps> = ({
         color,
         backgroundColor: bg,
         border: `1px solid ${border}`,
-        fontFamily: UNIFIED_BADGE_FONT,
+        fontFamily: "var(--fn-font-ui, inherit)",
         fontSize: "0.625rem",
         lineHeight: 1,
         fontVariantNumeric: "tabular-nums"
@@ -142,7 +142,7 @@ export const NotionDragOverlay: React.FC<NotionDragOverlayProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 pointer-events-none select-none" style={{ fontFamily: UNIFIED_BADGE_FONT }}>
+    <div className="fixed inset-0 z-50 pointer-events-none select-none" style={{ fontFamily: "var(--fn-font-ui, inherit)" }}>
       {/* 1. L-Shaped Parent-Child Branch Connector + Level Ruler + In-Place Ghost Drop Slot */}
       {placement && placement.kind === "lines" && (() => {
         const slotCenterY = Math.round(placement.indicatorTop);

@@ -466,3 +466,48 @@ test("11. repeated autosaves on the same unresolved conflict reuse ONE conflict 
   assert.match([...h.conflictFiles.values()][0].attempted, /同一草稿继续输入/);
   assert.equal(h.notices.at(-1).count, 7);
 });
+
+test("v2.11.2 retry uses the failed snapshot even after the watcher adopts the winning disk", async () => {
+  const date = "2026-12-29";
+  const initial = "- [ ] original <!-- id:aa1 -->\n";
+  const other = "- [ ] other <!-- id:aa1 -->\n";
+  const h = createDailyHarness({ [date]: initial });
+  h.tx.setPersistenceRoot("mock-root");
+  await h.api.loadAllDayData();
+  const base = h.api.captureDayBaseline(date);
+  h.disk.set(date, other);
+  await assert.rejects(h.api.saveDayNote(date, [todo("aa1", "mine")], "", base));
+  const conflict = h.notices.at(-1);
+  h.api.adoptDayBaseline(date, other);
+  await assert.rejects(h.api.retryDayConflict(conflict));
+  assert.equal(h.disk.get(date), other);
+  assert.equal(h.conflictFiles.size, 1);
+  assert.match(h.notices.at(-1).attempted, /mine/);
+  // Once the conflicting remote field is deliberately reverted, the original edit really writes.
+  h.disk.set(date, initial);
+  const saved = await h.api.retryDayConflict(conflict);
+  assert.match(h.disk.get(date), /mine/);
+  assert.equal(saved.lines[0].html, "mine");
+  h.tx.setPersistenceRoot("elsewhere");
+  await assert.rejects(h.api.retryDayConflict(conflict));
+});
+test("v2.11.2 moved relative date retains the absolute day after markdown round-trip, including edited time", async () => {
+  const dates = await server.ssrLoadModule("/src/dateParser.ts");
+  const utils = await server.ssrLoadModule("/src/utils.ts");
+  const from = "2026-12-28", to = "2026-12-29";
+  const orig = todo("meeting1", "明天中午12:40，会议");
+  const moved = { ...dates.freezeScheduleOnMove(orig, from), migratedFrom: "daily:" + from };
+  const raw = utils.serializeDayFile([moved], "");
+  assert.match(raw, /<!-- sched:2026-12-29:/);
+  const persisted = utils.parseDayFile(raw).lines[0];
+  assert.equal(persisted.html, orig.html);
+  assert.equal(dates.parseNoteLineSchedule(persisted, to).effectiveDate, to);
+  const events = dates.collectUpcomingEvents({[to]:[persisted]}, from, new Date(2026,11,28,9).getTime());
+  assert.equal(events[0].eventDate, to);
+  assert.equal(events[0].timeHHMM, "12:40");
+  assert.equal(dates.parseNoteLineSchedule({...persisted,html:"明天13:30，会议"}, to).effectiveDate,to);
+  assert.equal(dates.parseNoteLineSchedule({...persisted,html:"后天13:30，会议"}, to).effectiveDate,"2026-12-31");
+  assert.equal(dates.parseNoteLineSchedule({...persisted,scheduleRef:undefined},to).effectiveDate,to);
+  const next = dates.freezeScheduleOnMove(todo("year1","明天9:00"),"2026-12-31");
+  assert.equal(dates.parseNoteLineSchedule(next,"2027-01-01").effectiveDate,"2027-01-01");
+});

@@ -84,6 +84,7 @@ import {
   recordTaskMigration,
   resolveAssetUrl,
   saveDayNote,
+  retryDayConflict,
   saveFootprints,
   saveImageAsset,
   saveProject,
@@ -189,7 +190,9 @@ import {
   collectUpcomingEvents,
   formatMoveBadgeLabel,
   formatOriginValue,
-  parseLineSchedule,
+  parseNoteLineSchedule,
+  freezeScheduleOnMove,
+  freezeScheduleGroup,
   stripOriginTag,
   type UpcomingEvent
 } from "./dateParser";
@@ -709,13 +712,13 @@ export default function App() {
   );
 
   const effectiveFontFamily = useMemo(
-    () => buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman),
-    [activeFont, settings.latinTimesNewRoman]
+    () => buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman, settings.latinFontId),
+    [activeFont, settings.latinTimesNewRoman, settings.latinFontId]
   );
 
   const unifiedUiFontFamily = useMemo(
-    () => buildUnifiedUiFontFamily(activeFont, settings.latinTimesNewRoman),
-    [activeFont, settings.latinTimesNewRoman]
+    () => buildUnifiedUiFontFamily(activeFont, settings.latinTimesNewRoman, settings.latinFontId),
+    [activeFont, settings.latinTimesNewRoman, settings.latinFontId]
   );
 
   const effectiveUiScale = useMemo(
@@ -3351,7 +3354,7 @@ export default function App() {
       const group = sourceList.slice(itemIdx, subEnd);
       const groupIds = new Set(group.map((g) => g.id));
       const originVal = formatOriginValue(sourceYmd);
-      const movedLines: NoteLine[] = group.map((g, idx) => ({
+      const movedLines: NoteLine[] = freezeScheduleGroup(group, sourceYmd).map((g, idx) => ({
         ...g,
         migratedFrom: g.migratedFrom || `daily:${sourceYmd}`,
         origin: idx === 0 && g.type !== "image" ? g.origin || originVal : g.origin,
@@ -3670,7 +3673,7 @@ export default function App() {
     if (targetYmd === sourceYmd) return;
     const originVal = formatOriginValue(sourceYmd);
     const targetIndent = placement.kind === "lines" ? placement.targetIndent : 0;
-    const moved = shiftSliceToIndent(slice, targetIndent).map((l, i) =>
+    const moved = shiftSliceToIndent(freezeScheduleGroup(slice, sourceYmd), targetIndent).map((l, i) =>
       l.type !== "image"
         ? {
             ...l,
@@ -4099,7 +4102,7 @@ export default function App() {
     let hasDismissedSuggestedDate = false;
     for (const item of items) {
       if (item.line.type === "image") continue;
-      const parsed = parseLineSchedule(item.line.html, item.ymd);
+      const parsed = parseNoteLineSchedule(item.line, item.ymd);
       if (parsed.explicitDate && parsed.explicitDate !== item.ymd) {
         if (!suggestedDate) suggestedDate = parsed.explicitDate;
         if (item.line.moveDismissed) hasDismissedSuggestedDate = true;
@@ -4134,7 +4137,7 @@ export default function App() {
         }
         const needOrigin = srcYmd !== targetYmd && (line.indent ?? 0) === 0;
         return {
-          ...line,
+          ...(srcYmd === targetYmd ? line : freezeScheduleOnMove(line, srcYmd)),
           origin: needOrigin ? line.origin || formatOriginValue(srcYmd) : line.origin,
           migratedFrom,
           moveDismissed: srcYmd !== targetYmd ? undefined : line.moveDismissed
@@ -5089,7 +5092,7 @@ export default function App() {
       const treeInfo = rowInfoById.get(line.id);
       const markerLeftPx = getMarkerLeftPx(depth);
       const gripLeftPx = 0;
-      const parsed = !line.done ? parseLineSchedule(line.html, ymd) : null;
+      const parsed = !line.done ? parseNoteLineSchedule(line, ymd) : null;
       const canMoveDate = Boolean(parsed?.explicitDate && parsed.explicitDate !== ymd && !line.moveDismissed);
       const canPromote = stripHtml(line.html) !== "" && (depth === 0 || hasSubtasks);
       const hasRightBadges = Boolean(line.type === "todo" && (line.done || line.doing));
@@ -5865,7 +5868,7 @@ export default function App() {
             headerTier === "wide" ? "full" : headerTier === "standard" ? "compact-hm" : "hidden"
           }
           openRequestTick={geoOpenTick}
-          fontFamily={buildClockFontFamily(activeFont)}
+          fontFamily={buildClockFontFamily(activeFont, settings.latinTimesNewRoman, settings.latinFontId)}
           isCalligraphyFont={activeFont.category === "calligraphy"}
           refreshMinutes={settings.geoRefreshMinutes ?? 3}
           onChangeRefreshMinutes={(mins) => updateSettings({ geoRefreshMinutes: mins })}
@@ -6124,7 +6127,7 @@ export default function App() {
                     className="fn-search-result w-full text-left px-2 py-1 rounded-md icon-btn text-xs min-w-0"
                     title={h.label+"\n"+h.text}
                   >
-                    <div className="fn-search-location flex items-center gap-1.5 opacity-70 font-mono-code text-[0.6875rem] min-w-0">
+                    <div className="fn-search-location flex items-center gap-1.5 opacity-70 font-ui text-[0.6875rem] min-w-0">
                       <span className="truncate min-w-0 flex-1">{searchLocationParts(h).label}</span>
                       {searchLocationParts(h).hint && <span className="shrink-0 tabular-nums">{searchLocationParts(h).hint}</span>}
                     </div>
@@ -6236,7 +6239,7 @@ export default function App() {
                   </span>
                   <span
                     className="text-[0.75rem] font-semibold tabular-nums shrink-0"
-                    style={{ fontFamily: buildClockFontFamily(activeFont) }}
+                    style={{ fontFamily: buildClockFontFamily(activeFont, settings.latinTimesNewRoman, settings.latinFontId) }}
                   >
                     {formatCompactHM(new Date(clockTick))}
                   </span>
@@ -6543,7 +6546,7 @@ export default function App() {
               {/* Live width readout badge (updated directly via ref, zero React re-renders) */}
               <div
                 ref={sidebarWidthBadgeRef}
-                className="fn-sidebar-width-badge pointer-events-none absolute left-3 top-1/2 px-2 py-0.5 rounded-md text-[0.65rem] font-mono tabular-nums whitespace-nowrap shadow-md"
+                className="fn-sidebar-width-badge pointer-events-none absolute left-3 top-1/2 px-2 py-0.5 rounded-md text-[0.65rem] font-ui tabular-nums whitespace-nowrap shadow-md"
                 style={{
                   backgroundColor: tokens.popoverBg,
                   color: tokens.text,
@@ -8158,20 +8161,28 @@ export default function App() {
                 {conflictDiffOpen ? "收起差异" : "查看差异"}
               </button>
             )}
-            {persistenceNotice.kind === "daily" && persistenceNotice.id && (
+            {persistenceNotice.kind === "daily" && persistenceNotice.id && persistenceNotice.root && persistenceNotice.base !== undefined && persistenceNotice.attempted !== undefined && (
               <button
                 type="button"
                 className="px-1.5 py-0.5 rounded border border-amber-400 bg-white/70 hover:bg-white cursor-pointer"
                 onClick={() => {
                   const targetYmd = persistenceNotice.id!;
-                  void saveDayNote(
-                    targetYmd,
-                    notesRef.current[targetYmd] || [],
-                    dailyNotesRef.current[targetYmd],
-                    captureDayBaseline(targetYmd)
-                  )
-                    .then(() => {
-                      setPersistenceNotice(null);
+                  const notice = persistenceNotice;
+                  if (pendingDaySavesRef.current.has(targetYmd)) {
+                    setStatusText("当前还有待保存编辑，请稍候再重试");
+                    return;
+                  }
+                  const visibleLines = notesRef.current[targetYmd];
+                  const visibleNote = dailyNotesRef.current[targetYmd];
+                  void retryDayConflict({ kind: "daily", id: targetYmd, root: notice.root!, base: notice.base!, attempted: notice.attempted! })
+                    .then((committed) => {
+                      if (pendingDaySavesRef.current.has(targetYmd) || notesRef.current[targetYmd] !== visibleLines || dailyNotesRef.current[targetYmd] !== visibleNote) {
+                        setStatusText("冲突副本已重试提交，但仍有更新编辑，请等其保存后核对");
+                        return;
+                      }
+                      setNotes((prev) => ({ ...prev, [targetYmd]: committed.lines }));
+                      setDailyNotes((prev) => ({ ...prev, [targetYmd]: committed.dailyNote || "" }));
+                      setPersistenceNotice((current) => current === notice ? null : current);
                       setConflictDiffOpen(false);
                       setStatusText("已安全重试并保存 ✓");
                     })
@@ -8281,7 +8292,7 @@ export default function App() {
               if (!dispatchNotesFormatIfFocused("italic")) execInlineFormat("italic");
             }}
             title="斜体 (Ctrl+I)"
-            className="icon-btn w-7 h-7 italic font-serif text-xs"
+            className="icon-btn w-7 h-7 italic font-ui text-xs"
           >
             I
           </button>

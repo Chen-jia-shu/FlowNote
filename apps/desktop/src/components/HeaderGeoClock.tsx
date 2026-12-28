@@ -416,7 +416,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
           style={{
             backgroundColor: headerIsLight ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)",
             color: "inherit",
-            fontFamily: fontFamily || '"Times New Roman", Times, serif'
+            fontFamily: fontFamily || 'var(--fn-font-ui, inherit)'
           }}
         >
           {displayMode === "full" && showFullTime ? (
@@ -444,7 +444,7 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
                       </span>
                     )}
                     {showFullCoords && (
-                      <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>
+                      <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: fontFamily || 'var(--fn-font-ui, inherit)' }}>
                         {coordStr}
                       </span>
                     )}
@@ -452,12 +452,12 @@ export const HeaderGeoClock: React.FC<HeaderGeoClockProps> = ({
                   <span className="opacity-45">·</span>
                 </>
               )}
-              <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>
+              <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: fontFamily || 'var(--fn-font-ui, inherit)' }}>
                 {timeStr}
               </span>
             </>
           ) : (
-            <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: '"Times New Roman", Times, serif' }}>
+            <span className="font-semibold text-[0.78125rem]" style={{ fontFamily: fontFamily || 'var(--fn-font-ui, inherit)' }}>
               {compactHmStr}
             </span>
           )}

@@ -55,6 +55,8 @@ export interface NoteLine {
   migratedFrom?: string;
   /** True when user clicked × on the suggested "↪ 移至 MM.DD" badge so it stays hidden */
   moveDismissed?: boolean;
+  /** Absolute date frozen on a move, bound to the unchanged explicit date phrase. */
+  scheduleRef?: string;
   /** Free-form Markdown memo ("随记") attached to this outline item */
   memo?: string;
   /** Hidden memo creation timestamp "YYYY-MM-DD HH:mm" (always stored on disk for knowledge-base / MCP incremental indexing) */
@@ -192,6 +194,7 @@ export interface AppSettings {
   weekMode: WeekMode;
   fontId: string;
   latinTimesNewRoman: boolean;
+  latinFontId?: "times" | "matching" | "arial" | "cambria" | "georgia" | "segoe";
   fontSize: number;
   /** Wide / full-screen note editor font size in px (12–24, default 18) when noteFontAutoScale is enabled */
   fontSizeWide?: number;

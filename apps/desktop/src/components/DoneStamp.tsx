@@ -152,7 +152,7 @@ export const DoneStamp: React.FC<DoneStampProps> = ({
           border: `1px solid ${borderCol}`,
           borderRadius: isOval ? "999px" : "3px",
           boxShadow: `inset 0 0 0 1.5px transparent, inset 0 0 0 2px ${innerLine}`,
-          fontFamily: SEAL_UNIFIED_FONT,
+          fontFamily: "var(--fn-font-ui, inherit)",
           fontSize: "10.5px",
           lineHeight: 1,
           fontVariantNumeric: "tabular-nums"
@@ -204,7 +204,7 @@ export const DoneStamp: React.FC<DoneStampProps> = ({
             fontSize="9.2"
             fontWeight="700"
             letterSpacing="2"
-            style={{ fontFamily: SEAL_UNIFIED_FONT }}
+            style={{ fontFamily: "var(--fn-font-ui, inherit)" }}
           >
             已毕
           </text>
@@ -275,7 +275,7 @@ export const DoneStamp: React.FC<DoneStampProps> = ({
           fontSize="9.2"
           fontWeight="700"
           letterSpacing="1.8"
-          style={{ fontFamily: SEAL_UNIFIED_FONT }}
+          style={{ fontFamily: "var(--fn-font-ui, inherit)" }}
         >
           已完成
         </text>
@@ -319,7 +319,7 @@ export const DoneTimeStamp: React.FC<DoneTimeStampProps> = ({
           color,
           backgroundColor: softBg,
           border: `1px dashed ${borderCol}`,
-          fontFamily: POSTMARK_UNIFIED_FONT,
+          fontFamily: "var(--fn-font-ui, inherit)",
           fontSize: "10.5px",
           lineHeight: 1,
           fontVariantNumeric: "tabular-nums"
@@ -348,7 +348,7 @@ export const DoneTimeStamp: React.FC<DoneTimeStampProps> = ({
         backgroundColor: softBg,
         border: `1px solid ${borderCol}`,
         boxShadow: `inset 0 0 0 1.5px transparent, inset 0 0 0 2px ${innerLine}`,
-        fontFamily: SEAL_UNIFIED_FONT,
+        fontFamily: "var(--fn-font-ui, inherit)",
         fontSize: "10.5px",
         lineHeight: 1,
         fontVariantNumeric: "tabular-nums"

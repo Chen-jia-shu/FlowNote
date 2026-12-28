@@ -15,17 +15,24 @@ const server = await createServer({
 });
 after(() => server.close());
 
-test("v2.11.0 dual-font division: UI chrome uses crisp sans-serif while content keeps user calligraphy/serif font", async () => {
+test("v2.11.2 shared configurable Chinese and Latin fonts across chrome/content", async () => {
   const themes = await server.ssrLoadModule("/src/themes.ts");
   const kai = themes.BUILTIN_FONTS.find((f) => f.id === "std-kai") || themes.BUILTIN_FONTS[0];
   const uiStack = themes.buildUnifiedUiFontFamily(kai, true);
   const contentStack = themes.buildEffectiveFontFamily(kai, true);
 
-  assert.equal(uiStack, themes.UI_CHROME_FONT_FAMILY);
-  assert.match(uiStack, /sans-serif/);
-  assert.doesNotMatch(uiStack, /KaiTi|STKaiti/);
+  assert.equal(uiStack, contentStack);
   assert.match(contentStack, /Times New Roman/);
-  assert.ok(contentStack !== uiStack, "content stack must stay distinct from UI chrome stack");
+  assert.match(contentStack, /KaiTi/);
+  const fang = themes.BUILTIN_FONTS.find((f) => f.id === "std-fangsong");
+  for (const font of [kai, fang]) for (const latin of ["times", "matching", "arial", "cambria"]) {
+    const ui = themes.buildUnifiedUiFontFamily(font, true, latin);
+    assert.equal(ui, themes.buildEffectiveFontFamily(font, true, latin));
+    assert.equal(ui, themes.buildClockFontFamily(font, true, latin));
+    if (latin === "arial") assert.ok(ui.startsWith("Arial"));
+  }
+  assert.equal(themes.resolveLatinFontId(false), "matching");
+  assert.equal(themes.resolveLatinFontId(true), "times");
 
   const indexCss = fs.readFileSync(path.join(desktopRoot, "src/index.css"), "utf8");
   assert.match(indexCss, /--fn-font-chrome:/);

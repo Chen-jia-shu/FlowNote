@@ -1,4 +1,4 @@
-import { attachRef, baseOf, BaseRef, clean, merge3, mergeDerivedFootprints, MergeConflict } from "./concurrentMerge";
+import { attachRef, baseOf, BaseRef, clean, merge3, mergeDerivedFootprints, MergeConflict, currentRoot } from "./concurrentMerge";
 import {
   baseline,
   rememberBaseline,
@@ -59,6 +59,14 @@ function mergeProject(id:string,base:string|null,local:string,remote:string|null
   };
   const merged=merge3(parse(base),parse(local),parse(remote));
   return projectToMarkdown(merged);
+}
+/** Retry the original failed document with its original base, never a current preview. */
+export async function retryDayConflict(detail: Pick<PersistenceConflictDetail, "kind" | "root" | "id" | "base" | "attempted">): Promise<ReturnType<typeof parseDayFile>> {
+  if (detail.kind !== "daily" || !detail.id || !detail.root || currentRoot() !== detail.root) throw new Error("Conflict belongs to another data directory");
+  const raw = await persistGuarded("daily", detail.id, "save_day_note", { date: detail.id },
+    detail.attempted, { key: "daily:" + detail.id, raw: detail.base, root: detail.root }, mergeDay, { emptyAsNull: true });
+  rememberBaseline("daily", detail.id, normalizeMarkdownRaw(raw, true));
+  return parseDayFile(raw || "");
 }
 export const captureDayBaseline=(id:string)=>baseline("daily",id);
 export const adoptDayBaseline=(id:string,raw:string|null)=>rememberBaseline("daily",id,normalizeMarkdownRaw(raw,true));
@@ -909,7 +917,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.11.1";
+  return "2.11.2";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -924,7 +932,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.11.1");
+  const current = await getAppVersion().catch(() => "2.11.2");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");

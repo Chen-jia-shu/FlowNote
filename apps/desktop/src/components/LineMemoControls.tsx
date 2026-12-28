@@ -814,7 +814,7 @@ export const LineMemoCard: React.FC<LineMemoCardProps> = ({
               logs.map((lg) => (
                 <div key={lg.id} className="group/mlog flex items-start gap-1.5 text-[0.71875rem] leading-relaxed py-0.5">
                   <span
-                    className="text-[0.625rem] font-mono tabular-nums px-1.5 py-0.5 rounded shrink-0 mt-0.5"
+                    className="text-[0.625rem] font-ui tabular-nums px-1.5 py-0.5 rounded shrink-0 mt-0.5"
                     style={{ backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.13 : 0.22) }}
                   >
                     {formatShortMemoStamp(lg.ts)}
@@ -1318,7 +1318,7 @@ export const LineMemoFocusModal: React.FC<LineMemoFocusModalProps> = ({
                       key={lg.id}
                       type="button"
                       onClick={() => setSelectedLogId(lg.id)}
-                      className="px-2 py-0.5 rounded-md border font-mono cursor-pointer transition-colors"
+                      className="px-2 py-0.5 rounded-md border font-ui cursor-pointer transition-colors"
                       style={{
                         borderColor: lg.id === activeLog?.id ? accentColor : "rgba(128,128,128,0.28)",
                         backgroundColor:

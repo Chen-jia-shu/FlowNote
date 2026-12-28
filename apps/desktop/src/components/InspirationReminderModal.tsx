@@ -66,7 +66,7 @@ export const InspirationReminderModal: React.FC<InspirationReminderModalProps> =
         <div className="flex items-center gap-1.5 text-[0.71875rem] font-semibold">
           <span className="w-2 h-2 rounded-full" style={{ backgroundColor: badgeColor }} />
           <span>{heading}</span>
-          <span className="opacity-55 font-mono-code">({list.length})</span>
+          <span className="opacity-55 font-ui">({list.length})</span>
         </div>
         <div className="space-y-1.5">
           {list.map((it) => (
@@ -219,7 +219,7 @@ export const InspirationReminderModal: React.FC<InspirationReminderModalProps> =
                 onChange={(e) =>
                   onChangeReminderConfig({ inspirationReminderTime: e.target.value || "09:30" })
                 }
-                className="px-1.5 py-0.5 rounded border bg-transparent font-mono-code text-[0.65625rem] outline-none"
+                className="px-1.5 py-0.5 rounded border bg-transparent font-ui text-[0.65625rem] outline-none"
                 style={{ borderColor: borderCol }}
               />
             )}

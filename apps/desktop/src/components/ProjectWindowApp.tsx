@@ -651,12 +651,12 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
     [allFonts, settings.fontId]
   );
   const effectiveFontFamily = useMemo(
-    () => buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman),
-    [activeFont, settings.latinTimesNewRoman]
+    () => buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman, settings.latinFontId),
+    [activeFont, settings.latinTimesNewRoman, settings.latinFontId]
   );
   const unifiedUiFontFamily = useMemo(
-    () => buildUnifiedUiFontFamily(activeFont, settings.latinTimesNewRoman),
-    [activeFont, settings.latinTimesNewRoman]
+    () => buildUnifiedUiFontFamily(activeFont, settings.latinTimesNewRoman, settings.latinFontId),
+    [activeFont, settings.latinTimesNewRoman, settings.latinFontId]
   );
 
   const [windowWidth, setWindowWidth] = useState(() =>

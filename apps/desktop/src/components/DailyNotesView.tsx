@@ -696,7 +696,7 @@ export const DailyNotesView: React.FC<DailyNotesViewProps> = ({
                       >
                         <div className="flex items-center justify-between px-1 text-[0.625rem] opacity-65">
                           <span>选择 AI 提炼方式</span>
-                          <span className="font-mono-code truncate max-w-[115px]">
+                          <span className="font-ui truncate max-w-[115px]">
                             {isAiApiReady(settings.aiApi)
                               ? settings.aiApi?.model || "已连接"
                               : "未配置"}

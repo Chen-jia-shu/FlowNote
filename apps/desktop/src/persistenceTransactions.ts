@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { BaseRef, MergeConflict, currentRoot, setCurrentRoot } from "./concurrentMerge";
 
 export type PersistenceConflictDetail = {
+  root: string;
   kind: string;
   id: string;
   message: string;
@@ -200,6 +201,7 @@ export async function persistGuarded(
           : "无法建立恢复副本，请保持此窗口打开并复制未保存内容。");
       if (typeof window !== "undefined") {
         const detail: PersistenceConflictDetail = {
+          root: expectedRoot,
           kind,
           id,
           message: msg,

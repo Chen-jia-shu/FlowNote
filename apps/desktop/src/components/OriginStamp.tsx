@@ -69,7 +69,7 @@ export const OriginStamp: React.FC<OriginStampProps> = ({
         color: ink,
         backgroundColor: softBg,
         border: `1px dashed ${borderCol}`,
-        fontFamily: POSTMARK_UNIFIED_FONT,
+        fontFamily: "var(--fn-font-ui, inherit)",
         fontSize: "10.5px",
         lineHeight: 1,
         fontVariantNumeric: "tabular-nums"

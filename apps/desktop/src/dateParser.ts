@@ -214,6 +214,7 @@ export function formatOriginValue(sourceYmd: string, now: Date = new Date()): st
 function buildReadableSummary(text: string): string {
   const cleaned = stripOriginTag(text)
     .replace(/^现将于\s*/, "")
+    .replace(/大后天|后天|明天|明日/g, "")
     .replace(/(20\d{2}[.\-/年])?\d{1,2}[.\-/月]\d{1,2}[日号]?/g, "")
     .replace(/[（(]?(本|这|下)?(周|星期)[一二三四五六日天][）)]?/g, "")
     .replace(/(上午|早上|中午|下午|晚上|晚间)?\s*\d{1,2}\s*[:：]\s*\d{2}/g, "")
@@ -223,14 +224,14 @@ function buildReadableSummary(text: string): string {
   return display.length > 26 ? display.slice(0, 26) + "…" : display;
 }
 
-export function parseLineSchedule(html: string, sourceYmd: string): ParsedSchedule {
+export function parseLineSchedule(html: string, sourceYmd: string, override?: string): ParsedSchedule {
   const rawText = stripHtml(html);
   const text = stripOriginTag(rawText);
   if (!text) {
     return { explicitDate: null, effectiveDate: null, timeHHMM: null, timestampMs: null, summary: "" };
   }
 
-  const explicitDate = parseExplicitDate(text, sourceYmd);
+  const explicitDate = override || parseExplicitDate(text, sourceYmd);
   const timeHHMM = parseClockTime(text);
   const effectiveDate = explicitDate || (timeHHMM ? sourceYmd : null);
 
@@ -249,6 +250,56 @@ export function parseLineSchedule(html: string, sourceYmd: string): ParsedSchedu
     timestampMs,
     summary: buildReadableSummary(text)
   };
+}
+
+/** Extract the same explicit-date token that the parser resolves, in priority order. */
+function explicitDatePhrase(text: string, reference: string): string | null {
+  const patterns = [
+    /(20\d{2})[.\-/年](\d{1,2})[.\-/月](\d{1,2})[日号]?/,
+    /(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/,
+    /(?<![\dA-Za-z._/\\-])(\d{1,2})[./](\d{1,2})(?![.\d:/\\A-Za-z_-])/,
+    /大后天/, /后天/, /明天|明日/,
+    /(下周|下星期|本周|这周|周|星期)[一二三四五六日天]/
+  ];
+  for (const pattern of patterns) {
+    const m = text.match(pattern);
+    if (m && parseExplicitDate(m[0], reference)) return m[0].replace(/\s+/g, "");
+  }
+  return null;
+}
+export function parseNoteLineSchedule(line: NoteLine, sourceYmd: string): ParsedSchedule {
+  const text = stripOriginTag(stripHtml(line.html));
+  const phrase = explicitDatePhrase(text, sourceYmd);
+  const token = phrase ? encodeURIComponent(phrase) : "";
+  const ref = line.scheduleRef?.match(/^(\d{4}-\d{2}-\d{2}):(.+)$/);
+  let frozen: string | undefined;
+  if (ref && token === ref[2]) frozen = ref[1];
+  // Compatibility: old already-moved records whose original reference resolves to their
+  // present day should not shift again. No rewrite of the authored text or old Markdown.
+  if (!ref && token && /^daily:\d{4}-\d{2}-\d{2}$/.test(line.migratedFrom || "")) {
+    const from = line.migratedFrom!.slice(6);
+    const prior = parseExplicitDate(text, from);
+    if (prior === sourceYmd) frozen = prior;
+  }
+  return parseLineSchedule(line.html, sourceYmd, frozen);
+}
+export function freezeScheduleOnMove(line: NoteLine, sourceYmd: string): NoteLine {
+  if (line.type === "image") return line;
+  const phrase = explicitDatePhrase(stripOriginTag(stripHtml(line.html)), sourceYmd);
+  const parsed = parseNoteLineSchedule(line, sourceYmd);
+  return { ...line, scheduleRef: phrase && parsed.explicitDate ? parsed.explicitDate + ":" + encodeURIComponent(phrase) : undefined };
+}
+export function freezeScheduleGroup(lines: NoteLine[], sourceYmd: string): NoteLine[] {
+  const ancestors: Array<{ indent: number; date: string }> = [];
+  return lines.map((line) => {
+    if (line.type === "image") return line;
+    const indent = line.indent || 0;
+    while (ancestors.length && ancestors[ancestors.length - 1].indent >= indent) ancestors.pop();
+    const base = ancestors.length ? ancestors[ancestors.length - 1].date : sourceYmd;
+    const fixed = freezeScheduleOnMove(line, base);
+    ancestors.push({ indent, date: parseNoteLineSchedule(fixed, base).explicitDate || base });
+    return fixed;
+  });
 }
 
 export function formatMoveBadgeLabel(targetYmd: string): string {
@@ -283,7 +334,7 @@ export function collectUpcomingEvents(
         ancestorDates.pop();
       }
       const baseDate = ancestorDates.length > 0 ? ancestorDates[ancestorDates.length - 1].date : sourceDate;
-      const parsed = parseLineSchedule(line.html, baseDate);
+      const parsed = parseNoteLineSchedule(line, baseDate);
       ancestorDates.push({ indent: curIndent, date: parsed.explicitDate || baseDate });
       if (line.done) continue;
       if (parsed.effectiveDate && parsed.timeHHMM && parsed.timestampMs !== null) {

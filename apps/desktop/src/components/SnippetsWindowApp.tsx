@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import type { AppSettings } from "../types";
 import {
   DEFAULT_SETTINGS,
+  loadUserCustomFonts,
+  listenDataDirChanged,
   closeSnippetsWindow,
   listenExternalSettingsFileChange,
   listenMaximizeChanged,
@@ -20,6 +22,14 @@ import { SnippetClipboardPanel } from "./SnippetClipboardPanel";
 
 export const SnippetsWindowApp: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [customFonts, setCustomFonts] = useState<Awaited<ReturnType<typeof loadUserCustomFonts>>>([]);
+  useEffect(() => {
+    let off: (() => void) | null = null;
+    const reload = () => { void loadUserCustomFonts().then(setCustomFonts).catch(() => {}); };
+    reload();
+    listenDataDirChanged(reload).then((fn) => { off = fn; });
+    return () => { off?.(); };
+  }, []);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 400
   );
@@ -81,18 +91,18 @@ export const SnippetsWindowApp: React.FC = () => {
       viewportWidth
     );
     const activeFont =
-      BUILTIN_FONTS.find((f) => f.id === settings.fontId) || BUILTIN_FONTS[0];
+      [...BUILTIN_FONTS, ...customFonts].find((f) => f.id === settings.fontId) || BUILTIN_FONTS[0];
     const root = document.documentElement;
     root.style.setProperty("--fn-ui-scale", String(uiScale));
     root.style.setProperty(
       "--fn-font-ui",
-      buildUnifiedUiFontFamily(activeFont, settings.latinTimesNewRoman)
+      buildUnifiedUiFontFamily(activeFont, settings.latinTimesNewRoman, settings.latinFontId)
     );
     root.style.setProperty(
       "--fn-font-content",
-      buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman)
+      buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman, settings.latinFontId)
     );
-  }, [settings, viewportWidth]);
+  }, [settings, viewportWidth, customFonts]);
 
   const accentColor = settings.headerColor || "#b06236";
   const bgIsLight = isLightColor(settings.bgColor || "#fcfaf5");

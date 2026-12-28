@@ -1607,7 +1607,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                 title={btn.title}
                 className={`px-1.5 py-0.5 rounded hover:bg-current/10 opacity-75 hover:opacity-100 cursor-pointer ${
                   btn.bold ? "font-bold" : ""
-                } ${btn.italic ? "italic font-serif" : ""}`}
+                } ${btn.italic ? "italic font-ui" : ""}`}
               >
                 {btn.label}
               </button>
@@ -1732,7 +1732,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                 {mode === "split" && hoveredRange && (
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute right-2 top-1.5 z-20 px-1.5 py-0.5 rounded text-[0.5625rem] font-mono font-ui shadow-sm"
+                    className="pointer-events-none absolute right-2 top-1.5 z-20 px-1.5 py-0.5 rounded text-[0.5625rem] font-ui font-ui shadow-sm"
                     style={{
                       backgroundColor: hexToRgba(accentColor, bgIsLight ? 0.16 : 0.28),
                       color: bgIsLight ? accentColor : "#fff"

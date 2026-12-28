@@ -98,7 +98,7 @@ export function normalizeLineIndents(lines: NoteLine[]): NoteLine[] {
 }
 
 const TRAILING_META_COMMENT_RE =
-  /\s*<!--\s*(?:(origin|created|updated|doing|done):(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)|(id):([A-Za-z0-9_-]{2,64})|(from):([A-Za-z0-9_.:-]{2,80})|(nomove)|(num):(arabic|chinese|circled|paren|roman|alpha)|(status):(not_started|queued|running|succeeded|failed|canceled))\s*-->\s*$/;
+  /\s*<!--\s*(?:(origin|created|updated|doing|done):(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)|(id):([A-Za-z0-9_-]{2,64})|(from):([A-Za-z0-9_.:-]{2,80})|(nomove)|(num):(arabic|chinese|circled|paren|roman|alpha)|(status):(not_started|queued|running|succeeded|failed|canceled)|(sched):(\d{4}-\d{2}-\d{2}:[A-Za-z0-9%._!~*'()\-]+))\s*-->\s*$/;
 
 const MEMO_META_LINE_RE = /^<!--\s*memo:([^>]+?)\s*-->$/;
 const MEMO_LOG_META_LINE_RE = /^<!--\s*memo-log:([^>]+?)\s*-->$/;
@@ -164,7 +164,9 @@ export function linesToMarkdown(
           ? ` <!-- num:${l.numberStyle} -->`
           : "";
       const noMoveMeta = l.moveDismissed ? " <!-- nomove -->" : "";
-      tailMeta = `${idMeta}${fromMeta}${originMeta}${createdMeta}${updatedMeta}${doingMeta}${doneMeta}${statusMeta}${numMeta}${noMoveMeta}`;
+      const scheduleMeta = l.scheduleRef && /^\d{4}-\d{2}-\d{2}:[A-Za-z0-9%._!~*'()\-]+$/.test(l.scheduleRef)
+        ? " <!-- sched:" + l.scheduleRef + " -->" : "";
+      tailMeta = `${idMeta}${fromMeta}${originMeta}${createdMeta}${updatedMeta}${doingMeta}${doneMeta}${statusMeta}${numMeta}${noMoveMeta}${scheduleMeta}`;
     }
 
     let mainLine: string;
@@ -342,10 +344,13 @@ export function markdownToLines(md: string): NoteLine[] {
     let parsedNumStyle: NumberStyle | undefined;
     let parsedStatus: TaskStatusKey | undefined;
     let moveDismissed = false;
+    let scheduleRef: string | undefined;
     while (true) {
       const metaMatch = trimmed.match(TRAILING_META_COMMENT_RE);
       if (!metaMatch) break;
-      if (metaMatch[7] === "nomove") {
+      if (metaMatch[12] === "sched" && metaMatch[13]) {
+        if (!scheduleRef) scheduleRef = metaMatch[13];
+      } else if (metaMatch[7] === "nomove") {
         moveDismissed = true;
       } else if (metaMatch[8] === "num" && metaMatch[9]) {
         if (!parsedNumStyle) parsedNumStyle = metaMatch[9].trim() as NumberStyle;
@@ -419,6 +424,7 @@ export function markdownToLines(md: string): NoteLine[] {
         updatedAt,
         doingAt: doing ? doingAt : undefined,
         doneAt: done ? doneAt : undefined,
+        scheduleRef,
         moveDismissed: moveDismissed || undefined
       });
       continue;
@@ -445,6 +451,7 @@ export function markdownToLines(md: string): NoteLine[] {
         origin,
         createdAt,
         updatedAt,
+        scheduleRef,
         moveDismissed: moveDismissed || undefined
       });
       continue;
@@ -465,6 +472,7 @@ export function markdownToLines(md: string): NoteLine[] {
         origin,
         createdAt,
         updatedAt,
+        scheduleRef,
         moveDismissed: moveDismissed || undefined
       });
       continue;
@@ -483,7 +491,8 @@ export function markdownToLines(md: string): NoteLine[] {
       origin,
       createdAt,
       updatedAt,
-      moveDismissed: moveDismissed || undefined
+      scheduleRef,
+        moveDismissed: moveDismissed || undefined
     });
   }
 

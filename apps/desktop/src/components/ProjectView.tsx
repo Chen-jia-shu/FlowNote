@@ -3742,7 +3742,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               <span className="font-medium">{lineStatusSpec.label}</span>
                               {identityHint && <span className="text-amber-600 max-w-[14rem] truncate" title={identityHint}>待核 · {identityHint.replace(/^待核(?:[：:\s·]+)?/, "")}</span>}
                               {!identityHint && latestRun?.jobId && !excludedNumber(stripHtml(line.html), latestRun.jobId) && (
-                                <span className="font-mono-code opacity-80">#{latestRun.jobId}</span>
+                                <span className="font-ui opacity-80">#{latestRun.jobId}</span>
                               )}
                               {lineRuns.length > 1 && (
                                 <span className="opacity-65">· {lineRuns.length}条</span>
@@ -4327,7 +4327,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                       }}
                                     >
                                       <div className="flex flex-wrap items-center gap-1">
-                                        <span className="font-mono-code opacity-60 text-[0.625rem] mr-0.5">
+                                        <span className="font-ui opacity-60 text-[0.625rem] mr-0.5">
                                           编辑 #{rIdx + 1}
                                         </span>
                                         {TASK_STATUS_OPTIONS.map((opt) => {
@@ -4395,7 +4395,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                             }
                                           }}
                                           placeholder="编号（可选）"
-                                          className="w-28 px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.625rem] font-mono-code outline-none"
+                                          className="w-28 px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.625rem] font-ui outline-none"
                                         />
                                         <input
                                           type="text"
@@ -4423,7 +4423,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                           }}
                                           title="记录时间（格式：YYYY-MM-DD HH:mm）"
                                           placeholder="YYYY-MM-DD HH:mm"
-                                          className="w-32 px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.6rem] font-mono-code outline-none"
+                                          className="w-32 px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.6rem] font-ui outline-none"
                                         />
                                       </div>
                                     </div>
@@ -4439,7 +4439,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                     title={onUpdateTaskRun ? "双击或点击右侧「编辑」可修改本条历史记录" : undefined}
                                     className="group/run flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-lg bg-current/[0.04] hover:bg-current/[0.065] transition-colors text-[0.65625rem]"
                                   >
-                                    <span className="font-mono-code opacity-55">#{rIdx + 1}</span>
+                                    <span className="font-ui opacity-55">#{rIdx + 1}</span>
                                     <span
                                       className="inline-flex items-center gap-1 px-1.5 py-[0.5px] rounded-full border font-medium"
                                       style={{
@@ -4459,7 +4459,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                       {st.label}
                                     </span>
                                     {r.jobId && !excludedNumber(stripHtml(line.html), r.jobId) && (
-                                      <span className="font-mono-code font-semibold px-1 py-[0.5px] rounded bg-current/10">
+                                      <span className="font-ui font-semibold px-1 py-[0.5px] rounded bg-current/10">
                                         #{r.jobId}
                                       </span>
                                     )}
@@ -4541,7 +4541,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                           )}
                                         </span>
                                       )}
-                                      <span className="opacity-50 font-mono-code text-[0.59375rem]">
+                                      <span className="opacity-50 font-ui text-[0.59375rem]">
                                         {(r.startedAt || r.recordedAt || r.occurredDate).slice(0, 16)}
                                       </span>
                                     </span>
@@ -4601,7 +4601,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                     }
                                   }}
                                   placeholder="编号/标识（可选，如 108568）"
-                                  className="w-36 px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.65625rem] font-mono-code outline-none"
+                                  className="w-36 px-1.5 py-0.5 rounded border border-current/18 bg-transparent text-[0.65625rem] font-ui outline-none"
                                 />
                                 <input
                                   type="text"
@@ -4727,7 +4727,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     data-search-log-id={entry.id}
                     className="group/log flex items-start gap-2 text-xs py-1 leading-snug border-b border-current/[0.06] last:border-b-0"
                   >
-                    <span className="font-mono-code text-[0.65625rem] opacity-55 shrink-0 pt-[1px]">
+                    <span className="font-ui text-[0.65625rem] opacity-55 shrink-0 pt-[1px]">
                       {entry.ts}
                     </span>
                     <span className="flex-1 min-w-0 break-words font-content text-[0.84rem]">{entry.text}</span>

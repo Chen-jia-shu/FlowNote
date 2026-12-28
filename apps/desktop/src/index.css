@@ -17,7 +17,7 @@
 }
 
 :root {
-  --fn-font-chrome: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  --fn-font-chrome: var(--fn-font-ui, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif);
 }
 
 html {
@@ -315,7 +315,7 @@ input[type="range"].slim-range::-webkit-slider-thumb {
   justify-content: space-between;
   padding: 3px 10px;
   font-size: 10.5px;
-  font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-family: var(--fn-font-ui, inherit);
   border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
   background: color-mix(in srgb, currentColor 5%, transparent);
 }
@@ -1349,3 +1349,7 @@ footer:has(> div > [data-inline-color-control]) > div:first-child > * {flex-shri
   -webkit-backdrop-filter: blur(14px);
 }
 
+
+/* Controls inherit global settings; explicit inline font and real code remain untouched. */
+button, input, select, textarea { font-family: inherit; }
+svg text { font-family: inherit; }

@@ -89,16 +89,16 @@ export const AppearanceWindowApp: React.FC = () => {
     const root = document.documentElement;
     root.style.setProperty(
       "--fn-font-ui",
-      buildUnifiedUiFontFamily(activeFont, settings.latinTimesNewRoman)
+      buildUnifiedUiFontFamily(activeFont, settings.latinTimesNewRoman, settings.latinFontId)
     );
     root.style.setProperty(
       "--fn-font-content",
-      buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman)
+      buildEffectiveFontFamily(activeFont, settings.latinTimesNewRoman, settings.latinFontId)
     );
     const base = typeof settings.uiFontScale === "number" ? settings.uiFontScale / 100 : 1;
     const clamped = Math.max(0.9, Math.min(1.15, base));
     root.style.setProperty("--fn-ui-scale", clamped.toFixed(3));
-  }, [activeFont, settings.latinTimesNewRoman, settings.uiFontScale]);
+  }, [activeFont, settings.latinTimesNewRoman, settings.latinFontId, settings.uiFontScale]);
 
   const handleUpdate = (patch: Partial<AppSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));

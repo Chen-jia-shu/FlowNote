@@ -170,7 +170,7 @@ const ResizableImageBlock: React.FC<ResizableImageBlockProps> = ({
             }}
           >
             {dragWidthPx !== null ? (
-              <span className="px-1 font-mono tabular-nums font-semibold whitespace-nowrap">{dragWidthPx}px</span>
+              <span className="px-1 font-ui tabular-nums font-semibold whitespace-nowrap">{dragWidthPx}px</span>
             ) : (
               <>
                 {(["25%", "50%", "75%", "100%"] as const).map((pct) => (
@@ -722,7 +722,7 @@ const PreviewBlockRow: React.FC<BlockRowProps> = memo(
                 <button
                   type="button"
                   onClick={() => wrapSelection("`", "`")}
-                  className="px-1.5 py-0.5 rounded hover:bg-current/12 font-mono cursor-pointer"
+                  className="px-1.5 py-0.5 rounded hover:bg-current/12 font-ui cursor-pointer"
                 >
                   code
                 </button>

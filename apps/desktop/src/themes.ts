@@ -631,33 +631,28 @@ export const TEXT_SWATCHES = [
   "#e6c27a"
 ];
 
-export function buildEffectiveFontFamily(font: FontProfile, latinTimesNewRoman: boolean): string {
-  if (!latinTimesNewRoman) {
-    return font.cjkStack;
-  }
-  return `"Times New Roman", Times, ${font.cjkStack}`;
+export const LATIN_FONT_OPTIONS = [
+  { id: "times", label: "Times New Roman", stack: '"Times New Roman", Times' },
+  { id: "matching", label: "随中文字体", stack: "" },
+  { id: "arial", label: "Arial", stack: "Arial" },
+  { id: "cambria", label: "Cambria", stack: "Cambria" },
+  { id: "georgia", label: "Georgia", stack: "Georgia" },
+  { id: "segoe", label: "Segoe UI", stack: '"Segoe UI Variable", "Segoe UI"' },
+] as const;
+export type LatinFontId = typeof LATIN_FONT_OPTIONS[number]["id"];
+export function resolveLatinFontId(legacyTimes: boolean, id?: string): LatinFontId {
+  return LATIN_FONT_OPTIONS.find((f) => f.id === id)?.id || (legacyTimes ? "times" : "matching");
 }
-
-/**
- * Modern UI sans-serif stack for interface chrome (top bar, sidebar, tabs, buttons,
- * badges, counters, and filter pills) — pairs cleanly with user's chosen calligraphy/serif
- * writing font (`--fn-font-content`) so controls stay crisp and never overflow at compact scales.
- */
-export const UI_CHROME_FONT_FAMILY =
-  '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, -apple-system, sans-serif';
-
-/**
- * UI chrome font family (v2.11.0 strict dual-font division):
- * Interface controls always use crisp modern UI sans-serif (`UI_CHROME_FONT_FAMILY`)
- * while authored writing content retains the user's chosen calligraphy/serif font via `--fn-font-content`.
- */
-export function buildUnifiedUiFontFamily(_font: FontProfile, _latinTimesNewRoman: boolean): string {
-  return UI_CHROME_FONT_FAMILY;
+export function buildEffectiveFontFamily(font: FontProfile, latinTimesNewRoman: boolean, latinFontId?: string): string {
+  const opt = LATIN_FONT_OPTIONS.find((f) => f.id === resolveLatinFontId(latinTimesNewRoman, latinFontId))!;
+  return opt.stack ? opt.stack + ", " + font.cjkStack : font.cjkStack;
 }
-
-/** Header place-name & clock: Chinese follows the chosen font, Latin & digits always Times New Roman */
-export function buildClockFontFamily(font: FontProfile): string {
-  return `"Times New Roman", Times, ${font.cjkStack}`;
+/** Chrome, controls, dates and authored content use the same selected stack. */
+export function buildUnifiedUiFontFamily(font: FontProfile, latinTimesNewRoman: boolean, latinFontId?: string): string {
+  return buildEffectiveFontFamily(font, latinTimesNewRoman, latinFontId);
+}
+export function buildClockFontFamily(font: FontProfile, latinTimesNewRoman = true, latinFontId?: string): string {
+  return buildEffectiveFontFamily(font, latinTimesNewRoman, latinFontId);
 }
 
 export const DEFAULT_UI_FONT_SCALE = 100;

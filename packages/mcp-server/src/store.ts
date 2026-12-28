@@ -4978,6 +4978,7 @@ export class FlowNoteStore {
     const doneMatch = trimmed.match(/<!--\s*done:([^>]+?)\s*-->/);
     const statusMatch = trimmed.match(/<!--\s*status:(not_started|queued|running|succeeded|failed|canceled)\s*-->/);
     const numMatch = trimmed.match(/<!--\s*num:(arabic|chinese|circled|paren|roman|alpha)\s*-->/);
+    const scheduleMatch = trimmed.match(/<!--\s*sched:(\d{4}-\d{2}-\d{2}:[A-Za-z0-9%._!~*'()\-]+)\s*-->/);
     const hasNomove = /<!--\s*nomove\s*-->/.test(trimmed);
 
     const lineId = idMatch?.[1] || this.generateLineId();
@@ -5064,6 +5065,7 @@ export class FlowNoteStore {
       metaParts.push(`<!-- status:${statusMatch[1]} -->`);
     }
     if (numMatch?.[1]) metaParts.push(`<!-- num:${numMatch[1]} -->`);
+    if (scheduleMatch?.[1]) metaParts.push("<!-- sched:" + scheduleMatch[1] + " -->");
     if (hasNomove) metaParts.push(`<!-- nomove -->`);
 
     const updMatch = trimmed.match(/<!--\s*updated:([^>]+?)\s*-->/);
