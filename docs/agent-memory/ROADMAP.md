@@ -1,6 +1,7 @@
 # 进行中方案与演进路线图（ROADMAP）
 
-> **当前正式版本为 [v2.11.0](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.0)**（2026-12-28，标签 `e083b1d`，[正式构建 #52290337747](https://github.com/Chen-jia-shu/FlowNote/actions/runs/52290337747)）。完成大小窗全局布局与视觉和谐重整（双字体分工、课题泳道去套娃、分段舞台与满屏白板、窄窗全宽堆叠与 `整理 ▾`、按需悬浮格式胶囊、上下文顶栏与单一同步微点）；141 项自动化、Chromium 多尺寸/明暗主题/130% 核验、四项正式资产及内置 `flownote-mcp.mjs` 校验通过（用户明确确认直接正式发布，待日常 Windows 使用反馈）。详见[发布记录](../RELEASE-v2.11.0.md)。
+> **当前正式版本为 [v2.11.1](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.1)**（2026-12-28，标签 `49c1c5c`，[正式构建 #52302423102](https://github.com/Chen-jia-shu/FlowNote/actions/runs/52302423102)）。根治空白日保存冲突（`""` vs `null`）与跨日迁移非原子隐患并补充冲突副本复用去重；按用户 1A/2A/3A/4A 方案完善白板笔记（笔记级底栏分离、右键/`⋯` 菜单、归档彻底删除与清空、稳定哈希配色、一键撤销与单篇导出标题）。156 项自动化 + 10 项 Windows CI Rust 单测 + Chromium 实机交互核验、四项正式资产及内置 `flownote-mcp.mjs`（`2.11.1`）校验通过。详见[发布记录](../RELEASE-v2.11.1.md)。
+> **v2.11.0 正式验收**：标签 `e083b1d`，[正式构建 #52290337747](https://github.com/Chen-jia-shu/FlowNote/actions/runs/52290337747)，完成大小窗全局布局与视觉和谐重整。详见[发布记录](../RELEASE-v2.11.0.md)。
 > **v2.10.1 正式验收**：标签 `c532745`，[正式构建 #110](https://github.com/Chen-jia-shu/FlowNote/actions/runs/52235424118)，完成白板单读与增量只读统一、依赖/单位隔离、日末历史截止与 `changedCards`。详见[发布记录](../RELEASE-v2.10.1.md)。
 > **v2.10.0 正式验收**：默认白板、总结笔记、关联待办及篇内导航已上线。131 项自动化、候选与正式便携包及恢复核验通过。详见[发布记录](../RELEASE-v2.10.0.md)。
 > **v2.9.10 正式验收**：113 项自动化，候选 [CI #102](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51908356664) 与正式 [CI #103](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51909460344) 成功，真实 Windows 候选/正式便携包各21/21、4资产及三包清单核验、Latest 确认，详见 [v2.9.10 说明](../RELEASE-v2.9.10.md)。
