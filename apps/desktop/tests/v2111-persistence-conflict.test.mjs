@@ -511,3 +511,16 @@ test("v2.11.2 moved relative date retains the absolute day after markdown round-
   const next = dates.freezeScheduleOnMove(todo("year1","明天9:00"),"2026-12-31");
   assert.equal(dates.parseNoteLineSchedule(next,"2027-01-01").effectiveDate,"2027-01-01");
 });
+
+test("v2.11.2 concurrent first settings creation merges default-based independent fields and preserves actual conflicts", async () => {
+  const h = createDailyHarness();
+  const s = h.api.DEFAULT_SETTINGS;
+  const local = JSON.stringify({...s, fontId:"std-fangsong", latinTimesNewRoman:false, latinFontId:"arial"});
+  const remote = JSON.stringify({...s, sidebarWidth:"wide"});
+  const merged = JSON.parse(h.api.mergeSettingsRaw(null,local,remote));
+  assert.equal(merged.sidebarWidth,"wide");
+  assert.equal(merged.fontId,"std-fangsong");
+  assert.equal(merged.latinFontId,"arial");
+  assert.throws(()=>h.api.mergeSettingsRaw(null,local,JSON.stringify({...s,fontId:"cal-wang"})));
+  assert.throws(()=>h.api.mergeSettingsRaw(JSON.stringify(s),local,null));
+});

@@ -8176,15 +8176,23 @@ export default function App() {
                   const visibleNote = dailyNotesRef.current[targetYmd];
                   void retryDayConflict({ kind: "daily", id: targetYmd, root: notice.root!, base: notice.base!, attempted: notice.attempted! })
                     .then((committed) => {
-                      if (pendingDaySavesRef.current.has(targetYmd) || notesRef.current[targetYmd] !== visibleLines || dailyNotesRef.current[targetYmd] !== visibleNote) {
-                        setStatusText("冲突副本已重试提交，但仍有更新编辑，请等其保存后核对");
-                        return;
+                      // The watcher can replace the display objects when our OWN commit lands.
+                      // A change in object identity does not mean the commit failed.
+                      const pending = pendingDaySavesRef.current.has(targetYmd);
+                      const displayChanged = notesRef.current[targetYmd] !== visibleLines || dailyNotesRef.current[targetYmd] !== visibleNote;
+                      const displayMatches = serializeDayForSync(notesRef.current[targetYmd] || [], dailyNotesRef.current[targetYmd])
+                        === serializeDayForSync(committed.lines, committed.dailyNote);
+                      if (!pending && (!displayChanged || displayMatches)) {
+                        setNotes((prev) => ({ ...prev, [targetYmd]: committed.lines }));
+                        setDailyNotes((prev) => ({ ...prev, [targetYmd]: committed.dailyNote || "" }));
                       }
-                      setNotes((prev) => ({ ...prev, [targetYmd]: committed.lines }));
-                      setDailyNotes((prev) => ({ ...prev, [targetYmd]: committed.dailyNote || "" }));
+                      // Clear only THIS already-committed conflict; never a newer notice.
                       setPersistenceNotice((current) => current === notice ? null : current);
-                      setConflictDiffOpen(false);
-                      setStatusText("已安全重试并保存 ✓");
+                      if (pending || (displayChanged && !displayMatches)) {
+                        setStatusText("冲突副本已重试提交，当前另有编辑或刷新，请核对");
+                      } else {
+                        setStatusText("已安全重试并保存 ✓");
+                      }
                     })
                     .catch(() => {
                       setStatusText("仍有并发冲突，已保留原记录和副本");

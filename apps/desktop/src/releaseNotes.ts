@@ -21,7 +21,7 @@ export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = 
     ],
     fixes: [
       "保留目标先写入、源成功删除后审计、不覆盖外部删除及空白日正常保存的保护。",
-      "独立剪贴板和灵感池也读取已安装的自定义中文字体。"
+      "独立剪贴板和灵感池也读取已安装的自定义中文字体；多窗口首次写入设置时可安全合并不同设置字段，真实竞争仍保留冲突。"
     ]
   },
   "2.11.1": {

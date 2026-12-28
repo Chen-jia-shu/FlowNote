@@ -252,7 +252,7 @@ export async function loadSettings(): Promise<AppSettings> {
     } catch {
       // fall through
     }
-    return DEFAULT_SETTINGS;
+    return attachRef({ ...DEFAULT_SETTINGS }, baseline("settings"));
   }
   try {
     const raw = localStorage.getItem(WEB_SETTINGS_KEY);
@@ -263,9 +263,20 @@ export async function loadSettings(): Promise<AppSettings> {
   return DEFAULT_SETTINGS;
 }
 
+/** Two fresh windows can each start from implicit defaults before settings.json exists.
+ * Use conceptual defaults for the missing base, while retaining real deletion/field conflicts.
+ */
+export function mergeSettingsRaw(base: string | null, local: string, remote: string | null): string {
+  if (remote === null) {
+    if (base !== null) throw new MergeConflict("settings deleted externally");
+    return local;
+  }
+  const parse = (raw: string | null) => ({ ...DEFAULT_SETTINGS, ...(raw ? JSON.parse(raw) : {}) });
+  return JSON.stringify(merge3(parse(base), parse(local), parse(remote)), null, 2);
+}
 export async function saveSettings(settings: AppSettings): Promise<void> {
   if (isTauriRuntime()) {
-    await persistGuarded("settings","","save_settings",{},JSON.stringify(settings, null, 2),baseOf(settings,"settings:")||baseline("settings"),mergeJson);
+    await persistGuarded("settings","","save_settings",{},JSON.stringify(settings, null, 2),baseOf(settings,"settings:")||baseline("settings"),mergeSettingsRaw);
     return;
   }
   try {
