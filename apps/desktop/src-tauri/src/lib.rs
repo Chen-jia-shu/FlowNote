@@ -380,14 +380,94 @@ fn check_expected(path:&Path,expected:&Option<String>)->Result<(),String>{
 async fn read_persistence_document(state:State<'_,AppState>,kind:String,id:String,expected_root:String)->Result<Option<String>,String>{
     let base=current_base_dir(&state);check_root(&base,&expected_root)?;let _guard=DataLock::acquire(&base)?;read_optional(&persistence_path(&base,&kind,&id)?)
 }
+fn normalize_markdown_eol(content: &str) -> String {
+    content.replace("\r\n", "\n").replace('\r', "\n")
+}
+fn resolve_reusable_conflict_path(root: &Path, candidate: &str) -> Option<PathBuf> {
+    let conflicts_dir = root.join(".flownote").join("conflicts");
+    let cand_path = PathBuf::from(candidate);
+    if cand_path.parent()? != conflicts_dir.as_path() {
+        return None;
+    }
+    let name = cand_path.file_name()?.to_str()?;
+    if name.is_empty()
+        || !name.ends_with(".json")
+        || name.contains("..")
+        || name.contains('/')
+        || name.contains('\\')
+    {
+        return None;
+    }
+    if cand_path.is_file() {
+        Some(cand_path)
+    } else {
+        None
+    }
+}
+fn persist_day_note_inner(
+    base_dir: &Path,
+    date: &str,
+    content: &str,
+    expected: &Option<String>,
+) -> Result<Option<String>, String> {
+    let target = base_dir.join("daily").join(format!("{}.md", date));
+    check_expected(&target, expected)?;
+    if content.trim().is_empty() {
+        if target.exists() {
+            let _ = append_jsonl_entry(
+                base_dir,
+                "deletions.jsonl",
+                &serde_json::json!({
+                    "epochMs": now_epoch_ms(),
+                    "kind": "daily",
+                    "id": date,
+                    "reason": "emptied"
+                }),
+            );
+            let _ = fs::remove_file(&target);
+        }
+        return Ok(None);
+    }
+    let normalized = format!("{}\n", normalize_markdown_eol(content).trim_end());
+    atomic_write_file(&target, &normalized)?;
+    Ok(Some(normalized))
+}
 #[tauri::command]
-async fn record_persistence_conflict(state:State<'_,AppState>,kind:String,id:String,base:Option<String>,attempted:String,reason:String,expected_root:String)->Result<String,String>{
-    let root=current_base_dir(&state);check_root(&root,&expected_root)?;let _guard=DataLock::acquire(&root)?;
-    let path=persistence_path(&root,&kind,&id)?;
-    let current=read_optional(&path)?;
-    let conflict=root.join(".flownote").join("conflicts").join(format!("{}.json",data_lock::unique_token()));
-    let data=serde_json::json!({"kind":kind,"id":id,"base":base,"current":current,"attempted":attempted,"reason":reason});
-    atomic_write_file(&conflict,&serde_json::to_string_pretty(&data).map_err(|e|e.to_string())?)?;
+async fn record_persistence_conflict(
+    state: State<'_, AppState>,
+    kind: String,
+    id: String,
+    base: Option<String>,
+    attempted: String,
+    reason: String,
+    expected_root: String,
+    reuse_path: Option<String>,
+) -> Result<String, String> {
+    let root = current_base_dir(&state);
+    check_root(&root, &expected_root)?;
+    let _guard = DataLock::acquire(&root)?;
+    let path = persistence_path(&root, &kind, &id)?;
+    let current = read_optional(&path)?;
+    let conflict = reuse_path
+        .as_deref()
+        .and_then(|cand| resolve_reusable_conflict_path(&root, cand))
+        .unwrap_or_else(|| {
+            root.join(".flownote")
+                .join("conflicts")
+                .join(format!("{}.json", data_lock::unique_token()))
+        });
+    let data = serde_json::json!({
+        "kind": kind,
+        "id": id,
+        "base": base,
+        "current": current,
+        "attempted": attempted,
+        "reason": reason
+    });
+    atomic_write_file(
+        &conflict,
+        &serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?,
+    )?;
     Ok(conflict.to_string_lossy().to_string())
 }
 
@@ -847,40 +927,26 @@ fn append_meta_log(
 }
 
 #[tauri::command]
-async fn save_day_note(state: State<'_, AppState>, date: String, content: String, expected: Option<String>, expected_root: String) -> Result<(), String> {
+async fn save_day_note(
+    state: State<'_, AppState>,
+    date: String,
+    content: String,
+    expected: Option<String>,
+    expected_root: String,
+) -> Result<Option<String>, String> {
     if !is_valid_date_name(&date) {
         return Err(format!("Invalid date: {}", date));
     }
     let base_dir = current_base_dir(&state);
-    check_root(&base_dir,&expected_root)?;
+    check_root(&base_dir, &expected_root)?;
     let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
-    let target = base_dir.join("daily").join(format!("{}.md", date));
-    check_expected(&target, &expected)?;
 
+    let persisted = persist_day_note_inner(&base_dir, &date, &content, &expected)?;
     if let Ok(mut writes) = state.recent_self_writes.lock() {
         writes.insert(format!("daily:{}", date), Instant::now());
     }
-
-    if content.trim().is_empty() {
-        if target.exists() {
-            let _ = append_jsonl_entry(
-                &base_dir,
-                "deletions.jsonl",
-                &serde_json::json!({
-                    "epochMs": now_epoch_ms(),
-                    "kind": "daily",
-                    "id": date,
-                    "reason": "emptied"
-                }),
-            );
-            let _ = fs::remove_file(&target);
-        }
-        return Ok(());
-    }
-
-    let normalized = format!("{}\n", content.trim_end());
-    atomic_write_file(&target, &normalized)
+    Ok(persisted)
 }
 
 #[tauri::command]
@@ -912,13 +978,15 @@ async fn save_project_file(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
-    content: String, expected: Option<String>, expected_root: String,
-) -> Result<(), String> {
+    content: String,
+    expected: Option<String>,
+    expected_root: String,
+) -> Result<String, String> {
     if !is_valid_project_id(&id) {
         return Err(format!("Invalid project id: {}", id));
     }
     let base_dir = current_base_dir(&state);
-    check_root(&base_dir,&expected_root)?;
+    check_root(&base_dir, &expected_root)?;
     let _guard = DataLock::acquire(&base_dir)?;
     ensure_layout(&base_dir)?;
     let target = base_dir.join("projects").join(format!("{}.md", id));
@@ -928,16 +996,16 @@ async fn save_project_file(
         writes.insert(format!("proj:{}", id), Instant::now());
     }
 
-    let normalized = format!("{}\n", content.trim_end());
+    let normalized = format!("{}\n", normalize_markdown_eol(&content).trim_end());
     atomic_write_file(&target, &normalized)?;
     let _ = app.emit(
         "flownote://project-changed",
         ProjectChangedPayload {
             id,
-            content: normalized,
+            content: normalized.clone(),
         },
     );
-    Ok(())
+    Ok(normalized)
 }
 
 fn extract_and_remove_project_footprints(
@@ -5104,6 +5172,91 @@ mod tests {
         assert!(resolve_safe_asset_path(&base, "../secret.txt").is_err());
         assert!(resolve_safe_asset_path(&base, "assets/../../secret.txt").is_err());
         assert!(resolve_safe_asset_path(&base, "C:/Windows/win.ini").is_err());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn day_note_canonical_empty_and_eol_roundtrip() {
+        let base = make_temp_dir("day_persist");
+        ensure_layout(&base).unwrap();
+
+        // Blank day + empty save does NOT create a file and returns None.
+        let empty = persist_day_note_inner(&base, "2026-12-28", "   \r\n", &None).unwrap();
+        assert_eq!(empty, None);
+        assert!(!base.join("daily").join("2026-12-28.md").exists());
+
+        // Subsequent non-empty save with CRLF writes canonical LF + single trailing newline.
+        let created = persist_day_note_inner(
+            &base,
+            "2026-12-28",
+            "- [ ] 测试会议 <!-- id:l_1 -->\r\n   ",
+            &None,
+        )
+        .unwrap();
+        assert_eq!(created.as_deref(), Some("- [ ] 测试会议 <!-- id:l_1 -->\n"));
+        assert_eq!(
+            fs::read_to_string(base.join("daily").join("2026-12-28.md")).unwrap(),
+            "- [ ] 测试会议 <!-- id:l_1 -->\n"
+        );
+
+        // Stale expected=None must be rejected once the file exists.
+        assert!(persist_day_note_inner(&base, "2026-12-28", "- [ ] overwrite\n", &None)
+            .unwrap_err()
+            .contains("STALE_WRITE"));
+
+        // Clearing existing day removes the file, logs deletion, and returns None.
+        let cleared = persist_day_note_inner(&base, "2026-12-28", "", &created).unwrap();
+        assert_eq!(cleared, None);
+        assert!(!base.join("daily").join("2026-12-28.md").exists());
+
+        // Retyping after clearing with expected=None succeeds cleanly.
+        let recreated = persist_day_note_inner(&base, "2026-12-28", "- [ ] 重建\n", &None).unwrap();
+        assert_eq!(recreated.as_deref(), Some("- [ ] 重建\n"));
+
+        // External deletion: stale expected=Some(...) must NOT resurrect the file.
+        fs::remove_file(base.join("daily").join("2026-12-28.md")).unwrap();
+        assert!(persist_day_note_inner(&base, "2026-12-28", "- [ ] 误恢复\n", &recreated)
+            .unwrap_err()
+            .contains("STALE_WRITE"));
+        assert!(!base.join("daily").join("2026-12-28.md").exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn reusable_conflict_path_guard_restricts_to_conflicts_dir() {
+        let base = make_temp_dir("conflict_guard");
+        ensure_layout(&base).unwrap();
+        let conflicts = base.join(".flownote").join("conflicts");
+        fs::create_dir_all(&conflicts).unwrap();
+        let valid = conflicts.join("c1.json");
+        fs::write(&valid, "{}").unwrap();
+        let outside = base.join("daily").join("2026-12-28.md");
+        fs::write(&outside, "- [ ] keep\n").unwrap();
+
+        assert_eq!(
+            resolve_reusable_conflict_path(&base, valid.to_str().unwrap()),
+            Some(valid.clone())
+        );
+        assert_eq!(
+            resolve_reusable_conflict_path(&base, outside.to_str().unwrap()),
+            None
+        );
+        assert_eq!(
+            resolve_reusable_conflict_path(
+                &base,
+                conflicts.join("missing.json").to_str().unwrap()
+            ),
+            None
+        );
+        assert_eq!(
+            resolve_reusable_conflict_path(
+                &base,
+                conflicts.join("../settings.json").to_str().unwrap()
+            ),
+            None
+        );
 
         let _ = fs::remove_dir_all(&base);
     }

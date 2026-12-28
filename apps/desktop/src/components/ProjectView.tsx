@@ -247,6 +247,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [activeStage, setActiveStage] = useState<ProjectStage>(() =>
     readStoredProjectStage(project.id)
   );
+  const [editingBoardCardId, setEditingBoardCardId] = useState<string | null>(null);
   const selectStage = (next: ProjectStage) => {
     setActiveStage(next);
     writeStoredProjectStage(project.id, next);
@@ -4777,16 +4778,20 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         <NoteBoard key={project.id} showSummary={showSummary} project={project} projects={allProjects} accent={settings.headerColor}
           light={bgIsLight} update={onUpdateProject} jump={searchJump} onLine={onBoardLine}
           stageExpanded={!notesFocusMode && activeStage === "board"}
-          focus={notesFocusMode} exitFocus={()=>setNotesFocusMode(false)}>
-          {(cardId,cardBody,saveCard)=><ProjectNotesEditor
+          focus={notesFocusMode} exitFocus={()=>setNotesFocusMode(false)}
+          onEditingChange={setEditingBoardCardId}>
+          {(cardId,cardBody,saveCard,cardMeta)=><ProjectNotesEditor
           projectId={cardId==="main"?project.id:project.id+":"+cardId}
           searchJump={searchJump?.hit.kind==="project-note" && (searchJump.hit.cardId||"main")===cardId && searchJump.hit.anchor ? {anchor:searchJump.hit.anchor,seq:searchJump.seq,onMiss:onSearchMiss} : null}
           projectTitle={project.title}
+          exportTitle={cardMeta.exportTitle}
           titleLabel={cardId===SUMMARY?"总结正文":cardId!=="main"?"笔记正文":isTopic ? "课题笔记（课题说明 · 长任务汇总）" : undefined}
           placeholder={
             cardId===SUMMARY?"在这里写自己的总结，或把上方概览追加到正文…":isTopic && cardId==="main"
               ? "记录课题目标与整体思路。需要汇总时请从白板打开「总结笔记」…"
-              : undefined
+              : cardId!=="main"
+                ? "自由记录这篇独立笔记的想法、参数对比、公式与代码…\n\n小提示：输入 / 呼出快捷插入菜单；普通段落按 Tab 首行缩进两字符；支持直接 Ctrl+V 贴图或拖入附件。"
+                : undefined
           }
           value={cardBody}
           onChange={saveCard}
@@ -5198,9 +5203,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         );
       })()}
 
-      {/* 5. Quiet Project Lifecycle Footer (Archive / Delete) */}
-      {!notesFocusMode && (
-      <div className={`${!isTopic && activeStage !== "board" ? "fn-reading-measure " : ""}pt-2 border-t border-current/10 flex items-center justify-between text-[0.65625rem] font-ui opacity-65 select-none`}>
+      {/* 5. Quiet Project Lifecycle Footer (Archive / Delete) — only on tasks/split stages, never underneath a note editor */}
+      {!notesFocusMode && !editingBoardCardId && (activeStage === "tasks" || activeStage === "split") && (
+      <div className={`${!isTopic ? "fn-reading-measure " : ""}pt-2 border-t border-current/10 flex items-center justify-between text-[0.65625rem] font-ui opacity-65 select-none`}>
         <button
           type="button"
           onClick={() =>

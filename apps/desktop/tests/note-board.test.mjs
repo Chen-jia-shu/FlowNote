@@ -87,3 +87,98 @@ test("v2.10.1: desktop outlineJobId ignores Slurm --dependency and unit-suffixed
  assert.equal(outlineJobId(lines,bare),"110407");
 });
 
+test("v2.11.1: stableCardToneIndex stays constant regardless of other cards being deleted or added",async()=>{
+ const {stableCardToneIndex}=await server.ssrLoadModule('/src/noteBoard.ts');
+ const c1=stableCardToneIndex("n_alpha",5),c2=stableCardToneIndex("n_beta",5);
+ assert.equal(stableCardToneIndex("n_alpha",5),c1);
+ assert.equal(stableCardToneIndex("n_beta",5),c2);
+ assert.ok(c1>=0&&c1<5&&c2>=0&&c2<5);
+});
+
+test("v2.11.1: archiveCard & deleteCard handle subtree promotion/removal, main clearing, summary delete, clearArchived, duplicate, and undo snapshot",async()=>{
+ const {
+   archiveCard,deleteCard,clearArchivedCards,duplicateCard,snapshotBoard,restoreBoardSnapshot,validateBoard,descendantIds
+ }=await server.ssrLoadModule('/src/noteBoard.ts');
+
+ let tree=addCard(a,{...n,id:"nChild",title:"Child",body:"child body",parent:"n1",x:20,y:40});
+ tree=addCard(tree,{...n,id:"nGrand",title:"Grand",body:"grand body",parent:"nChild",x:40,y:80});
+ assert.deepEqual(new Set(descendantIds(tree.board,"n1")),new Set(["nChild","nGrand"]));
+
+ // Archive single parent promotes direct child to root instead of hiding it.
+ const archSingle=archiveCard(tree,"n1",{includeChildren:false});
+ assert.equal(archSingle.board.n1.archived,true);
+ assert.equal(archSingle.board.nChild.parent,undefined);
+ assert.equal(archSingle.board.nChild.archived,undefined);
+ assert.doesNotThrow(()=>validateBoard(archSingle.board));
+
+ // Archive subtree archives entire descendant branch.
+ const archAll=archiveCard(tree,"n1",{includeChildren:true});
+ assert.equal(archAll.board.n1.archived,true);
+ assert.equal(archAll.board.nChild.archived,true);
+ assert.equal(archAll.board.nGrand.archived,true);
+
+ // Delete single parent reparents surviving child cleanly (no dangling parent).
+ const delSingle=deleteCard(tree,"n1",{includeChildren:false});
+ assert.equal(delSingle.board.n1,undefined);
+ assert.equal(delSingle.board.nChild.parent,undefined);
+ assert.equal(delSingle.board.nGrand.parent,"nChild");
+ assert.doesNotThrow(()=>validateBoard(delSingle.board));
+
+ // Delete subtree removes parent + all descendants.
+ const delSub=deleteCard(tree,"n1",{includeChildren:true});
+ assert.equal(delSub.board.n1,undefined);
+ assert.equal(delSub.board.nChild,undefined);
+ assert.equal(delSub.board.nGrand,undefined);
+
+ // Archiving main preserves legacy notes; deleting main clears p.notes so it does not resurrect!
+ const archMain=archiveCard(tree,"main");
+ assert.equal(archMain.board.main.archived,true);
+ assert.equal(archMain.notes,p.notes);
+ const delMain=deleteCard(tree,"main");
+ assert.equal(delMain.notes,"");
+ assert.equal(cards(delMain).main,undefined);
+
+ // Deleting summary note removes it cleanly and ensureSummary can rebuild it later.
+ const withSum=ensureSummary(tree);
+ const delSum=deleteCard(withSum,"nSummary");
+ assert.equal(delSum.board.nSummary,undefined);
+ assert.ok(ensureSummary(delSum).board.nSummary);
+
+ // Clear archived cards reparents surviving active child whose parent was archived.
+ const mixedArch={...tree,board:{...tree.board,n1:{...tree.board.n1,archived:true}}};
+ const cleared=clearArchivedCards(mixedArch);
+ assert.equal(cleared.board.n1,undefined);
+ assert.equal(cleared.board.nChild.parent,undefined);
+ assert.doesNotThrow(()=>validateBoard(cleared.board));
+
+ // Duplicate card clones title/body/links without modifying source.
+ const dup=duplicateCard(tree,"n1",{newId:"nDup1",x:99,y:120});
+ assert.equal(dup.board.nDup1.title,"Study 副本");
+ assert.equal(dup.board.nDup1.body,n.body);
+ assert.equal(dup.board.n1.title,"Study");
+
+ // Snapshot/restore gives exact 1-click undo.
+ const snap=snapshotBoard(tree);
+ const restored=restoreBoardSnapshot(delMain,snap);
+ assert.equal(restored.notes,p.notes);
+ assert.ok(restored.board.n1&&restored.board.nChild);
+});
+
+test("v2.11.1: NoteBoard UI guards (ContextMenu, note-level footer, no HTML5 draggable, ProjectView hides project delete during note edit)",async()=>{
+ const fs=await import('node:fs');
+ const nbSrc=fs.readFileSync(new URL('../src/components/NoteBoard.tsx',import.meta.url),'utf8');
+ const pvSrc=fs.readFileSync(new URL('../src/components/ProjectView.tsx',import.meta.url),'utf8');
+ const pneSrc=fs.readFileSync(new URL('../src/components/ProjectNotesEditor.tsx',import.meta.url),'utf8');
+ assert.match(nbSrc,/ContextMenu/);
+ assert.match(nbSrc,/data-nb-note-footer="true"/);
+ assert.match(nbSrc,/删除此笔记/);
+ assert.match(nbSrc,/清空归档/);
+ assert.match(nbSrc,/彻底删除/);
+ assert.match(nbSrc,/stableCardToneIndex/);
+ assert.doesNotMatch(nbSrc,/draggable=/);
+ assert.match(pvSrc,/!editingBoardCardId && \(activeStage === "tasks" \|\| activeStage === "split"\)/);
+ assert.match(pvSrc,/exportTitle=\{cardMeta\.exportTitle\}/);
+ assert.match(pneSrc,/exportTitle \|\|/);
+});
+
+

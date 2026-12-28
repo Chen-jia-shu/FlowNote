@@ -178,6 +178,8 @@ interface ProjectNotesEditorProps {
   searchJump?: NoteSearchJump | null;
   projectId: string;
   projectTitle: string;
+  /** Optional override for exported .md / .pdf title & filename */
+  exportTitle?: string;
   value: string;
   onChange: (nextMarkdown: string) => void;
   flowNoteDir?: string;
@@ -213,6 +215,7 @@ const SPLIT_RATIO_STORAGE_KEY = "flownote_notes_split_ratio_v1";
 export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   projectId, searchJump,
   projectTitle,
+  exportTitle,
   value,
   onChange: onChangeProp,
   flowNoteDir,
@@ -1464,7 +1467,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                       onClick={() => {
                         setExportMenuOpen(false);
                         exportMarkdownFile(
-                          projectTitle || titleLabel || "FlowNote_笔记",
+                          exportTitle || projectTitle || titleLabel || "FlowNote_笔记",
                           value
                         );
                       }}
@@ -1477,7 +1480,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                       onClick={() => {
                         setExportMenuOpen(false);
                         exportNoteAsPdf({
-                          title: projectTitle || titleLabel || "FlowNote 笔记",
+                          title: exportTitle || projectTitle || titleLabel || "FlowNote 笔记",
                           subtitle: `由 FlowNote 导出 · ${nowReadableStamp(timestampConfig)}`,
                           markdown: value,
                           flowNoteDir

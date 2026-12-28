@@ -1,0 +1,468 @@
+import assert from "node:assert/strict";
+import { test, after } from "node:test";
+import { createServer } from "vite";
+import { fileURLToPath } from "node:url";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import vm from "node:vm";
+import ts from "typescript";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const server = await createServer({
+  root,
+  configFile: false,
+  logLevel: "error",
+  server: { middlewareMode: true, hmr: false, watch: null },
+  optimizeDeps: { noDiscovery: true }
+});
+after(() => server.close());
+
+const { executeCrossDateMove } = await server.ssrLoadModule("/src/crossDateMove.ts");
+
+function createDailyHarness(initialFiles = {}, opts = {}) {
+  const disk = new Map();
+  for (const [date, raw] of Object.entries(initialFiles)) {
+    if (raw !== null && raw !== undefined) disk.set(date, raw);
+  }
+  const conflictFiles = new Map();
+  let conflictCreateCount = 0;
+  let conflictUpdateCount = 0;
+  const writeLog = [];
+  const notices = [];
+  const rootDir = "mock-root";
+  const normalizeEol = (s) => s.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+
+  const invoke = async (cmd, arg) => {
+    if (cmd === "get_flownote_dir") return rootDir;
+    if (cmd === "load_all_notes") {
+      const out = {};
+      for (const [date, raw] of disk.entries()) {
+        if (raw.trim()) out[date] = raw;
+      }
+      return out;
+    }
+    if (cmd === "read_persistence_document") {
+      assert.equal(arg.kind, "daily");
+      return disk.has(arg.id) ? disk.get(arg.id) : null;
+    }
+    if (cmd === "save_day_note") {
+      writeLog.push({ date: arg.date, content: arg.content, expected: arg.expected });
+      const cur = disk.has(arg.date) ? disk.get(arg.date) : null;
+      if (cur !== arg.expected) {
+        throw new Error("STALE_WRITE: document changed");
+      }
+      if (opts.onBeforeWrite) opts.onBeforeWrite(arg.date, arg.content);
+      if (arg.content.trim() === "") {
+        disk.delete(arg.date);
+        return null;
+      }
+      const normalized = `${normalizeEol(arg.content).trimEnd()}\n`;
+      disk.set(arg.date, normalized);
+      return normalized;
+    }
+    if (cmd === "record_persistence_conflict") {
+      let targetPath = arg.reusePath;
+      if (targetPath && conflictFiles.has(targetPath)) {
+        conflictUpdateCount++;
+      } else {
+        conflictCreateCount++;
+        targetPath = `${rootDir}/.flownote/conflicts/c-${conflictCreateCount}.json`;
+      }
+      conflictFiles.set(targetPath, {
+        kind: arg.kind,
+        id: arg.id,
+        base: arg.base,
+        current: disk.has(arg.id) ? disk.get(arg.id) : null,
+        attempted: arg.attempted,
+        reason: arg.reason
+      });
+      return targetPath;
+    }
+    throw new Error(`Unexpected command: ${cmd}`);
+  };
+
+  const mods = {};
+  const win = {
+    __TAURI_INTERNALS__: {},
+    dispatchEvent: (ev) => {
+      notices.push(ev.detail);
+      return false;
+    }
+  };
+  const FakeCustomEvent = class {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.detail = init.detail;
+      this.cancelable = Boolean(init.cancelable);
+    }
+  };
+  function load(name) {
+    if (mods[name]) return mods[name];
+    const ex = {};
+    mods[name] = ex;
+    const src = fs.readFileSync(path.join(root, "src", `${name}.ts`), "utf8");
+    const js = ts.transpileModule(src, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+    }).outputText;
+    const req = (k) => {
+      if (k === "@tauri-apps/api/core") return { invoke };
+      if (["./concurrentMerge", "./persistenceTransactions", "./utils", "./projectUtils", "./numberStyles", "./inlineFormat", "./taskStatusUtils"].includes(k)) {
+        return load(k.slice(2));
+      }
+      return {};
+    };
+    vm.runInNewContext(js, {
+      exports: ex,
+      module: { exports: ex },
+      require: req,
+      window: win,
+      CustomEvent: FakeCustomEvent,
+      localStorage: { setItem() {}, getItem() { return null; } },
+      console,
+      Date,
+      setTimeout,
+      Map,
+      Set,
+      Symbol,
+      Math,
+      JSON,
+      Object,
+      Array,
+      String,
+      RegExp,
+      Error,
+      Promise,
+      Number,
+      Boolean
+    });
+    return ex;
+  }
+
+  return {
+    api: load("storage"),
+    tx: load("persistenceTransactions"),
+    disk,
+    conflictFiles,
+    notices,
+    writeLog,
+    stats: () => ({ conflictCreateCount, conflictUpdateCount })
+  };
+}
+
+const todo = (id, html, extra = {}) => ({
+  id,
+  type: "todo",
+  done: false,
+  html,
+  indent: 0,
+  ...extra
+});
+
+test("1. blank day adds empty todo placeholder, pauses, then types real text without false conflict", async () => {
+  const h = createDailyHarness();
+  await h.api.loadAllDayData();
+
+  // First autosave: blank placeholder todo serializes to empty string -> disk stays null, baseline stays null.
+  await h.api.saveDayNote("2026-12-28", [todo("l_blank", "")], "");
+  assert.equal(h.disk.has("2026-12-28"), false);
+  assert.equal(h.tx.baseline("daily", "2026-12-28").raw, null);
+  assert.equal(h.writeLog.length, 0);
+
+  // User types real content and pauses again -> saves cleanly with zero conflicts!
+  await h.api.saveDayNote("2026-12-28", [todo("l_meet", "明天中午会议安排")], "");
+  assert.equal(h.notices.length, 0);
+  assert.equal(h.stats().conflictCreateCount, 0);
+  assert.match(h.disk.get("2026-12-28"), /明天中午会议安排 <!-- id:l_meet -->\n$/);
+  assert.equal(h.tx.baseline("daily", "2026-12-28").raw, h.disk.get("2026-12-28"));
+
+  // Next edit keeps exact baseline match (no unnecessary merge or conflict).
+  await h.api.saveDayNote("2026-12-28", [todo("l_meet", "明天中午会议安排（更新）")], "");
+  assert.equal(h.notices.length, 0);
+  assert.match(h.disk.get("2026-12-28"), /明天中午会议安排（更新）/);
+});
+
+test("2. clear entire day then retype creates cleanly without conflict", async () => {
+  const h = createDailyHarness({
+    "2026-12-28": "- [ ] 旧任务 <!-- id:l_old -->\n"
+  });
+  await h.api.loadAllDayData();
+
+  await h.api.saveDayNote("2026-12-28", [], "");
+  assert.equal(h.disk.has("2026-12-28"), false);
+  assert.equal(h.tx.baseline("daily", "2026-12-28").raw, null);
+
+  await h.api.saveDayNote("2026-12-28", [todo("l_new", "新任务")], "");
+  assert.equal(h.notices.length, 0);
+  assert.match(h.disk.get("2026-12-28"), /新任务 <!-- id:l_new -->\n$/);
+});
+
+test("3. daily note only (no todos) saves and edits cleanly", async () => {
+  const h = createDailyHarness();
+  await h.api.loadAllDayData();
+
+  await h.api.saveDayNote("2026-12-28", [], "今日随记第一段");
+  assert.equal(h.notices.length, 0);
+  assert.match(h.disk.get("2026-12-28"), /<!-- flownote:day-note -->/);
+  assert.match(h.disk.get("2026-12-28"), /今日随记第一段\n$/);
+
+  await h.api.saveDayNote("2026-12-28", [], "今日随记第一段\n第二段");
+  assert.equal(h.notices.length, 0);
+  assert.match(h.disk.get("2026-12-28"), /第二段\n$/);
+});
+
+test("4. two windows edit different todos -> safe 3-way merge preserves both", async () => {
+  const h = createDailyHarness({
+    "2026-12-28": "- [ ] A <!-- id:id_a -->\n- [ ] B <!-- id:id_b -->\n"
+  });
+  const loaded = await h.api.loadAllDayData();
+  const baseRef = h.api.captureDayBaseline("2026-12-28");
+
+  // External window edits task id_a while this window edits task id_b.
+  h.disk.set("2026-12-28", "- [ ] A-from-other <!-- id:id_a -->\n- [ ] B <!-- id:id_b -->\n");
+  await h.api.saveDayNote(
+    "2026-12-28",
+    [loaded.notes["2026-12-28"][0], { ...loaded.notes["2026-12-28"][1], html: "B-from-local" }],
+    "",
+    baseRef
+  );
+
+  const merged = h.disk.get("2026-12-28");
+  assert.match(merged, /A-from-other <!-- id:id_a -->/);
+  assert.match(merged, /B-from-local <!-- id:id_b -->/);
+  assert.equal(h.notices.length, 0);
+
+  // Subsequent local edit before watcher adoption must NOT revert remote-only task id_a!
+  await h.api.saveDayNote(
+    "2026-12-28",
+    [loaded.notes["2026-12-28"][0], { ...loaded.notes["2026-12-28"][1], html: "B-from-local-2" }],
+    "",
+    baseRef
+  );
+  assert.match(h.disk.get("2026-12-28"), /A-from-other <!-- id:id_a -->/);
+  assert.match(h.disk.get("2026-12-28"), /B-from-local-2 <!-- id:id_b -->/);
+});
+
+test("4b. two windows concurrently create distinct todos on a blank day -> both merged", async () => {
+  const h = createDailyHarness();
+  await h.api.loadAllDayData();
+  const baseRef = h.api.captureDayBaseline("2026-12-29");
+
+  // Window 1 creates l_win1 while Window 2 still thinks 2026-12-29 is blank.
+  h.disk.set("2026-12-29", "- [ ] 窗口1事项 <!-- id:l_win1 -->\n");
+  await h.api.saveDayNote("2026-12-29", [todo("l_win2", "窗口2事项")], "", baseRef);
+
+  const merged = h.disk.get("2026-12-29");
+  assert.match(merged, /窗口1事项 <!-- id:l_win1 -->/);
+  assert.match(merged, /窗口2事项 <!-- id:l_win2 -->/);
+  assert.equal(h.notices.length, 0);
+});
+
+test("5. two windows edit same todo -> raises real conflict and preserves remote", async () => {
+  const h = createDailyHarness({
+    "2026-12-28": "- [ ] 初始 <!-- id:id_a -->\n"
+  });
+  const loaded = await h.api.loadAllDayData();
+  const baseRef = h.api.captureDayBaseline("2026-12-28");
+
+  h.disk.set("2026-12-28", "- [ ] 他人修改 <!-- id:id_a -->\n");
+  await assert.rejects(
+    h.api.saveDayNote("2026-12-28", [{ ...loaded.notes["2026-12-28"][0], html: "本地修改" }], "", baseRef)
+  );
+  assert.equal(h.disk.get("2026-12-28"), "- [ ] 他人修改 <!-- id:id_a -->\n");
+  assert.equal(h.notices.length, 1);
+  assert.equal(h.stats().conflictCreateCount, 1);
+  assert.match([...h.conflictFiles.values()][0].attempted, /本地修改/);
+});
+
+test("6. external deletion of existing record is NOT silently resurrected", async () => {
+  const h = createDailyHarness({
+    "2026-12-28": "- [ ] 原有重要记录 <!-- id:keep1 -->\n"
+  });
+  const loaded = await h.api.loadAllDayData();
+  const baseRef = h.api.captureDayBaseline("2026-12-28");
+
+  // External process deletes the existing file.
+  h.disk.delete("2026-12-28");
+  await assert.rejects(
+    h.api.saveDayNote("2026-12-28", [{ ...loaded.notes["2026-12-28"][0], html: "旧窗口编辑" }], "", baseRef)
+  );
+  assert.equal(h.disk.has("2026-12-28"), false);
+  assert.equal(h.stats().conflictCreateCount, 1);
+});
+
+test("7. move todo to blank day saves target FIRST, preserves stable ID, emits audit once", async () => {
+  const h = createDailyHarness({
+    "2026-12-28": "- [ ] 移至明天事项 <!-- id:move_1 -->\n"
+  });
+  const loaded = await h.api.loadAllDayData();
+  const item = loaded.notes["2026-12-28"][0];
+  const order = [];
+  const audits = [];
+
+  const res = await executeCrossDateMove({
+    saveTarget: async () => {
+      order.push("saveTarget");
+      await h.api.saveDayNote("2026-12-29", [{ ...item, migratedFrom: "daily:2026-12-28" }], "");
+    },
+    onTargetCommitted: () => order.push("onTargetCommitted"),
+    sourceSteps: [
+      {
+        sourceYmd: "2026-12-28",
+        saveSource: async () => {
+          order.push("saveSource");
+          await h.api.saveDayNote("2026-12-28", [], "");
+        },
+        onSourceCommitted: () => order.push("onSourceCommitted"),
+        onAudit: () => {
+          order.push("onAudit");
+          audits.push({ from: "2026-12-28", to: "2026-12-29", id: item.id });
+        }
+      }
+    ]
+  });
+
+  assert.equal(res.ok, true);
+  assert.deepEqual(order, ["saveTarget", "onTargetCommitted", "saveSource", "onSourceCommitted", "onAudit"]);
+  assert.equal(h.disk.has("2026-12-28"), false);
+  assert.match(h.disk.get("2026-12-29"), /<!-- id:move_1 -->/);
+  assert.equal(audits.length, 1);
+});
+
+test("8. cross-date move failure preserves source record and emits no false audit", async () => {
+  // Case A: target save fails -> source untouched, no audit.
+  let sourceCalled = false;
+  let auditCalled = false;
+  const resTargetFail = await executeCrossDateMove({
+    saveTarget: async () => {
+      throw new Error("TARGET_SAVE_FAILED");
+    },
+    sourceSteps: [
+      {
+        sourceYmd: "2026-12-28",
+        saveSource: async () => { sourceCalled = true; },
+        onAudit: () => { auditCalled = true; }
+      }
+    ]
+  });
+  assert.equal(resTargetFail.ok, false);
+  assert.equal(resTargetFail.stage, "target");
+  assert.equal(resTargetFail.targetCommitted, false);
+  assert.equal(sourceCalled, false);
+  assert.equal(auditCalled, false);
+
+  // Case B: target succeeded but source removal failed -> honest partial failure, no false audit.
+  let sourceCommitted = false;
+  const resSourceFail = await executeCrossDateMove({
+    saveTarget: async () => "ok",
+    sourceSteps: [
+      {
+        sourceYmd: "2026-12-28",
+        saveSource: async () => { throw new Error("SOURCE_REMOVE_FAILED"); },
+        onSourceCommitted: () => { sourceCommitted = true; },
+        onAudit: () => { auditCalled = true; }
+      }
+    ]
+  });
+  assert.equal(resSourceFail.ok, false);
+  assert.equal(resSourceFail.stage, "source");
+  assert.equal(resSourceFail.targetCommitted, true);
+  assert.deepEqual(resSourceFail.failedSources, ["2026-12-28"]);
+  assert.equal(sourceCommitted, false);
+  assert.equal(auditCalled, false);
+});
+
+test("9. reload after save with CRLF disk file keeps content, status, and baseline consistent", async () => {
+  const h = createDailyHarness({
+    "2026-12-28": "- [x] 已完成任务 <!-- id:d1 --> <!-- done:2026-12-28 09:00 -->\r\n"
+  });
+  const loaded = await h.api.loadAllDayData();
+  assert.equal(loaded.notes["2026-12-28"][0].done, true);
+  assert.equal(loaded.notes["2026-12-28"][0].doneAt, "2026-12-28 09:00");
+  // Baseline is normalized to LF immediately on load.
+  assert.equal(
+    h.tx.baseline("daily", "2026-12-28").raw,
+    "- [x] 已完成任务 <!-- id:d1 --> <!-- done:2026-12-28 09:00 -->\n"
+  );
+
+  // Editing and saving replaces cleanly with zero false conflict.
+  await h.api.saveDayNote("2026-12-28", [{ ...loaded.notes["2026-12-28"][0], html: "已完成任务（复核）" }], "");
+  const reloaded = await h.api.loadAllDayData();
+  assert.equal(reloaded.notes["2026-12-28"][0].html, "已完成任务（复核）");
+  assert.equal(reloaded.notes["2026-12-28"][0].done, true);
+  assert.equal(h.notices.length, 0);
+});
+
+test("10. MCP store & desktop concurrent writes merge disjoint todos and reject competing edits", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flownote-mcp-desktop-"));
+  try {
+    fs.mkdirSync(path.join(tmpDir, "daily"), { recursive: true });
+    const dayPath = path.join(tmpDir, "daily", "2026-12-28.md");
+    fs.writeFileSync(dayPath, "- [ ] 初始事项 <!-- id:id_a -->\n", "utf8");
+
+    const h = createDailyHarness({
+      "2026-12-28": fs.readFileSync(dayPath, "utf8")
+    });
+    const loaded = await h.api.loadAllDayData();
+    const baseRef = h.api.captureDayBaseline("2026-12-28");
+
+    // Simulate MCP appending an independent todo line to the same day file on disk.
+    const mcpAppended = "- [ ] 初始事项 <!-- id:id_a -->\n- [ ] MCP新增事项 <!-- id:mcp_1 -->\n";
+    fs.writeFileSync(dayPath, mcpAppended, "utf8");
+    h.disk.set("2026-12-28", mcpAppended);
+
+    // Desktop concurrently edits task id_a -> safe 3-way merge preserves both!
+    await h.api.saveDayNote(
+      "2026-12-28",
+      [{ ...loaded.notes["2026-12-28"][0], html: "桌面修改事项" }],
+      "",
+      baseRef
+    );
+    const merged = h.disk.get("2026-12-28");
+    assert.match(merged, /桌面修改事项 <!-- id:id_a -->/);
+    assert.match(merged, /MCP新增事项 <!-- id:mcp_1 -->/);
+    assert.equal(h.notices.length, 0);
+
+    // Competing MCP edit to the same line triggers real conflict protection.
+    h.disk.set("2026-12-28", "- [ ] MCP冲突改写 <!-- id:id_a -->\n- [ ] MCP新增事项 <!-- id:mcp_1 -->\n");
+    await assert.rejects(
+      h.api.saveDayNote(
+        "2026-12-28",
+        [{ ...loaded.notes["2026-12-28"][0], html: "桌面再改写" }],
+        "",
+        baseRef
+      )
+    );
+    assert.match(h.disk.get("2026-12-28"), /MCP冲突改写 <!-- id:id_a -->/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("11. repeated autosaves on the same unresolved conflict reuse ONE conflict copy instead of spamming 19", async () => {
+  const h = createDailyHarness({
+    "2026-12-28": "- [ ] 原内容 <!-- id:id_a -->\n"
+  });
+  const loaded = await h.api.loadAllDayData();
+  const baseRef = h.api.captureDayBaseline("2026-12-28");
+  h.disk.set("2026-12-28", "- [ ] 他人改写 <!-- id:id_a -->\n");
+
+  for (let i = 0; i < 6; i++) {
+    await assert.rejects(
+      h.api.saveDayNote("2026-12-28", [{ ...loaded.notes["2026-12-28"][0], html: "同一草稿" }], "", baseRef)
+    );
+  }
+  assert.equal(h.conflictFiles.size, 1);
+  assert.equal(h.stats().conflictCreateCount, 1);
+  assert.equal(h.notices.at(-1).count, 6);
+
+  // Continuing to type in the same unresolved conflict updates that single copy in place!
+  await assert.rejects(
+    h.api.saveDayNote("2026-12-28", [{ ...loaded.notes["2026-12-28"][0], html: "同一草稿继续输入" }], "", baseRef)
+  );
+  assert.equal(h.conflictFiles.size, 1);
+  assert.equal(h.stats().conflictCreateCount, 1);
+  assert.equal(h.stats().conflictUpdateCount, 1);
+  assert.match([...h.conflictFiles.values()][0].attempted, /同一草稿继续输入/);
+  assert.equal(h.notices.at(-1).count, 7);
+});

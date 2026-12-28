@@ -134,3 +134,21 @@
   - 作业号提取必须先屏蔽 URL、路径、日期、命令行依赖/数值选项与计量单位（注意单字单位用负向先行断言避开「次日」等词汇），再按「提交回执 > 显式 JobID > 可信计算上下文裸号」提取；
   - 任何历史日期 `D` 的足迹查询（勾选、运行、产物、冲突）必须严格以 `<= D` 日末为截止，严禁读取 `> D` 的实时勾选态。守卫见 `packages/mcp-server/src/test.ts` 与 `apps/desktop/tests/note-board.test.mjs`。
 
+## 坑 15　空白日保存基线 `""` 与磁盘 `null` 不一致及跨日迁移非原子（v2.11.1 本地待发）
+
+- **根因**：
+  1. 空白日新增空待办触发自动保存时，Rust `save_day_note` 对空内容不创建文件（磁盘仍为 `null`），但前端 `persistGuarded` 曾无条件写回 `ref.raw = desired`（`""` 且无末尾 `\n`）。下一次输入后对比 `null !== ""`，误判为「外部删除」并拒绝保存，且失败后基线不修正导致每次停顿重复生成冲突副本；
+  2. `moveLineToDate` / 拖拽跨日 / `handleBatchSendToDate` 曾乐观修改双日状态并异步挂起防抖保存，目标保存失败时仍误删源记录、写迁移审计并提示「已移至 ✓」。
+- **防复发铁律与守卫**：
+  - `save_day_note` 返回 `Option<String>`、`save_project_file` 返回规范化 `String`；前端统一 LF + 末尾换行规范化（日文件空内容规范为 `null`），仅在非三方合并写入时采用 `committedRaw`，三方合并时保留 `desiredNorm` 以防覆盖未采纳的外部修改；同时严守外部删除保护（`remote === null && base` 非空必须抛冲突）；
+  - 未解决的同一冲突（`root, kind, id, base, reason`）复用会话内单个 `.flownote/conflicts/*.json`（后端严格校验父目录防穿越），避免刷屏产生十几份重复副本；
+  - 跨日迁移一律走 `executeCrossDateMove`「先目标落盘成功 → 再移除源并写审计」。守卫见 `apps/desktop/tests/v2111-persistence-conflict.test.mjs` 与 `lib.rs` 单元测试。
+
+## 坑 16　白板单篇笔记编辑态误显课题级删除底栏与卡片配色串色（v2.11.1 本地待发）
+
+- **根因**：`ProjectView` 底部「删除此课题」未区分舞台与白板编辑态，导致写单篇笔记时紧贴编辑器显示课题级危险按钮；白板卡片颜色按 `live.indexOf(n) % tones.length` 动态计算，删增卡片引发全墙串色；单篇笔记导出复用课题名易互相覆盖；`main` 删除若不清空 `p.notes` 会被兜底逻辑重新复活。
+- **防复发铁律与守卫**：
+  - 课题/长任务归档与删除仅在 `tasks` / `split`（且未打开单篇笔记编辑）时显示；白板编辑单篇笔记时替换为笔记级底栏（归档/删除）；卡片右键与悬停 `⋯` 菜单复用 `ContextMenu`（禁 HTML5 `draggable`）；
+  - 卡片删除/归档子笔记与主笔记均需明确处理并附一键撤销快照，卡片配色采用 `stableCardToneIndex(id)` 稳定哈希，单篇导出使用 `exportTitle`。守卫见 `apps/desktop/tests/note-board.test.mjs`。
+
+

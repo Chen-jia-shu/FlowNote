@@ -117,3 +117,179 @@ export function exportBoardText(p:ProjectTask){
   all.filter(n=>!n.parent||b[n.parent]?.archived).forEach(n=>visit(n,0));
   return out.join("\n\n");
 }
+
+/** Deterministic color slot based on card ID so adding/deleting cards never shifts others' colors. */
+export function stableCardToneIndex(id:string,total:number):number{
+  if(total<=0)return 0;
+  let hash=2166136261;
+  for(let i=0;i<id.length;i++){
+    hash^=id.charCodeAt(i);
+    hash=Math.imul(hash,16777619);
+  }
+  hash^=hash>>>16;
+  hash=Math.imul(hash,2246822507);
+  hash^=hash>>>13;
+  return (hash>>>0)%total;
+}
+
+export function descendantIds(b:Board,rootId:string,includeArchived=false):string[]{
+  const out:string[]=[];
+  const seen=new Set<string>([rootId]);
+  const stack=[rootId];
+  while(stack.length){
+    const cur=stack.pop()!;
+    for(const n of Object.values(b)){
+      if(n.parent===cur&&!seen.has(n.id)){
+        if(includeArchived||!n.archived){
+          seen.add(n.id);
+          out.push(n.id);
+        }
+        stack.push(n.id);
+      }
+    }
+  }
+  return out;
+}
+
+function nearestSurvivingAncestor(b:Board,startParent:string|undefined,removed:Set<string>):string|undefined{
+  const seen=new Set<string>();
+  let cur=startParent;
+  while(cur&&!seen.has(cur)){
+    seen.add(cur);
+    if(!removed.has(cur)&&Object.hasOwn(b,cur))return cur;
+    cur=b[cur]?.parent;
+  }
+  return undefined;
+}
+
+export type BoardSnapshot={board?:Board;notes:string};
+export function snapshotBoard(p:ProjectTask):BoardSnapshot{
+  return {
+    board:p.board?structuredClone(p.board):undefined,
+    notes:p.notes||""
+  };
+}
+export function restoreBoardSnapshot(p:ProjectTask,snap:BoardSnapshot,stamp?:string):ProjectTask{
+  if(p.boardRaw!==undefined)return p;
+  const next:ProjectTask={...p,notes:snap.notes,board:snap.board?structuredClone(snap.board):undefined};
+  if(stamp)next.updatedAt=stamp;
+  return next;
+}
+
+export function archiveCard(
+  p:ProjectTask,
+  id:string,
+  opts?:{includeChildren?:boolean;stamp?:string}
+):ProjectTask{
+  if(p.boardRaw!==undefined)return p;
+  const b=cards(p);
+  const target=b[id];
+  if(!target)return p;
+  const next:Board={};
+  for(const [k,v] of Object.entries(b))next[k]={...v};
+  const affected=new Set<string>([id]);
+  if(opts?.includeChildren){
+    for(const childId of descendantIds(next,id,false))affected.add(childId);
+  }else{
+    const promoteTo=target.parent&&!next[target.parent]?.archived?target.parent:undefined;
+    for(const n of Object.values(next)){
+      if(n.parent===id&&!n.archived){
+        if(promoteTo)n.parent=promoteTo;
+        else delete n.parent;
+      }
+    }
+  }
+  for(const aid of affected){
+    if(next[aid])next[aid]={...next[aid],archived:true};
+  }
+  validateBoard(next);
+  const result:ProjectTask={...p,board:next};
+  if(opts?.stamp)result.updatedAt=opts.stamp;
+  return result;
+}
+
+export function deleteCard(
+  p:ProjectTask,
+  id:string,
+  opts?:{includeChildren?:boolean;stamp?:string}
+):ProjectTask{
+  if(p.boardRaw!==undefined)return p;
+  const b=cards(p);
+  if(!b[id])return p;
+  const removed=new Set<string>([id]);
+  if(opts?.includeChildren){
+    for(const childId of descendantIds(b,id,true))removed.add(childId);
+  }
+  const next:Board={};
+  for(const [k,v] of Object.entries(b)){
+    if(removed.has(k))continue;
+    const copy:Card={...v};
+    if(copy.parent&&removed.has(copy.parent)){
+      const anc=nearestSurvivingAncestor(b,copy.parent,removed);
+      if(anc)copy.parent=anc;
+      else delete copy.parent;
+    }
+    next[k]=copy;
+  }
+  validateBoard(next);
+  const result:ProjectTask={
+    ...p,
+    board:Object.keys(next).length?next:undefined,
+    notes:removed.has(PRIMARY)?"":p.notes
+  };
+  if(opts?.stamp)result.updatedAt=opts.stamp;
+  return result;
+}
+
+export function clearArchivedCards(p:ProjectTask,stamp?:string):ProjectTask{
+  if(p.boardRaw!==undefined)return p;
+  const b=cards(p);
+  const removed=new Set<string>(Object.values(b).filter(n=>n.archived).map(n=>n.id));
+  if(!removed.size)return p;
+  const next:Board={};
+  for(const [k,v] of Object.entries(b)){
+    if(removed.has(k))continue;
+    const copy:Card={...v};
+    if(copy.parent&&removed.has(copy.parent)){
+      const anc=nearestSurvivingAncestor(b,copy.parent,removed);
+      if(anc)copy.parent=anc;
+      else delete copy.parent;
+    }
+    next[k]=copy;
+  }
+  validateBoard(next);
+  const result:ProjectTask={
+    ...p,
+    board:Object.keys(next).length?next:undefined,
+    notes:removed.has(PRIMARY)?"":p.notes
+  };
+  if(stamp)result.updatedAt=stamp;
+  return result;
+}
+
+export function duplicateCard(
+  p:ProjectTask,
+  id:string,
+  opts:{newId:string;x?:number;y?:number;stamp?:string}
+):ProjectTask{
+  if(p.boardRaw!==undefined)return p;
+  const b=cards(p);
+  const src=b[id];
+  if(!src||b[opts.newId])return p;
+  const baseTitle=cardTitle(p,src);
+  const copy:Card={
+    id:opts.newId,
+    title:baseTitle.endsWith("副本")?baseTitle:`${baseTitle} 副本`,
+    body:bodyOf(p,src),
+    x:Math.round(opts.x??src.x+32),
+    y:Math.round(opts.y??src.y+32),
+    ...(src.parent&&b[src.parent]&&!b[src.parent].archived?{parent:src.parent}:{}),
+    ...(src.links?.length?{links:src.links.map(l=>({...l}))}:{})
+  };
+  const next={...b,[opts.newId]:copy};
+  validateBoard(next);
+  const result:ProjectTask={...p,board:next};
+  if(opts.stamp)result.updatedAt=opts.stamp;
+  return result;
+}
+

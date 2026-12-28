@@ -1,7 +1,7 @@
-import { readCommittedProject } from "./storage";
+import { readCommittedProject, adoptDayBaseline, captureDayBaseline, type PersistenceConflictDetail } from "./storage";
+import { executeCrossDateMove } from "./crossDateMove";
 import { ancestorIds, buildSearchHits, validateSearchHit, searchLocationParts, previewSearchText, revealSearchElement, type SearchHit, type SearchJump, type NoteSearchJump } from "./searchNavigation";
 import { serializeDayFile as serializeDayForSync } from "./utils";
-import { captureDayBaseline } from "./storage";
 import type { BaseRef } from "./concurrentMerge";
 import { outlineJobId } from "./taskStatusUtils";
 import { isFormatCapsuleEditableTarget, resolveEffectiveNavChrome } from "./layoutHarmonyUtils";
@@ -479,8 +479,18 @@ export default function App() {
   const lastWeeklyStructuralAtRef = useRef<number>(0);
   const lastWeeklyTypingAtRef = useRef<number>(0);
   const [statusText, setStatusText] = useState("已保存");
-  const [persistenceNotice,setPersistenceNotice]=useState<{message:string;path:string}|null>(null);
-  useEffect(()=>{const onConflict=(event:Event)=>{const e=event as CustomEvent<{message:string;path:string}>;e.preventDefault();setPersistenceNotice(e.detail);setStatusText("保存冲突，未覆盖原记录");};window.addEventListener("flownote-persistence-conflict",onConflict);return()=>window.removeEventListener("flownote-persistence-conflict",onConflict);},[]);
+  const [persistenceNotice, setPersistenceNotice] = useState<Partial<PersistenceConflictDetail> & { message: string; path: string } | null>(null);
+  const [conflictDiffOpen, setConflictDiffOpen] = useState(false);
+  useEffect(() => {
+    const onConflict = (event: Event) => {
+      const e = event as CustomEvent<Partial<PersistenceConflictDetail> & { message: string; path: string }>;
+      e.preventDefault();
+      setPersistenceNotice(e.detail);
+      setStatusText(e.detail.count && e.detail.count > 1 ? `保存冲突（${e.detail.count}次），未覆盖原记录` : "保存冲突，未覆盖原记录");
+    };
+    window.addEventListener("flownote-persistence-conflict", onConflict);
+    return () => window.removeEventListener("flownote-persistence-conflict", onConflict);
+  }, []);
   const [flashedDay, setFlashedDay] = useState<string | null>(null);
   const [upcomingCollapsed, setUpcomingCollapsed] = useState(false);
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
@@ -800,9 +810,13 @@ export default function App() {
       if (uRuns) cleanups.push(uRuns);
 
       const uNotes = await listenExternalNoteChanges(({ date, content }) => {
-        if(pendingDaySavesRef.current.has(date))return;
-        const local=serializeDayForSync(notesRef.current[date]||[],dailyNotesRef.current[date]);
-        if(local.trim()===content.trim())return;
+        if (pendingDaySavesRef.current.has(date)) return;
+        const local = serializeDayForSync(notesRef.current[date] || [], dailyNotesRef.current[date]);
+        if (local.trim() === content.trim()) {
+          adoptDayBaseline(date, content);
+          return;
+        }
+        adoptDayBaseline(date, content);
         const externalVersion = Date.now();
         const { lines: parsedLines, dailyNote: parsedDailyNote } = parseDayFile(content);
         const parsed = parsedLines.map((l) => ({ ...l, syncVersion: externalVersion }));
@@ -1231,8 +1245,12 @@ export default function App() {
 
   const scheduleDaySave = useCallback((ymd: string, lines: NoteLine[], dailyNoteOverride?: string) => {
     setStatusText("保存中…");
-    const previous=pendingDaySavesRef.current.get(ymd);
-    pendingDaySavesRef.current.set(ymd, { lines, dailyNote: dailyNoteOverride, base:previous?.base||captureDayBaseline(ymd) });
+    const previous = pendingDaySavesRef.current.get(ymd);
+    pendingDaySavesRef.current.set(ymd, {
+      lines,
+      dailyNote: dailyNoteOverride,
+      base: previous?.base || captureDayBaseline(ymd)
+    });
     if (saveTimersRef.current[ymd]) {
       window.clearTimeout(saveTimersRef.current[ymd]);
     }
@@ -1247,8 +1265,14 @@ export default function App() {
           : dailyNoteOverride !== undefined
             ? dailyNoteOverride
             : dailyNotesRef.current[ymd];
-      await saveDayNote(ymd, targetLines, noteMd,payload?.base);
-      setStatusText("已保存");
+      try {
+        await saveDayNote(ymd, targetLines, noteMd, payload?.base);
+        if (pendingDaySavesRef.current.size === 0) {
+          setStatusText("已保存");
+        }
+      } catch {
+        setStatusText("保存冲突，未覆盖原记录");
+      }
     }, 240);
   }, []);
 
@@ -1496,6 +1520,16 @@ export default function App() {
     }, 240);
   }, []);
 
+  const cancelPendingDaySave = useCallback((ymd: string): BaseRef => {
+    const existing = pendingDaySavesRef.current.get(ymd);
+    if (saveTimersRef.current[ymd]) {
+      window.clearTimeout(saveTimersRef.current[ymd]);
+      delete saveTimersRef.current[ymd];
+    }
+    pendingDaySavesRef.current.delete(ymd);
+    return existing?.base || captureDayBaseline(ymd);
+  }, []);
+
   const flushAllPendingSaves = useCallback(async () => {
     for (const [ymd, tid] of Object.entries(saveTimersRef.current)) {
       window.clearTimeout(tid);
@@ -1503,10 +1537,15 @@ export default function App() {
     }
     const dayEntries = Array.from(pendingDaySavesRef.current.entries());
     pendingDaySavesRef.current.clear();
+    let hadError = false;
     for (const [ymd, payload] of dayEntries) {
       const noteMd =
         payload.dailyNote !== undefined ? payload.dailyNote : dailyNotesRef.current[ymd];
-      await saveDayNote(ymd, payload.lines, noteMd,payload.base);
+      try {
+        await saveDayNote(ymd, payload.lines, noteMd, payload.base);
+      } catch {
+        hadError = true;
+      }
     }
 
     for (const [pid, tid] of Object.entries(projSaveTimersRef.current)) {
@@ -1518,7 +1557,11 @@ export default function App() {
     for (const proj of projEntries) {
       projSelfSavedAtRef.current[proj.id] = Date.now();
       projLastSelfContentRef.current[proj.id] = projectToMarkdown(proj).trim();
-      await saveProject(proj);
+      try {
+        await saveProject(proj);
+      } catch {
+        hadError = true;
+      }
     }
 
     if (footprintSaveTimerRef.current) {
@@ -1529,9 +1572,15 @@ export default function App() {
       pendingFootprintsDirtyRef.current = false;
       selfFootprintAtRef.current = Date.now();
       lastSelfFootprintsRawRef.current = JSON.stringify(footprintsRef.current, null, 2);
-      await saveFootprints(footprintsRef.current);
+      try {
+        await saveFootprints(footprintsRef.current);
+      } catch {
+        hadError = true;
+      }
     }
-    if (dayEntries.length > 0 || projEntries.length > 0) {
+    if (hadError) {
+      setStatusText("保存冲突，未覆盖原记录");
+    } else if (dayEntries.length > 0 || projEntries.length > 0) {
       setStatusText("已保存");
     }
   }, []);
@@ -3293,7 +3342,7 @@ export default function App() {
   const moveLineToDate = useCallback(
     (sourceYmd: string, lineId: string, targetYmd: string) => {
       if (sourceYmd === targetYmd) return;
-      const sourceList = notes[sourceYmd] || [];
+      const sourceList = notesRef.current[sourceYmd] || notes[sourceYmd] || [];
       const itemIdx = sourceList.findIndex((l) => l.id === lineId);
       if (itemIdx === -1) return;
 
@@ -3310,43 +3359,66 @@ export default function App() {
         syncVersion: (g.syncVersion ?? 0) + 1
       }));
 
-      setNotes((prev) => {
-        const nextSource = normalizeLineIndents((prev[sourceYmd] || []).filter((l) => !groupIds.has(l.id)));
-        const nextTarget = normalizeLineIndents([...(prev[targetYmd] || []), ...movedLines]);
-        scheduleDaySave(sourceYmd, nextSource);
-        scheduleDaySave(targetYmd, nextTarget);
-        return {
-          ...prev,
-          [sourceYmd]: nextSource,
-          [targetYmd]: nextTarget
-        };
-      });
+      const nextSource = normalizeLineIndents(sourceList.filter((l) => !groupIds.has(l.id)));
+      const targetExisting = notesRef.current[targetYmd] || notes[targetYmd] || [];
+      const nextTarget = normalizeLineIndents([...targetExisting, ...movedLines]);
+      const targetBase = cancelPendingDaySave(targetYmd);
+      const sourceBase = cancelPendingDaySave(sourceYmd);
+      setStatusText(`正在移至 ${targetYmd.replace(/-/g, ".")}…`);
 
-      emitMigrationAudit({
-        action: "move_to_date",
-        sourceKind: "daily",
-        sourceId: sourceYmd,
-        targetKind: "daily",
-        targetId: targetYmd,
-        lines: group
+      void executeCrossDateMove({
+        saveTarget: () => saveDayNote(targetYmd, nextTarget, dailyNotesRef.current[targetYmd], targetBase),
+        onTargetCommitted: () => {
+          setNotes((prev) => ({ ...prev, [targetYmd]: nextTarget }));
+        },
+        sourceSteps: [
+          {
+            sourceYmd,
+            saveSource: () => saveDayNote(sourceYmd, nextSource, dailyNotesRef.current[sourceYmd], sourceBase),
+            onSourceCommitted: () => {
+              setNotes((prev) => ({
+                ...prev,
+                [sourceYmd]: normalizeLineIndents((prev[sourceYmd] || []).filter((l) => !groupIds.has(l.id)))
+              }));
+            },
+            onAudit: () => {
+              emitMigrationAudit({
+                action: "move_to_date",
+                sourceKind: "daily",
+                sourceId: sourceYmd,
+                targetKind: "daily",
+                targetId: targetYmd,
+                lines: group
+              });
+            }
+          }
+        ]
+      }).then((res) => {
+        if (!res.ok) {
+          setStatusText(
+            res.stage === "target"
+              ? `移至 ${targetYmd.replace(/-/g, ".")} 失败，原记录已保留`
+              : "目标日期已写入，但原日期移除失败，请检查冲突提示避免重复"
+          );
+          return;
+        }
+        const subCount = movedLines.length - 1;
+        setStatusText(
+          subCount > 0
+            ? `已连同 ${subCount} 条子项移至 ${targetYmd.replace(/-/g, ".")} ✓`
+            : `已移至 ${targetYmd.replace(/-/g, ".")} ✓`
+        );
+        setFlashedDay(targetYmd);
+        window.setTimeout(() => {
+          document.getElementById(`day-block-${targetYmd}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }, 30);
+        window.setTimeout(() => {
+          setFlashedDay(null);
+          setStatusText("已保存");
+        }, 1500);
       });
-
-      const subCount = movedLines.length - 1;
-      setStatusText(
-        subCount > 0
-          ? `已连同 ${subCount} 条子项移至 ${targetYmd.replace(/-/g, ".")} ✓`
-          : `已移至 ${targetYmd.replace(/-/g, ".")} ✓`
-      );
-      setFlashedDay(targetYmd);
-      window.setTimeout(() => {
-        document.getElementById(`day-block-${targetYmd}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }, 30);
-      window.setTimeout(() => {
-        setFlashedDay(null);
-        setStatusText("已保存");
-      }, 1500);
     },
-    [notes, scheduleDaySave, emitMigrationAudit]
+    [notes, cancelPendingDaySave, emitMigrationAudit]
   );
 
   // One-click promote a line (and its entire subtree) from weekly notes into its own Long-Term Task page!
@@ -3612,29 +3684,59 @@ export default function App() {
     const gap = placement.kind === "lines" ? Math.min(tgt.length, placement.effectiveRemGap) : tgt.length;
     tgt.splice(gap, 0, ...moved);
     const nextTarget = normalizeLineIndents(tgt);
-    if (placement.kind === "lines" && placement.uncollapseLineId) {
-      const key = `${targetYmd}:${placement.uncollapseLineId}`;
-      setCollapsedParents((prev) => ({ ...prev, [key]: false }));
-    }
-    setNotes((prev) => ({ ...prev, [sourceYmd]: nextSource, [targetYmd]: nextTarget }));
-    scheduleDaySave(sourceYmd, nextSource);
-    scheduleDaySave(targetYmd, nextTarget);
-    emitMigrationAudit({
-      action: "move_to_date",
-      sourceKind: "daily",
-      sourceId: sourceYmd,
-      targetKind: "daily",
-      targetId: targetYmd,
-      lines: slice
+    const targetBase = cancelPendingDaySave(targetYmd);
+    const sourceBase = cancelPendingDaySave(sourceYmd);
+    const movedIds = new Set(slice.map((s) => s.id));
+    setStatusText(`正在移至 ${shortMD(targetYmd)}…`);
+    void executeCrossDateMove({
+      saveTarget: () => saveDayNote(targetYmd, nextTarget, dailyNotesRef.current[targetYmd], targetBase),
+      onTargetCommitted: () => {
+        if (placement.kind === "lines" && placement.uncollapseLineId) {
+          const key = `${targetYmd}:${placement.uncollapseLineId}`;
+          setCollapsedParents((prev) => ({ ...prev, [key]: false }));
+        }
+        setNotes((prev) => ({ ...prev, [targetYmd]: nextTarget }));
+      },
+      sourceSteps: [
+        {
+          sourceYmd,
+          saveSource: () => saveDayNote(sourceYmd, nextSource, dailyNotesRef.current[sourceYmd], sourceBase),
+          onSourceCommitted: () => {
+            setNotes((prev) => ({
+              ...prev,
+              [sourceYmd]: normalizeLineIndents((prev[sourceYmd] || []).filter((l) => !movedIds.has(l.id)))
+            }));
+          },
+          onAudit: () => {
+            emitMigrationAudit({
+              action: "move_to_date",
+              sourceKind: "daily",
+              sourceId: sourceYmd,
+              targetKind: "daily",
+              targetId: targetYmd,
+              lines: slice
+            });
+          }
+        }
+      ]
+    }).then((res) => {
+      if (!res.ok) {
+        setStatusText(
+          res.stage === "target"
+            ? `移至 ${shortMD(targetYmd)} 失败，原记录已保留`
+            : "目标日期已写入，但原日期移除失败，请检查冲突提示避免重复"
+        );
+        return;
+      }
+      setFlashedDay(targetYmd);
+      window.setTimeout(() => setFlashedDay(null), 1300);
+      const subCount = moved.length - 1;
+      flashStatus(
+        subCount > 0
+          ? `已连同 ${subCount} 条子项移至 ${shortMD(targetYmd)} ✓`
+          : `已移至 ${shortMD(targetYmd)} ✓`
+      );
     });
-    setFlashedDay(targetYmd);
-    window.setTimeout(() => setFlashedDay(null), 1300);
-    const subCount = moved.length - 1;
-    flashStatus(
-      subCount > 0
-        ? `已连同 ${subCount} 条子项移至 ${shortMD(targetYmd)} ✓`
-        : `已移至 ${shortMD(targetYmd)} ✓`
-    );
   };
 
   const startWeeklyDrag = (
@@ -4054,54 +4156,81 @@ export default function App() {
         });
       }
 
-      setNotes((prev) => {
-        const next = { ...prev };
-        removeByDay.forEach((ids, srcYmd) => {
-          const cleaned = normalizeLineIndents((next[srcYmd] || []).filter((l) => !ids.has(l.id)));
-          next[srcYmd] = cleaned;
-          scheduleDaySave(srcYmd, cleaned);
-        });
-        const targetExisting = next[targetYmd] || [];
-        const itemsToAppend = keepOriginal
-          ? prepared
-          : prepared.filter((_, i) => items[i]?.ymd !== targetYmd);
-        if (itemsToAppend.length > 0) {
-          const merged = normalizeLineIndents([...targetExisting, ...itemsToAppend]);
-          next[targetYmd] = merged;
-          scheduleDaySave(targetYmd, merged);
-        }
-        return next;
+      const itemsToAppend = keepOriginal
+        ? prepared
+        : prepared.filter((_, i) => items[i]?.ymd !== targetYmd);
+      const targetExisting = notesRef.current[targetYmd] || [];
+      const nextTarget =
+        itemsToAppend.length > 0
+          ? normalizeLineIndents([...targetExisting, ...itemsToAppend])
+          : targetExisting;
+      const targetBase = cancelPendingDaySave(targetYmd);
+      const sourceSteps = Array.from(removeByDay.entries()).map(([srcYmd, ids]) => {
+        const cleaned = normalizeLineIndents((notesRef.current[srcYmd] || []).filter((l) => !ids.has(l.id)));
+        const srcBase = cancelPendingDaySave(srcYmd);
+        const movedLines = movedLinesByDay.get(srcYmd) || [];
+        return {
+          sourceYmd: srcYmd,
+          saveSource: () => saveDayNote(srcYmd, cleaned, dailyNotesRef.current[srcYmd], srcBase),
+          onSourceCommitted: () => {
+            setNotes((prev) => ({
+              ...prev,
+              [srcYmd]: normalizeLineIndents((prev[srcYmd] || []).filter((l) => !ids.has(l.id)))
+            }));
+          },
+          onAudit: () => {
+            emitMigrationAudit({
+              action: "move_to_date",
+              sourceKind: "daily",
+              sourceId: srcYmd,
+              targetKind: "daily",
+              targetId: targetYmd,
+              lines: movedLines
+            });
+          }
+        };
       });
 
-      if (!keepOriginal) {
-        movedLinesByDay.forEach((movedLines, srcYmd) => {
-          emitMigrationAudit({
-            action: "move_to_date",
-            sourceKind: "daily",
-            sourceId: srcYmd,
-            targetKind: "daily",
-            targetId: targetYmd,
-            lines: movedLines
-          });
-        });
-      }
-
-      clearAllWeeklySelection();
-      setFlashedDay(targetYmd);
       setStatusText(
-        keepOriginal
-          ? `已复制 ${items.length} 条至 ${shortMD(targetYmd)}（保留原处）✓`
-          : `已将 ${items.length} 条移至 ${shortMD(targetYmd)} ✓`
+        keepOriginal ? `正在复制至 ${shortMD(targetYmd)}…` : `正在移至 ${shortMD(targetYmd)}…`
       );
-      window.setTimeout(() => {
-        document.getElementById(`day-block-${targetYmd}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }, 30);
-      window.setTimeout(() => {
-        setFlashedDay(null);
-        setStatusText("已保存");
-      }, 1700);
+      void executeCrossDateMove({
+        saveTarget: () =>
+          itemsToAppend.length > 0
+            ? saveDayNote(targetYmd, nextTarget, dailyNotesRef.current[targetYmd], targetBase)
+            : Promise.resolve(),
+        onTargetCommitted: () => {
+          if (itemsToAppend.length > 0) {
+            setNotes((prev) => ({ ...prev, [targetYmd]: nextTarget }));
+          }
+        },
+        sourceSteps
+      }).then((res) => {
+        if (!res.ok) {
+          setStatusText(
+            res.stage === "target"
+              ? `${keepOriginal ? "复制" : "移"}至 ${shortMD(targetYmd)} 失败，原记录已保留`
+              : "目标日期已写入，但部分原日期移除失败，请检查冲突提示避免重复"
+          );
+          return;
+        }
+        clearAllWeeklySelection();
+        setFlashedDay(targetYmd);
+        setStatusText(
+          keepOriginal
+            ? `已复制 ${items.length} 条至 ${shortMD(targetYmd)}（保留原处）✓`
+            : `已将 ${items.length} 条移至 ${shortMD(targetYmd)} ✓`
+        );
+        window.setTimeout(() => {
+          document.getElementById(`day-block-${targetYmd}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }, 30);
+        window.setTimeout(() => {
+          setFlashedDay(null);
+          setStatusText("已保存");
+        }, 1700);
+      });
     },
-    [effectiveWeeklySelection, todayYMD, scheduleDaySave, emitMigrationAudit, clearAllWeeklySelection]
+    [effectiveWeeklySelection, todayYMD, cancelPendingDaySave, emitMigrationAudit, clearAllWeeklySelection]
   );
 
   const handleBatchSendToProject = useCallback(
@@ -7993,7 +8122,96 @@ export default function App() {
       </main>
 
       {/* 3. On-Demand Floating Format Capsule (zero height when idle; unclipped upward color palette) */}
-      {persistenceNotice && <div role="alert" className="relative z-20 mx-2 my-1 px-2 py-1 rounded text-[0.6875rem] bg-amber-100/90 text-amber-950 border border-amber-300 flex flex-wrap gap-1 items-center" title={persistenceNotice.message}><span className="flex-1 min-w-0 break-words">保存冲突：原记录未覆盖。{persistenceNotice.path?"待处理副本："+persistenceNotice.path:"恢复副本未建立，请保持窗口并复制修改。"}</span><button type="button" className="px-1 rounded border border-amber-400" onClick={()=>setPersistenceNotice(null)}>知道了</button></div>}
+      {persistenceNotice && (
+        <div
+          role="alert"
+          data-fn-persistence-conflict="true"
+          className="relative z-20 mx-2 my-1 px-2.5 py-1.5 rounded text-[0.6875rem] bg-amber-100/95 text-amber-950 border border-amber-300 flex flex-col gap-1.5"
+          title={persistenceNotice.message}
+        >
+          <div className="flex flex-wrap gap-1.5 items-center">
+            <span className="flex-1 min-w-0 break-words" style={{ overflowWrap: "anywhere" }}>
+              保存冲突{persistenceNotice.count && persistenceNotice.count > 1 ? `（已合并 ${persistenceNotice.count} 次）` : ""}：原记录未覆盖。
+              {persistenceNotice.path ? `待处理副本：${persistenceNotice.path}` : "恢复副本未建立，请保持窗口并复制修改。"}
+            </span>
+            {persistenceNotice.attempted !== undefined && (
+              <button
+                type="button"
+                className="px-1.5 py-0.5 rounded border border-amber-400 bg-white/70 hover:bg-white cursor-pointer"
+                onClick={() => {
+                  const text = persistenceNotice.attempted || "";
+                  void navigator.clipboard?.writeText(text).then(
+                    () => setStatusText("已复制未保存内容 ✓"),
+                    () => setStatusText("请手动展开差异复制内容")
+                  );
+                }}
+              >
+                复制修改
+              </button>
+            )}
+            {(persistenceNotice.base !== undefined || persistenceNotice.remote !== undefined || persistenceNotice.attempted !== undefined) && (
+              <button
+                type="button"
+                className="px-1.5 py-0.5 rounded border border-amber-400 bg-white/70 hover:bg-white cursor-pointer"
+                onClick={() => setConflictDiffOpen((v) => !v)}
+              >
+                {conflictDiffOpen ? "收起差异" : "查看差异"}
+              </button>
+            )}
+            {persistenceNotice.kind === "daily" && persistenceNotice.id && (
+              <button
+                type="button"
+                className="px-1.5 py-0.5 rounded border border-amber-400 bg-white/70 hover:bg-white cursor-pointer"
+                onClick={() => {
+                  const targetYmd = persistenceNotice.id!;
+                  void saveDayNote(
+                    targetYmd,
+                    notesRef.current[targetYmd] || [],
+                    dailyNotesRef.current[targetYmd],
+                    captureDayBaseline(targetYmd)
+                  )
+                    .then(() => {
+                      setPersistenceNotice(null);
+                      setConflictDiffOpen(false);
+                      setStatusText("已安全重试并保存 ✓");
+                    })
+                    .catch(() => {
+                      setStatusText("仍有并发冲突，已保留原记录和副本");
+                    });
+                }}
+              >
+                重试
+              </button>
+            )}
+            <button
+              type="button"
+              className="px-1.5 py-0.5 rounded border border-amber-400 bg-amber-200/70 hover:bg-amber-200 cursor-pointer"
+              onClick={() => {
+                setPersistenceNotice(null);
+                setConflictDiffOpen(false);
+              }}
+            >
+              知道了
+            </button>
+          </div>
+          {conflictDiffOpen && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-1.5 pt-1 border-t border-amber-300/70 text-[0.625rem]">
+              <div className="min-w-0">
+                <div className="font-semibold mb-0.5">原基准 (base)</div>
+                <pre className="p-1.5 rounded bg-white/80 border border-amber-200 max-h-28 overflow-auto whitespace-pre-wrap break-words">{persistenceNotice.base ?? "（不存在 / null）"}</pre>
+              </div>
+              <div className="min-w-0">
+                <div className="font-semibold mb-0.5">当前磁盘 (remote)</div>
+                <pre className="p-1.5 rounded bg-white/80 border border-amber-200 max-h-28 overflow-auto whitespace-pre-wrap break-words">{persistenceNotice.remote ?? "（不存在 / null）"}</pre>
+              </div>
+              <div className="min-w-0">
+                <div className="font-semibold mb-0.5">本次未保存修改 (local)</div>
+                <pre className="p-1.5 rounded bg-white/80 border border-amber-200 max-h-28 overflow-auto whitespace-pre-wrap break-words">{persistenceNotice.attempted ?? ""}</pre>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       {!showFormatCapsule && statusText && statusText !== "已保存" && statusText !== "已就绪" && (
         <div
           role="status"

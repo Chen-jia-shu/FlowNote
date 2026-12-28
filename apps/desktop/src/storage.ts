@@ -1,5 +1,13 @@
 import { attachRef, baseOf, BaseRef, clean, merge3, mergeDerivedFootprints, MergeConflict } from "./concurrentMerge";
-import { baseline, rememberBaseline, persistGuarded,setPersistenceRoot } from "./persistenceTransactions";
+import {
+  baseline,
+  rememberBaseline,
+  persistGuarded,
+  setPersistenceRoot,
+  normalizeMarkdownRaw,
+  type PersistenceConflictDetail
+} from "./persistenceTransactions";
+export type { PersistenceConflictDetail };
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
@@ -32,9 +40,13 @@ function mergeFootprints(base:string|null,local:string,remote:string|null):strin
 export async function readCommittedProject(id:string,expectedRoot:string):Promise<ProjectTask|null>{
   const raw=await invoke<string|null>("read_persistence_document",{kind:"project",id,expectedRoot});return raw===null?null:markdownToProject(id,raw);
 }
-function mergeDay(base:string|null,local:string,remote:string|null):string{
-  if(base===null||remote===null)throw new MergeConflict("daily creation/deletion");
-  const parse=(v:string)=>clean(parseDayFile(v));
+export function mergeDay(base:string|null,local:string,remote:string|null):string{
+  if(remote===null){
+    // Preserve genuine external-deletion protection: never resurrect a deleted record.
+    if(base!==null && base.trim()!=="") throw new MergeConflict("daily deleted externally");
+    return local;
+  }
+  const parse=(v:string|null)=>v===null||v.trim()===""?{lines:[],dailyNote:""}:clean(parseDayFile(v));
   const merged=merge3(parse(base),parse(local),parse(remote));
   return serializeDayFile(merged.lines,merged.dailyNote);
 }
@@ -49,6 +61,7 @@ function mergeProject(id:string,base:string|null,local:string,remote:string|null
   return projectToMarkdown(merged);
 }
 export const captureDayBaseline=(id:string)=>baseline("daily",id);
+export const adoptDayBaseline=(id:string,raw:string|null)=>rememberBaseline("daily",id,normalizeMarkdownRaw(raw,true));
 
 const WEB_PROJECTS_KEY = "flownote_desktop_web_projects_v1";
 
@@ -156,7 +169,7 @@ export async function loadAllDayData(): Promise<{
     const notes: Record<string, NoteLine[]> = {};
     const dailyNotes: Record<string, string> = {};
     for (const [date, md] of Object.entries(rawMap)) {
-      rememberBaseline("daily",date,md);
+      rememberBaseline("daily", date, normalizeMarkdownRaw(md, true));
       const parsed = parseDayFile(md);
       notes[date] = parsed.lines;
       if (parsed.dailyNote) {
@@ -190,7 +203,16 @@ export async function saveDayNote(
 ): Promise<void> {
   if (isTauriRuntime()) {
     const md = serializeDayFile(lines, dailyNote);
-    await persistGuarded("daily",date,"save_day_note",{date},md,dayBase||baseline("daily",date),mergeDay);
+    await persistGuarded(
+      "daily",
+      date,
+      "save_day_note",
+      { date },
+      md,
+      dayBase || baseline("daily", date),
+      mergeDay,
+      { emptyAsNull: true }
+    );
     return;
   }
   try {
@@ -393,7 +415,6 @@ export async function listenExternalNoteChanges(
 ): Promise<UnlistenFn | null> {
   if (!isTauriRuntime()) return null;
   return listen<{ date: string; content: string }>("flownote://file-changed", (ev) => {
-    rememberBaseline("daily",ev.payload.date,ev.payload.content||null);
     handler(ev.payload);
   });
 }
@@ -556,7 +577,7 @@ export async function loadAllProjects(): Promise<Record<string, ProjectTask>> {
     const rawMap = await invoke<Record<string, string>>("load_all_projects");
     const parsed: Record<string, ProjectTask> = {};
     for (const [id, md] of Object.entries(rawMap)) {
-      parsed[id] = attachRef(markdownToProject(id, md),rememberBaseline("project",id,md));
+      parsed[id] = attachRef(markdownToProject(id, md),rememberBaseline("project",id,normalizeMarkdownRaw(md,false)));
     }
     return parsed;
   }
@@ -573,7 +594,7 @@ export async function saveProject(project: ProjectTask): Promise<void> {
   if (isTauriRuntime()) {
     const md = projectToMarkdown(project);
     const ref=baseOf(project,"project:"+project.id)||baseline("project",project.id);
-    await persistGuarded("project",project.id,"save_project_file",{id:project.id},md,ref,(b,l,r)=>mergeProject(project.id,b,l,r));
+    await persistGuarded("project",project.id,"save_project_file",{id:project.id},md,ref,(b,l,r)=>mergeProject(project.id,b,l,r),{normalize:(raw)=>normalizeMarkdownRaw(raw,false)});
     return;
   }
   try {
@@ -888,7 +909,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.11.0";
+  return "2.11.1";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -903,7 +924,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.11.0");
+  const current = await getAppVersion().catch(() => "2.11.1");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");
