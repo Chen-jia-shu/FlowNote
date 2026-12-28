@@ -1,6 +1,8 @@
 # 进行中方案与演进路线图（ROADMAP）
 
-> **当前正式版本为 [v2.11.1](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.1)**（2026-12-28，标签 `49c1c5c`，[正式构建 #52302423102](https://github.com/Chen-jia-shu/FlowNote/actions/runs/52302423102)）。根治空白日保存冲突（`""` vs `null`）与跨日迁移非原子隐患并补充冲突副本复用去重；按用户 1A/2A/3A/4A 方案完善白板笔记（笔记级底栏分离、右键/`⋯` 菜单、归档彻底删除与清空、稳定哈希配色、一键撤销与单篇导出标题）。156 项自动化 + 10 项 Windows CI Rust 单测 + Chromium 实机交互核验、四项正式资产及内置 `flownote-mcp.mjs`（`2.11.1`）校验通过。详见[发布记录](../RELEASE-v2.11.1.md)。
+> **当前正式版本 [v2.11.2](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.2)**（2026-12-28，标签 64dc0b4）。中英数字可调字体全局统一、原冲突快照安全重试、绝对日程迁移锚定；159 项自动化、两轮候选与正式 Windows CI、真实候选及正式便携包和四资产校验。详见[正式验收](../RELEASE-v2.11.2.md)。
+
+> **v2.11.1 历史正式验收 [v2.11.1](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.1)**（2026-12-28，标签 `49c1c5c`，[正式构建 #52302423102](https://github.com/Chen-jia-shu/FlowNote/actions/runs/52302423102)）。根治空白日保存冲突（`""` vs `null`）与跨日迁移非原子隐患并补充冲突副本复用去重；按用户 1A/2A/3A/4A 方案完善白板笔记（笔记级底栏分离、右键/`⋯` 菜单、归档彻底删除与清空、稳定哈希配色、一键撤销与单篇导出标题）。156 项自动化 + 10 项 Windows CI Rust 单测 + Chromium 实机交互核验、四项正式资产及内置 `flownote-mcp.mjs`（`2.11.1`）校验通过。详见[发布记录](../RELEASE-v2.11.1.md)。
 > **v2.11.0 正式验收**：标签 `e083b1d`，[正式构建 #52290337747](https://github.com/Chen-jia-shu/FlowNote/actions/runs/52290337747)，完成大小窗全局布局与视觉和谐重整。详见[发布记录](../RELEASE-v2.11.0.md)。
 > **v2.10.1 正式验收**：标签 `c532745`，[正式构建 #110](https://github.com/Chen-jia-shu/FlowNote/actions/runs/52235424118)，完成白板单读与增量只读统一、依赖/单位隔离、日末历史截止与 `changedCards`。详见[发布记录](../RELEASE-v2.10.1.md)。
 > **v2.10.0 正式验收**：默认白板、总结笔记、关联待办及篇内导航已上线。131 项自动化、候选与正式便携包及恢复核验通过。详见[发布记录](../RELEASE-v2.10.0.md)。
