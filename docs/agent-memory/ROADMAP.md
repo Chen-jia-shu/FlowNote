@@ -1,6 +1,7 @@
 # 进行中方案与演进路线图（ROADMAP）
 
-> **当前正式版本为 [v2.10.1](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.10.1)**（2026-12-28，标签 `c532745`，[正式构建 #110](https://github.com/Chen-jia-shu/FlowNote/actions/runs/52235424118)）。完成白板单读与增量全文只读统一、调度依赖与计量单位数字隔离、历史日末勾选截止与单次「待核」、卡片级增量 `changedCards` 与关联待办溯源；135 项自动化、四项正式资产及便携包内置 `flownote-mcp.mjs` 核验通过。详见[发布记录](../RELEASE-v2.10.1.md)。
+> **当前正式版本为 [v2.11.0](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.0)**（2026-12-28，标签 `e083b1d`，[正式构建 #52290337747](https://github.com/Chen-jia-shu/FlowNote/actions/runs/52290337747)）。完成大小窗全局布局与视觉和谐重整（双字体分工、课题泳道去套娃、分段舞台与满屏白板、窄窗全宽堆叠与 `整理 ▾`、按需悬浮格式胶囊、上下文顶栏与单一同步微点）；141 项自动化、Chromium 多尺寸/明暗主题/130% 核验、四项正式资产及内置 `flownote-mcp.mjs` 校验通过（用户明确确认直接正式发布，待日常 Windows 使用反馈）。详见[发布记录](../RELEASE-v2.11.0.md)。
+> **v2.10.1 正式验收**：标签 `c532745`，[正式构建 #110](https://github.com/Chen-jia-shu/FlowNote/actions/runs/52235424118)，完成白板单读与增量只读统一、依赖/单位隔离、日末历史截止与 `changedCards`。详见[发布记录](../RELEASE-v2.10.1.md)。
 > **v2.10.0 正式验收**：默认白板、总结笔记、关联待办及篇内导航已上线。131 项自动化、候选与正式便携包及恢复核验通过。详见[发布记录](../RELEASE-v2.10.0.md)。
 > **v2.9.10 正式验收**：113 项自动化，候选 [CI #102](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51908356664) 与正式 [CI #103](https://github.com/Chen-jia-shu/FlowNote/actions/runs/51909460344) 成功，真实 Windows 候选/正式便携包各21/21、4资产及三包清单核验、Latest 确认，详见 [v2.9.10 说明](../RELEASE-v2.9.10.md)。
 > **v2.9.8 已验收**：99 项自动化、11 项 Windows 隔离原生验收、正式版 CI 与四个发布资产核验通过。
@@ -16,7 +17,7 @@
 
 ### 提案 0：FlowNote `v2.11.0` 大小窗全局布局与视觉和谐重整
 - **提出日期**：`2026-12-28`
-- **当前状态**：🧪 **代码已落地并产出测试构建包，待 Windows 真机 GUI 实测签收（正式稳定基线仍为 `v2.10.1`，未打 `v2.11.0` 正式 Tag）**
+- **当前状态**：✅ **已正式发布（[`v2.11.0`](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.0) · `e083b1d`）**
 - **核心方向**：三级纯净表面解套娃 + UI 无衬线/正文书卷双字体分工 + 小窗高密度单行便签态（`< 560px` 全宽堆叠泳道与 `整理 ▾` 菜单）+ 宽屏自适应双列泳道与「任务看板/大纲 | 白板 | 手记 + 分屏」分段舞台 + 按需隐身的底部悬浮格式胶囊 + 上下文顶栏与单一同步微点。
 
 ### 提案 1：FlowNote 可视化 —「立体思维导图 × 时序演化知识图谱」
