@@ -68,7 +68,8 @@
 
 ---
 
-*最后更新于 2026-12-27，正式基线为 [v2.10.0](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.10.0)*
+*最后更新于 2026-12-28，正式基线为 [v2.10.1](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.10.1)*
 
 - [v2.9.11 专项交接](../CODEX_RELEASE_v2.9.11.md) · [正式包验收](../RELEASE-v2.9.11.md)
 - [v2.10.0 默认白板与总结笔记](../CODEX_RELEASE_v2.10.0.md) · [验收](../RELEASE-v2.10.0.md)
+- [v2.10.1 白板增量同步统一与作业/历史足迹隔离校准](../RELEASE-v2.10.1.md)

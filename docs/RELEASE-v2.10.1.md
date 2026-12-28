@@ -21,3 +21,19 @@
 ## 二、MCP 固定入口同步提示
 
 若使用固定路径的独立 MCP 入口（`<数据目录>/mcp/flownote-mcp.mjs`），解压新版便携包后可运行包内 `setup-codex-mcp.ps1`（或启动新版桌面端自动同步），随后通过 `get_server_info` 确认返回版本为 `2.10.1`。
+
+## 三、2026-12-28 正式发布验收
+
+- **构建与发布基线**：[正式构建 #110](https://github.com/Chen-jia-shu/FlowNote/actions/runs/52235424118) 成功；GitHub `releases/latest` 指向 [v2.10.1](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.10.1)（`prerelease: false`、`draft: false`），标签固定于提交 [`c532745`](https://github.com/Chen-jia-shu/FlowNote/commit/c532745e6dc3a0e6a14bd4b83b90df998539d05a)。
+- **自动化与隔离验收**：`npm run test:all` 共 **135 项测试全绿**（MCP 40 项含新增 P0/P1-1/P1-2/P2 隔离与跨进程 stdio 回归、桌面端 95 项含独立窗守卫与 `outlineJobId` 依赖/单位隔离单测、TypeScript 与 Vite 生产构建、Windows CI 内 Rust 单元测试 `cargo test --lib` 及 Chromium DOM 零报错核验）。
+- **资产与摘要校验**：四份正式发布资产全部下载并与 GitHub API `digest` 及 `SHA256SUMS.txt` 逐一核对一致；解压正式便携包实测内置 `flownote-mcp.mjs` 启动后 `get_server_info` 返回 `2.10.1`（`FlowNote.exe` SHA-256 为 `30d890ceb7feb59b0bba4b2bd592668684251ec419f08c050741d72adbb22957`，`flownote-mcp.mjs` SHA-256 为 `889441d87f1d6288cc49717e9ada52f736d117492634f30052d222a4755fc275`）。
+- **未验证边界说明**：本轮在云端 Linux 环境与 Windows CI 构建验证，未执行 Windows 真机 GUI 手工点击或 Setup/MSI 安装器向导安装，未触碰或替换用户本机程序与个人资料库。
+
+### 正式包 SHA-256
+
+~~~
+b02140d3cefb3362af01d1b4072d3ab0a95e5e84dc8d88fae120ba63e6bd3463  FlowNote_2.10.1_x64_en-US.msi
+004abea4ad4f158aeed572a6f357e555d7e31323fb641475d52e3d0e72d2e726  FlowNote_2.10.1_x64-setup.exe
+3fb0fc28958d7e7be6ca08306b2346f2866e594740c2fdd7f262af9c1e807d96  FlowNote-Portable-win-x64-v2.10.1.zip
+~~~
+
