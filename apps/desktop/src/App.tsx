@@ -4,6 +4,7 @@ import { serializeDayFile as serializeDayForSync } from "./utils";
 import { captureDayBaseline } from "./storage";
 import type { BaseRef } from "./concurrentMerge";
 import { outlineJobId } from "./taskStatusUtils";
+import { isFormatCapsuleEditableTarget, resolveEffectiveNavChrome } from "./layoutHarmonyUtils";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MAX_INDENT,
@@ -311,8 +312,16 @@ export default function App() {
   const [footerFocusRegion, setFooterFocusRegion] = useState<"outline" | "notes">("outline");
   const footerFocusRegionRef = useRef<"outline" | "notes">("outline");
   footerFocusRegionRef.current = footerFocusRegion;
+  const [formatBarActive, setFormatBarActive] = useState(false);
+  const formatBarBlurTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    const clearBlurTimer = () => {
+      if (formatBarBlurTimerRef.current !== null) {
+        window.clearTimeout(formatBarBlurTimerRef.current);
+        formatBarBlurTimerRef.current = null;
+      }
+    };
     const onFocusIn = (e: FocusEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target || typeof target.closest !== "function") return;
@@ -325,9 +334,35 @@ export default function App() {
       ) {
         setFooterFocusRegion("outline");
       }
+      if (isFormatCapsuleEditableTarget(target)) {
+        clearBlurTimer();
+        setFormatBarActive(true);
+      } else {
+        clearBlurTimer();
+        formatBarBlurTimerRef.current = window.setTimeout(() => {
+          const cur = document.activeElement as HTMLElement | null;
+          if (!isFormatCapsuleEditableTarget(cur)) {
+            setFormatBarActive(false);
+          }
+        }, 120);
+      }
+    };
+    const onFocusOut = () => {
+      clearBlurTimer();
+      formatBarBlurTimerRef.current = window.setTimeout(() => {
+        const cur = document.activeElement as HTMLElement | null;
+        if (!isFormatCapsuleEditableTarget(cur)) {
+          setFormatBarActive(false);
+        }
+      }, 150);
     };
     document.addEventListener("focusin", onFocusIn, true);
-    return () => document.removeEventListener("focusin", onFocusIn, true);
+    document.addEventListener("focusout", onFocusOut, true);
+    return () => {
+      clearBlurTimer();
+      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("focusout", onFocusOut, true);
+    };
   }, []);
 
   const dispatchNotesFormatIfFocused = useCallback((cmd: string): boolean => {
@@ -1137,6 +1172,16 @@ export default function App() {
       setPopover(null);
     }
   }, [headerTier, popover]);
+
+  // Reset main scroll position and dismiss any active floating format capsule on tab switch
+  useEffect(() => {
+    setShowQuickColorBar(false);
+    setFormatBarActive(false);
+    if (searchJump || projectJumpSignal?.projectId === activePageTab) return;
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [activePageTab]);
 
   // Sort Long-Term Tasks by persisted user drag order (`settings.projectTabOrder`), falling back to createdAt
   const sortedProjects = useMemo(() => {
@@ -4561,17 +4606,31 @@ export default function App() {
   const headerIsLight = bgIsLight;
   const effectiveTextColor = tokens.text;
   const navLayoutMode = settings.navLayoutMode || "auto";
-  const effectiveNavLayout: "sidebar" | "topbar" =
-    navLayoutMode === "topbar"
-      ? "topbar"
-      : navLayoutMode === "sidebar"
-        ? "sidebar"
-        : headerTier === "wide"
-          ? "sidebar"
-          : "topbar";
-  const canDockSidebar = effectiveNavLayout === "sidebar" && windowWidth >= 560;
+  const {
+    effectiveNavLayout,
+    canDockSidebar,
+    showTopTabBar,
+    isCompactViewport
+  } = resolveEffectiveNavChrome({
+    navLayoutMode,
+    headerTier,
+    windowWidth,
+    effectiveUiScale
+  });
   const showSidebar = canDockSidebar && sidebarOpen;
-  const showTopTabBar = effectiveNavLayout === "topbar";
+  const showFormatCapsule = formatBarActive || showQuickColorBar;
+  const activeHeaderProject =
+    activePageTab !== "weekly" && activePageTab !== "daily-notes" && activePageTab !== "timeline"
+      ? projects[activePageTab]
+      : undefined;
+  const activeHeaderLabel =
+    activePageTab === "weekly"
+      ? "Time Flow"
+      : activePageTab === "daily-notes"
+        ? "每日笔记"
+        : activePageTab === "timeline"
+          ? "时间线总览"
+          : activeHeaderProject?.title || "FlowNote";
   const effectiveSidebarWidthPx = resolveSidebarWidthPx(
     settings.sidebarWidth,
     settings.sidebarWidthPx,
@@ -5543,7 +5602,7 @@ export default function App() {
           color: tokens.text
         }}
       >
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -5554,13 +5613,13 @@ export default function App() {
               }
             }}
             title={canDockSidebar ? (sidebarOpen ? "收起侧边栏（专注模式）" : "展开侧边栏") : "导航"}
-            className="icon-btn w-7 h-7 text-xs opacity-75 hover:opacity-100"
+            className="icon-btn w-7 h-7 text-xs opacity-75 hover:opacity-100 shrink-0"
           >
             ☰
           </button>
 
           {headerTier === "wide" && (
-            <div data-tauri-drag-region className="flex items-center gap-1.5 mr-2 select-none">
+            <div data-tauri-drag-region className="flex items-center gap-1.5 mr-1.5 select-none shrink-0">
               <span
                 className="w-2.5 h-2.5 rounded-full shrink-0"
                 style={{ backgroundColor: tokens.accent }}
@@ -5571,47 +5630,99 @@ export default function App() {
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setActivePageTab("weekly");
-              addQuickLineToToday();
-            }}
-            title="在今天快速新增一行"
-            className="icon-btn w-7 h-7"
-          >
-            <PlusIcon size={15} />
-          </button>
+          {activePageTab === "weekly" ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setActivePageTab("weekly");
+                  addQuickLineToToday();
+                }}
+                title="在今天快速新增一行"
+                className="icon-btn w-7 h-7 shrink-0"
+              >
+                <PlusIcon size={15} />
+              </button>
 
-          {headerTier !== "narrow" && (
-            <button type="button" onClick={() => setWeekOffset((w) => w - 1)} title="上一周" className="icon-btn w-6 h-7">
-              <ChevronLeftIcon size={14} />
-            </button>
-          )}
+              {headerTier !== "narrow" && (
+                <button
+                  type="button"
+                  data-header-week-nav="prev"
+                  onClick={() => setWeekOffset((w) => w - 1)}
+                  title="上一周"
+                  className="icon-btn w-6 h-7 shrink-0"
+                >
+                  <ChevronLeftIcon size={14} />
+                </button>
+              )}
 
-          <button
-            type="button"
-            onClick={() => setPopover((p) => (p === "calendar" ? null : "calendar"))}
-            title={
-              headerTier === "narrow"
-                ? `打开迷你月历（当前：${shortMD(currentWeekDates[0])} – ${shortMD(currentWeekDates[6])}）`
-                : "打开迷你月历"
-            }
-            className={`icon-btn h-7 text-xs font-semibold tabular-nums whitespace-nowrap ${
-              headerTier === "narrow" ? "w-7 justify-center" : "px-2 gap-1.5"
-            }`}
-          >
-            <CalendarIcon size={13} />
-            {headerTier !== "narrow" && (
-              <span>
-                {shortMD(currentWeekDates[0])} – {shortMD(currentWeekDates[6])}
-              </span>
-            )}
-          </button>
+              <button
+                type="button"
+                onClick={() => setPopover((p) => (p === "calendar" ? null : "calendar"))}
+                title={
+                  headerTier === "narrow"
+                    ? `打开迷你月历（当前：${shortMD(currentWeekDates[0])} – ${shortMD(currentWeekDates[6])}）`
+                    : "打开迷你月历"
+                }
+                className={`icon-btn h-7 text-xs font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                  headerTier === "narrow" ? "w-7 justify-center" : "px-2 gap-1.5"
+                }`}
+              >
+                <CalendarIcon size={13} />
+                {headerTier !== "narrow" && (
+                  <span>
+                    {shortMD(currentWeekDates[0])} – {shortMD(currentWeekDates[6])}
+                  </span>
+                )}
+              </button>
 
-          {headerTier !== "narrow" && (
-            <button type="button" onClick={() => setWeekOffset((w) => w + 1)} title="下一周" className="icon-btn w-6 h-7">
-              <ChevronRightIcon size={14} />
+              {headerTier !== "narrow" && (
+                <button
+                  type="button"
+                  data-header-week-nav="next"
+                  onClick={() => setWeekOffset((w) => w + 1)}
+                  title="下一周"
+                  className="icon-btn w-6 h-7 shrink-0"
+                >
+                  <ChevronRightIcon size={14} />
+                </button>
+              )}
+            </>
+          ) : (
+            <button
+              type="button"
+              data-header-context-pill="true"
+              onClick={() => {
+                if (isCompactViewport || !canDockSidebar) {
+                  setFloatDrawerOpen((v) => !v);
+                } else {
+                  setSidebarOpen((v) => !v);
+                }
+              }}
+              title={
+                isCompactViewport || !canDockSidebar
+                  ? "点击切换课题、长任务或时间流"
+                  : "当前所在页面（点击展开/收起侧边栏）"
+              }
+              className="icon-btn h-7 px-2 gap-1.5 text-xs font-semibold min-w-0 max-w-[16rem]"
+              style={{
+                backgroundColor: bgIsLight ? "rgba(0,0,0,0.045)" : "rgba(255,255,255,0.07)"
+              }}
+            >
+              {activeHeaderProject && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: isTopicProject(activeHeaderProject)
+                      ? resolveTopicColor(activeHeaderProject, settings.headerColor)
+                      : settings.headerColor
+                  }}
+                />
+              )}
+              <span className="truncate">{activeHeaderLabel}</span>
+              {(isCompactViewport || !canDockSidebar) && (
+                <span className="text-[0.625rem] opacity-55 shrink-0">▾</span>
+              )}
             </button>
           )}
         </div>
@@ -6248,6 +6359,7 @@ export default function App() {
               navSize={settings.projectBarSize}
               sidebarWidth={settings.sidebarWidth}
               sidebarWidthPx={effectiveSidebarWidthPx}
+              statusText={statusText}
               availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
               onOpenUpdateModal={() => setShowUpdateModal(true)}
               onSelectTab={(tab) => {
@@ -6952,7 +7064,9 @@ export default function App() {
         data-reading-region={activePageTab==="weekly" || projects[activePageTab] ? "outline" : undefined}
         onPointerDown={handleWeeklyMainPointerDown}
         onClick={() => setPopover(null)}
-        className="relative z-10 flex-1 overflow-y-auto fine-scroll px-4 py-3.5 space-y-3.5"
+        className={`relative z-10 flex-1 overflow-y-auto fine-scroll space-y-3 ${
+          isCompactViewport ? "px-2.5 py-2.5" : "px-4 py-3.5"
+        } ${showFormatCapsule ? "pb-16" : "pb-6"}`}
         style={{
           fontFamily: effectiveFontFamily,
           fontSize: `${effectiveNoteFontSize}px`,
@@ -7274,6 +7388,7 @@ export default function App() {
                 </div>
               </div>
 
+              <div className="fn-reading-measure space-y-3">
               {/* Welcome Card (shown ONLY for brand-new empty workspaces) */}
               {loaded &&
                 !welcomeDismissed &&
@@ -7744,13 +7859,14 @@ export default function App() {
                   </span>
                 </button>
               </div>
+              </div>
             </div>
           );
         })()}
 
         {/* Auto-Archived Older Past Weeks Section (deduplicated against visible week blocks) */}
         {weekOffset === 0 && olderArchivedWeeks.length > 0 && (
-          <div className="pt-3.5 mt-2 border-t border-dashed border-current/15 space-y-2 font-ui">
+          <div className="fn-reading-measure pt-3.5 mt-2 border-t border-dashed border-current/15 space-y-2 font-ui">
             <button
               type="button"
               onClick={() =>
@@ -7876,13 +7992,37 @@ export default function App() {
         )}
       </main>
 
-      {/* 3. Integrated Minimal Formatting & Sync Footer inside Floating Canvas */}
-      {persistenceNotice && <div role="alert" className="mx-2 my-1 px-2 py-1 rounded text-[0.6875rem] bg-amber-100/90 text-amber-950 border border-amber-300 flex flex-wrap gap-1 items-center" title={persistenceNotice.message}><span className="flex-1 min-w-0 break-words">保存冲突：原记录未覆盖。{persistenceNotice.path?"待处理副本："+persistenceNotice.path:"恢复副本未建立，请保持窗口并复制修改。"}</span><button type="button" className="px-1 rounded border border-amber-400" onClick={()=>setPersistenceNotice(null)}>知道了</button></div>}
+      {/* 3. On-Demand Floating Format Capsule (zero height when idle; unclipped upward color palette) */}
+      {persistenceNotice && <div role="alert" className="relative z-20 mx-2 my-1 px-2 py-1 rounded text-[0.6875rem] bg-amber-100/90 text-amber-950 border border-amber-300 flex flex-wrap gap-1 items-center" title={persistenceNotice.message}><span className="flex-1 min-w-0 break-words">保存冲突：原记录未覆盖。{persistenceNotice.path?"待处理副本："+persistenceNotice.path:"恢复副本未建立，请保持窗口并复制修改。"}</span><button type="button" className="px-1 rounded border border-amber-400" onClick={()=>setPersistenceNotice(null)}>知道了</button></div>}
+      {!showFormatCapsule && statusText && statusText !== "已保存" && statusText !== "已就绪" && (
+        <div
+          role="status"
+          data-fn-status-toast="true"
+          className="fn-status-toast font-ui flex items-center gap-1.5 border"
+          style={{
+            backgroundColor: bgIsLight ? "rgba(255, 253, 248, 0.94)" : "rgba(26, 30, 38, 0.94)",
+            borderColor: tokens.border,
+            color: tokens.text
+          }}
+        >
+          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: tokens.accent }} />
+          <span>{statusText}</span>
+        </div>
+      )}
+      {showFormatCapsule && (
       <footer
-        className="relative z-10 flex items-center justify-between px-3 h-9 shrink-0 select-none border-t font-ui"
+        data-fn-format-capsule="true"
+        onMouseDown={(e) => {
+          // Keep focus inside the active editor while interacting with capsule buttons
+          if ((e.target as HTMLElement).closest("button")) {
+            e.preventDefault();
+          }
+        }}
+        className="fn-format-capsule flex items-center justify-between gap-1 h-9 shrink-0 select-none border font-ui"
         style={{
           borderColor: tokens.border,
-          backgroundColor: bgIsLight ? "rgba(0,0,0,0.015)" : "rgba(255,255,255,0.02)"
+          backgroundColor: bgIsLight ? "rgba(255, 253, 248, 0.97)" : "rgba(28, 32, 42, 0.97)",
+          color: tokens.text
         }}
       >
         <div className="flex items-center gap-0.5">
@@ -8084,16 +8224,32 @@ export default function App() {
           />
         </div>
 
-        <div
-          className="flex items-center gap-1.5 text-[0.6875rem] opacity-65 pr-1 shrink-0 whitespace-nowrap"
-          title={statusText}
+        {statusText && statusText !== "已保存" && statusText !== "已就绪" && (
+          <div
+            className="flex items-center gap-1 text-[0.65625rem] opacity-75 pl-1 pr-0.5 shrink-0 whitespace-nowrap"
+            title={statusText}
+          >
+            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: tokens.accent }} />
+            <span className="hidden min-[420px]:inline max-w-[130px] truncate">
+              {statusText}
+            </span>
+          </div>
+        )}
+        <button
+          type="button"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            setShowQuickColorBar(false);
+            setFormatBarActive(false);
+          }}
+          title="收起悬浮格式栏"
+          aria-label="收起悬浮格式栏"
+          className="icon-btn w-6 h-6 text-[0.65rem] opacity-50 hover:opacity-90 shrink-0"
         >
-          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: tokens.accent }} />
-          <span className="hidden min-[420px]:inline max-w-[130px] truncate">
-            {statusText}
-          </span>
-        </div>
+          ✕
+        </button>
       </footer>
+      )}
         </div>
       </div>
 

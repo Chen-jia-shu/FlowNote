@@ -12,6 +12,7 @@ type Props={
  update:(fn:(prev:ProjectTask)=>ProjectTask)=>void;
  showSummary:number; jump?:SearchJump|null; onLine?:(project:string,line:string)=>void;
  focus:boolean; exitFocus:()=>void;
+ stageExpanded?:boolean;
  children:(id:string,value:string,save:(body:string)=>void)=>React.ReactNode;
 };
 const W=288,H=184;
@@ -29,7 +30,7 @@ function center(list:Point[],w:number,h:number):Camera{
  return {x:(w-dx*k)/2-x*k,y:(h-dy*k)/2-y*k-6,k};
 }
 
-export function NoteBoard({project:p,projects,accent,light,update,jump,showSummary,onLine,focus,exitFocus,children}:Props){
+export function NoteBoard({project:p,projects,accent,light,update,jump,showSummary,onLine,focus,exitFocus,stageExpanded=false,children}:Props){
  const map=cards(p), all=Object.values(map), live=all.filter(n=>!n.archived), archived=all.filter(n=>n.archived);
  const [id,select]=useState(""), [tree,setTree]=useState(false), [reading,setReading]=useState(false);
  const [bin,setBin]=useState(false),[query,search]=useState(""),[picker,setPicker]=useState(false);
@@ -70,12 +71,15 @@ export function NoteBoard({project:p,projects,accent,light,update,jump,showSumma
  useEffect(()=>{if(id&&!editing)back()},[id,editing]);
  useLayoutEffect(()=>{
    const el=box.current;if(!el)return;
-   const fit=()=>setAuto(center(visible.map(pos),el.clientWidth,el.clientHeight));
+   const fit=()=>{
+     if(el.clientWidth<10||el.clientHeight<10)return;
+     setAuto(center(visible.map(pos),el.clientWidth,el.clientHeight));
+   };
    fit();const ro=new ResizeObserver(fit);ro.observe(el);return ()=>ro.disconnect();
- },[editing,reading,tree,visible.map(n=>[n.id,n.parent,n.x,n.y].join(",")).join("|")]);
- const lastSummary=useRef(showSummary);
+ },[editing,reading,tree,stageExpanded,visible.map(n=>[n.id,n.parent,n.x,n.y].join(",")).join("|")]);
+ const lastSummary=useRef(0);
  useEffect(()=>{
-   if(lastSummary.current!==showSummary){lastSummary.current=showSummary;open(SUMMARY)}
+   if(showSummary>0&&lastSummary.current!==showSummary){lastSummary.current=showSummary;open(SUMMARY)}
  },[showSummary]);
  function summarize(){
    if(!map[SUMMARY]){
@@ -165,7 +169,7 @@ export function NoteBoard({project:p,projects,accent,light,update,jump,showSumma
  }
  const order=[...visible].sort((a,b)=>(grid[a.id]?.y||0)-(grid[b.id]?.y||0)||(grid[a.id]?.x||0)-(grid[b.id]?.x||0));
  const q=filter.trim().toLowerCase();
- return <div className="nb" ref={root} style={style} data-note-board={p.id}>
+ return <div className="nb" ref={root} style={style} data-note-board={p.id} data-stage-expanded={stageExpanded ? "true" : undefined}>
    <div className="nb-bar">
      <strong>{label}</strong><small>{live.length} 篇</small>
      <input type="search" value={filter} placeholder="查找这面墙…" onChange={e=>setFilter(e.target.value)}/>

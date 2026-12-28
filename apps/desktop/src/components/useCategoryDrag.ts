@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { resolveGridDropBeforeId, type GridCardRect } from "../layoutHarmonyUtils";
 
 export interface CategoryTarget { categoryId: string; beforeId: string | null }
 
@@ -29,12 +30,21 @@ export function useCategoryDrag(onMove: (taskId: string, target: CategoryTarget)
       const lane = node?.closest<HTMLElement>("[data-category-lane]");
       if (!lane || !board.contains(lane)) return null;
       const cards = lane.querySelectorAll<HTMLElement>("[data-task-card]");
+      const rects: GridCardRect[] = [];
       for (const card of cards) {
-        if (card.dataset.taskCard === id) continue;
+        const cardId = card.dataset.taskCard;
+        if (!cardId || cardId === id) continue;
         const rect = card.getBoundingClientRect();
-        if (y < (rect.top + rect.bottom) / 2) return { categoryId: lane.dataset.categoryLane!, beforeId: card.dataset.taskCard! };
+        rects.push({
+          id: cardId,
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom
+        });
       }
-      return { categoryId: lane.dataset.categoryLane!, beforeId: null };
+      const beforeId = resolveGridDropBeforeId(rects, x, y);
+      return { categoryId: lane.dataset.categoryLane!, beforeId };
     };
     const edgeSpeed = (v: number, lo: number, hi: number, zone: number) => {
       if (v < lo - 12 || v > hi + 12) return 0;

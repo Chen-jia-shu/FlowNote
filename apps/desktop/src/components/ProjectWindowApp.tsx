@@ -811,14 +811,15 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
         </>
       )}
 
-      {/* Draggable Header Bar */}
+      {/* Draggable Header Bar (blends seamlessly into outer shell — matches main window v2.11 design system) */}
       <header
         data-tauri-drag-region
         onDoubleClick={handleToggleMaximize}
-        className="relative z-20 h-9 px-3 flex items-center justify-between gap-2 shrink-0 select-none font-ui"
+        className="relative z-20 h-9 px-3 flex items-center justify-between gap-2 shrink-0 select-none font-ui border-b"
         style={{
-          background: `linear-gradient(180deg, ${settings.headerColor}, ${hexToRgba(settings.headerColor, 0.92)})`,
-          color: headerIsLight ? "#151916" : "#f4f6f8"
+          background: "transparent",
+          borderColor: tokens.border,
+          color: effectiveTextColor
         }}
       >
         <div data-tauri-drag-region className="flex items-center gap-1.5 min-w-0">
@@ -827,14 +828,18 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
               type="button"
               onClick={() => handleOpenProjectInWindow(rootProject.id)}
               title={`返回课题「${rootProject.title}」总览`}
-              className="px-1.5 py-0.5 rounded bg-black/18 hover:bg-black/28 text-[0.65625rem] font-semibold cursor-pointer shrink-0 transition-colors"
+              className="px-1.5 py-0.5 rounded-[6px] border border-current/15 hover:bg-current/8 text-[0.65625rem] font-semibold cursor-pointer shrink-0 transition-colors"
             >
               ← 课题
             </button>
           ) : (
             <span
               data-tauri-drag-region
-              className="text-[0.625rem] px-1.5 py-0.5 rounded bg-black/15 font-semibold shrink-0 inline-flex items-center gap-1"
+              className="text-[0.625rem] px-1.5 py-0.5 rounded-[5px] font-semibold shrink-0 inline-flex items-center gap-1"
+              style={{
+                backgroundColor: hexToRgba(topicAccentColor, bgIsLight ? 0.13 : 0.22),
+                color: topicAccentColor
+              }}
             >
               {isTopicWindow && (
                 <span
@@ -845,10 +850,10 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
               {isTopicWindow ? "课题" : "长任务"}
             </span>
           )}
-          <span data-tauri-drag-region className="text-xs font-semibold truncate">
+          <span data-tauri-drag-region className="text-xs font-semibold truncate font-content">
             {activeProject?.title || "加载中…"}
           </span>
-          <span data-tauri-drag-region className="text-[0.65625rem] opacity-80 tabular-nums shrink-0">
+          <span data-tauri-drag-region className="text-[0.65625rem] opacity-65 tabular-nums shrink-0">
             {headerStats.percent}%
           </span>
         </div>

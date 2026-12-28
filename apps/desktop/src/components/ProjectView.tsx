@@ -1,9 +1,17 @@
-import { SUMMARY,editCard,ensureSummary } from "../noteBoard";
-import {sourceNotes} from "../noteSummary";
+import { SUMMARY, cards as boardCards, editCard, ensureSummary } from "../noteBoard";
+import { sourceNotes } from "../noteSummary";
 import { NoteBoard } from "./NoteBoard";
 import { readLedgerWarning } from "../storage";
 import { ancestorIds, revealSearchElement, type SearchJump, type NoteSearchJump } from "../searchNavigation";
 import { currentEvidence, jobMismatch, outlineJobId, excludedNumber } from "../taskStatusUtils";
+import {
+  readStoredProjectStage,
+  writeStoredProjectStage,
+  resolveStageForJumpSignal,
+  resolveStageForSearchJump,
+  resolveStageForSummary,
+  type ProjectStage
+} from "../layoutHarmonyUtils";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   MAX_INDENT,
@@ -236,6 +244,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [showMatrix, setShowMatrix] = useState(false);
   const [showTopicColors, setShowTopicColors] = useState(false);
   const [siblingSwitcherOpen, setSiblingSwitcherOpen] = useState(false);
+  const [activeStage, setActiveStage] = useState<ProjectStage>(() =>
+    readStoredProjectStage(project.id)
+  );
+  const selectStage = (next: ProjectStage) => {
+    setActiveStage(next);
+    writeStoredProjectStage(project.id, next);
+  };
+  const liveBoardCardCount = useMemo(
+    () => Object.values(boardCards(project)).filter((c) => !c.archived).length,
+    [project]
+  );
   const topicColorsId = React.useId();
   const [logsExpanded, setLogsExpanded] = useState(true);
   const [logDraft, setLogDraft] = useState("");
@@ -475,6 +494,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   useEffect(() => {
     setShowTopicColors(false);
     setSiblingSwitcherOpen(false);
+    setActiveStage(readStoredProjectStage(project.id));
     setActivePopoverMemoId(null);
     setFocusMemoTarget(null);
     setMemoDirectMenuOpen(false);
@@ -513,6 +533,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const writeSummary = (body:string) => {
     onUpdateProject(prev=>prev.id===project.id
       ? editCard(ensureSummary(prev),SUMMARY,{body},nowProjectStamp()) : prev);
+    setActiveStage((cur) => resolveStageForSummary(cur));
     setShowSummary(v=>v+1);
   };
   const pushNotesUndo = (snapshot: string) => {
@@ -620,12 +641,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   useEffect(() => {
     if (!jumpTargetSignal) return;
     setNotesFocusMode(false);
+    setActiveStage((cur) => resolveStageForJumpSignal(cur, jumpTargetSignal));
     if (jumpTargetSignal.focusNotes) {
-      window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
         document
           .querySelector<HTMLElement>("[data-project-notes-section='true']")
           ?.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
+      }, 40);
       return;
     }
     const targetId = jumpTargetSignal.lineId;
@@ -660,7 +682,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       document
         .querySelector<HTMLElement>(`[data-outline-row-id="${targetId}"]`)
         ?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 40);
+    }, 60);
     const timer = window.setTimeout(() => {
       setFlashedRowId((cur) => (cur === targetId ? null : cur));
     }, 1700);
@@ -673,6 +695,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     const h=searchJump.hit;
     setFocusMemoTarget(null);
     setNotesFocusMode(false);
+    setActiveStage((cur) => resolveStageForSearchJump(cur, h.kind));
     if(h.kind==="project-note")return;
     if(h.kind==="project-log"){
       setLogsExpanded(true);
@@ -2315,296 +2338,420 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         );
       })()}
 
-      {/* 1. Project / Topic Header Card */}
-      <div
-        className="relative overflow-hidden rounded-xl p-3 border space-y-2"
-        style={{
-          backgroundColor: hexToRgba(stripeAccent, bgIsLight ? 0.07 : 0.12),
-          borderColor: hexToRgba(stripeAccent, bgIsLight ? 0.24 : 0.32)
-        }}
-      >
-        {(isTopic || parentTopic) && (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3.5px]"
-            style={{ backgroundColor: stripeAccent }}
-          />
-        )}
-        <div className="flex items-start justify-between gap-2 pl-0.5">
-          <div className="flex-1 min-w-0 flex items-center gap-2">
-            {isTopic && (
-              <span
-                className="px-1.5 py-0.5 rounded text-[0.625rem] font-ui font-semibold shrink-0 select-none"
-                style={{
-                  backgroundColor: hexToRgba(stripeAccent, bgIsLight ? 0.16 : 0.26),
-                  color: stripeAccent
-                }}
-              >
-                课题
-              </span>
-            )}
-            <input
-              type="text"
-              data-search-project-title="true" value={project.title}
-              onChange={(e) => {
-                const nextTitle = e.target.value;
-                const stamp = nowProjectStamp();
-                onUpdateProject((prev) => {
-                  const isFirstNaming =
-                    (prev.title === "新建长任务" || prev.title === "新建课题") &&
-                    prev.lines.every((l) => l.type !== "image" && stripHtml(l.html) === "");
-                  return {
-                    ...prev,
-                    title: nextTitle,
-                    createdAt: isFirstNaming ? stamp : prev.createdAt,
-                    updatedAt: isFirstNaming ? prev.updatedAt : stamp
-                  };
-                });
-              }}
-              placeholder={isTopic ? "输入课题名称…" : "输入长期任务名称…"}
-              className="w-full bg-transparent font-semibold text-[1.03125rem] leading-snug outline-none border-b border-transparent focus:border-current/25 pb-0.5"
+      {/* 1. Streamlined Adaptive Project / Topic Header Card (Surface 2 · concentric R=10px) */}
+      <div className="fn-project-header-shell">
+        <div
+          className="fn-project-header border overflow-hidden"
+          style={{
+            backgroundColor: hexToRgba(stripeAccent, bgIsLight ? 0.055 : 0.1),
+            borderColor: hexToRgba(stripeAccent, bgIsLight ? 0.2 : 0.28)
+          }}
+        >
+          {(isTopic || parentTopic) && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute left-0 top-0 bottom-0 w-[3px]"
+              style={{ backgroundColor: stripeAccent }}
             />
-          </div>
-          <div className="flex items-center gap-1 shrink-0 font-ui text-[0.6875rem] leading-normal select-none">
-            {isTopic && onSetTopicColor && (
-              <TopicColorToggle
-                current={stripeAccent} controls={topicColorsId} expanded={showTopicColors}
-                onClick={() => setShowTopicColors((open) => !open)}
-              />
-            )}
-            {!isTopic && (
-              <button
-                type="button"
-                onClick={() => setShowMatrix((v) => !v)}
-                title="将两级大纲自动投影为状态矩阵表（点击格子可直接切换状态）"
-                className={`px-2 py-0.5 rounded-md border cursor-pointer transition-colors ${
-                  showMatrix
-                    ? "font-semibold"
-                    : "border-current/20 opacity-75 hover:opacity-100"
-                }`}
-                style={
-                  showMatrix
-                    ? {
-                        backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.2 : 0.28),
-                        borderColor: settings.headerColor
-                      }
-                    : undefined
-                }
+          )}
+
+          <div className="fn-project-header-row">
+            <div className="fn-project-header-main">
+              <div className="flex items-center gap-2 min-w-0">
+                {isTopic && (
+                  <span
+                    className="px-1.5 py-0.5 rounded-[5px] text-[0.625rem] font-ui font-semibold shrink-0 select-none"
+                    style={{
+                      backgroundColor: hexToRgba(stripeAccent, bgIsLight ? 0.14 : 0.24),
+                      color: stripeAccent
+                    }}
+                  >
+                    课题
+                  </span>
+                )}
+                <input
+                  type="text"
+                  data-search-project-title="true"
+                  value={project.title}
+                  onChange={(e) => {
+                    const nextTitle = e.target.value;
+                    const stamp = nowProjectStamp();
+                    onUpdateProject((prev) => {
+                      const isFirstNaming =
+                        (prev.title === "新建长任务" || prev.title === "新建课题") &&
+                        prev.lines.every((l) => l.type !== "image" && stripHtml(l.html) === "");
+                      return {
+                        ...prev,
+                        title: nextTitle,
+                        createdAt: isFirstNaming ? stamp : prev.createdAt,
+                        updatedAt: isFirstNaming ? prev.updatedAt : stamp
+                      };
+                    });
+                  }}
+                  placeholder={isTopic ? "输入课题名称…" : "输入长期任务名称…"}
+                  className="w-full min-w-0 bg-transparent font-content font-semibold text-[1.0625rem] leading-snug outline-none border-b border-transparent focus:border-current/25"
+                />
+              </div>
+
+              <div
+                className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-ui text-[0.6875rem] opacity-72 tabular-nums select-none"
+                title={headerTimeline.tooltip}
               >
-                {showMatrix ? "▾ 矩阵速览" : "⊞ 矩阵速览"}
-              </button>
-            )}
-            {!standalone && onDetachWindow && (
-              <button
-                type="button"
-                onClick={() => onDetachWindow(project.id)}
-                title={
-                  isTopic
-                    ? "在独立窗口中打开整个课题总览及旗下长任务（也可直接把顶部标签拖出窗外）"
-                    : "作为独立置顶小便签窗口弹出（也可直接把顶部标签拖出窗外）"
-                }
-                className="px-1.5 py-0.5 rounded-md border border-current/20 opacity-75 hover:opacity-100 cursor-pointer"
+                <span>{headerTimeline.startLabel}</span>
+                {headerTimeline.updateLabel && (
+                  <span style={{ color: bgIsLight ? "#2b6cb0" : "#7ec0f8" }} className="font-medium">
+                    · {headerTimeline.updateLabel}
+                  </span>
+                )}
+                {isTopic && <span>· {topicChildTasks.length} 个长任务</span>}
+                <span>
+                  · {effectiveStats.doneCount}/{effectiveStats.totalTodos} 完成
+                </span>
+                {effectiveStats.runningCount > 0 && (
+                  <span style={{ color: runningAmber }} className="font-medium">
+                    · ● {effectiveStats.runningCount} 进行
+                  </span>
+                )}
+                {effectiveStats.queuedCount > 0 && (
+                  <span style={{ color: bgIsLight ? "#5b6ee1" : "#8b9bf5" }} className="font-medium">
+                    · ● {effectiveStats.queuedCount} 排队
+                  </span>
+                )}
+                {effectiveStats.failedCount > 0 && (
+                  <span style={{ color: bgIsLight ? "#d64545" : "#f07878" }} className="font-medium">
+                    · ● {effectiveStats.failedCount} 阻塞
+                  </span>
+                )}
+                {effectiveStats.canceledCount > 0 && (
+                  <span
+                    style={{ color: bgIsLight ? "#76808d" : "#9ca3af" }}
+                    title="已取消任务不计入进度分母"
+                  >
+                    · 取消 {effectiveStats.canceledCount}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="fn-project-header-aside font-ui text-[0.6875rem] leading-normal select-none">
+              <div
+                className="fn-header-progress-wrap"
+                title={`完成率 ${effectiveStats.percent}%（${effectiveStats.doneCount}/${effectiveStats.totalTodos}）`}
               >
-                ↗ 独立窗
-              </button>
-            )}
-          </div>
-        </div>
+                <div className="fn-header-progress-track bg-current/12">
+                  {effectiveStats.totalTodos > 0 && effectiveStats.doneCount > 0 && (
+                    <div
+                      className="h-full transition-all duration-300"
+                      style={{
+                        width: `${(effectiveStats.doneCount / effectiveStats.totalTodos) * 100}%`,
+                        backgroundColor: isTopic ? stripeAccent : "#1f9d55"
+                      }}
+                    />
+                  )}
+                  {effectiveStats.totalTodos > 0 && effectiveStats.runningCount > 0 && (
+                    <div
+                      className="h-full transition-all duration-300"
+                      style={{
+                        width: `${(effectiveStats.runningCount / effectiveStats.totalTodos) * 100}%`,
+                        backgroundColor: "#d98218"
+                      }}
+                    />
+                  )}
+                  {effectiveStats.totalTodos > 0 && effectiveStats.queuedCount > 0 && (
+                    <div
+                      className="h-full transition-all duration-300"
+                      style={{
+                        width: `${(effectiveStats.queuedCount / effectiveStats.totalTodos) * 100}%`,
+                        backgroundColor: "#5b6ee1"
+                      }}
+                    />
+                  )}
+                  {effectiveStats.totalTodos > 0 && effectiveStats.failedCount > 0 && (
+                    <div
+                      className="h-full transition-all duration-300"
+                      style={{
+                        width: `${(effectiveStats.failedCount / effectiveStats.totalTodos) * 100}%`,
+                        backgroundColor: "#d64545"
+                      }}
+                    />
+                  )}
+                </div>
+                <span className="font-semibold tabular-nums min-w-[2.2rem] text-right">
+                  {effectiveStats.percent}%
+                </span>
+              </div>
 
-        {isTopic && onSetTopicColor && (
-          <div id={topicColorsId} hidden={!showTopicColors} className="ml-auto max-w-[38rem] rounded-xl border border-current/15 p-2.5 font-ui text-xs leading-normal">
-            {showTopicColors && <TopicColorChoices current={stripeAccent} onSelect={(hex) => onSetTopicColor(project.id, hex)} />}
+              <div className="flex items-center gap-1 shrink-0">
+                {isTopic && onSetTopicColor && (
+                  <TopicColorToggle
+                    current={stripeAccent}
+                    controls={topicColorsId}
+                    expanded={showTopicColors}
+                    onClick={() => setShowTopicColors((open) => !open)}
+                  />
+                )}
+                {!isTopic && (
+                  <button
+                    type="button"
+                    onClick={() => setShowMatrix((v) => !v)}
+                    title="将两级大纲自动投影为状态矩阵表（点击格子可直接切换状态）"
+                    className={`px-2 py-0.5 rounded-[6px] border cursor-pointer transition-colors whitespace-nowrap ${
+                      showMatrix
+                        ? "font-semibold"
+                        : "border-current/18 opacity-75 hover:opacity-100"
+                    }`}
+                    style={
+                      showMatrix
+                        ? {
+                            backgroundColor: hexToRgba(settings.headerColor, bgIsLight ? 0.18 : 0.26),
+                            borderColor: settings.headerColor
+                          }
+                        : undefined
+                    }
+                  >
+                    {showMatrix ? "▾ 矩阵" : "⊞ 矩阵"}
+                  </button>
+                )}
+                {!standalone && onDetachWindow && (
+                  <button
+                    type="button"
+                    onClick={() => onDetachWindow(project.id)}
+                    title={
+                      isTopic
+                        ? "在独立窗口中打开整个课题总览及旗下长任务（也可直接把顶部标签拖出窗外）"
+                        : "作为独立置顶小便签窗口弹出（也可直接把顶部标签拖出窗外）"
+                    }
+                    className="px-1.5 py-0.5 rounded-[6px] border border-current/18 opacity-75 hover:opacity-100 cursor-pointer whitespace-nowrap"
+                  >
+                    ↗ 独立窗
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
-        )}
 
-        {/* Overall Progress Strip + Title Start / Last Update Timestamps */}
-        <div className="space-y-1 font-ui text-[0.6875rem] select-none pl-0.5">
-          <div
-            className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 opacity-80 tabular-nums"
-            title={headerTimeline.tooltip}
-          >
-            <span className="inline-flex flex-wrap items-center gap-x-1.5">
-              <span>{headerTimeline.startLabel}</span>
-              {headerTimeline.updateLabel && (
-                <span
-                  style={{ color: bgIsLight ? "#2b6cb0" : "#7ec0f8" }}
-                  className="font-medium"
-                >
-                  · {headerTimeline.updateLabel}
-                </span>
+          {isTopic && onSetTopicColor && (
+            <div
+              id={topicColorsId}
+              hidden={!showTopicColors}
+              className="mt-2 ml-auto max-w-[38rem] rounded-[10px] border border-current/15 p-2.5 font-ui text-xs leading-normal"
+            >
+              {showTopicColors && (
+                <TopicColorChoices
+                  current={stripeAccent}
+                  onSelect={(hex) => onSetTopicColor(project.id, hex)}
+                />
               )}
-              {isTopic && <span>· 收纳 {topicChildTasks.length} 个长任务</span>}
-              <span>
-                · {isTopic ? "汇总已完成" : "已完成"} {effectiveStats.doneCount}/{effectiveStats.totalTodos}
-              </span>
-              {effectiveStats.runningCount > 0 && (
-                <span style={{ color: runningAmber }} className="font-medium">
-                  · ● 进行中 {effectiveStats.runningCount}
-                </span>
-              )}
-              {effectiveStats.queuedCount > 0 && (
-                <span style={{ color: bgIsLight ? "#5b6ee1" : "#8b9bf5" }} className="font-medium">
-                  · ● 排队 {effectiveStats.queuedCount}
-                </span>
-              )}
-              {effectiveStats.failedCount > 0 && (
-                <span style={{ color: bgIsLight ? "#d64545" : "#f07878" }} className="font-medium">
-                  · ● 阻塞 {effectiveStats.failedCount}
-                </span>
-              )}
-              {effectiveStats.canceledCount > 0 && (
-                <span
-                  style={{ color: bgIsLight ? "#76808d" : "#9ca3af" }}
-                  title="已取消任务不计入进度分母"
-                >
-                  · 已取消 {effectiveStats.canceledCount}
-                </span>
-              )}
-            </span>
-            <span className="font-semibold">{effectiveStats.percent}%</span>
-          </div>
-          <div className="h-1.5 rounded-full overflow-hidden bg-current/12 flex">
-            {effectiveStats.totalTodos > 0 && effectiveStats.doneCount > 0 && (
-              <div
-                className="h-full transition-all duration-300"
-                style={{
-                  width: `${(effectiveStats.doneCount / effectiveStats.totalTodos) * 100}%`,
-                  backgroundColor: isTopic ? stripeAccent : "#1f9d55"
-                }}
-              />
-            )}
-            {effectiveStats.totalTodos > 0 && effectiveStats.runningCount > 0 && (
-              <div
-                className="h-full transition-all duration-300"
-                style={{
-                  width: `${(effectiveStats.runningCount / effectiveStats.totalTodos) * 100}%`,
-                  backgroundColor: "#d98218"
-                }}
-              />
-            )}
-            {effectiveStats.totalTodos > 0 && effectiveStats.queuedCount > 0 && (
-              <div
-                className="h-full transition-all duration-300"
-                style={{
-                  width: `${(effectiveStats.queuedCount / effectiveStats.totalTodos) * 100}%`,
-                  backgroundColor: "#5b6ee1"
-                }}
-              />
-            )}
-            {effectiveStats.totalTodos > 0 && effectiveStats.failedCount > 0 && (
-              <div
-                className="h-full transition-all duration-300"
-                style={{
-                  width: `${(effectiveStats.failedCount / effectiveStats.totalTodos) * 100}%`,
-                  backgroundColor: "#d64545"
-                }}
-              />
-            )}
-          </div>
-        </div>
+            </div>
+          )}
 
-        {/* 1.5 Topic Parallel Swimlane Queues (hover-scroll lanes · circular progress · stepless height) */}
-        {isTopic && (
-          <TopicSwimlanePool
-            key={project.id}
-            topic={project}
-            activity={categoryActivity}
-            todayYMD={todayYMD}
-            childTasks={rawTopicChildTasks}
-            unassignedTasks={unassignedTasks}
-            layout={topicQueueLayout}
-            bgIsLight={bgIsLight}
-            bgColor={settings.bgColor}
-            textColor={settings.textColor}
-            stripeAccent={stripeAccent}
-            progressGreen={progressGreen}
-            runningAmber={runningAmber}
-            uiScale={uiScale}
-            onUpdateLayout={
-              onUpdateTopicQueueLayout
-                ? (next) => onUpdateTopicQueueLayout(project.id, next)
-                : undefined
-            }
-            onOpenProject={onOpenProject}
-            onDetachChildTask={onDetachWindow}
-            onAssignTaskToTopic={onAssignTaskToTopic}
-            onCreateTaskInTopic={onCreateTaskInTopic}
-          />
-        )}
-
-        {/* Automatic Interactive Matrix Projection (Toggleable!) */}
-        {showMatrix && (
-          <div className="pt-1.5 font-ui select-none">
-            {matrix ? (
-              <div className="rounded-lg border border-current/15 overflow-x-auto fine-scroll bg-black/[0.03]">
-                <table className="w-full text-[0.6875rem] border-collapse tabular-nums">
-                  <thead>
-                    <tr className="border-b border-current/12 bg-current/[0.05]">
-                      <th className="text-left px-2 py-1 font-semibold">分组 / 阶段</th>
-                      {matrix.columns.map((col) => (
-                        <th key={col} className="text-center px-1.5 py-1 font-semibold whitespace-nowrap">
-                          {col}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {matrix.rows.map((row) => (
-                      <tr key={row.rowId} className="border-b last:border-b-0 border-current/8">
-                        <td
-                          className="px-2 py-1 font-medium whitespace-nowrap max-w-[115px] truncate"
-                          title={row.fullRowTitle}
-                        >
-                          {row.rowLabel}
-                        </td>
-                        {matrix.columns.map((col) => {
-                          const cell = row.cells[col];
-                          if (!cell) {
+          {/* Automatic Interactive Matrix Projection (Toggleable!) */}
+          {showMatrix && !isTopic && (
+            <div className="mt-2 pt-2 border-t border-current/10 font-ui select-none">
+              {matrix ? (
+                <div className="rounded-[8px] border border-current/15 overflow-x-auto fine-scroll bg-black/[0.03]">
+                  <table className="w-full text-[0.6875rem] border-collapse tabular-nums">
+                    <thead>
+                      <tr className="border-b border-current/12 bg-current/[0.05]">
+                        <th className="text-left px-2 py-1 font-semibold">分组 / 阶段</th>
+                        {matrix.columns.map((col) => (
+                          <th key={col} className="text-center px-1.5 py-1 font-semibold whitespace-nowrap">
+                            {col}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {matrix.rows.map((row) => (
+                        <tr key={row.rowId} className="border-b last:border-b-0 border-current/8">
+                          <td
+                            className="px-2 py-1 font-medium whitespace-nowrap max-w-[115px] truncate"
+                            title={row.fullRowTitle}
+                          >
+                            {row.rowLabel}
+                          </td>
+                          {matrix.columns.map((col) => {
+                            const cell = row.cells[col];
+                            if (!cell) {
+                              return (
+                                <td key={col} className="text-center px-1 py-1 opacity-30">
+                                  —
+                                </td>
+                              );
+                            }
+                            const isDone = cell.status === "done";
+                            const isDoing = cell.status === "doing";
                             return (
-                              <td key={col} className="text-center px-1 py-1 opacity-30">
-                                —
+                              <td key={col} className="text-center px-1 py-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleCycleLine(cell.lineId)}
+                                  title={`${cell.fullText}\n（点击直接切换：未开始 → 推进中 → 已完成）`}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded cursor-pointer hover:bg-current/10 transition-colors whitespace-nowrap"
+                                  style={{
+                                    color: isDone ? progressGreen : isDoing ? runningAmber : undefined,
+                                    opacity: !isDone && !isDoing ? 0.6 : 1
+                                  }}
+                                >
+                                  <span>{isDone ? "●" : isDoing ? "◐" : "○"}</span>
+                                  <span className="text-[0.625rem]">
+                                    {isDone ? "完" : isDoing ? cell.hint || "ing" : "待"}
+                                  </span>
+                                </button>
                               </td>
                             );
-                          }
-                          const isDone = cell.status === "done";
-                          const isDoing = cell.status === "doing";
-                          return (
-                            <td key={col} className="text-center px-1 py-1">
-                              <button
-                                type="button"
-                                onClick={() => handleCycleLine(cell.lineId)}
-                                title={`${cell.fullText}\n（点击直接切换：未开始 → 推进中 → 已完成）`}
-                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded cursor-pointer hover:bg-current/10 transition-colors whitespace-nowrap"
-                                style={{
-                                  color: isDone ? progressGreen : isDoing ? runningAmber : undefined,
-                                  opacity: !isDone && !isDoing ? 0.6 : 1
-                                }}
-                              >
-                                <span>{isDone ? "●" : isDoing ? "◐" : "○"}</span>
-                                <span className="text-[0.625rem]">
-                                  {isDone ? "完" : isDoing ? cell.hint || "ing" : "待"}
-                                </span>
-                              </button>
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="text-[0.6875rem] opacity-60 py-1.5 px-2 rounded bg-current/5">
-                按「一级分组（如 阶段一 / 模块 A）→ Tab 或拖拽缩进二级子项（如 调研：... / 执行：... / 复盘：...）」书写后，此处会自动生成交互式状态矩阵表。
-              </div>
-            )}
-          </div>
-        )}
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="text-[0.6875rem] opacity-60 py-1.5 px-2 rounded bg-current/5">
+                  按「一级分组（如 阶段一 / 模块 A）→ Tab 或拖拽缩进二级子项（如 调研：... / 执行：... / 复盘：...）」书写后，此处会自动生成交互式状态矩阵表。
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* 2. Form A: 10-Level Tri-State Task Outline (shown for Long-Term Tasks; hidden on Topic overview pages) */}
-      {!isTopic && (
-      <div className="space-y-1">
+      {/* 1.25 Segmented Stage Switcher (Tasks | Whiteboard | Logs + Split View toggle) */}
+      <div className="fn-stage-bar" role="region" aria-label="视图舞台切换">
+        <div
+          className="fn-stage-tabs"
+          role="tablist"
+          aria-label="主视图切换"
+          style={{
+            backgroundColor: bgIsLight ? "rgba(0,0,0,0.045)" : "rgba(255,255,255,0.06)",
+            border: `1px solid ${bgIsLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.1)"}`
+          }}
+        >
+          {(
+            [
+              {
+                id: "tasks" as const,
+                icon: isTopic ? "⊞" : "☑",
+                label: isTopic ? "任务看板" : "任务大纲",
+                shortLabel: isTopic ? "看板" : "大纲",
+                count: isTopic ? String(topicChildTasks.length) : `${effectiveStats.doneCount}/${effectiveStats.totalTodos}`
+              },
+              {
+                id: "board" as const,
+                icon: "▦",
+                label: isTopic ? "课题白板" : "任务白板",
+                shortLabel: "白板",
+                count: String(liveBoardCardCount)
+              },
+              {
+                id: "logs" as const,
+                icon: "🕒",
+                label: isTopic ? "课题手记" : "进展手记",
+                shortLabel: "手记",
+                count: String(project.logs.length)
+              }
+            ]
+          ).map((tab) => {
+            const active = activeStage === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                data-stage-tab={tab.id}
+                aria-selected={active}
+                onClick={() => selectStage(tab.id)}
+                className="fn-stage-tab"
+                style={
+                  active
+                    ? {
+                        backgroundColor: bgIsLight ? "#ffffff" : "rgba(255,255,255,0.14)",
+                        borderColor: bgIsLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.18)",
+                        color: stripeAccent
+                      }
+                    : { color: "inherit", opacity: 0.72 }
+                }
+              >
+                <span aria-hidden="true">{tab.icon}</span>
+                <span className="fn-stage-label-full">{tab.label}</span>
+                <span className="fn-stage-label-short">{tab.shortLabel}</span>
+                <span
+                  className="fn-stage-count"
+                  style={{
+                    backgroundColor: active
+                      ? hexToRgba(stripeAccent, bgIsLight ? 0.12 : 0.24)
+                      : bgIsLight
+                        ? "rgba(0,0,0,0.06)"
+                        : "rgba(255,255,255,0.08)"
+                  }}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          data-stage-split-toggle="true"
+          aria-pressed={activeStage === "split"}
+          onClick={() => selectStage(activeStage === "split" ? "tasks" : "split")}
+          title={activeStage === "split" ? "退出分屏，回到单舞台全高视图" : "同屏上下查看任务与白板（及手记）"}
+          className="fn-stage-split-btn"
+          style={
+            activeStage === "split"
+              ? {
+                  backgroundColor: hexToRgba(stripeAccent, bgIsLight ? 0.14 : 0.24),
+                  border: `1px solid ${hexToRgba(stripeAccent, 0.45)}`,
+                  color: stripeAccent
+                }
+              : {
+                  backgroundColor: "transparent",
+                  border: `1px solid ${bgIsLight ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.14)"}`,
+                  color: "inherit",
+                  opacity: 0.74
+                }
+          }
+        >
+          <span aria-hidden="true">⬒</span>
+          <span>{activeStage === "split" ? "已分屏" : "分屏"}</span>
+        </button>
+      </div>
+
+      {/* 1.5 Decoupled Topic Parallel Swimlane Queues (Surface 2 sits directly on canvas — zero nested border stack!) */}
+      {isTopic && (activeStage === "tasks" || activeStage === "split") && (
+        <TopicSwimlanePool
+          key={project.id}
+          topic={project}
+          activity={categoryActivity}
+          todayYMD={todayYMD}
+          childTasks={rawTopicChildTasks}
+          unassignedTasks={unassignedTasks}
+          layout={topicQueueLayout}
+          bgIsLight={bgIsLight}
+          bgColor={settings.bgColor}
+          textColor={settings.textColor}
+          stripeAccent={stripeAccent}
+          progressGreen={progressGreen}
+          runningAmber={runningAmber}
+          uiScale={uiScale}
+          stageExpanded={activeStage === "tasks"}
+          onUpdateLayout={
+            onUpdateTopicQueueLayout
+              ? (next) => onUpdateTopicQueueLayout(project.id, next)
+              : undefined
+          }
+          onOpenProject={onOpenProject}
+          onDetachChildTask={onDetachWindow}
+          onAssignTaskToTopic={onAssignTaskToTopic}
+          onCreateTaskInTopic={onCreateTaskInTopic}
+        />
+      )}
+
+      {/* 2. Form A: 10-Level Tri-State Task Outline (Long-Term Tasks only; golden reading measure) */}
+      {!isTopic && (activeStage === "tasks" || activeStage === "split") && (
+      <div className="space-y-1 fn-reading-measure">
         <div
           className="sticky top-0 z-20 -mx-1 px-2.5 py-1.5 border-b backdrop-blur-md flex flex-wrap items-center justify-between gap-2 font-ui text-[0.6875rem] select-none"
           style={{
@@ -4525,25 +4672,28 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       </div>
       )}
 
-      {/* 3. Form C: Collapsible Timestamped Progress Journal (进展手记) */}
-      <div className="pt-2.5 border-t border-current/12 space-y-2 font-ui">
+      {/* 3. Form C: Timestamped Progress Journal (进展手记) */}
+      {(activeStage === "logs" || activeStage === "split") && (
+      <div className={`${activeStage === "logs" ? "fn-reading-measure" : "pt-2.5 border-t border-current/12"} space-y-2 font-ui`}>
         <button
           type="button"
           onClick={() => setLogsExpanded((v) => !v)}
           className="w-full flex items-center justify-between text-[0.71875rem] font-semibold opacity-75 hover:opacity-100 cursor-pointer select-none"
         >
           <span>
-            {logsExpanded ? "▾" : "▸"} {isTopic ? "课题手记" : "进展手记"}
+            {activeStage === "logs" ? "●" : logsExpanded ? "▾" : "▸"} {isTopic ? "课题手记" : "进展手记"}
             {project.logs.length > 0 && (
               <span className="ml-1.5 text-[0.65625rem] font-normal opacity-55 tabular-nums">
                 {project.logs.length}
               </span>
             )}
           </span>
-          <span className="text-[0.625rem] font-normal opacity-65">{logsExpanded ? "收起" : "展开"}</span>
+          {activeStage === "split" && (
+            <span className="text-[0.625rem] font-normal opacity-65">{logsExpanded ? "收起" : "展开"}</span>
+          )}
         </button>
 
-        {logsExpanded && (
+        {(activeStage === "logs" || logsExpanded) && (
           <div className="space-y-2">
             <div className="flex items-center gap-1.5">
               <input
@@ -4557,29 +4707,29 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   }
                 }}
                 placeholder="随手记一条最新进展/参数变更（回车自动打时间戳）…"
-                className="flex-1 px-2.5 py-1 rounded-lg bg-current/[0.05] border border-current/15 text-xs outline-none focus:border-current/35"
+                className="flex-1 px-2.5 py-1.5 rounded-[8px] bg-current/[0.045] border border-current/14 text-xs outline-none focus:border-current/35"
               />
               <button
                 type="button"
                 onClick={handleAddLog}
-                className="px-2.5 py-1 rounded-lg text-[0.6875rem] font-medium border border-current/20 hover:bg-current/10 cursor-pointer shrink-0"
+                className="px-2.5 py-1.5 rounded-[8px] text-[0.6875rem] font-medium border border-current/18 hover:bg-current/10 cursor-pointer shrink-0"
               >
                 记一笔
               </button>
             </div>
 
-            {project.logs.length > 0 && (
+            {project.logs.length > 0 ? (
               <div className="space-y-1 pl-1">
                 {project.logs.map((entry) => (
                   <div
                     key={entry.id}
                     data-search-log-id={entry.id}
-                    className="group/log flex items-start gap-2 text-xs py-0.5 leading-snug"
+                    className="group/log flex items-start gap-2 text-xs py-1 leading-snug border-b border-current/[0.06] last:border-b-0"
                   >
                     <span className="font-mono-code text-[0.65625rem] opacity-55 shrink-0 pt-[1px]">
                       {entry.ts}
                     </span>
-                    <span className="flex-1 min-w-0 break-words">{entry.text}</span>
+                    <span className="flex-1 min-w-0 break-words font-content text-[0.84rem]">{entry.text}</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -4597,14 +4747,20 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   </div>
                 ))}
               </div>
-            )}
+            ) : activeStage === "logs" ? (
+              <div className="py-8 text-center text-xs opacity-50 rounded-[10px] border border-dashed border-current/15">
+                暂无手记，输入一条进展或参数记录并回车即可自动打时间戳。
+              </div>
+            ) : null}
           </div>
         )}
       </div>
+      )}
         </>
       )}
 
-      {/* 4. Notion-Style Markdown Research Notes (A1: Edit / Split / Preview + Slash Menu + KaTeX + Code Copy + Paste Image) */}
+      {/* 4. Notion-Style Markdown Research Notes & Whiteboard Stage */}
+      {(notesFocusMode || activeStage === "board" || activeStage === "split") && (
       <div data-project-notes-section="true" className={notesFocusMode ? "flex-1 flex flex-col min-h-0" : ""}>
         {memoAiError && (
           <div className="mb-2 px-3 py-2 rounded-lg border border-red-500/35 bg-red-500/10 text-[0.6875rem] font-ui flex items-start justify-between gap-2">
@@ -4620,6 +4776,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         )}
         <NoteBoard key={project.id} showSummary={showSummary} project={project} projects={allProjects} accent={settings.headerColor}
           light={bgIsLight} update={onUpdateProject} jump={searchJump} onLine={onBoardLine}
+          stageExpanded={!notesFocusMode && activeStage === "board"}
           focus={notesFocusMode} exitFocus={()=>setNotesFocusMode(false)}>
           {(cardId,cardBody,saveCard)=><ProjectNotesEditor
           projectId={cardId==="main"?project.id:project.id+":"+cardId}
@@ -5011,6 +5168,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         />}
         </NoteBoard>
       </div>
+      )}
 
       {focusMemoTarget && (() => {
         const targetIdx = project.lines.findIndex((l) => l.id === focusMemoTarget.lineId);
@@ -5042,7 +5200,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
       {/* 5. Quiet Project Lifecycle Footer (Archive / Delete) */}
       {!notesFocusMode && (
-      <div className="pt-2 border-t border-current/10 flex items-center justify-between text-[0.65625rem] font-ui opacity-65 select-none">
+      <div className={`${!isTopic && activeStage !== "board" ? "fn-reading-measure " : ""}pt-2 border-t border-current/10 flex items-center justify-between text-[0.65625rem] font-ui opacity-65 select-none`}>
         <button
           type="button"
           onClick={() =>

@@ -16,6 +16,7 @@ interface AppSidebarProps {
   navSize?: ProjectBarSize;
   sidebarWidth?: SidebarWidthMode;
   sidebarWidthPx?: number;
+  statusText?: string;
   availableUpdateVersion?: string | null;
   onOpenUpdateModal?: () => void;
   onSelectTab: (tab: string) => void;
@@ -63,6 +64,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   navSize = "sm",
   sidebarWidth = "normal",
   sidebarWidthPx,
+  statusText = "已保存",
   availableUpdateVersion,
   onOpenUpdateModal,
   onSelectTab,
@@ -701,9 +703,22 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             <span>v{availableUpdateVersion}</span>
           </button>
         ) : (
-          <span className="flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span>已保存</span>
+          <span
+            className="flex items-center gap-1.5 min-w-0 truncate"
+            title={statusText}
+            data-fn-sync-status="sidebar"
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{
+                backgroundColor: statusText.includes("冲突")
+                  ? "#d64545"
+                  : statusText.includes("保存中")
+                    ? "#d98218"
+                    : "#22a559"
+              }}
+            />
+            <span className="truncate">{statusText}</span>
           </span>
         )}
         <button

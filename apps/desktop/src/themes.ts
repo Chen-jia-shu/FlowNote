@@ -639,20 +639,20 @@ export function buildEffectiveFontFamily(font: FontProfile, latinTimesNewRoman: 
 }
 
 /**
- * Unified UI font that harmonizes with the user's chosen global font:
- * - Classic serif fonts (楷体 / 仿宋) apply consistently across the whole app.
- * - Decorative calligraphy fonts (行楷) pair with crisp 楷体 for compact UI controls
- *   so buttons & badges stay razor-legible without clashing with system sans-serif.
+ * Modern UI sans-serif stack for interface chrome (top bar, sidebar, tabs, buttons,
+ * badges, counters, and filter pills) — pairs cleanly with user's chosen calligraphy/serif
+ * writing font (`--fn-font-content`) so controls stay crisp and never overflow at compact scales.
  */
-export function buildUnifiedUiFontFamily(font: FontProfile, latinTimesNewRoman: boolean): string {
-  const cjk =
-    font.category === "calligraphy"
-      ? '"KaiTi", "STKaiti", "Kaiti SC", serif'
-      : font.cjkStack;
-  if (!latinTimesNewRoman) {
-    return cjk;
-  }
-  return `"Times New Roman", Times, ${cjk}`;
+export const UI_CHROME_FONT_FAMILY =
+  '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, -apple-system, sans-serif';
+
+/**
+ * UI chrome font family (v2.11.0 strict dual-font division):
+ * Interface controls always use crisp modern UI sans-serif (`UI_CHROME_FONT_FAMILY`)
+ * while authored writing content retains the user's chosen calligraphy/serif font via `--fn-font-content`.
+ */
+export function buildUnifiedUiFontFamily(_font: FontProfile, _latinTimesNewRoman: boolean): string {
+  return UI_CHROME_FONT_FAMILY;
 }
 
 /** Header place-name & clock: Chinese follows the chosen font, Latin & digits always Times New Roman */

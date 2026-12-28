@@ -1,21 +1,20 @@
-/* FlowNote v2.7.14 Topic Categories Board — fully proportional em-scaling via --fn-ui-scale */
+/* FlowNote v2.11.0 Topic Categories Board — de-nested Surface 2, dual-font chrome, 2D wide grid */
 .tf-category-board {
   position: relative;
   color: var(--tf-board-ink, inherit);
-  font-family: var(--fn-font-ui, inherit);
+  font-family: var(--fn-font-chrome, var(--fn-font-ui, inherit));
   font-size: calc(12px * var(--fn-ui-scale, 1));
   line-height: 1.4;
-  border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent);
-  padding-top: 0.85em;
+  padding-top: 0.1em;
   min-width: 0;
   width: 100%;
   container-type: inline-size;
   user-select: none;
-  --tf-line: color-mix(in srgb, currentColor 11%, transparent);
-  --tf-line-strong: color-mix(in srgb, currentColor 18%, transparent);
-  --tf-soft: color-mix(in srgb, currentColor 5.5%, transparent);
-  --tf-soft-hover: color-mix(in srgb, currentColor 9.5%, transparent);
-  --tf-muted: color-mix(in srgb, currentColor 60%, transparent);
+  --tf-line: color-mix(in srgb, currentColor 10%, transparent);
+  --tf-line-strong: color-mix(in srgb, currentColor 17%, transparent);
+  --tf-soft: color-mix(in srgb, currentColor 5%, transparent);
+  --tf-soft-hover: color-mix(in srgb, currentColor 9%, transparent);
+  --tf-muted: color-mix(in srgb, currentColor 58%, transparent);
 }
 
 /* IMPORTANT: never use `font: inherit` here — keep UI scale isolated from note body fontSize */
@@ -41,40 +40,61 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.58em 0.85em;
-  margin-bottom: 0.85em;
+  gap: 0.45em 0.7em;
+  margin-bottom: 0.65em;
+}
+.tf-toolbar.is-compact {
+  flex-wrap: nowrap;
+  gap: 0.4em;
+  margin-bottom: 0.5em;
+  min-height: 2.55em;
 }
 .tf-toolbar-left,
 .tf-toolbar-right {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5em;
+  gap: 0.42em;
   min-width: 0;
+}
+.tf-toolbar.is-compact .tf-toolbar-left {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tf-toolbar.is-compact .tf-toolbar-left::-webkit-scrollbar {
+  display: none;
+}
+.tf-toolbar.is-compact .tf-toolbar-right {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: 0.3em;
 }
 .tf-board-title {
   display: inline-flex;
   align-items: center;
-  gap: 0.4em;
-  min-height: 2.35em;
-  padding: 0.15em 0.35em 0.15em 0;
-  font-size: 1.083em;
-  font-weight: 650;
+  gap: 0.36em;
+  min-height: 2.2em;
+  padding: 0.1em 0.3em 0.1em 0;
+  font-size: 1.04em;
+  font-weight: 600;
   line-height: 1.25;
   border: 0;
   background: transparent;
   color: inherit;
+  white-space: nowrap;
 }
 .tf-board-title > span:first-child {
   opacity: 0.58;
   font-size: 0.85em;
 }
 .tf-board-title small {
-  font-size: 0.88em;
+  font-size: 0.86em;
   font-weight: 500;
   color: var(--tf-muted);
   font-variant-numeric: tabular-nums;
-  padding: 0.1em 0.5em;
+  padding: 0.08em 0.48em;
   border-radius: 999px;
   background: var(--tf-soft);
 }
@@ -82,7 +102,7 @@
   width: 1.85em;
   height: 1.85em;
   padding: 0;
-  border-radius: 999px;
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -91,6 +111,7 @@
   color: var(--tf-muted);
   border: 0;
   background: transparent;
+  flex: none;
   transition: background 0.14s ease, color 0.14s ease;
 }
 .tf-info-btn:hover {
@@ -98,28 +119,29 @@
   color: inherit;
 }
 
-/* ── Roomy, proportionally scaling segmented pills & action buttons ── */
+/* ── Roomy, proportionally scaling segmented pills & action buttons (concentric R=8px / R=6px) ── */
 .tf-seg-group {
   display: inline-flex;
   align-items: center;
-  gap: 0.17em;
-  padding: 0.25em;
-  border-radius: 0.75em;
+  gap: 0.14em;
+  padding: 0.2em;
+  border-radius: 8px;
   background: var(--tf-soft);
   border: 1px solid var(--tf-line);
+  flex: none;
 }
 .tf-seg-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.25em;
-  min-height: 2em;
-  padding: 0.25em 0.75em;
-  border-radius: 0.54em;
+  gap: 0.22em;
+  min-height: 1.9em;
+  padding: 0.2em 0.68em;
+  border-radius: 6px;
   border: 0;
   background: transparent;
   color: var(--tf-muted);
-  font-size: 1em;
+  font-size: 0.98em;
   font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
@@ -131,24 +153,25 @@
 .tf-seg-btn[aria-pressed="true"] {
   background: var(--tf-card-hover);
   color: inherit;
-  font-weight: 650;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0 0 0.5px var(--tf-line);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px var(--tf-line);
 }
 .tf-mini-btn {
-  min-height: 2.5em;
-  padding: 0.33em 0.85em;
-  border-radius: 0.67em;
+  min-height: 2.3em;
+  padding: 0.28em 0.72em;
+  border-radius: 6px;
   border: 1px solid var(--tf-line);
   background: transparent;
   color: inherit;
-  font-size: 1em;
+  font-size: 0.98em;
   font-weight: 500;
   line-height: 1.2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.33em;
+  gap: 0.28em;
   white-space: nowrap;
+  flex: none;
   transition: background 0.14s ease, border-color 0.14s ease;
 }
 .tf-mini-btn:hover {
@@ -312,16 +335,33 @@
 .tf-category-scroll[data-layout="scroll"] .tf-category-track {
   width: max-content;
 }
+.tf-category-scroll[data-compact-stack="true"] .tf-category-track {
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  gap: 0.65em !important;
+}
+.tf-category-scroll[data-compact-stack="true"] .tf-category-lane {
+  width: 100% !important;
+  flex: 1 1 auto !important;
+  flex-basis: auto !important;
+  min-width: 0 !important;
+}
+.tf-category-scroll[data-compact-stack="true"] .tf-side-handle {
+  display: none;
+}
 
-/* ── Swimlane column ── */
+/* ── Swimlane column (Surface 2 · concentric R=10px · named container for 2D wide grid) ── */
 .tf-category-lane {
   flex: 0 0 auto;
   min-width: 0;
   position: relative;
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
+  container-name: lane;
   background: var(--tf-lane-bg);
-  border-radius: 1em;
+  border-radius: 10px;
   border: 1px solid var(--tf-line);
   box-sizing: border-box;
   transition: box-shadow 0.16s ease, border-color 0.16s ease;
@@ -329,8 +369,8 @@
 .tf-category-lane::before {
   content: "";
   position: absolute;
-  left: 1em;
-  right: 1em;
+  left: 0.9em;
+  right: 0.9em;
   top: 0;
   height: 2.5px;
   border-radius: 0 0 99px 99px;
@@ -347,15 +387,15 @@
 .tf-lane-header {
   display: flex;
   align-items: center;
-  gap: 0.58em;
-  min-height: 3.16em;
-  padding: 0.5em 0.85em 0.5em 0.92em;
+  gap: 0.54em;
+  min-height: 2.95em;
+  padding: 0.44em 0.82em 0.44em 0.88em;
   flex: none;
   min-width: 0;
 }
 .tf-lane-dot-btn {
-  width: 0.84em;
-  height: 0.84em;
+  width: 0.82em;
+  height: 0.82em;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -401,7 +441,7 @@
 .tf-auto-pill {
   flex: none;
   padding: 0.1em 0.42em;
-  border-radius: 0.42em;
+  border-radius: 5px;
   font-size: 0.875em;
   line-height: 1.3;
   background: var(--tf-soft);
@@ -443,7 +483,7 @@
   height: 2em;
   padding: 0;
   border: 0;
-  border-radius: 0.5em;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   display: inline-flex;
@@ -459,7 +499,7 @@
 
 /* ── Hover-to-scroll lane body ── */
 .tf-category-body {
-  padding: 0.17em 0.67em 0.67em;
+  padding: 0.15em 0.65em 0.65em;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -484,15 +524,30 @@
   background: color-mix(in srgb, currentColor 30%, transparent);
 }
 
-/* ── Jewelry-grade breathable task card ── */
+/* ── Responsive 1D list -> 2D multi-column card grid inside wide swimlanes (> 560px) ── */
+.tf-lane-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45em;
+}
+@container lane (min-width: 560px) {
+  .tf-lane-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(272px, 1fr));
+    gap: 0.55em;
+    align-items: start;
+  }
+}
+
+/* ── Jewelry-grade breathable task card (concentric R=9px) ── */
 .tf-task-card {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 0.85em;
-  padding: 0.75em 0.85em 0.75em 1.08em;
-  margin-bottom: 0.5em;
-  border-radius: 0.75em;
+  gap: 0.8em;
+  padding: 0.68em 0.8em 0.68em 1em;
+  margin-bottom: 0;
+  border-radius: 9px;
   border: 1px solid var(--tf-line);
   background: var(--tf-card-bg);
   cursor: grab;
@@ -513,8 +568,8 @@
 .tf-card-stripe {
   position: absolute;
   left: 0;
-  top: 0.58em;
-  bottom: 0.58em;
+  top: 0.54em;
+  bottom: 0.54em;
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--tf-card-accent);
@@ -530,8 +585,19 @@
   border-radius: 99px;
   background: var(--tf-lane-accent);
 }
+@container lane (min-width: 560px) {
+  .tf-task-card[data-insert-before]::before {
+    left: -5px;
+    right: auto;
+    top: 4px;
+    bottom: 4px;
+    width: 2.5px;
+    height: auto;
+  }
+}
 .tf-end-mark {
   height: 3px;
+  margin-top: 0.25em;
   border-radius: 99px;
 }
 .tf-end-mark[data-insert-end] {
