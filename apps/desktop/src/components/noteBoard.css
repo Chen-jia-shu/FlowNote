@@ -70,3 +70,12 @@
 .nb-summary .nb-bar button{font-size:.86em}
 .nb-edit{flex:none;max-height:28vh;overflow:auto}
 @container (max-width:550px){.nb .nb-bar{gap:.22rem}.nb button{padding:.28rem .42rem}.nb-tools{font-size:11px}.nb-tip{left:10px;font-size:11px}.nb .nb-bar input[type=search]{width:7.5rem}.nb .nb-card-more{opacity:.78}}
+
+.nb-parent-dialog{margin:auto;padding:0;background:var(--nb-paper);color:var(--nb-ink);border:1px solid color-mix(in srgb,var(--nb-accent),transparent 65%);border-radius:12px;max-width:calc(100vw - 1.4rem);font-family:var(--fn-font-ui);box-shadow:0 14px 60px #0003}
+.nb-parent-dialog::backdrop{background:#0004}
+.nb-parent-dialog form{display:grid;gap:.8rem;padding:1rem;width:min(23rem,85vw)}
+.nb-parent-dialog label,.nb-parent-dialog select{display:block;width:100%}
+.nb-parent-dialog select{padding:.4rem;margin-top:.25rem;color:inherit;background:var(--nb-paper);border:1px solid #8886;border-radius:6px}
+.nb-parent-dialog form>div{display:flex;justify-content:flex-end;gap:.4rem}
+.nb-parent-dialog button{border:1px solid #8886;border-radius:6px;padding:.18rem .6rem}
+.nb-parent-dialog button:disabled{opacity:.4}

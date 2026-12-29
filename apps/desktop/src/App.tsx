@@ -3,7 +3,9 @@ import { executeCrossDateMove, prepareCrossDateTarget, matchesCrossDateOperation
 import { ancestorIds, buildSearchHits, validateSearchHit, searchLocationParts, previewSearchText, revealSearchElement, type SearchHit, type SearchJump, type NoteSearchJump } from "./searchNavigation";
 import { serializeDayFile as serializeDayForSync } from "./utils";
 import type { BaseRef } from "./concurrentMerge";
-import { outlineJobId } from "./taskStatusUtils";
+import { outlineJobId, TASK_STATUS_SPECS } from "./taskStatusUtils";
+import { useDayStatusWheel } from "./components/useDayStatusWheel";
+import { RadialStatusPicker } from "./components/RadialStatusPicker";
 import { isFormatCapsuleEditableTarget, resolveEffectiveNavChrome } from "./layoutHarmonyUtils";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -511,6 +513,11 @@ export default function App() {
   });
   const [savedSelection, setSavedSelection] = useState<SavedTextSelection | null>(null);
   const [showQuickColorBar, setShowQuickColorBar] = useState(false);
+  const paletteLeaveTimer = useRef<number | undefined>(undefined);
+  const clearPaletteTimer = () => window.clearTimeout(paletteLeaveTimer.current);
+  const hoverPalette = () => { clearPaletteTimer(); setShowQuickColorBar(true); };
+  const leavePalette = () => { clearPaletteTimer(); paletteLeaveTimer.current = window.setTimeout(() => setShowQuickColorBar(false), 320); };
+  useEffect(() => () => window.clearTimeout(paletteLeaveTimer.current), []);
   const [lastInlineColor, setLastInlineColor] = useState("#b84336");
   const [projects, setProjects] = useState<Record<string, ProjectTask>>({});
   const [footprints, setFootprints] = useState<ProjectFootprintsMap>({});
@@ -521,6 +528,7 @@ export default function App() {
     seq: number;
   } | null>(null);
   const [activePageTab, setActivePageTab] = useState<string>("weekly");
+  const dayWheel = useDayStatusWheel(activePageTab);
   const [showArchivedProjects, setShowArchivedProjects] = useState(false);
   const [weeklyDrag, setWeeklyDrag] = useState<{
     sourceYmd: string;
@@ -1306,6 +1314,7 @@ export default function App() {
         (a[i].indent ?? 0) !== (b[i].indent ?? 0) ||
         a[i].type !== b[i].type ||
         a[i].done !== b[i].done ||
+        a[i].taskStatus !== b[i].taskStatus ||
         Boolean(a[i].doing) !== Boolean(b[i].doing) ||
         a[i].numberStyle !== b[i].numberStyle
       ) {
@@ -5139,7 +5148,7 @@ export default function App() {
       const parsed = !line.done ? parseNoteLineSchedule(line, ymd) : null;
       const canMoveDate = Boolean(parsed?.explicitDate && parsed.explicitDate !== ymd && !line.moveDismissed);
       const canPromote = stripHtml(line.html) !== "" && (depth === 0 || hasSubtasks);
-      const hasRightBadges = Boolean(line.type === "todo" && (line.done || line.doing));
+      const hasRightBadges = Boolean(line.type === "todo" && (line.done || line.doing || line.taskStatus === "canceled"));
 
       return (
         <div
@@ -5247,7 +5256,15 @@ export default function App() {
                   accentColor={settings.headerColor}
                   accentIsLight={headerIsLight}
                   bgIsLight={bgIsLight}
+                  radialActive={dayWheel.anchor?.ymd === ymd && dayWheel.anchor.lineId === line.id}
+                  onMouseEnter={(e) => dayWheel.scheduleOpen(ymd, line, e.currentTarget)}
+                  onMouseLeave={dayWheel.scheduleClose}
+                  onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); dayWheel.open(ymd, line, e.currentTarget); }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown") { e.preventDefault(); dayWheel.open(ymd, line, e.currentTarget, true); }
+                  }}
                   onCycle={() => {
+                    dayWheel.close();
                     const nowStamp = formatOriginValue(getTodayYMD());
                     mutateDay(ymd, (prev) => {
                       const target=prev.find(l=>l.id===line.id);
@@ -5517,18 +5534,16 @@ export default function App() {
 
               {hasRightBadges && (
                 <div className="shrink-0 flex items-center gap-1 pt-[1.5px] font-ui select-none cursor-default">
-                  {line.type === "todo" && line.doing && !line.done && (
+                  {line.type === "todo" && !line.done && (line.doing || line.taskStatus === "canceled") && (
                     <span
                       className="inline-flex items-center gap-1 px-1.5 min-h-[1.125rem] py-0.5 rounded-full text-[0.625rem] font-medium leading-none"
                       style={{
-                        color: bgIsLight ? "#b86e0c" : "#f0ad4e",
-                        backgroundColor: bgIsLight
-                          ? "rgba(198, 122, 18, 0.13)"
-                          : "rgba(240, 173, 78, 0.18)"
+                        color: TASK_STATUS_SPECS[resolveLineTaskStatus(line)].color,
+                        backgroundColor: TASK_STATUS_SPECS[resolveLineTaskStatus(line)][bgIsLight ? "bgLight" : "bgDark"]
                       }}
                     >
                       <span>●</span>
-                      <span>推进中</span>
+                      <span>{TASK_STATUS_SPECS[resolveLineTaskStatus(line)].label}</span>
                     </span>
                   )}
                   {line.type === "todo" && line.done && (
@@ -8294,6 +8309,21 @@ export default function App() {
           <span>{statusText}</span>
         </div>
       )}
+      <RadialStatusPicker anchor={dayWheel.anchor} closing={false} bgIsLight={bgIsLight}
+        onKeepOpen={dayWheel.keepOpen} onScheduleClose={dayWheel.scheduleClose} onCloseImmediate={dayWheel.close}
+        onSelect={(lineId, status) => {
+          const anchor = dayWheel.anchor;
+          if (!anchor || anchor.lineId !== lineId) return;
+          dayWheel.close();
+          const stamp = formatOriginValue(getTodayYMD());
+          mutateDay(anchor.ymd, prev => {
+            const line = prev.find(l => l.id === lineId);
+            if (!line || line.type !== "todo" || resolveLineTaskStatus(line) === status) return prev;
+            const next = applyExplicitOutlineStatus(prev, lineId, status, stamp, undefined, undefined, false);
+            return rollupParentTaskStatuses(next, stamp, {prevLines:prev, skipLineId:lineId, forceAffectedLineIds:[lineId]});
+          });
+        }}
+      />
       {showFormatCapsule && (
       <footer
         data-fn-format-capsule="true"
@@ -8374,13 +8404,18 @@ export default function App() {
           >
             S
           </button>
-          <div className="relative" data-inline-color-control="true">
+          <div className="relative" data-inline-color-control="true"
+            onPointerEnter={(e) => { if (e.pointerType === "mouse") hoverPalette(); }}
+            onPointerLeave={(e) => { if (e.pointerType === "mouse") leavePalette(); }}
+            onFocusCapture={clearPaletteTimer}
+            onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) leavePalette(); }}>
             <button
               type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
-                setShowQuickColorBar((v) => !v);
               }}
+              onClick={hoverPalette}
+              aria-haspopup="dialog" aria-expanded={showQuickColorBar}
               title={
                 savedSelection
                   ? `为选中文字「${savedSelection.preview}」调色`
@@ -8399,14 +8434,15 @@ export default function App() {
               <div
                 data-inline-color-control="true"
                 onMouseDown={(e) => e.preventDefault()}
+                role="dialog" aria-label="文字颜色选项"
                 className="glass-popover absolute bottom-9 left-0 z-40 rounded-lg px-2.5 py-2 flex items-center gap-1.5 shadow-xl whitespace-nowrap"
               >
                 {TEXT_SWATCHES.map((sw) => (
                   <button
                     key={sw}
                     type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
                       const ok = applyColorToSavedSelection(sw);
                       if (!ok) {
                         setStatusText("请先用鼠标选中要改色的文字");
@@ -8423,8 +8459,8 @@ export default function App() {
                 <span className="w-px h-3.5 bg-white/15 mx-0.5" />
                 <button
                   type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
                     const ok = applyColorToSavedSelection(null);
                     if (!ok) {
                       setStatusText("请先用鼠标选中要还原颜色的文字");

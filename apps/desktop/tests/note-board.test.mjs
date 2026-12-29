@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {createServer} from 'vite';
 const server=await createServer({root:fileURLToPath(new URL('../',import.meta.url)),configFile:false,logLevel:'error',server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true}});
 after(()=>server.close());
-const {ensureSummary,exportBoardText,addCard,editCard,cards,layout,readBoard,validParent,resolveLink}=await server.ssrLoadModule('/src/noteBoard.ts');
+const {reparentCard,ensureSummary,exportBoardText,addCard,editCard,cards,layout,readBoard,validParent,resolveLink}=await server.ssrLoadModule('/src/noteBoard.ts');
 const {summaryText}=await server.ssrLoadModule('/src/noteSummary.ts');
 const {projectToMarkdown:write,markdownToProject:parse,importMarkdownAsProject}=await server.ssrLoadModule('/src/projectUtils.ts');
 const {buildSearchHits,validateSearchHit}=await server.ssrLoadModule('/src/searchNavigation.ts');
@@ -182,3 +182,14 @@ test("v2.11.1: NoteBoard UI guards (ContextMenu, note-level footer, no HTML5 dra
 });
 
 
+
+test("reparent only stable relation, preserves subtree, body, layout, attachments and references after disk roundtrip",()=>{
+ const b=addCard(addCard(a,{...n,id:"n2",parent:"n1",links:[{project:p.id,line:"L"}]}),{...n,id:"n3"});
+ const c=reparentCard(b,b.id,"n1",undefined,"n3","now");
+ assert.equal(c.board.n1.parent,"n3");assert.equal(c.board.n2,b.board.n2);
+ assert.deepEqual({...c.board.n1,parent:undefined},{...b.board.n1,parent:undefined});
+ const re=parse(b.id,write(c));assert.equal(re.board.n2.parent,"n1");assert.deepEqual(re.board.n2.links,b.board.n2.links);
+ const d=reparentCard(c,b.id,"n1","n3",undefined);assert.equal(d.board.n1.parent,undefined);
+ for(const [pid,target,old,parent] of [[b.id,"n1",undefined,"n1"],[b.id,"n1",undefined,"n2"],["other","n1",undefined,"n3"],[b.id,"n1","stale","n3"],[b.id,"n1",undefined,"missing"]]) assert.equal(reparentCard(b,pid,target,old,parent),b);
+ const archived=editCard(b,"n3",{archived:true});assert.equal(reparentCard(archived,b.id,"n1",undefined,"n3"),archived);
+});

@@ -9,6 +9,7 @@ export interface RadialStatusAnchor {
   cy: number;
   width: number;
   currentStatus: TaskStatusKey;
+  keyboard?: boolean;
 }
 
 interface RadialStatusPickerProps {
@@ -223,6 +224,14 @@ export const RadialStatusPicker: React.FC<RadialStatusPickerProps> = ({
     };
   }, [anchor, onCloseImmediate]);
 
+  useEffect(() => {
+    if (!anchor?.keyboard) return;
+    const origin = document.activeElement as HTMLElement | null;
+    const choices = Array.from(document.querySelectorAll<SVGElement>('[data-fn-wheel-choice]'));
+    const current = choices.find(el => el.dataset.fnWheelChoice === anchor.currentStatus);
+    (current || choices[0])?.focus();
+    return () => { if (origin?.isConnected && (!document.activeElement || document.activeElement === document.body || choices.includes(document.activeElement as unknown as SVGElement))) origin.focus({preventScroll:true}); };
+  }, [anchor]);
   if (!anchor || typeof document === "undefined") return null;
 
   const isDark = !bgIsLight;
@@ -405,6 +414,13 @@ export const RadialStatusPicker: React.FC<RadialStatusPickerProps> = ({
             return (
               <g
                 key={`${anchor.lineId}_${sid}`}
+                role="menuitemradio" aria-checked={isCurrent} aria-label={spec.label} tabIndex={anchor.keyboard ? 0 : -1}
+                data-fn-wheel-choice={sid}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(anchor.lineId,sid); }
+                  const d = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
+                  if (d) {e.preventDefault(); const opts=Array.from(e.currentTarget.parentElement!.querySelectorAll<SVGElement>("[data-fn-wheel-choice]")); opts[(opts.indexOf(e.currentTarget)+d+opts.length)%opts.length]?.focus();}
+                }}
                 className="fn-radial-petal-group"
                 style={
                   {

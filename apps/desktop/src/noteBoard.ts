@@ -66,6 +66,14 @@ export function editCard(p:ProjectTask,id:string,patch:Partial<Omit<Card,"id">>,
   if(stamp)result.updatedAt=stamp;
   return result;
 }
+// A relationship edit is scoped to the same board and expected old parent. Never rebuild cards or move coordinates.
+export function reparentCard(p:ProjectTask,projectId:string,id:string,expectedParent:string|undefined,parent:string|undefined,stamp?:string):ProjectTask {
+  if(p.id!==projectId || p.boardRaw!==undefined) return p;
+  const b=cards(p), child=b[id];
+  if(!child || child.archived || child.parent!==expectedParent || parent===expectedParent ||
+    (parent!==undefined && (!b[parent] || b[parent].archived || !validParent(b,id,parent)))) return p;
+  return editCard(p,id,{parent},stamp);
+}
 export function addCard(p:ProjectTask,n:Card){
   const b=cards(p);
   if(p.boardRaw!==undefined||b[n.id]||!validParent(b,n.id,n.parent))return p;

@@ -8,6 +8,12 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.11.4": {
+    version:"2.11.4", date:"2026-12-29", headline:"悬停选色 · 短事务状态轮盘 · 白板直接调整上级",
+    major:["编辑时鼠标停在底部 A 色条上即可展开配色。移入色盘可继续挑选，点击色块才应用；加粗等按钮仍需明确点击。","日常短事务复选框可悬停选六种状态；单击保留原来循环。右键或方向键↓也能打开；Esc 取消不改记录。"],
+    improvements:["白板卡片右键或 ⋯ → 调整上级笔记，可移到另一张现有笔记下或恢复独立。连同原子树保留正文、附件、引用和手摆位置。"],
+    fixes:[]
+  },
   "2.11.3": {
     version: "2.11.3",
     date: "2026-12-29",

@@ -15,6 +15,8 @@ interface TriStateCheckboxProps {
   /** When true, clicking opens the radial status fan instead of cycling */
   radialMode?: boolean;
   onCycle: (e?: React.MouseEvent<HTMLButtonElement>) => void;
+  onContextMenu?: React.MouseEventHandler<HTMLButtonElement>;
+  onKeyDown?: React.KeyboardEventHandler<HTMLButtonElement>;
   onMouseEnter?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onMouseLeave?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
@@ -38,6 +40,8 @@ export const TriStateCheckbox: React.FC<TriStateCheckboxProps> = ({
   radialActive = false,
   radialMode = false,
   onCycle,
+  onContextMenu,
+  onKeyDown,
   onMouseEnter,
   onMouseLeave
 }) => {
@@ -61,6 +65,10 @@ export const TriStateCheckbox: React.FC<TriStateCheckboxProps> = ({
       if (radialMode) e.stopPropagation();
       onCycle(e);
     },
+    onContextMenu,
+    onKeyDown,
+    "aria-haspopup": onContextMenu ? ("menu" as const) : undefined,
+    "aria-expanded": onContextMenu ? radialActive : undefined,
     onMouseEnter,
     onMouseLeave
   };

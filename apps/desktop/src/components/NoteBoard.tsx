@@ -20,6 +20,7 @@ import {
   resolveLink,
   snippet,
   validParent,
+  reparentCard,
   type BoardSnapshot,
   type Card,
   type Point
@@ -125,6 +126,14 @@ export function NoteBoard({
   const [undoMoves, setUndoMoves] = useState<Array<{ id: string; pos: Point }>>([]);
   const [moving, move] = useState<(Point & { id: string }) | null>(null);
 
+  const [relation,setRelation] = useState<{project:string;id:string;old?:string} | null>(null);
+  const [nextParent,setNextParent] = useState("");
+  const relationDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dlg=relationDialog.current;
+    if (relation?.project===p.id && dlg && !dlg.open) dlg.showModal();
+    return () => { if (dlg?.open) dlg.close(); };
+  }, [relation,p.id]);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -541,6 +550,9 @@ export function NoteBoard({
       items.push({ id: "rename", label: "重命名", hint: "F2", onClick: () => beginRename(card) });
     }
     items.push(
+      { id:"reparent", label:"调整上级笔记…", onClick:() => {
+        setMenu(null); setNextParent(card.parent || ""); setRelation({project:p.id,id:card.id,old:card.parent});
+      } },
       { id: "add-child", label: "新建子笔记", onClick: () => create(card) },
       { id: "duplicate", label: "复制为新笔记", onClick: () => handleDuplicate(card.id) },
       {
@@ -569,7 +581,7 @@ export function NoteBoard({
         label: "设为独立笔记",
         hint: "解除上级",
         onClick: () => {
-          change(card.id, { parent: undefined });
+          update(prev=>reparentCard(prev,p.id,card.id,card.parent,undefined,nowProjectStamp()));
           setFold([]);
           showNotice("已设为独立笔记 ✓");
         }
@@ -664,7 +676,8 @@ export function NoteBoard({
               aria-label="上级笔记"
               value={current.parent || ""}
               onChange={(e) => {
-                change(id, { parent: e.target.value || undefined });
+                const parent=e.target.value || undefined;
+                update(prev=>reparentCard(prev,p.id,id,current.parent,parent,nowProjectStamp()));
                 setFold([]);
               }}
             >
@@ -1145,6 +1158,26 @@ export function NoteBoard({
         </div>
       )}
 
+      {relation?.project === p.id && (
+        <dialog ref={relationDialog} className="nb-parent-dialog" aria-label="调整上级笔记" aria-modal="true"
+          onCancel={(e)=>{e.preventDefault();setRelation(null);}}
+          onClick={e=>{if(e.target===e.currentTarget)setRelation(null);}}>
+          <form method="dialog" onSubmit={e=>{
+            e.preventDefault();
+            if (!map[relation.id] || map[relation.id].parent!==relation.old) { setRelation(null); showNotice("上级已更改，请重新选择"); return; }
+            update(prev=>reparentCard(prev,relation.project,relation.id,relation.old,nextParent || undefined,nowProjectStamp()));
+            setFold([]); setRelation(null);
+          }}>
+            <strong>调整上级笔记</strong>
+            <label>{map[relation.id] ? cardTitle(p,map[relation.id]) : "笔记"}<select autoFocus aria-label="选择上级笔记" value={nextParent} onChange={e=>setNextParent(e.target.value)}>
+              <option value="">无上级（独立笔记）</option>
+              {live.filter(n=>validParent(map,relation.id,n.id)).map(n=><option key={n.id} value={n.id}>{cardTitle(p,n)}</option>)}
+            </select></label>
+            <div><button type="button" onClick={()=>setRelation(null)}>取消</button>
+            <button type="submit" disabled={nextParent===(relation.old || "") || (!!nextParent && (!map[nextParent] || map[nextParent].archived || !validParent(map,relation.id,nextParent)))}>应用</button></div>
+          </form>
+        </dialog>
+      )}
       {menu && menuCard && (
         <ContextMenu
           x={menu.x}
