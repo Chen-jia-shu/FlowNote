@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { BaseRef, MergeConflict, currentRoot, setCurrentRoot } from "./concurrentMerge";
+import type { CrossDateOperation } from "./crossDateMove";
 
 export type PersistenceConflictDetail = {
   root: string;
@@ -12,6 +13,7 @@ export type PersistenceConflictDetail = {
   remote: string | null;
   attempted: string;
   reason: string;
+  operation?: CrossDateOperation;
 };
 
 export type PersistGuardedOptions = {
@@ -19,6 +21,8 @@ export type PersistGuardedOptions = {
   emptyAsNull?: boolean;
   /** Custom canonical normalizer for comparison & post-write baseline updates. */
   normalize?: (raw: string | null | undefined) => string | null;
+  /** A transaction leg is not independently replayable as a normal daily edit. */
+  operation?: CrossDateOperation;
 };
 
 type ConflictEntry = {
@@ -27,6 +31,7 @@ type ConflictEntry = {
   reason: string;
   attempted: string;
   count: number;
+  operation?: CrossDateOperation;
 };
 
 const refs = new Map<string, BaseRef>();
@@ -159,7 +164,8 @@ export async function persistGuarded(
       const ck = conflictKey(expectedRoot, kind, id);
       const prevConflict = activeConflicts.get(ck);
       const sameUnresolved =
-        prevConflict && prevConflict.base === base && prevConflict.reason === reason;
+        prevConflict && prevConflict.base === base && prevConflict.reason === reason &&
+        JSON.stringify(prevConflict.operation) === JSON.stringify(options?.operation);
       let where = "";
       let count = 1;
       if (sameUnresolved && prevConflict.attempted === desired && prevConflict.path) {
@@ -177,14 +183,15 @@ export async function persistGuarded(
             attempted: desired,
             reason,
             expectedRoot,
-            ...(reusePath ? { reusePath } : {})
+            ...(reusePath ? { reusePath } : {}),
+            ...(options?.operation ? { operation: options.operation } : {})
           });
         } catch {
           try {
             const n = "flownote-unsaved-" + Date.now() + "-" + Math.random().toString(36).slice(2);
             localStorage.setItem(
               n,
-              JSON.stringify({ kind, id, base, current: lastRemote, attempted: desired, reason })
+              JSON.stringify({ kind, id, base, current: lastRemote, attempted: desired, reason, operation: options?.operation })
             );
             where = "本窗口恢复记录 " + n;
           } catch {
@@ -192,7 +199,7 @@ export async function persistGuarded(
           }
         }
         if (where) {
-          activeConflicts.set(ck, { path: where, base, reason, attempted: desired, count });
+          activeConflicts.set(ck, { path: where, base, reason, attempted: desired, count, operation: options?.operation });
         }
       }
 
@@ -213,7 +220,8 @@ export async function persistGuarded(
           base,
           remote: lastRemote,
           attempted: desired,
-          reason
+          reason,
+          operation: options?.operation
         };
         const handled = !window.dispatchEvent(
           new CustomEvent("flownote-persistence-conflict", { detail, cancelable: true })

@@ -442,12 +442,19 @@ async fn record_persistence_conflict(
     reason: String,
     expected_root: String,
     reuse_path: Option<String>,
+    operation: Option<serde_json::Value>,
 ) -> Result<String, String> {
     let root = current_base_dir(&state);
     check_root(&root, &expected_root)?;
     let _guard = DataLock::acquire(&root)?;
     let path = persistence_path(&root, &kind, &id)?;
-    let current = read_optional(&path)?;
+    // A failed target may be unreadable (for example a directory occupies the
+    // path). Still preserve the attempted recovery copy and explicitly mark that
+    // the remote bytes could not be read, rather than invent a null baseline.
+    let (current, current_read_error) = match read_optional(&path) {
+        Ok(raw) => (raw, None),
+        Err(error) => (None, Some(error)),
+    };
     let conflict = reuse_path
         .as_deref()
         .and_then(|cand| resolve_reusable_conflict_path(&root, cand))
@@ -462,7 +469,9 @@ async fn record_persistence_conflict(
         "base": base,
         "current": current,
         "attempted": attempted,
-        "reason": reason
+        "reason": reason,
+        "operation": operation,
+        "currentReadError": current_read_error
     });
     atomic_write_file(
         &conflict,

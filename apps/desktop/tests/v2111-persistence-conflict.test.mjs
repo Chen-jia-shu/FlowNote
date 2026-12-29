@@ -18,7 +18,7 @@ const server = await createServer({
 });
 after(() => server.close());
 
-const { executeCrossDateMove } = await server.ssrLoadModule("/src/crossDateMove.ts");
+const { executeCrossDateMove, prepareCrossDateTarget, crossDateTargetContains, matchesCrossDateOperation } = await server.ssrLoadModule("/src/crossDateMove.ts");
 
 function createDailyHarness(initialFiles = {}, opts = {}) {
   const disk = new Map();
@@ -84,7 +84,8 @@ function createDailyHarness(initialFiles = {}, opts = {}) {
         base: arg.base,
         current: arg.kind === "daily" ? (disk.get(arg.id) ?? null) : (jsonDisk.get(arg.kind) ?? null),
         attempted: arg.attempted,
-        reason: arg.reason
+        reason: arg.reason,
+        operation: arg.operation
       });
       return targetPath;
     }
@@ -116,7 +117,7 @@ function createDailyHarness(initialFiles = {}, opts = {}) {
     }).outputText;
     const req = (k) => {
       if (k === "@tauri-apps/api/core") return { invoke };
-      if (["./concurrentMerge", "./persistenceTransactions", "./utils", "./projectUtils", "./numberStyles", "./inlineFormat", "./taskStatusUtils"].includes(k)) {
+      if (["./concurrentMerge", "./persistenceTransactions", "./crossDateMove", "./utils", "./projectUtils", "./numberStyles", "./inlineFormat", "./taskStatusUtils"].includes(k)) {
         return load(k.slice(2));
       }
       return {};
@@ -622,4 +623,68 @@ test("v2.11.3 settings restore scope and no decorative font preview subtext", ()
   const app=fs.readFileSync(path.join(root,"src","App.tsx"),"utf8");
   assert.match(app,/设置保存冲突/);
   assert.match(app,/重复提示/);
+});
+
+test("v2.11.3 transaction recovery cannot replay a target leg as ordinary daily edit", async () => {
+  const source="2026-12-29", target="2026-12-30";
+  const h=createDailyHarness({[source]:"- [ ] source <!-- id:move1 -->\n",[target]:"- [ ] original <!-- id:move1 -->\n"});
+  h.tx.setPersistenceRoot("mock-root");
+  const loaded=await h.api.loadAllDayData(); const targetBase=h.api.captureDayBaseline(target);
+  const moved=todo("move1","source",{migratedFrom:"daily:"+source});
+  const operation={scope:"cross-date-target",mode:"move",targetDate:target,sourceDates:[source],itemIds:["move1"]};
+  h.disk.set(target,"- [ ] other edit <!-- id:move1 -->\n");
+  await assert.rejects(h.api.saveDayNote(target,[moved],"",targetBase,{operation,requiredMoved:[moved]}));
+  const notice=h.notices.at(-1);
+  assert.equal(notice.operation.scope,"cross-date-target");
+  assert.equal([...h.conflictFiles.values()][0].operation.scope,"cross-date-target");
+  assert.equal(h.conflictFiles.size,1);
+  h.disk.set(target,"- [ ] original <!-- id:move1 -->\n");
+  await assert.rejects(h.api.retryDayConflict(notice),/Cross-date transaction/);
+  const original=h.disk.get(source);
+  assert.match(original,/source/);
+  assert.match(h.disk.get(target),/original/);
+  // Existing ordinary copy lacking operation metadata still supports safe retry.
+  const ordinary={...notice,operation:undefined};
+  await h.api.retryDayConflict(ordinary);
+  assert.match(h.disk.get(target),/source/);
+  assert.equal(h.disk.get(source),original);
+});
+
+test("v2.11.3 cross-date reentry reuses exact stable rows without duplication and rejects different or partial copies", async () => {
+  const a=todo("move1","line A",{migratedFrom:"daily:2026-12-29",origin:"2026-12-29 08:00",memo:"memo"});
+  const b=todo("move2","line B",{migratedFrom:"daily:2026-12-29"});
+  const prior={...a,origin:"2026-12-29 07:00",syncVersion:4};
+  const reused=prepareCrossDateTarget([todo("other","unrelated"),prior,b],[a,b]);
+  assert.equal(reused.reused,true);
+  assert.equal(reused.lines.length,3);
+  assert.equal(reused.lines.filter(l=>l.id==="move1").length,1);
+  assert.equal(prepareCrossDateTarget([prior],[a,b]),null);
+  assert.equal(prepareCrossDateTarget([{...prior,memo:"external edit"},b],[a,b]),null);
+  assert.equal(prepareCrossDateTarget([prior,prior,b],[a,b]),null);
+  assert.equal(prepareCrossDateTarget([], [a,b]).reused,false);
+  const utils=await server.ssrLoadModule("/src/utils.ts");
+  assert.equal(crossDateTargetContains(utils.serializeDayFile([prior,b]),[a,b]),true);
+  assert.equal(crossDateTargetContains(utils.serializeDayFile([prior]),[a,b]),false);
+  assert.equal(matchesCrossDateOperation({scope:"cross-date-source",mode:"move",targetDate:"2026-12-30",sourceDates:["2026-12-29"],itemIds:["a"]},{scope:"cross-date-target",mode:"move",targetDate:"2026-12-30",sourceDates:["2026-12-29"],itemIds:["a"]}),true);
+});
+
+test("v2.11.3 target row removed by competing writer cannot silently delete original during move reentry", async () => {
+  const target="2026-12-30",source="2026-12-29";
+  const utils=await server.ssrLoadModule("/src/utils.ts");
+  const moved=todo("move1","line A",{migratedFrom:"daily:"+source}), other=todo("other","unrelated");
+  const h=createDailyHarness({[target]:utils.serializeDayFile([other,moved]),[source]:utils.serializeDayFile([todo("move1","line A")])});
+  h.tx.setPersistenceRoot("mock-root");
+  const loaded=await h.api.loadAllDayData(), tbase=h.api.captureDayBaseline(target), sbase=h.api.captureDayBaseline(source);
+  h.disk.set(target,utils.serializeDayFile([other])); // remove target row after initial load
+  const operation={scope:"cross-date-target",mode:"move",sourceDates:[source],targetDate:target,itemIds:["move1"]};
+  let audited=0;
+  const res=await executeCrossDateMove({
+    saveTarget:()=>h.api.saveDayNote(target,loaded.notes[target],"",tbase,{operation,requiredMoved:[moved]}),
+    sourceSteps:[{sourceYmd:source,saveSource:()=>h.api.saveDayNote(source,[],"",sbase),onAudit:()=>audited++}]
+  });
+  assert.equal(res.stage,"target");
+  assert.equal(audited,0);
+  assert.match(h.disk.get(source),/move1/);
+  assert.doesNotMatch(h.disk.get(target),/move1/);
+  assert.equal(h.notices.at(-1).operation.scope,"cross-date-target");
 });

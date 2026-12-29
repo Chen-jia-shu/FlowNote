@@ -8,6 +8,7 @@ import {
   type PersistenceConflictDetail
 } from "./persistenceTransactions";
 export type { PersistenceConflictDetail };
+import { crossDateTargetContains, type CrossDateOperation } from "./crossDateMove";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
@@ -61,7 +62,8 @@ function mergeProject(id:string,base:string|null,local:string,remote:string|null
   return projectToMarkdown(merged);
 }
 /** Retry the original failed document with its original base, never a current preview. */
-export async function retryDayConflict(detail: Pick<PersistenceConflictDetail, "kind" | "root" | "id" | "base" | "attempted">): Promise<ReturnType<typeof parseDayFile>> {
+export async function retryDayConflict(detail: Pick<PersistenceConflictDetail, "kind" | "root" | "id" | "base" | "attempted" | "operation">): Promise<ReturnType<typeof parseDayFile>> {
+  if (detail.operation) throw new Error("Cross-date transaction cannot be replayed as a single daily document");
   if (detail.kind !== "daily" || !detail.id || !detail.root || currentRoot() !== detail.root) throw new Error("Conflict belongs to another data directory");
   const raw = await persistGuarded("daily", detail.id, "save_day_note", { date: detail.id },
     detail.attempted, { key: "daily:" + detail.id, raw: detail.base, root: detail.root }, mergeDay, { emptyAsNull: true });
@@ -207,20 +209,30 @@ export async function loadAllNotes(): Promise<Record<string, NoteLine[]>> {
 export async function saveDayNote(
   date: string,
   lines: NoteLine[],
-  dailyNote?: string, dayBase?:BaseRef
+  dailyNote?: string, dayBase?:BaseRef,
+  transaction?: { operation: CrossDateOperation; requiredMoved?: NoteLine[] }
 ): Promise<void> {
   if (isTauriRuntime()) {
     const md = serializeDayFile(lines, dailyNote);
-    await persistGuarded(
+    const required = transaction?.requiredMoved;
+    const verifyTarget = (raw: string | null): void => {
+      if (required?.length && !crossDateTargetContains(raw, required)) throw new MergeConflict("cross-date target rows changed");
+    };
+    const committed = await persistGuarded(
       "daily",
       date,
       "save_day_note",
       { date },
       md,
       dayBase || baseline("daily", date),
-      mergeDay,
-      { emptyAsNull: true }
+      (b, l, r) => {
+        const merged = mergeDay(b, l, r);
+        verifyTarget(merged);
+        return merged;
+      },
+      { emptyAsNull: true, operation: transaction?.operation }
     );
+    verifyTarget(committed);
     return;
   }
   try {

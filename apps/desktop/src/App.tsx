@@ -1,5 +1,5 @@
 import { readCommittedProject, adoptDayBaseline, captureDayBaseline, type PersistenceConflictDetail } from "./storage";
-import { executeCrossDateMove } from "./crossDateMove";
+import { executeCrossDateMove, prepareCrossDateTarget, matchesCrossDateOperation, type CrossDateOperation } from "./crossDateMove";
 import { ancestorIds, buildSearchHits, validateSearchHit, searchLocationParts, previewSearchText, revealSearchElement, type SearchHit, type SearchJump, type NoteSearchJump } from "./searchNavigation";
 import { serializeDayFile as serializeDayForSync } from "./utils";
 import type { BaseRef } from "./concurrentMerge";
@@ -3383,20 +3383,27 @@ export default function App() {
 
       const nextSource = normalizeLineIndents(sourceList.filter((l) => !groupIds.has(l.id)));
       const targetExisting = notesRef.current[targetYmd] || notes[targetYmd] || [];
-      const nextTarget = normalizeLineIndents([...targetExisting, ...movedLines]);
+      const prepared = prepareCrossDateTarget(targetExisting, movedLines);
+      if (!prepared) {
+        setStatusText("目标日期已有同 ID 的不同或不完整记录，请核对；原记录未移除");
+        return;
+      }
+      const nextTarget = prepared.reused ? prepared.lines : normalizeLineIndents(prepared.lines);
+      const operation: CrossDateOperation = { scope: "cross-date-target", mode: "move", targetDate: targetYmd, sourceDates: [sourceYmd], itemIds: [...groupIds] };
+      const requiredMoved = nextTarget.filter((line) => groupIds.has(line.id));
       const targetBase = cancelPendingDaySave(targetYmd);
       const sourceBase = cancelPendingDaySave(sourceYmd);
       setStatusText(`正在移至 ${targetYmd.replace(/-/g, ".")}…`);
 
       void executeCrossDateMove({
-        saveTarget: () => saveDayNote(targetYmd, nextTarget, dailyNotesRef.current[targetYmd], targetBase),
+        saveTarget: () => saveDayNote(targetYmd, nextTarget, dailyNotesRef.current[targetYmd], targetBase, { operation, requiredMoved }),
         onTargetCommitted: () => {
           setNotes((prev) => ({ ...prev, [targetYmd]: nextTarget }));
         },
         sourceSteps: [
           {
             sourceYmd,
-            saveSource: () => saveDayNote(sourceYmd, nextSource, dailyNotesRef.current[sourceYmd], sourceBase),
+            saveSource: () => saveDayNote(sourceYmd, nextSource, dailyNotesRef.current[sourceYmd], sourceBase, { operation: { ...operation, scope: "cross-date-source" } }),
             onSourceCommitted: () => {
               setNotes((prev) => ({
                 ...prev,
@@ -3424,6 +3431,7 @@ export default function App() {
           );
           return;
         }
+        setPersistenceNotice((notice) => notice && matchesCrossDateOperation(notice.operation, operation) ? null : notice);
         const subCount = movedLines.length - 1;
         setStatusText(
           subCount > 0
@@ -3704,14 +3712,20 @@ export default function App() {
     const nextSource = removeDragSlice(srcLines, range, singleOnly);
     const tgt = [...(allNotes[targetYmd] || [])];
     const gap = placement.kind === "lines" ? Math.min(tgt.length, placement.effectiveRemGap) : tgt.length;
-    tgt.splice(gap, 0, ...moved);
-    const nextTarget = normalizeLineIndents(tgt);
+    const prepared = prepareCrossDateTarget(tgt, moved, gap);
+    if (!prepared) {
+      setStatusText("目标日期已有同 ID 的不同或不完整记录，请核对；原记录未移除");
+      return;
+    }
+    const nextTarget = prepared.reused ? prepared.lines : normalizeLineIndents(prepared.lines);
+    const movedIds = new Set(slice.map((s) => s.id));
+    const operation: CrossDateOperation = { scope: "cross-date-target", mode: "move", targetDate: targetYmd, sourceDates: [sourceYmd], itemIds: [...movedIds] };
+    const requiredMoved = nextTarget.filter((line) => movedIds.has(line.id));
     const targetBase = cancelPendingDaySave(targetYmd);
     const sourceBase = cancelPendingDaySave(sourceYmd);
-    const movedIds = new Set(slice.map((s) => s.id));
     setStatusText(`正在移至 ${shortMD(targetYmd)}…`);
     void executeCrossDateMove({
-      saveTarget: () => saveDayNote(targetYmd, nextTarget, dailyNotesRef.current[targetYmd], targetBase),
+      saveTarget: () => saveDayNote(targetYmd, nextTarget, dailyNotesRef.current[targetYmd], targetBase, { operation, requiredMoved }),
       onTargetCommitted: () => {
         if (placement.kind === "lines" && placement.uncollapseLineId) {
           const key = `${targetYmd}:${placement.uncollapseLineId}`;
@@ -3722,7 +3736,7 @@ export default function App() {
       sourceSteps: [
         {
           sourceYmd,
-          saveSource: () => saveDayNote(sourceYmd, nextSource, dailyNotesRef.current[sourceYmd], sourceBase),
+          saveSource: () => saveDayNote(sourceYmd, nextSource, dailyNotesRef.current[sourceYmd], sourceBase, { operation: { ...operation, scope: "cross-date-source" } }),
           onSourceCommitted: () => {
             setNotes((prev) => ({
               ...prev,
@@ -3750,6 +3764,7 @@ export default function App() {
         );
         return;
       }
+      setPersistenceNotice((notice) => notice && matchesCrossDateOperation(notice.operation, operation) ? null : notice);
       setFlashedDay(targetYmd);
       window.setTimeout(() => setFlashedDay(null), 1300);
       const subCount = moved.length - 1;
@@ -4182,10 +4197,19 @@ export default function App() {
         ? prepared
         : prepared.filter((_, i) => items[i]?.ymd !== targetYmd);
       const targetExisting = notesRef.current[targetYmd] || [];
-      const nextTarget =
-        itemsToAppend.length > 0
-          ? normalizeLineIndents([...targetExisting, ...itemsToAppend])
-          : targetExisting;
+      const targetPrepared = prepareCrossDateTarget(targetExisting, itemsToAppend);
+      if (!targetPrepared) {
+        setStatusText("目标日期已有同 ID 的不同或不完整记录，请核对；原记录未移除");
+        return;
+      }
+      const nextTarget = itemsToAppend.length > 0 && !targetPrepared.reused
+        ? normalizeLineIndents(targetPrepared.lines) : targetPrepared.lines;
+      const appendedIds = new Set(itemsToAppend.map((line) => line.id));
+      const requiredMoved = nextTarget.filter((line) => appendedIds.has(line.id));
+      const operation: CrossDateOperation = {
+        scope: "cross-date-target", mode: keepOriginal ? "copy" : "move", targetDate: targetYmd,
+        sourceDates: [...new Set(items.map((it) => it.ymd))], itemIds: items.map((it) => it.line.id)
+      };
       const targetBase = cancelPendingDaySave(targetYmd);
       const sourceSteps = Array.from(removeByDay.entries()).map(([srcYmd, ids]) => {
         const cleaned = normalizeLineIndents((notesRef.current[srcYmd] || []).filter((l) => !ids.has(l.id)));
@@ -4193,7 +4217,7 @@ export default function App() {
         const movedLines = movedLinesByDay.get(srcYmd) || [];
         return {
           sourceYmd: srcYmd,
-          saveSource: () => saveDayNote(srcYmd, cleaned, dailyNotesRef.current[srcYmd], srcBase),
+          saveSource: () => saveDayNote(srcYmd, cleaned, dailyNotesRef.current[srcYmd], srcBase, { operation: { ...operation, scope: "cross-date-source" } }),
           onSourceCommitted: () => {
             setNotes((prev) => ({
               ...prev,
@@ -4219,7 +4243,7 @@ export default function App() {
       void executeCrossDateMove({
         saveTarget: () =>
           itemsToAppend.length > 0
-            ? saveDayNote(targetYmd, nextTarget, dailyNotesRef.current[targetYmd], targetBase)
+            ? saveDayNote(targetYmd, nextTarget, dailyNotesRef.current[targetYmd], targetBase, { operation, requiredMoved })
             : Promise.resolve(),
         onTargetCommitted: () => {
           if (itemsToAppend.length > 0) {
@@ -4236,6 +4260,7 @@ export default function App() {
           );
           return;
         }
+        setPersistenceNotice((notice) => notice && matchesCrossDateOperation(notice.operation, operation) ? null : notice);
         clearAllWeeklySelection();
         setFlashedDay(targetYmd);
         setStatusText(
@@ -8153,7 +8178,10 @@ export default function App() {
         >
           <div className="flex flex-wrap gap-1.5 items-center">
             <span className="flex-1 min-w-0 break-words" style={{ overflowWrap: "anywhere" }}>
-              {persistenceNotice.kind === "settings" ? "设置保存冲突" : "保存冲突"}{persistenceNotice.count && persistenceNotice.count > 1 ? `（重复提示 ${persistenceNotice.count} 次）` : ""}：原记录未覆盖。
+              {persistenceNotice.operation ? "跨日事务保存冲突" : persistenceNotice.kind === "settings" ? "设置保存冲突" : "保存冲突"}{persistenceNotice.count && persistenceNotice.count > 1 ? `（重复提示 ${persistenceNotice.count} 次）` : ""}：原记录未覆盖。
+              {persistenceNotice.operation && (persistenceNotice.operation.scope === "cross-date-target"
+                ? "原记录仍在，请排除冲突后从原记录重新发起移动或复制。"
+                : "目标已写入，原记录仍在；核对两处后从原记录重新发起，目标同 ID 内容一致时仅续接，不重复插入。")}
               {persistenceNotice.path ? `待处理副本：${persistenceNotice.path}` : "恢复副本未建立，请保持窗口并复制修改。"}
             </span>
             {persistenceNotice.attempted !== undefined && (
@@ -8180,7 +8208,7 @@ export default function App() {
                 {conflictDiffOpen ? "收起差异" : "查看差异"}
               </button>
             )}
-            {persistenceNotice.kind === "daily" && persistenceNotice.id && persistenceNotice.root && persistenceNotice.base !== undefined && persistenceNotice.attempted !== undefined && (
+            {persistenceNotice.kind === "daily" && !persistenceNotice.operation && persistenceNotice.id && persistenceNotice.root && persistenceNotice.base !== undefined && persistenceNotice.attempted !== undefined && (
               <button
                 type="button"
                 className="px-1.5 py-0.5 rounded border border-amber-400 bg-white/70 hover:bg-white cursor-pointer"
@@ -8193,7 +8221,7 @@ export default function App() {
                   }
                   const visibleLines = notesRef.current[targetYmd];
                   const visibleNote = dailyNotesRef.current[targetYmd];
-                  void retryDayConflict({ kind: "daily", id: targetYmd, root: notice.root!, base: notice.base!, attempted: notice.attempted! })
+                  void retryDayConflict({ kind: "daily", id: targetYmd, root: notice.root!, base: notice.base!, attempted: notice.attempted!, operation: notice.operation })
                     .then((committed) => {
                       // The watcher can replace the display objects when our OWN commit lands.
                       // A change in object identity does not mean the commit failed.
