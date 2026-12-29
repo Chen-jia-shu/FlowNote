@@ -1632,7 +1632,7 @@ export class FlowNoteStore {
     const ledger = this.loadTaskRunsLedger();
 
     // Inspect live outline checkboxes & text so 3-way reconciliation (userChecked / runStatus / artifactStatus) is exact
-    const lineStateMap = new Map<string, { checked: boolean; text: string }>();
+    const lineStateMap = new Map<string, { checked: boolean; text: string; status:TaskRunStatus }>();
     for (const rawLn of content.split(/\r?\n/)) {
       const idM = rawLn.match(/<!--\s*id:([a-zA-Z0-9_-]+)\s*-->/);
       if (!idM) continue;
@@ -1644,7 +1644,9 @@ export class FlowNoteStore {
         .replace(/^\d+\.\s+/, "")
         .replace(/\s*<!--[^>]*-->/g, "")
         .trim();
-      lineStateMap.set(idM[1].trim(), { checked, text });
+      const statusTag=trimmed.match(/<!--\s*status:(not_started|queued|running|succeeded|failed|canceled)\s*-->/)?.[1] as TaskRunStatus|undefined;
+      const status=statusTag || (checked?"succeeded":boxM && ["-","~"].includes(boxM[1])?"running":"not_started");
+      lineStateMap.set(idM[1].trim(), { checked, text, status });
     }
 
     const removals=this.loadFootprintsMap();
@@ -1743,7 +1745,7 @@ export class FlowNoteStore {
           attempts,
           deduplicatedRuns: effectiveDedupRuns,
           ...reconciled,
-          ...(live ? {taskStatus: (live.checked?"succeeded":undefined) as TaskRunStatus|undefined,
+          ...(live ? {taskStatus:live.status,
             jobStatus:effectiveDedupRuns.filter(r=>r.jobId).at(-1)?.status,
             hasIndependentReceipt:attempts.filter(a=>a.jobId).at(-1)?.hasIndependentReceipt ?? hasIndependentRunEvidence(attempts.filter(a=>a.jobId).at(-1) || {status:"unknown",artifactStatus:"unknown"})} : {}),
           userChecked: userCheckedBool,

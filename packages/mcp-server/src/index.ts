@@ -96,6 +96,11 @@ function formatProjectFootprintsBlock(footprints?: ProjectDayFootprintSummary[])
         : item.ts;
       const idSuffix = item.lineId ? ` <!-- ref:project:${fp.projectId}#${item.lineId} -->` : "";
       lines.push(`  - ${stateTag} ${item.label} (${tsMeta})${idSuffix}`);
+      if (item.jobStatus) {
+        const source=item.hasIndependentReceipt?"有独立回执":"无独立回执";
+        lines.push("    - 大纲状态="+item.state+" · 作业最后登记="+item.jobStatus+" · "+source+
+          (item.priorJobStatusDate ? "（沿用 "+item.priorJobStatusDate+" 的记录，本日无新作业事件）" : ""));
+      }
       if (item.reviewHint) lines.push(`    - 待核 · ${stripReviewPrefix(item.reviewHint)}`);
       if (item.runs && item.runs.length > 0) {
         const statusZh: Record<string, string> = {
@@ -1129,6 +1134,7 @@ server.tool(
       ...linesWithRuns.flatMap((rec) => rec.referenceOnly ? [
         "  - 历史迁移引用 "+rec.lineId+" → "+rec.currentOwnerProjectId+"（不重复计为本项目作业）"
       ] : [
+        ...(rec.jobStatus ? ["- 大纲状态="+(rec.taskStatus||"未完成")+" · 作业最后登记="+rec.jobStatus+" · "+(rec.hasIndependentReceipt?"有独立回执":"无独立回执")] : []),
         ...(rec.reviewHint ? [`- 待核 ${rec.lineId} · ${stripReviewPrefix(rec.reviewHint)}`] : []),
         `- 行 \`${rec.lineId}\`（当前运行: \`${rec.currentAttemptId || "无"}\`，共 ${rec.attempts.length} 次）：`,
         ...rec.attempts.map(

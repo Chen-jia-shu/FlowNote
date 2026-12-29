@@ -41,7 +41,10 @@ export function taskRunOwnership(migrations: TaskMigrationRecord[], live?:Map<st
     for(const stamp of [ev?.at,ev?.ts,a.endedAt,a.startedAt]){
       if(stamp?.startsWith(date) && stamp.length>10) {
         const ms=parseLooseTimestampMs(stamp);
-        if(ms!==null) return ms;
+        if(ms!==null) {
+          const exact=ev?.recordedAtMs || a.recordedAtMs;
+          return stamp.length===16 && exact && exact>=ms && exact<ms+60_000 ? exact : ms;
+        }
       }
     }
     const recorded=ev?.recordedAtMs || a.recordedAtMs;

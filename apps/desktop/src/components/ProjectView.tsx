@@ -3362,6 +3362,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               const identityHint = jobMismatch(stripHtml(line.html), latestRun?.jobId);
               const lineStatus = resolveLineTaskStatus(line, latestRun);
               const lineStatusSpec = getTaskStatusSpec(lineStatus);
+              const jobView = latestRun?.jobId ? numberedJobView(latestRun.jobId,latestRun.statusHistory||[],latestRun.statusHistory?.at(-1)||latestRun) : undefined;
+              const latestJobStatus = jobView?.status || latestRun?.status;
+              const distinctJobState=latestRun?.jobId && latestJobStatus!==lineStatus
+                ? getTaskStatusSpec(latestJobStatus as TaskRunAttempt["status"]).label : undefined;
               const isRadialTarget = radialAnchor?.lineId === line.id;
               const hasRightBadges = Boolean(
                 itemTimeline || (line.type === "todo" && line.done)
@@ -3740,10 +3744,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                   style={{ backgroundColor: lineStatusSpec.color }}
                                 />
                               )}
-                              <span className="font-medium">{lineStatusSpec.label}</span>
+                              <span className="font-medium">{distinctJobState ? "任务：" : ""}{lineStatusSpec.label}</span>
                               {identityHint && <span className="text-amber-600 max-w-[14rem] truncate" title={identityHint}>待核 · {identityHint.replace(/^待核(?:[：:\s·]+)?/, "")}</span>}
                               {!identityHint && latestRun?.jobId && !excludedNumber(stripHtml(line.html), latestRun.jobId) && (
-                                <span className="font-ui opacity-80">#{latestRun.jobId}</span>
+                                <span className="font-ui opacity-80">{distinctJobState?" · 作业："+distinctJobState+" ":""}#{latestRun.jobId}</span>
                               )}
                               {lineRuns.length > 1 && (
                                 <span className="opacity-65">· {lineRuns.length}条</span>

@@ -93,3 +93,12 @@ test("v2.11.5: check/reopen/recheck parent never replaces failed job or independ
  }
  assert.equal(oldRun.status,"failed");assert.equal(retry.status,"succeeded");assert.equal(outline[0].done,true);
 });
+
+test("v2.11.5: live outline collision never attaches unrelated desktop history",()=>{
+ const ledger={schemaVersion:1,byLine:{"src:line":{projectId:"src",lineId:"line",attempts:[]}}};
+ const original={id:"src",lines:[mk("line")]},unrelated={id:"dst",lines:[mk("line")]};
+ assert.equal(u.findTaskRunLedgerKey(ledger,"dst","line",[original,unrelated]),null);
+ assert.equal(u.findTaskRunLedgerKey(ledger,"dst","line",[unrelated]),null);
+ const moved={...unrelated,lines:[{...mk("line"),migratedFrom:"project:src"}]};
+ assert.equal(u.findTaskRunLedgerKey(ledger,"dst","line",[moved]),"src:line");
+});
