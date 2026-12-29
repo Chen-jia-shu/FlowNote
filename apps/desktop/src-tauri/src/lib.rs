@@ -413,18 +413,24 @@ fn persist_day_note_inner(
     let target = base_dir.join("daily").join(format!("{}.md", date));
     check_expected(&target, expected)?;
     if content.trim().is_empty() {
-        if target.exists() {
-            let _ = append_jsonl_entry(
-                base_dir,
-                "deletions.jsonl",
-                &serde_json::json!({
-                    "epochMs": now_epoch_ms(),
-                    "kind": "daily",
-                    "id": date,
-                    "reason": "emptied"
-                }),
-            );
-            let _ = fs::remove_file(&target);
+        // Do not silently report absence (or emit a deletion record) when
+        // Windows denies removing an in-use file. The caller must keep the
+        // source and the transaction open; only actual deletion can commit it.
+        match fs::remove_file(&target) {
+            Ok(()) => {
+                let _ = append_jsonl_entry(
+                    base_dir,
+                    "deletions.jsonl",
+                    &serde_json::json!({
+                        "epochMs": now_epoch_ms(),
+                        "kind": "daily",
+                        "id": date,
+                        "reason": "emptied"
+                    }),
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
         }
         return Ok(None);
     }
@@ -5231,6 +5237,30 @@ mod tests {
             .contains("STALE_WRITE"));
         assert!(!base.join("daily").join("2026-12-28.md").exists());
 
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn day_note_locked_source_delete_returns_error_and_does_not_log_deletion() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let base = make_temp_dir("locked_day_source");
+        ensure_layout(&base).unwrap();
+        let date = "2026-12-29";
+        let target = base.join("daily").join(format!("{}.md", date));
+        let expected = persist_day_note_inner(&base, date, "- [ ] locked source", &None).unwrap();
+        let journal = base.join(".flownote").join("deletions.jsonl");
+        let before = read_optional(&journal).unwrap();
+        // FILE_SHARE_READ permits the optimistic concurrency read, but denies
+        // the Windows delete operation while this real file handle is open.
+        let handle = fs::OpenOptions::new().read(true).share_mode(1).open(&target).unwrap();
+        assert!(persist_day_note_inner(&base, date, "", &expected).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), expected.clone().unwrap());
+        assert_eq!(read_optional(&journal).unwrap(), before);
+        drop(handle);
+        assert_eq!(persist_day_note_inner(&base, date, "", &expected).unwrap(), None);
+        assert!(!target.exists());
+        assert_eq!(fs::read_to_string(&journal).unwrap().lines().count(), 1);
         let _ = fs::remove_dir_all(&base);
     }
 
