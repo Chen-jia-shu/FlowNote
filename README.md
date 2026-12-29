@@ -19,7 +19,7 @@
 
 设置中的全局字体可独立选择中文字体与英文字母/数字字体；普通界面使用一致字族，代码、公式与明确的富文本样式保留其语义。
 
-[最新 v2.11.4 发布与验收说明](docs/RELEASE-v2.11.4.md)：悬停选色、短事务状态轮盘、白板笔记直接换父级。
+[最新 v2.11.5 发布与验收说明](docs/RELEASE-v2.11.5.md)：任务勾选与作业结论分开、跨项目按发生时间归档。 · [版本更新日志](CHANGELOG.md)
 
 ---
 
@@ -31,14 +31,14 @@
 
 | 版本类型 | 文件名示例 | 适合人群 |
 | :--- | :--- | :--- |
-| **绿色便携版（推荐）** | `FlowNote-Portable-win-x64-v2.11.4.zip` | 解压后双击 `FlowNote.exe` 直接运行，免安装、方便放 U 盘或工作目录，内置应用内自动覆盖更新 |
-| **标准安装包** | `FlowNote_2.11.4_x64-setup.exe` / `.msi` | 希望创建开始菜单与桌面快捷方式的用户，按向导一键安装 |
+| **绿色便携版（推荐）** | `FlowNote-Portable-win-x64-v2.11.5.zip` | 解压后双击 `FlowNote.exe` 直接运行，免安装、方便放 U 盘或工作目录，内置应用内自动覆盖更新 |
+| **标准安装包** | `FlowNote_2.11.5_x64-setup.exe` / `.msi` | 希望创建开始菜单与桌面快捷方式的用户，按向导一键安装 |
 
 > **下载来源与完整性核验（首次运行防踩坑）**：
 > - **唯一官方来源**：仅从本仓库 [`Chen-jia-shu/FlowNote/releases`](https://github.com/Chen-jia-shu/FlowNote/releases/latest) 下载；每次发版均由 GitHub Actions 自动构建并附带 `SHA256SUMS.txt`。
 > - **一行校验文件完整性**（在下载目录打开终端 / PowerShell，对比输出与 `SHA256SUMS.txt` 是否一致）：
 >   ```powershell
->   certutil -hashfile FlowNote-Portable-win-x64-v2.11.4.zip SHA256
+>   certutil -hashfile FlowNote-Portable-win-x64-v2.11.5.zip SHA256
 >   ```
 > - **SmartScreen 提示说明**：独立开源软件未购买商业签名证书，首次运行若弹出 Windows SmartScreen，确认来自官方发布页且哈希一致后，点击「更多信息 → 仍要运行」即可。
 > - **旧版用户过渡提示**：若当前使用的是 **`v2.7.18` 及更早版本** 且点击一键更新遇到旧更新器误报，请从上方官方发布页**手动下载便携包覆盖升级一次**，从 `v2.7.19+` 起已改用 Rust 原生 SHA-256 校验，后续均可一键更新。

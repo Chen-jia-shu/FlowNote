@@ -6,7 +6,7 @@
 
 ---
 
-最新候选：[2.11.5 任务进度与作业实据](../CANDIDATE-v2.11.5.md)（独立分支验收；不是正式 Latest）。
+最新正式版：[2.11.5 任务进度与作业实据](../RELEASE-v2.11.5.md)，[首次候选历史](../CANDIDATE-v2.11.5.md)。
 
 ## 一、核心记忆档案
 
@@ -71,7 +71,7 @@
 
 ---
 
-*最后更新于 2026-12-29，正式基线为 [v2.11.4](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.4)*
+*最后更新于 2026-12-29，正式基线为 [v2.11.5](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.5)*
 
 - [v2.9.11 专项交接](../CODEX_RELEASE_v2.9.11.md) · [正式包验收](../RELEASE-v2.9.11.md)
 - [v2.10.0 默认白板与总结笔记](../CODEX_RELEASE_v2.10.0.md) · [验收](../RELEASE-v2.10.0.md)
@@ -83,4 +83,4 @@
 
 - [v2.11.3 设置基线与跨日事务正式验收](../RELEASE-v2.11.3.md)
 
-本日补记：[v2.11.4 三项交互正式发布与 Windows 验收](../RELEASE-v2.11.4.md)。
+本日补记：[v2.11.4 三项交互正式发布](../RELEASE-v2.11.4.md)；[v2.11.5 任务/作业与归属正式实机验收](../RELEASE-v2.11.5.md)。

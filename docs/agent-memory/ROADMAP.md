@@ -1,6 +1,8 @@
 # 进行中方案与演进路线图（ROADMAP）
 
-> **当前正式版本 [v2.11.4](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.4)**（2026-12-29，tag a4c587b）：悬停选色、短事务六态轮盘、白板直接调整父级；172 项自动化、11 Rust、候选/用户已安装同字节包/正式 Windows 便携包与四资产验收均通过。详见[正式验收](../RELEASE-v2.11.4.md)。
+> **当前正式版本 [v2.11.5](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.5)**（2026-12-29，tag 04d209f）：任务状态与作业实据分离、历史迁移归属；176 JS + 11 Rust，候选与正式 Windows 便携及 MCP 实际验收，四资产哈希通过。详见[验收](../RELEASE-v2.11.5.md)。
+
+> **v2.11.4 正式验收 [v2.11.4](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.4)**（2026-12-29，tag a4c587b）：悬停选色、短事务六态轮盘、白板直接调整父级；172 项自动化、11 Rust、候选/用户已安装同字节包/正式 Windows 便携包与四资产验收均通过。详见[正式验收](../RELEASE-v2.11.4.md)。
 
 > **v2.11.3 正式验收 [v2.11.3](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.3)**（2026-12-29，tag 7b7913b）：设置基线修复、事务恢复/实际源目标读回、Windows 删除失败真实回报、字体设置精简。168 自动化、11 Rust、候选/正式 Windows 原生验收、四资产校验通过。详见[正式验收](../RELEASE-v2.11.3.md)。
 
