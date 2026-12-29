@@ -8,6 +8,20 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.11.3": {
+    version: "2.11.3",
+    date: "2026-12-29",
+    headline: "设置保存基线修复 · 清爽字体设置",
+    major: [
+      "修复已有设置升级后连续保存产生的假性冲突：成功写入返回真实内容，自动日期、已读版本和任务访问记录安全合并；保留真实并发及外部删除保护。"
+    ],
+    improvements: [
+      "字体设置保留全局中英数字独立调节，删除装饰性的小字字体预览。冲突横幅区分设置与笔记，重复提示明确计数、不重复弹出同一提醒。"
+    ],
+    fixes: [
+      "同步修正足迹、剪贴板、灵感池及任务账本等 JSON 写入的成功基线，避免成功保存被误当成文件消失。保持空白日、跨日迁移、原副本安全重试及全局字体既有能力。"
+    ]
+  },
   "2.11.2": {
     version: "2.11.2",
     date: "2026-12-28",

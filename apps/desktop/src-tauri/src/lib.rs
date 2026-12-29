@@ -1232,7 +1232,7 @@ fn load_settings(state: State<'_, AppState>) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-async fn save_settings(state: State<'_, AppState>, content: String, expected: Option<String>, expected_root: String) -> Result<(), String> {
+async fn save_settings(state: State<'_, AppState>, content: String, expected: Option<String>, expected_root: String) -> Result<String, String> {
     let base_dir = current_base_dir(&state);
     check_root(&base_dir,&expected_root)?;
     let _guard = DataLock::acquire(&base_dir)?;
@@ -1242,7 +1242,8 @@ async fn save_settings(state: State<'_, AppState>, content: String, expected: Op
     }
     let path = base_dir.join(".flownote").join("settings.json");
     check_expected(&path, &expected)?;
-    atomic_write_file(&path, &content)
+    atomic_write_file(&path, &content)?;
+    Ok(content)
 }
 
 #[tauri::command]
@@ -1264,7 +1265,7 @@ async fn save_footprints(
     app: AppHandle,
     state: State<'_, AppState>,
     content: String, expected: Option<String>, expected_root: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let base_dir = current_base_dir(&state);
     check_root(&base_dir,&expected_root)?;
     let _guard = DataLock::acquire(&base_dir)?;
@@ -1272,8 +1273,8 @@ async fn save_footprints(
     let path = base_dir.join(".flownote").join("footprints.json");
     check_expected(&path, &expected)?;
     atomic_write_file(&path, &content)?;
-    let _ = app.emit("flownote://footprints-changed", content);
-    Ok(())
+    let _ = app.emit("flownote://footprints-changed", content.clone());
+    Ok(content)
 }
 
 #[tauri::command]
@@ -1292,7 +1293,7 @@ async fn save_snippets(
     app: AppHandle,
     state: State<'_, AppState>,
     content: String, expected: Option<String>, expected_root: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let base_dir = current_base_dir(&state);
     check_root(&base_dir,&expected_root)?;
     let _guard = DataLock::acquire(&base_dir)?;
@@ -1303,8 +1304,8 @@ async fn save_snippets(
     let path = base_dir.join(".flownote").join("snippets.json");
     check_expected(&path, &expected)?;
     atomic_write_file(&path, &content)?;
-    let _ = app.emit("flownote://snippets-changed", content);
-    Ok(())
+    let _ = app.emit("flownote://snippets-changed", content.clone());
+    Ok(content)
 }
 
 #[tauri::command]
@@ -1323,7 +1324,7 @@ async fn save_inspiration_pool(
     app: AppHandle,
     state: State<'_, AppState>,
     content: String, expected: Option<String>, expected_root: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let base_dir = current_base_dir(&state);
     check_root(&base_dir,&expected_root)?;
     let _guard = DataLock::acquire(&base_dir)?;
@@ -1334,8 +1335,8 @@ async fn save_inspiration_pool(
     let path = base_dir.join(".flownote").join("inspiration-pool.json");
     check_expected(&path, &expected)?;
     atomic_write_file(&path, &content)?;
-    let _ = app.emit("flownote://inspiration-changed", content);
-    Ok(())
+    let _ = app.emit("flownote://inspiration-changed", content.clone());
+    Ok(content)
 }
 
 #[tauri::command]
@@ -1355,7 +1356,7 @@ async fn save_task_runs(
     app: AppHandle,
     state: State<'_, AppState>,
     content: String, expected: Option<String>, expected_root: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let base_dir = current_base_dir(&state);
     check_root(&base_dir,&expected_root)?;
     let _guard = DataLock::acquire(&base_dir)?;
@@ -1366,8 +1367,8 @@ async fn save_task_runs(
     let path = base_dir.join(".flownote").join("task-runs.json");
     check_expected(&path, &expected)?;
     atomic_write_file(&path, &content)?;
-    let _ = app.emit("flownote://task-runs-changed", content);
-    Ok(())
+    let _ = app.emit("flownote://task-runs-changed", content.clone());
+    Ok(content)
 }
 
 #[tauri::command]

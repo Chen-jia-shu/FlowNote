@@ -135,12 +135,15 @@ export async function persistGuarded(
             expectedRoot
           });
           clearConflictCacheFor(expectedRoot, kind, id);
+          // Rust Result<(), _> becomes JSON null across the Tauri bridge, not
+          // undefined. Null is an on-disk absence only for the nullable daily
+          // Markdown contract. JSON documents persist exact submitted bytes.
           const committedRaw =
-            persisted !== undefined
-              ? norm
-                ? norm(persisted)
-                : persisted
-              : contentForCompare;
+            typeof persisted === "string"
+              ? (norm ? norm(persisted) : persisted)
+              : persisted === null && options?.emptyAsNull
+                ? null
+                : contentForCompare;
           // Retain what THIS editor actually submitted when a 3-way merge included
           // external-only changes, so remote fields stay external until adopted.
           ref.raw = didMerge ? desiredNorm : committedRaw;

@@ -25,6 +25,7 @@ function createDailyHarness(initialFiles = {}, opts = {}) {
   for (const [date, raw] of Object.entries(initialFiles)) {
     if (raw !== null && raw !== undefined) disk.set(date, raw);
   }
+  const jsonDisk = new Map(Object.entries(opts.jsonFiles || {}));
   const conflictFiles = new Map();
   let conflictCreateCount = 0;
   let conflictUpdateCount = 0;
@@ -42,8 +43,9 @@ function createDailyHarness(initialFiles = {}, opts = {}) {
       }
       return out;
     }
+    if (cmd === "load_settings") return jsonDisk.get("settings") ?? null;
     if (cmd === "read_persistence_document") {
-      assert.equal(arg.kind, "daily");
+      if (arg.kind !== "daily") return jsonDisk.get(arg.kind) ?? null;
       return disk.has(arg.id) ? disk.get(arg.id) : null;
     }
     if (cmd === "save_day_note") {
@@ -61,6 +63,13 @@ function createDailyHarness(initialFiles = {}, opts = {}) {
       disk.set(arg.date, normalized);
       return normalized;
     }
+    if (["save_settings", "save_footprints", "save_snippets", "save_inspiration_pool", "save_task_runs"].includes(cmd)) {
+      const kind = cmd.slice(5).replaceAll("_", "-");
+      const cur = jsonDisk.get(kind) ?? null;
+      if (cur !== arg.expected) throw new Error("STALE_WRITE: document changed");
+      jsonDisk.set(kind, arg.content);
+      return opts.jsonReturnUnit ? null : arg.content; // legacy Rust () or explicit committed content
+    }
     if (cmd === "record_persistence_conflict") {
       let targetPath = arg.reusePath;
       if (targetPath && conflictFiles.has(targetPath)) {
@@ -73,7 +82,7 @@ function createDailyHarness(initialFiles = {}, opts = {}) {
         kind: arg.kind,
         id: arg.id,
         base: arg.base,
-        current: disk.has(arg.id) ? disk.get(arg.id) : null,
+        current: arg.kind === "daily" ? (disk.get(arg.id) ?? null) : (jsonDisk.get(arg.kind) ?? null),
         attempted: arg.attempted,
         reason: arg.reason
       });
@@ -143,6 +152,7 @@ function createDailyHarness(initialFiles = {}, opts = {}) {
     api: load("storage"),
     tx: load("persistenceTransactions"),
     disk,
+    jsonDisk,
     conflictFiles,
     notices,
     writeLog,
@@ -523,4 +533,93 @@ test("v2.11.2 concurrent first settings creation merges default-based independen
   assert.equal(merged.latinFontId,"arial");
   assert.throws(()=>h.api.mergeSettingsRaw(null,local,JSON.stringify({...s,fontId:"cal-wang"})));
   assert.throws(()=>h.api.mergeSettingsRaw(JSON.stringify(s),local,null));
+});
+
+test("v2.11.3 existing settings survive successive startup observations for both Tauri result contracts", async () => {
+  for (const jsonReturnUnit of [true, false]) {
+    const initial = JSON.stringify({
+      fontId:"std-fangsong", latinTimesNewRoman:false, latinFontId:"arial",
+      lastSeenAppVersion:"2.11.2", inspirationLastDailyDigestDate:"2026-12-28",
+      recentTaskUsedAt:{first:100}, uiFontScale:115, customLegacyField:"preserve"
+    });
+    const h = createDailyHarness({}, {jsonFiles:{settings:initial}, jsonReturnUnit});
+    h.tx.setPersistenceRoot("mock-root");
+    let settings = await h.api.loadSettings();
+    for (const patch of [{uiFontScale:120}, {inspirationLastDailyDigestDate:"2026-12-29"}, {lastSeenAppVersion:"2.11.3"}, {recentTaskUsedAt:{first:200,second:300}}]) {
+      settings = h.api.applySettingsPatch(settings, patch);
+      const committed = await h.api.saveSettings(settings);
+      assert.equal(committed, h.jsonDisk.get("settings"));
+      assert.equal(h.tx.baseline("settings").raw, committed);
+    }
+    const actual = JSON.parse(h.jsonDisk.get("settings"));
+    assert.equal(actual.lastSeenAppVersion,"2.11.3");
+    assert.equal(actual.inspirationLastDailyDigestDate,"2026-12-29");
+    assert.equal(actual.recentTaskUsedAt.second,300);
+    assert.equal(actual.latinFontId,"arial");
+    assert.equal(actual.customLegacyField,"preserve");
+    assert.equal(actual.uiFontScale,120);
+    assert.equal(h.conflictFiles.size,0);
+  }
+});
+
+test("v2.11.3 null unit responses cannot reset other guarded JSON document baselines", async () => {
+  for (const kind of ["footprints","snippets","inspiration-pool","task-runs"]) {
+    const h = createDailyHarness({}, {jsonFiles:{[kind]:'{"value":1}'},jsonReturnUnit:true});
+    h.tx.setPersistenceRoot("mock-root");
+    const ref = h.tx.rememberBaseline(kind,"",'{"value":1}');
+    const merge = () => assert.fail("unexpected merge after successful JSON commit");
+    for (const value of [2,3,4]) {
+      const raw=JSON.stringify({value});
+      assert.equal(await h.tx.persistGuarded(kind,"","save_"+kind.replaceAll("-","_"),{},raw,ref,merge),raw);
+      assert.equal(ref.raw,raw);
+    }
+    assert.equal(h.conflictFiles.size,0);
+  }
+});
+
+test("v2.11.3 real independent settings changes merge, true same-preference conflict does not overwrite", async () => {
+  const h=createDailyHarness({}, {jsonFiles:{settings:JSON.stringify({fontId:"std-kai",latinFontId:"times",lastSeenAppVersion:"2.11.2"})},jsonReturnUnit:true});
+  h.tx.setPersistenceRoot("mock-root");
+  let s=await h.api.loadSettings();
+  s=h.api.applySettingsPatch(s,{fontId:"std-fangsong"});
+  const other=JSON.stringify({fontId:"std-kai",latinFontId:"arial",lastSeenAppVersion:"2.11.2"});
+  h.jsonDisk.set("settings",other);
+  await h.api.saveSettings(s);
+  const combined=JSON.parse(h.jsonDisk.get("settings"));
+  assert.equal(combined.fontId,"std-fangsong");
+  assert.equal(combined.latinFontId,"arial");
+  s=h.api.applySettingsPatch(s,{fontId:"std-song"});
+  combined.fontId="std-hei";
+  h.jsonDisk.set("settings",JSON.stringify(combined));
+  await assert.rejects(h.api.saveSettings(s));
+  assert.equal(JSON.parse(h.jsonDisk.get("settings")).fontId,"std-hei");
+  const notice=h.notices.at(-1);
+  assert.equal(notice.kind,"settings");
+  assert.equal(h.api.settingsConflictResolved(notice,h.jsonDisk.get("settings")),false);
+  combined.fontId="std-song";
+  assert.equal(h.api.settingsConflictResolved(notice,JSON.stringify(combined)),true);
+  assert.equal(h.conflictFiles.size,1);
+});
+
+test("v2.11.3 only monotonic automatic settings observations merge same field", () => {
+  const h=createDailyHarness();
+  const b=JSON.stringify({lastSeenAppVersion:"2.9.9",inspirationLastDailyDigestDate:"2026-12-27"});
+  const l=JSON.stringify({lastSeenAppVersion:"2.11.3",inspirationLastDailyDigestDate:"2026-12-28",recentTaskUsedAt:{one:10,two:20}});
+  const r=JSON.stringify({lastSeenAppVersion:"2.10.2",inspirationLastDailyDigestDate:"2026-12-29",recentTaskUsedAt:{one:30,three:40}});
+  const m=JSON.parse(h.api.mergeSettingsRaw(b,l,r));
+  assert.equal(m.lastSeenAppVersion,"2.11.3");
+  assert.equal(m.inspirationLastDailyDigestDate,"2026-12-29");
+  assert.deepEqual(m.recentTaskUsedAt,{one:30,two:20,three:40});
+  assert.throws(()=>h.api.mergeSettingsRaw(b,JSON.stringify({fontId:"std-fangsong"}),JSON.stringify({fontId:"std-song"})));
+  assert.throws(()=>h.api.mergeSettingsRaw(b,l,null));
+});
+
+test("v2.11.3 settings restore scope and no decorative font preview subtext", () => {
+  const source=fs.readFileSync(path.join(root,"src","components","AppearancePopover.tsx"),"utf8");
+  assert.match(source,/英文与数字字体（全局）/);
+  assert.doesNotMatch(source,/FlowNote · 20\d{2}\.\d{2}\.\d{2} · 字体预览/);
+  assert.match(source,/aria-label="英文与数字字体"/);
+  const app=fs.readFileSync(path.join(root,"src","App.tsx"),"utf8");
+  assert.match(app,/设置保存冲突/);
+  assert.match(app,/重复提示/);
 });

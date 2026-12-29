@@ -74,6 +74,8 @@ import {
   loadAllProjects,
   loadFootprints,
   loadSettings,
+  applySettingsPatch,
+  settingsConflictResolved,
   loadTaskRuns,
   loadUserCustomFonts,
   minimizeWindow,
@@ -484,6 +486,10 @@ export default function App() {
   const [statusText, setStatusText] = useState("已保存");
   const [persistenceNotice, setPersistenceNotice] = useState<Partial<PersistenceConflictDetail> & { message: string; path: string } | null>(null);
   const [conflictDiffOpen, setConflictDiffOpen] = useState(false);
+  // A resolved/dismissed conflict must not leave a stale status-dot or toast.
+  useEffect(() => {
+    if (!persistenceNotice) setStatusText((current) => current.startsWith("保存冲突") ? "已就绪" : current);
+  }, [persistenceNotice]);
   useEffect(() => {
     const onConflict = (event: Event) => {
       const e = event as CustomEvent<Partial<PersistenceConflictDetail> & { message: string; path: string }>;
@@ -615,7 +621,8 @@ export default function App() {
   const lastSelectedAnchorRef = useRef<string | null>(null);
   const savedSelectionRef = useRef<SavedTextSelection | null>(null);
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
-  settingsRef.current = settings;
+  const settingsReadyRef = useRef(false);
+  const preLoadSettingsPatchRef = useRef<Partial<AppSettings>>({});
   const notesRef = useRef(notes);
   notesRef.current = notes;
   const dailyNotesRef = useRef(dailyNotes);
@@ -783,8 +790,13 @@ export default function App() {
       Object.values(loadedProjects).forEach((p) => {
         projLastSelfContentRef.current[p.id] = projectToMarkdown(p).trim();
       });
-      setSettings(loadedSettings);
-      settingsRef.current = loadedSettings;
+      const queued = preLoadSettingsPatchRef.current;
+      preLoadSettingsPatchRef.current = {};
+      const hydratedSettings = Object.keys(queued).length ? applySettingsPatch(loadedSettings, queued) : loadedSettings;
+      settingsRef.current = hydratedSettings;
+      settingsReadyRef.current = true;
+      setSettings(hydratedSettings);
+      if (hydratedSettings !== loadedSettings) void saveSettings(hydratedSettings).catch(() => {});
       // Restore persisted collapsed parent tasks by date + text signature (stable across restarts!)
       const persistedParents = loadedSettings.collapsedParents || {};
       if (Object.keys(persistedParents).length > 0) {
@@ -800,12 +812,12 @@ export default function App() {
         }
         setCollapsedParents(restored);
       }
-      emitSettingsSync(loadedSettings);
+      emitSettingsSync(hydratedSettings);
       setFlowNoteDir(dir);
       setUserFonts(customFonts);
       setLoaded(true);
-      await setWindowAlwaysOnTop(loadedSettings.pinned);
-      await setEdgeAutoFoldEnabled(loadedSettings.edgeAutoFold);
+      await setWindowAlwaysOnTop(hydratedSettings.pinned);
+      await setEdgeAutoFoldEnabled(hydratedSettings.edgeAutoFold);
 
       const uRuns = await listenTaskRunsChanges((ledger) => {
         setTaskRunLedger(ledger);
@@ -866,6 +878,8 @@ export default function App() {
       });
 
       const uDataDir = await listenDataDirChanged(async (nextDir) => {
+        settingsReadyRef.current = false;
+        preLoadSettingsPatchRef.current = {};
         derivedRootRef.current="";
         const [reDay, reProjs, reFp, reSet, reFonts, reRuns] = await Promise.all([
           loadAllDayData(),
@@ -896,13 +910,18 @@ export default function App() {
         setFootprints(reFp);
         footprintsRef.current = reFp;
         setTaskRunLedger(reRuns);
-        setSettings(reSet);
-        settingsRef.current = reSet;
+        const queued = preLoadSettingsPatchRef.current;
+        preLoadSettingsPatchRef.current = {};
+        const hydrated = Object.keys(queued).length ? applySettingsPatch(reSet, queued) : reSet;
+        settingsRef.current = hydrated;
+        settingsReadyRef.current = true;
+        setSettings(hydrated);
+        if (hydrated !== reSet) void saveSettings(hydrated).catch(() => {});
         setUserFonts(reFonts);
         setActivePageTab("weekly");
         weeklyUndoRef.current = [];
         weeklyRedoRef.current = [];
-        emitSettingsSync(reSet);
+        emitSettingsSync(hydrated);
         setStatusText("已切换数据目录 ✓");
         window.setTimeout(() => setStatusText("已保存"), 2400);
       });
@@ -1012,11 +1031,9 @@ export default function App() {
 
       const uExtSettings = await listenExternalSettingsFileChange((incoming) => {
         if (incoming.topicQueueLayouts && typeof incoming.topicQueueLayouts === "object") {
-          setSettings((prev) => {
-            const next = { ...prev, topicQueueLayouts: incoming.topicQueueLayouts };
-            settingsRef.current = next;
-            return next;
-          });
+          const next = applySettingsPatch(settingsRef.current, { topicQueueLayouts: incoming.topicQueueLayouts });
+          settingsRef.current = next;
+          setSettings(next);
         }
       });
       if (uExtSettings) cleanups.push(uExtSettings);
@@ -1114,19 +1131,21 @@ export default function App() {
   }, [handleToggleMaximize]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...patch };
-      settingsRef.current = next;
-      saveSettings(next);
-      emitSettingsSync(next);
-      if (patch.pinned !== undefined) {
-        setWindowAlwaysOnTop(patch.pinned);
-      }
-      if (patch.edgeAutoFold !== undefined) {
-        setEdgeAutoFoldEnabled(patch.edgeAutoFold);
-      }
-      return next;
-    });
+    if (!settingsReadyRef.current) {
+      preLoadSettingsPatchRef.current = { ...preLoadSettingsPatchRef.current, ...patch };
+      return;
+    }
+    const next = applySettingsPatch(settingsRef.current, patch);
+    settingsRef.current = next;
+    setSettings(next);
+    // Side effects outside the React state updater: the updater can be invoked
+    // more than once, while each patch should be persisted once.
+    void saveSettings(next).then((committed) => {
+      setPersistenceNotice((notice) => notice && settingsConflictResolved(notice, committed) ? null : notice);
+    }).catch(() => {}); // persistGuarded already reports the recoverable conflict.
+    emitSettingsSync(next);
+    if (patch.pinned !== undefined) setWindowAlwaysOnTop(patch.pinned);
+    if (patch.edgeAutoFold !== undefined) setEdgeAutoFoldEnabled(patch.edgeAutoFold);
   }, []);
 
   const inspirationDigest = useMemo(
@@ -8134,7 +8153,7 @@ export default function App() {
         >
           <div className="flex flex-wrap gap-1.5 items-center">
             <span className="flex-1 min-w-0 break-words" style={{ overflowWrap: "anywhere" }}>
-              保存冲突{persistenceNotice.count && persistenceNotice.count > 1 ? `（已合并 ${persistenceNotice.count} 次）` : ""}：原记录未覆盖。
+              {persistenceNotice.kind === "settings" ? "设置保存冲突" : "保存冲突"}{persistenceNotice.count && persistenceNotice.count > 1 ? `（重复提示 ${persistenceNotice.count} 次）` : ""}：原记录未覆盖。
               {persistenceNotice.path ? `待处理副本：${persistenceNotice.path}` : "恢复副本未建立，请保持窗口并复制修改。"}
             </span>
             {persistenceNotice.attempted !== undefined && (
@@ -8208,6 +8227,7 @@ export default function App() {
               onClick={() => {
                 setPersistenceNotice(null);
                 setConflictDiffOpen(false);
+                setStatusText((current) => current.startsWith("保存冲突") ? "已就绪" : current);
               }}
             >
               知道了
@@ -8231,7 +8251,7 @@ export default function App() {
           )}
         </div>
       )}
-      {!showFormatCapsule && statusText && statusText !== "已保存" && statusText !== "已就绪" && (
+      {!showFormatCapsule && statusText && statusText !== "已保存" && statusText !== "已就绪" && !statusText.startsWith("保存冲突") && (
         <div
           role="status"
           data-fn-status-toast="true"

@@ -1,4 +1,4 @@
-import { attachRef, baseOf, BaseRef, clean, merge3, mergeDerivedFootprints, MergeConflict, currentRoot } from "./concurrentMerge";
+import { attachRef, baseOf, BaseRef, clean, equals, merge3, mergeDerivedFootprints, MergeConflict, currentRoot } from "./concurrentMerge";
 import {
   baseline,
   rememberBaseline,
@@ -271,18 +271,62 @@ export function mergeSettingsRaw(base: string | null, local: string, remote: str
     if (base !== null) throw new MergeConflict("settings deleted externally");
     return local;
   }
-  const parse = (raw: string | null) => ({ ...DEFAULT_SETTINGS, ...(raw ? JSON.parse(raw) : {}) });
-  return JSON.stringify(merge3(parse(base), parse(local), parse(remote)), null, 2);
+  const parse = (raw: string | null): AppSettings => ({ ...DEFAULT_SETTINGS, ...(raw ? JSON.parse(raw) : {}) });
+  const b = parse(base), l = parse(local), r = parse(remote);
+  // These fields are machine-generated observations, not preferences. If two
+  // windows observe the same thing, keep the newer date/version/time, never
+  // treat it as a lost user edit. Ordinary preferences still use merge3.
+  for (const key of ["inspirationLastDailyDigestDate", "inspirationLastFixedDigestDate", "lastSeenAppVersion"] as const) {
+    const a = l[key], z = r[key], prior = b[key];
+    if (equals(a, z) || equals(a, prior) || equals(z, prior)) continue;
+    if (typeof a !== "string" || typeof z !== "string") continue;
+    if (key === "lastSeenAppVersion") {
+      if (!/^v?\d+\.\d+\.\d+$/.test(a) || !/^v?\d+\.\d+\.\d+$/.test(z)) continue;
+      const av = a.replace(/^v/, "").split(".").map(Number), zv = z.replace(/^v/, "").split(".").map(Number);
+      const idx = av.findIndex((n, i) => n !== zv[i]);
+      l[key] = r[key] = idx < 0 || av[idx] > zv[idx] ? a : z;
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(a) && /^\d{4}-\d{2}-\d{2}$/.test(z)) {
+      l[key] = r[key] = a > z ? a : z;
+    }
+  }
+  const bm = b.recentTaskUsedAt || {}, lm = {...l.recentTaskUsedAt}, rm = {...r.recentTaskUsedAt};
+  for (const id of Object.keys(lm)) {
+    if (Number.isFinite(lm[id]) && Number.isFinite(rm[id]) &&
+        lm[id] !== bm[id] && rm[id] !== bm[id]) lm[id] = rm[id] = Math.max(lm[id], rm[id]);
+  }
+  if (b.recentTaskUsedAt || l.recentTaskUsedAt || r.recentTaskUsedAt) {
+    b.recentTaskUsedAt = bm;
+    l.recentTaskUsedAt = lm;
+    r.recentTaskUsedAt = rm;
+  }
+  return JSON.stringify(merge3(b, l, r), null, 2);
 }
-export async function saveSettings(settings: AppSettings): Promise<void> {
+
+/** Apply a settings patch without replacing/losing the editor's real base ref. */
+export function applySettingsPatch(current: AppSettings, patch: Partial<AppSettings>): AppSettings {
+  const next = { ...current, ...patch };
+  return attachRef(next, baseOf(current, "settings:") || baseline("settings"));
+}
+
+/** Only dismiss a settings conflict if its original intent is present on disk. */
+export function settingsConflictResolved(notice: Partial<PersistenceConflictDetail>, committed: string | null): boolean {
+  if (notice.kind !== "settings" || notice.root !== currentRoot() ||
+      notice.base === undefined || notice.attempted === undefined || committed === null) return false;
+  try {
+    return equals(JSON.parse(mergeSettingsRaw(notice.base, notice.attempted, committed)), JSON.parse(committed));
+  } catch { return false; }
+}
+
+export async function saveSettings(settings: AppSettings): Promise<string | null> {
+  const json = JSON.stringify(settings, null, 2);
   if (isTauriRuntime()) {
-    await persistGuarded("settings","","save_settings",{},JSON.stringify(settings, null, 2),baseOf(settings,"settings:")||baseline("settings"),mergeSettingsRaw);
-    return;
+    return await persistGuarded("settings","","save_settings",{},json,baseOf(settings,"settings:")||baseline("settings"),mergeSettingsRaw);
   }
   try {
-    localStorage.setItem(WEB_SETTINGS_KEY, JSON.stringify(settings));
+    localStorage.setItem(WEB_SETTINGS_KEY, json);
+    return json;
   } catch {
-    // ignore
+    return null;
   }
 }
 
@@ -928,7 +972,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.11.2";
+  return "2.11.3";
 }
 
 function compareSemverStr(a: string, b: string): number {
@@ -943,7 +987,7 @@ function compareSemverStr(a: string, b: string): number {
 }
 
 export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
-  const current = await getAppVersion().catch(() => "2.11.2");
+  const current = await getAppVersion().catch(() => "2.11.3");
   if (isTauriRuntime()) {
     try {
       return await invoke<UpdateCheckResult>("check_github_update");

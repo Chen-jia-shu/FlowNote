@@ -120,7 +120,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.11.2");
+  const [appVersion, setAppVersion] = useState<string>("2.11.3");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -805,10 +805,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                     ))}
                   </div>
                   <label className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
-                    <span className="flex flex-col min-w-0">
-                      <span className="text-[0.6875rem]">英文与数字字体（全局）</span>
-                      <span className="text-[0.59375rem] ap-muted">FlowNote · 2026.12.28 · 字体预览</span>
-                    </span>
+                    <span className="min-w-0 text-[0.6875rem]">英文与数字字体（全局）</span>
                     <select aria-label="英文与数字字体"
                       className="min-w-0 max-w-full px-1.5 py-1 border rounded-md bg-transparent"
                       value={resolveLatinFontId(settings.latinTimesNewRoman, settings.latinFontId)}
