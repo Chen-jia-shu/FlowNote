@@ -3427,7 +3427,7 @@ export default function App() {
           setStatusText(
             res.stage === "target"
               ? `移至 ${targetYmd.replace(/-/g, ".")} 失败，原记录已保留`
-              : "目标日期已写入，但原日期移除失败，请检查冲突提示避免重复"
+              : "目标日期已写入，但原日期移除未确认，请检查冲突提示避免重复"
           );
           return;
         }
@@ -3760,7 +3760,7 @@ export default function App() {
         setStatusText(
           res.stage === "target"
             ? `移至 ${shortMD(targetYmd)} 失败，原记录已保留`
-            : "目标日期已写入，但原日期移除失败，请检查冲突提示避免重复"
+            : "目标日期已写入，但原日期移除未确认，请检查冲突提示避免重复"
         );
         return;
       }
@@ -4256,7 +4256,7 @@ export default function App() {
           setStatusText(
             res.stage === "target"
               ? `${keepOriginal ? "复制" : "移"}至 ${shortMD(targetYmd)} 失败，原记录已保留`
-              : "目标日期已写入，但部分原日期移除失败，请检查冲突提示避免重复"
+              : "目标日期已写入，但部分原日期移除未确认，请检查冲突提示避免重复"
           );
           return;
         }
@@ -8178,10 +8178,10 @@ export default function App() {
         >
           <div className="flex flex-wrap gap-1.5 items-center">
             <span className="flex-1 min-w-0 break-words" style={{ overflowWrap: "anywhere" }}>
-              {persistenceNotice.operation ? "跨日事务保存冲突" : persistenceNotice.kind === "settings" ? "设置保存冲突" : "保存冲突"}{persistenceNotice.count && persistenceNotice.count > 1 ? `（重复提示 ${persistenceNotice.count} 次）` : ""}：原记录未覆盖。
+              {persistenceNotice.operation ? "跨日事务保存冲突" : persistenceNotice.kind === "settings" ? "设置保存冲突" : "保存冲突"}{persistenceNotice.count && persistenceNotice.count > 1 ? `（重复提示 ${persistenceNotice.count} 次）` : ""}{persistenceNotice.operation ? "：事务提交未确认。" : "：原记录未覆盖。"}
               {persistenceNotice.operation && (persistenceNotice.operation.scope === "cross-date-target"
                 ? "原记录仍在，请排除冲突后从原记录重新发起移动或复制。"
-                : "目标已写入，原记录仍在；核对两处后从原记录重新发起，目标同 ID 内容一致时仅续接，不重复插入。")}
+                : "目标已写入，原记录移除未确认；核对两处后从仍存在的原记录重新发起，目标同 ID 内容一致时仅续接，不重复插入。")}
               {persistenceNotice.path ? `待处理副本：${persistenceNotice.path}` : "恢复副本未建立，请保持窗口并复制修改。"}
             </span>
             {persistenceNotice.attempted !== undefined && (

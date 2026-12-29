@@ -215,10 +215,16 @@ export async function saveDayNote(
   if (isTauriRuntime()) {
     const md = serializeDayFile(lines, dailyNote);
     const required = transaction?.requiredMoved;
-    const verifyTarget = (raw: string | null): void => {
+    const verifyTransaction = (raw: string | null): void => {
       if (required?.length && !crossDateTargetContains(raw, required)) throw new MergeConflict("cross-date target rows changed");
+      if (transaction?.operation.scope === "cross-date-source" && raw !== null) {
+        const ids = new Set(transaction.operation.itemIds);
+        if (parseDayFile(raw).lines.some((line) => ids.has(line.id))) {
+          throw new MergeConflict("cross-date source rows remain");
+        }
+      }
     };
-    const committed = await persistGuarded(
+    await persistGuarded(
       "daily",
       date,
       "save_day_note",
@@ -227,12 +233,11 @@ export async function saveDayNote(
       dayBase || baseline("daily", date),
       (b, l, r) => {
         const merged = mergeDay(b, l, r);
-        verifyTarget(merged);
+        verifyTransaction(merged);
         return merged;
       },
-      { emptyAsNull: true, operation: transaction?.operation }
+      { emptyAsNull: true, operation: transaction?.operation, validateCommitted: transaction ? verifyTransaction : undefined }
     );
-    verifyTarget(committed);
     return;
   }
   try {

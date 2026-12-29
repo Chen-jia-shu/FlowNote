@@ -23,6 +23,8 @@ export type PersistGuardedOptions = {
   normalize?: (raw: string | null | undefined) => string | null;
   /** A transaction leg is not independently replayable as a normal daily edit. */
   operation?: CrossDateOperation;
+  /** Validate the actual post-write snapshot for a transaction leg. */
+  validateCommitted?: (raw: string | null) => void;
 };
 
 type ConflictEntry = {
@@ -127,6 +129,7 @@ export async function persistGuarded(
 
         // If a merge produced the exact bytes already on disk, avoid a redundant write.
         if (didMerge && contentForCompare === remoteNorm) {
+          options?.validateCommitted?.(remoteNorm);
           ref.raw = desiredNorm;
           clearConflictCacheFor(expectedRoot, kind, id);
           return remoteNorm;
@@ -139,7 +142,6 @@ export async function persistGuarded(
             expected: remote,
             expectedRoot
           });
-          clearConflictCacheFor(expectedRoot, kind, id);
           // Rust Result<(), _> becomes JSON null across the Tauri bridge, not
           // undefined. Null is an on-disk absence only for the nullable daily
           // Markdown contract. JSON documents persist exact submitted bytes.
@@ -149,10 +151,21 @@ export async function persistGuarded(
               : persisted === null && options?.emptyAsNull
                 ? null
                 : contentForCompare;
+          // A transaction leg must be verified against a fresh disk read,
+          // not just the return value of its command. A failed validation
+          // goes through the same scoped recovery-copy/warning path.
+          let confirmedRaw = committedRaw;
+          if (options?.validateCommitted) {
+            const confirmed = await invoke<string | null>("read_persistence_document", { kind, id, expectedRoot });
+            lastRemote = confirmed;
+            confirmedRaw = norm ? norm(confirmed) : confirmed;
+            options.validateCommitted(confirmedRaw);
+          }
+          clearConflictCacheFor(expectedRoot, kind, id);
           // Retain what THIS editor actually submitted when a 3-way merge included
           // external-only changes, so remote fields stay external until adopted.
           ref.raw = didMerge ? desiredNorm : committedRaw;
-          return committedRaw;
+          return confirmedRaw;
         } catch (e) {
           if (String(e).includes("STALE_WRITE")) continue;
           throw e;

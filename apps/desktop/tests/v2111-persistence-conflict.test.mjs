@@ -56,7 +56,7 @@ function createDailyHarness(initialFiles = {}, opts = {}) {
       }
       if (opts.onBeforeWrite) opts.onBeforeWrite(arg.date, arg.content);
       if (arg.content.trim() === "") {
-        disk.delete(arg.date);
+        if (!opts.pretendDeleteSuccess) disk.delete(arg.date);
         return null;
       }
       const normalized = `${normalizeEol(arg.content).trimEnd()}\n`;
@@ -687,4 +687,29 @@ test("v2.11.3 target row removed by competing writer cannot silently delete orig
   assert.match(h.disk.get(source),/move1/);
   assert.doesNotMatch(h.disk.get(target),/move1/);
   assert.equal(h.notices.at(-1).operation.scope,"cross-date-target");
+});
+
+test("v2.11.3 cross-date source result is verified from disk before any success or audit", async () => {
+  const source="2026-12-29",target="2026-12-30";
+  const utils=await server.ssrLoadModule("/src/utils.ts");
+  const sourceRow=todo("moving","line A"), moved={...sourceRow,migratedFrom:"daily:"+source};
+  const operation={scope:"cross-date-target",mode:"move",sourceDates:[source],targetDate:target,itemIds:["moving"]};
+  for(const scenario of ["remote-insert-after-empty-base","false-null-delete-result"]){
+    const initial=scenario==="false-null-delete-result"?{[source]:utils.serializeDayFile([sourceRow])}:{};
+    const h=createDailyHarness(initial,{pretendDeleteSuccess:scenario==="false-null-delete-result"});
+    h.tx.setPersistenceRoot("mock-root");await h.api.loadAllDayData();
+    const sbase=h.api.captureDayBaseline(source),tbase=h.api.captureDayBaseline(target);
+    if(scenario==="remote-insert-after-empty-base") h.disk.set(source,utils.serializeDayFile([sourceRow]));
+    let audited=0;
+    const res=await executeCrossDateMove({
+      saveTarget:()=>h.api.saveDayNote(target,[moved],"",tbase,{operation,requiredMoved:[moved]}),
+      sourceSteps:[{sourceYmd:source,saveSource:()=>h.api.saveDayNote(source,[],"",sbase,{operation:{...operation,scope:"cross-date-source"}}),onAudit:()=>audited++}]
+    });
+    assert.equal(res.stage,"source",scenario);
+    assert.equal(res.targetCommitted,true);
+    assert.equal(audited,0);
+    assert.match(h.disk.get(source),/moving/);
+    assert.match(h.disk.get(target),/moving/);
+    assert.equal(h.notices.at(-1).operation.scope,"cross-date-source");
+  }
 });
