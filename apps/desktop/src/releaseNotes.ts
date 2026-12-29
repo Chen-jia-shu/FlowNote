@@ -8,6 +8,12 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.11.5": {
+    version:"2.11.5", date:"2026-12-29", headline:"任务勾选与作业结果分开 · 跨项目按发生时归档",
+    major:[], improvements:[],
+    fixes:["勾选父项仍可完成大纲，但不会把有编号的历史失败尝试改成成功；旧的联动记录保留，读取时与作业回执区分。",
+      "迁移后的作业按事件发生时的归属呈现，原项目保留跳转，不重复计作当天的新进展。"]
+  },
   "2.11.4": {
     version:"2.11.4", date:"2026-12-29", headline:"悬停选色 · 短事务状态轮盘 · 白板直接调整上级",
     major:["编辑时鼠标停在底部 A 色条上即可展开配色。移入色盘可继续挑选，点击色块才应用；加粗等按钮仍需明确点击。","日常短事务复选框可悬停选六种状态；单击保留原来循环。右键或方向键↓也能打开；Esc 取消不改记录。"],

@@ -39,10 +39,10 @@ test("rename and state changes return to baseline or preserve only the net label
  assert.equal(fp[y].project.items.item,undefined);
  assert.ok(fp[y].project.netZeroLineIds.item);
 });
-test("parent completion syncs only existing manual child observations, never facts or unrelated rows",()=>{
+test("parent completion never overwrites numbered child observations or receipts",()=>{
  const lines=[mk("parent"),mk("child",1,"todo","running","QE 123456"),mk("other",0,"todo","running","QE 567890")];
  const manual={attemptId:"x",jobId:"123456",source:"ui_click",status:"running",artifactStatus:"unknown",occurredDate:y};
- assert.ok(u.shouldSyncOutlineObservation(lines,"parent","child","succeeded",manual,true));
+ assert.equal(u.shouldSyncOutlineObservation(lines,"parent","child","succeeded",manual,true),false); // outline only; numbered histories require their own observation
  assert.equal(u.shouldSyncOutlineObservation(lines,"parent","child","succeeded",{...manual,source:"mcp_receipt"},true),false);
  assert.equal(u.shouldSyncOutlineObservation(lines,"parent","other","succeeded",{...manual,jobId:"567890"},true),false);
  const receipt={...manual,source:"mcp_receipt",receipt:"independent observation"};
@@ -77,4 +77,19 @@ test("queued to running is a real stage change, returning to queued is net-zero"
  const back=proj([u.applyLineTaskStatus(running.lines[0],"queued",stamp)]);
  fp=f.recordProjectDiffFootprints(running,back,fp,y,stamp);
  assert.equal(fp[y].project.items.job,undefined);assert.ok(fp[y].project.netZeroLineIds.job);
+});
+
+test("v2.11.5: check/reopen/recheck parent never replaces failed job or independently successful retry",()=>{
+ const lines=[mk("stage"),mk("old",1,"todo","failed","JobID 810001"),mk("retry",1,"todo","succeeded","JobID 810002"),mk("memo",1)];
+ const oldRun={status:"failed",jobId:"810001",source:"ui_click",artifactStatus:"unknown"};
+ const retry={status:"succeeded",jobId:"810002",source:"mcp_receipt",receipt:"synthetic result",artifactStatus:"complete"};
+ const runs=new Map([["old",oldRun],["retry",retry]]);
+ let outline=lines;
+ for(const status of ["succeeded","running","succeeded"]){
+  const next=u.applyExplicitOutlineStatus(outline,"stage",status,stamp,runs);
+  for(const [lid,run] of runs)assert.equal(u.shouldSyncOutlineObservation(outline,"stage",lid,status,run,true),false);
+  if(status==="succeeded")assert.equal(next.find(l=>l.id==="memo").done,true);
+  outline=next;
+ }
+ assert.equal(oldRun.status,"failed");assert.equal(retry.status,"succeeded");assert.equal(outline[0].done,true);
 });

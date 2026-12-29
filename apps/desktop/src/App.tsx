@@ -1669,7 +1669,7 @@ export default function App() {
           },
           nowStamp,
           nowMs,
-          today
+          today, Object.values(projectsRef.current)
         );
         selfRunsAtRef.current = Date.now();
         void saveTaskRuns(res.nextLedger);
@@ -1691,7 +1691,7 @@ export default function App() {
           attemptId,
           patch,
           nowStamp,
-          nowMs
+          nowMs, Object.values(projectsRef.current)
         );
         if (!res.changed) return prev;
         selfRunsAtRef.current = Date.now();
@@ -1705,7 +1705,7 @@ export default function App() {
   const handleDeleteTaskRun = useCallback(
     (projectId: string, lineId: string, attemptId: string) => {
       setTaskRunLedger((prev) => {
-        const res = deleteTaskRunAttemptFromLedger(prev, projectId, lineId, attemptId);
+        const res = deleteTaskRunAttemptFromLedger(prev, projectId, lineId, attemptId,Object.values(projectsRef.current));
         if (!res.changed) return prev;
         selfRunsAtRef.current = Date.now();
         void saveTaskRuns(res.nextLedger);
@@ -1794,7 +1794,7 @@ export default function App() {
       const latestRunByLineId = new Map<string, import("./types").TaskRunAttempt>();
       const ledger=taskRunLedgerRef.current;
       for (const line of projectsRef.current[projectId]?.lines||[]) {
-        const key=findTaskRunLedgerKey(ledger,projectId,line.id);
+        const key=findTaskRunLedgerKey(ledger,projectId,line.id,Object.values(projectsRef.current));
         const rec=key?ledger.byLine[key]:undefined;
         const latest=rec?.attempts.find(a=>a.attemptId===rec.currentAttemptId)||rec?.attempts.at(-1);
         if(latest)latestRunByLineId.set(line.id,latest);

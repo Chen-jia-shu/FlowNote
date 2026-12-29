@@ -4106,3 +4106,73 @@ test("v2.10.1 P1-2: next-day checkbox completion never pollutes prior-day footpr
   }
 });
 
+
+// Artificial fixtures only; no user notebook is opened by these tests.
+test("v2.11.5: outline completion is not a job result, historical reads and cursor agree",()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"fn-scope-"));
+ try{
+  let now=new Date(2025,0,2,10); const s=new FlowNoteStore(dir,{now:()=>now});
+  const p=s.createProject({title:"Fixture process"}).id, q=s.createProject({title:"Fixture retry"}).id;
+  const a=s.addProjectItem(p,{content:"JobID 810001",status:"doing"}).lineId;
+  const b=s.addProjectItem(q,{content:"JobID 810002",status:"doing"}).lineId;
+  s.recordTaskRun(p,{lineId:a,jobId:"810001",status:"failed",source:"ui_click",summary:"Launch failed"});
+  now=new Date(2025,0,3,11);
+  s.recordTaskRun(q,{lineId:b,jobId:"810002",status:"succeeded",source:"mcp_receipt",artifactStatus:"complete",receipt:"Synthetic completed output"});
+  now=new Date(2025,0,4,12,30);
+  s.updateProjectItem(p,{lineId:a,status:"done"});
+  s.recordTaskRun(p,{lineId:a,jobId:"810001",status:"succeeded",source:"ui_click",summary:"任务状态联动（非作业回执）"});
+  const bytes=fs.readFileSync(s.taskRunsPath);
+  const run=s.getProjectTaskRuns(p), line=run.lines.find(l=>l.lineId===a)!;
+  assert.equal(line.userChecked,true);assert.equal(line.runStatus,"failed");
+  assert.equal(line.jobStatus,"failed");assert.equal(line.hasIndependentReceipt,false);
+  assert.equal(line.attempts.at(-1)?.statusHistory?.at(-1)?.status,"succeeded","raw observation retained");
+  assert.equal(run.summary.succeededJobCount,0);assert.equal(s.getProjectTaskRuns(q).summary.succeededJobCount,1);
+  const item=(d:string)=>s.getDayFull(d).projectFootprints?.flatMap(g=>g.items).find(i=>i.lineId===a);
+  assert.equal(item("2025-01-02")?.runStatus,"failed");
+  assert.equal(item("2025-01-04")?.jobStatus,"failed");assert.equal(item("2025-01-04")?.state,"done");
+  const delta=s.getChangesReportSince("2025-01-04T00:00:00").items.flatMap(g=>g.events||[]).filter(e=>e.lineId===a&&e.occurredDate==="2025-01-04"&&e.changeType!=="retracted");
+  assert.equal(delta.length,1);assert.equal(delta[0].statusScope,"task");assert.equal(delta[0].jobStatus,"failed");assert.equal(delta[0].hasIndependentReceipt,false);
+  assert.deepEqual(fs.readFileSync(s.taskRunsPath),bytes);
+  now=new Date(2025,0,5,13);
+  s.recordTaskRun(p,{lineId:a,jobId:"810001",status:"succeeded",source:"mcp_receipt",artifactStatus:"complete",receipt:"Synthetic correction valid today only"});
+  assert.equal(s.getProjectTaskRuns(p).summary.succeededJobCount,1);
+  assert.equal(item("2025-01-04")?.jobStatus,"failed","no future receipt rewrites a prior day");
+ }finally{fs.rmSync(dir,{force:true,recursive:true});}
+});
+test("v2.11.5: dated migrations, returning and forwarding, archived owner, and distinct duplicate IDs",()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"fn-owner-"));
+ try{
+  let now=new Date(2025,1,1,8);const s=new FlowNoteStore(dir,{now:()=>now});
+  const a=s.createProject({title:"Origin"}).id,b=s.createProject({title:"Destination"}).id,c=s.createProject({title:"Later"}).id;
+  const lid=s.addProjectItem(a,{content:"JobID 820001"}).lineId;
+  s.recordTaskRun(a,{lineId:lid,status:"running",jobId:"820001",source:"ui_click"});
+  const file=(id:string)=>path.join(s.projectsDir,id+".md");
+  const move=(src:string,dst:string)=>{
+   const srcText=fs.readFileSync(file(src),"utf8"), dstText=fs.readFileSync(file(dst),"utf8");
+   const row=srcText.split(/\r?\n/).find(l=>l.includes("id:"+lid))!;
+   fs.writeFileSync(file(src),srcText.replace(row,""));
+   fs.writeFileSync(file(dst),dstText.replace("## 任务大纲","## 任务大纲\n"+row.replace(/<!-- from:project:[^>]+-->/g,"")+" <!-- from:project:"+src+" -->"));
+   s.recordMigration({ts:now.toISOString(),epochMs:+now,action:"move_to_project",sourceKind:"project",sourceId:src,targetKind:"project",targetId:dst,items:[{id:lid,text:"JobID 820001",type:"todo",indent:0,done:false}]});
+  };
+  now=new Date(2025,1,2,9);move(a,b);
+  now=new Date(2025,1,3,10);
+  s.recordTaskRun(b,{lineId:lid,jobId:"820001",status:"succeeded",source:"mcp_receipt",receipt:"Synthetic result",artifactStatus:"complete"});
+  assert.equal(s.getProjectTaskRuns(a).lines[0].referenceOnly,true);
+  assert.equal(s.getProjectTaskRuns(a).summary.rawAttemptCount,0);assert.equal(s.getProjectTaskRuns(b).summary.jobSummary.verified,1);
+  const owners=(d:string)=>s.getDayFull(d).projectFootprints?.filter(p=>p.items.some(i=>i.lineId===lid&&i.runs?.length)).map(p=>p.projectId);
+  assert.deepEqual(owners("2025-02-01"),[a]);assert.deepEqual(owners("2025-02-03"),[b]);
+  const report=s.getChangesReportSince("2025-01-01T00:00:00");
+  assert.deepEqual(report.items.flatMap(i=>i.events||[]).filter(e=>e.lineId===lid&&e.kind==="run"&&e.occurredDate==="2025-02-03").map(e=>e.projectId),[b]);
+  const repeated=s.getChangesReportSince("",{cursor:report.nextCursor});
+  assert.equal(repeated.items.flatMap(i=>i.events||[]).length,0);
+  now=new Date(2025,1,4,8);move(b,a);now=new Date(2025,1,4,9);move(a,c);
+  assert.equal(s.getProjectTaskRuns(a).lines[0].currentOwnerProjectId,c);
+  s.archiveProject(c,true);assert.equal(s.getProjectTaskRuns(c).summary.jobSummary.registered,1);
+  assert.deepEqual(owners("2025-02-03"),[b]);
+  const imp=s.createProject({title:"Unrelated"}).id;
+  const text=fs.readFileSync(file(imp),"utf8");fs.writeFileSync(file(imp),text.replace("## 任务大纲","## 任务大纲\n- [ ] JobID 820099 <!-- id:"+lid+" -->"));
+  assert.equal(s.getProjectTaskRuns(imp).lines.length,0);
+  s.recordTaskRun(imp,{lineId:lid,jobId:"820099",status:"failed",source:"ui_click"});
+  assert.equal(s.getProjectTaskRuns(imp).lines[0].attempts.length,1);assert.equal(s.getProjectTaskRuns(c).summary.jobSummary.verified,1);
+ }finally{fs.rmSync(dir,{force:true,recursive:true});}
+});

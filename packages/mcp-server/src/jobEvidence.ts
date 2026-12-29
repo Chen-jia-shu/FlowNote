@@ -128,3 +128,22 @@ export function hasIndependentRunEvidence(a:Evidence):boolean {
   return a.source==="mcp_receipt" || Boolean(a.receipt) ||
     Boolean(a.statusHistory?.some(e=>e.source==="mcp_receipt"||e.receipt));
 }
+
+/** Read-time projection only. An automatic outline roll-up is an observation of the
+ * checklist, not a new observation of a numbered job. Keep the raw history intact. */
+type StatusEventView<S extends string> = {
+  status:S; source?:string; receipt?:string; summary?:string; occurredDate?:string;
+  startedAt?:string; endedAt?:string; artifactStatus?:string; recordedAtMs?:number; seq?:number
+};
+export function isOutlineRollup(e:{source?:string;receipt?:string;summary?:string}) {
+  return e.source === "ui_click" && !e.receipt && e.summary === "任务状态联动（非作业回执）";
+}
+export function numberedJobView<S extends string,E extends StatusEventView<S>>(
+  jobId:string|undefined, events:readonly E[], latest:E
+) {
+  if (!jobId || !isOutlineRollup(latest)) return undefined;
+  const explicit = [...events].filter(e=>!isOutlineRollup(e)).at(-1);
+  return {status:explicit?.status ?? "unknown", taskStatus:latest.status,
+    statusOrigin:"outline_rollup" as const, lastExplicitStatusDate:explicit?.occurredDate,
+    explicit, hasIndependentReceipt: Boolean(explicit && (explicit.source==="mcp_receipt" || explicit.receipt))};
+}

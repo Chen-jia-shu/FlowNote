@@ -1,3 +1,4 @@
+import {numberedJobView,isOutlineRollup} from "../../../../packages/mcp-server/src/jobEvidence";
 import { SUMMARY, cards as boardCards, editCard, ensureSummary } from "../noteBoard";
 import { sourceNotes } from "../noteSummary";
 import { NoteBoard } from "./NoteBoard";
@@ -363,23 +364,23 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     const map = new Map<string, TaskRunAttempt[]>();
     if (!taskRunsByLine) return map;
     for (const line of project.lines) {
-      const key=findTaskRunLedgerKey({schemaVersion:1,byLine:taskRunsByLine},project.id,line.id);
+      const key=findTaskRunLedgerKey({schemaVersion:1,byLine:taskRunsByLine},project.id,line.id,allProjects);
       const rec=key?taskRunsByLine[key]:undefined;
       if(rec?.attempts?.length)map.set(line.id,rec.attempts.map(currentEvidence));
     }
     return map;
-  }, [taskRunsByLine, project.id, project.lines]);
+  }, [taskRunsByLine, project.id, project.lines,allProjects]);
 
   const latestRunByLineId = useMemo(() => {
     const map = new Map<string, TaskRunAttempt>();
     runsByLineId.forEach((attempts, lid) => {
-      const key=taskRunsByLine?findTaskRunLedgerKey({schemaVersion:1,byLine:taskRunsByLine},project.id,lid):null;
+      const key=taskRunsByLine?findTaskRunLedgerKey({schemaVersion:1,byLine:taskRunsByLine},project.id,lid,allProjects):null;
       const pointer = key?taskRunsByLine?.[key]?.currentAttemptId:undefined;
       const active = attempts.find(a => a.attemptId === pointer) || attempts.at(-1);
       if (active) map.set(lid, active);
     });
     return map;
-  }, [runsByLineId, taskRunsByLine, project.id]);
+  }, [runsByLineId, taskRunsByLine, project.id,allProjects]);
 
   const clearRadialTimers = () => {
     if (radialOpenTimerRef.current !== null) {
@@ -4290,7 +4291,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         >
                           <div className="flex items-center justify-between gap-2 select-none">
                             <span className="font-semibold">
-                              📌 任务状态与推进历史（{lineRuns.length > 0 ? `共 ${lineRuns.length} 条 · 与左侧待办框双向同步` : "空白未开始 · 选择状态与左侧同步归档"}）
+                              📌 任务状态与推进历史（{lineRuns.length > 0 ? `共 ${lineRuns.length} 条 · 大纲进度与作业结论分开记录` : "空白未开始 · 选择状态与左侧同步归档"}）
                             </span>
                             <button
                               type="button"
@@ -4307,7 +4308,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           {lineRuns.length > 0 && (
                             <div className="space-y-1">
                               {lineRuns.map((r, rIdx) => {
-                                const st = getTaskStatusSpec(r.status);
+                                const view = numberedJobView(r.jobId,r.statusHistory || [],r.statusHistory?.at(-1) || r);
+                                const st = getTaskStatusSpec((view?.status || r.status) as TaskRunAttempt["status"]);
                                 const rowRunKey = `${line.id}:${r.attemptId}`;
                                 const isEditingThis = editingRunKey === rowRunKey;
                                 const isConfirmingDelete = confirmDeleteRunKey === rowRunKey;
@@ -4456,7 +4458,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                           style={{ backgroundColor: st.color }}
                                         />
                                       )}
-                                      {st.label}
+                                      {st.label}{view ? "（作业最后登记）" : ""}
                                     </span>
                                     {r.jobId && !excludedNumber(stripHtml(line.html), r.jobId) && (
                                       <span className="font-ui font-semibold px-1 py-[0.5px] rounded bg-current/10">
@@ -4469,7 +4471,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                                         {r.statusHistory.map((event,index) => (
                                           <div className="py-0.5" key={index}>
                                             {event.at || event.ts || event.occurredDate} · {event.status === "unknown" ? "未知" : getTaskStatusSpec(event.status).label}
-                                            {event.source === "mcp_receipt" ? " · 回执" : event.source === "ui_click" ? " · 手动" : ""}
+                                            {isOutlineRollup(event) ? " · 仅任务联动" : event.source === "mcp_receipt" ? " · 回执" : event.source === "ui_click" ? " · 手动" : ""}
                                             {event.summary ? ` · ${event.summary}` : ""}
                                           </div>
                                         ))}

@@ -490,7 +490,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           },
           nowStamp,
           nowMs,
-          today
+          today, Object.values(allProjectsRef.current)
         );
         selfRunsAtRef.current = Date.now();
         void saveTaskRuns(res.nextLedger);
@@ -517,7 +517,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
           attemptId,
           patch,
           nowStamp,
-          nowMs
+          nowMs, Object.values(allProjectsRef.current)
         );
         if (!res.changed) return prev;
         selfRunsAtRef.current = Date.now();
@@ -531,7 +531,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   const handleDeleteTaskRun = useCallback(
     (targetProjectId: string, lineId: string, attemptId: string) => {
       setTaskRunLedger((prev) => {
-        const res = deleteTaskRunAttemptFromLedger(prev, targetProjectId, lineId, attemptId);
+        const res = deleteTaskRunAttemptFromLedger(prev, targetProjectId, lineId, attemptId,Object.values(allProjectsRef.current));
         if (!res.changed) return prev;
         selfRunsAtRef.current = Date.now();
         void saveTaskRuns(res.nextLedger);

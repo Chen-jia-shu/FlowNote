@@ -16,7 +16,7 @@ import {
 const store = lockedStore(new FlowNoteStore());
 const readOnly = process.env.FLOWNOTE_READONLY === "true";
 
-const MCP_VERSION = "2.11.4";
+const MCP_VERSION = "2.11.5";
 
 const server = new McpServer({
   name: "flownote-mcp",
@@ -1068,7 +1068,7 @@ if (!readOnly) {
 
 server.tool(
   "get_task_runs",
-  "Use summary.jobSummary for registered, receipt-confirmed and verified counts. Unnumbered events are retained as history. Check reviewHint before attributing a run to a task.",
+  "Use summary.jobSummary for registered, receipt-confirmed and verified counts. Moved source rows marked referenceOnly are historical pointers, not additional submissions. taskStatus tracks the outline, jobStatus tracks the numbered attempt; hasIndependentReceipt distinguishes independent job evidence. Unnumbered events are retained as history. Check reviewHint before attributing a run to a task.",
   {
     project_id_or_title: z.string().min(1).describe("Project ID or title substring")
   },
@@ -1126,7 +1126,9 @@ server.tool(
       "<!-- flownote:task-runs-summary -->",
       "## 作业运行历史（结构化回执）",
       `登记 ${runsInfo.summary.totalSubmissions} · 成功回执 ${runsInfo.summary.succeededJobCount} · 产物验收 ${runsInfo.summary.jobSummary.verified} · 待核 ${runsInfo.summary.needsReviewCount}`,
-      ...linesWithRuns.flatMap((rec) => [
+      ...linesWithRuns.flatMap((rec) => rec.referenceOnly ? [
+        "  - 历史迁移引用 "+rec.lineId+" → "+rec.currentOwnerProjectId+"（不重复计为本项目作业）"
+      ] : [
         ...(rec.reviewHint ? [`- 待核 ${rec.lineId} · ${stripReviewPrefix(rec.reviewHint)}`] : []),
         `- 行 \`${rec.lineId}\`（当前运行: \`${rec.currentAttemptId || "无"}\`，共 ${rec.attempts.length} 次）：`,
         ...rec.attempts.map(

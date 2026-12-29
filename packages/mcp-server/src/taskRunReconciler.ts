@@ -1,4 +1,4 @@
-import { activeStatus, jobMismatch, excludedNumber, currentEvidence, hasTerminalReceipt } from "./jobEvidence.js";
+import { activeStatus, numberedJobView, isOutlineRollup, jobMismatch, excludedNumber, currentEvidence, hasTerminalReceipt } from "./jobEvidence.js";
 import type { TaskArtifactStatus, TaskRunAttempt, TaskRunStatus } from "./store.js";
 
 export interface TaskRunStatusEvent {
@@ -14,6 +14,21 @@ export interface TaskRunStatusEvent {
   summary?: string;
   receipt?: string;
   source?: "ui_click" | "mcp_receipt" | "manual_edit";
+}
+
+/** Present a legacy observation without rewriting the serialized ledger or hiding
+ * its original outline transition. Input history must already be cut off at the
+ * requested time; future receipts are never allowed to fill historical gaps. */
+export function presentAttempt(a:TaskRunAttempt, history=a.statusHistory || []):TaskRunAttempt {
+  const latest=history.at(-1) || a;
+  const view=numberedJobView(a.jobId,history,latest);
+  if(!view) return a;
+  return {...a,status:view.status as TaskRunStatus,taskStatus:view.taskStatus as TaskRunStatus,
+    statusOrigin:view.statusOrigin,lastExplicitStatusDate:view.lastExplicitStatusDate,
+    hasIndependentReceipt:view.hasIndependentReceipt,source:view.explicit?.source,
+    receipt:view.explicit?.receipt,endedAt:view.explicit?.endedAt,
+    artifactStatus:(view.explicit?.artifactStatus || "unknown") as TaskArtifactStatus,
+    summary:"任务已处理；作业状态取最后一次明确登记，不是新的作业回执"};
 }
 
 export interface RunDurationInfo {
@@ -418,10 +433,10 @@ export function deduplicateLineRuns(attempts: TaskRunAttempt[]): DeduplicatedJob
       }
     }
 
-    const finalStatus =
-      collapsedEvents.length > 0
-        ? collapsedEvents[collapsedEvents.length - 1].status
-        : latest.status;
+    const lastObservation = collapsedEvents.at(-1);
+    const finalStatus = lastObservation && latest.jobId && isOutlineRollup(lastObservation)
+      ? (collapsedEvents.filter(e=>!isOutlineRollup(e)).at(-1)?.status ?? (latest.statusOrigin==="outline_rollup" ? latest.status : "unknown"))
+      : lastObservation?.status ?? latest.status;
     // An actual interval is inseparable. Do not pair registration time with a later receipt.
     const pair = [...rawAttempts].reverse().find(a => hasTerminalReceipt(a) && computeRunDuration(a.startedAt, a.endedAt).durationKnown);
     if (pair) { startedAt = pair.startedAt; endedAt = pair.endedAt; }
@@ -507,7 +522,7 @@ export function resolveDayEndRunStatus(
       ? undefined
       : ev.endedAt || (!historical && a.endedAt && a.endedAt.slice(0, 10) <= date ? a.endedAt : undefined);
     return [
-      currentEvidence({
+      presentAttempt(currentEvidence({
         ...a,
         occurredDate: date,
         status: ev.status,
@@ -528,20 +543,20 @@ export function resolveDayEndRunStatus(
               startedAt: effStartedAt ?? a.startedAt,
               endedAt: effEndedAt
             })
-      })
+      }),upToDate)
     ];
   });
   if (dayAttempts.length === 0) {
     return { latestEventMs: 0, latestSeq: 0, dayAttempts: [], dayDeduplicatedRuns: [] };
   }
 
-  const dayEvents: Array<{ ev: TaskRunStatusEvent; ord: number }> = [];
+  const dayEvents: Array<{ ev: TaskRunStatusEvent; ord: number; attempt:TaskRunAttempt }> = [];
   let ord = 0;
   for (let i = 0; i < dayAttempts.length; i++) {
     const a = dayAttempts[i];
     const evs = normalizeStatusEventsForAttempt(a, i).filter((e) => e.occurredDate === date);
     for (const ev of evs) {
-      dayEvents.push({ ev, ord: ord++ });
+      dayEvents.push({ ev, ord: ord++, attempt:a });
     }
   }
   dayEvents.sort((x, y) => {
@@ -555,7 +570,7 @@ export function resolveDayEndRunStatus(
   const last = dayEvents[dayEvents.length - 1]?.ev;
   const dayDeduplicatedRuns = deduplicateLineRuns(dayAttempts);
   return {
-    finalStatus: last?.status,
+    finalStatus: dayEvents.at(-1)?.attempt.status ?? last?.status,
     latestEventMs: last?.recordedAtMs ?? 0,
     latestSeq: last?.seq ?? 0,
     dayAttempts,

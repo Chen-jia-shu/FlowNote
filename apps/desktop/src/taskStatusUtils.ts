@@ -289,23 +289,15 @@ export function applyExplicitOutlineStatus(
   return result;
 }
 
-/** Sync existing manual observations only, never independent run evidence.
- * Ordinary roll-up retains unnumbered parents; an explicit completion may
- * also synchronize existing numbered descendants. */
+/** A roll-up updates the outline and its footprints. It is never an event for a
+ * numbered attempt, including a manually registered failure without a receipt. */
 export function shouldSyncOutlineObservation(
-  lines:NoteLine[], selectedId:string, changedId:string,status:TaskStatusKey,
-  existing?:TaskRunAttempt,explicitCompletion=false
+  lines:NoteLine[], _selectedId:string, changedId:string,status:TaskStatusKey,
+  existing?:TaskRunAttempt,_explicitCompletion=false
 ):boolean {
-  if(!existing||existing.status===status||hasIndependentRunEvidence(existing))return false;
   const changed=lines.find(l=>l.id===changedId);
-  if(!changed||jobMismatch(plainText(changed.html),existing.jobId))return false;
-  if(!existing.jobId)return true;
-  if(!explicitCompletion||status!=="succeeded")return false;
-  const a=lines.findIndex(l=>l.id===selectedId), b=lines.findIndex(l=>l.id===changedId);
-  if(a<0||b<=a)return false;
-  const depth=lines[a].indent??0;
-  for(let i=a+1;i<=b;i++)if(lines[i].type!=="image"&&(lines[i].indent??0)<=depth)return false;
-  return true;
+  return Boolean(changed && existing && !existing.jobId && existing.status!==status &&
+    !hasIndependentRunEvidence(existing));
 }
 
 export interface RolledUpParentChange {
@@ -521,12 +513,18 @@ export interface TaskRunAttemptEditPatch {
   startedAt?: string;
 }
 
+type LiveOutlines=readonly {id:string;lines:NoteLine[]}[];
 export function findTaskRunLedgerKey(
   ledger: TaskRunLedger,
   projectId: string,
-  lineId: string
+  lineId: string, projects?: LiveOutlines
 ): string | null {
-  return findLineRecordKey(ledger.byLine,projectId,lineId)||null;
+  const key=findLineRecordKey(ledger.byLine,projectId,lineId);
+  if(!key || !projects || ledger.byLine[key].projectId===projectId) return key||null;
+  // A stable ID in another live outline is not sufficient to attach its ledger.
+  const live=projects.filter(p=>p.lines.some(l=>l.id===lineId));
+  const origin=live[0]?.lines.find(l=>l.id===lineId)?.migratedFrom;
+  return live.length===1 && live[0].id===projectId && origin?.startsWith("project:") ? key : null;
 }
 
 export interface RecordTaskRunInput {
@@ -564,9 +562,9 @@ export function recordTaskRunInLedger(
   patch: RecordTaskRunInput,
   nowStamp: string,
   nowMs: number,
-  todayYmd: string
+  todayYmd: string, projects?:LiveOutlines
 ): { nextLedger: TaskRunLedger; attemptId: string; merged: boolean } {
-  const key = findTaskRunLedgerKey(prevLedger, projectId, lineId) || `${projectId}:${lineId}`;
+  const key = findTaskRunLedgerKey(prevLedger, projectId, lineId,projects) || `${projectId}:${lineId}`;
   const existing = prevLedger.byLine[key] || {
     projectId,
     lineId,
@@ -769,14 +767,14 @@ export function updateTaskRunAttemptInLedger(
   attemptId: string,
   patch: TaskRunAttemptEditPatch,
   nowStamp: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(), projects?:LiveOutlines
 ): {
   nextLedger: TaskRunLedger;
   changed: boolean;
   isLatest: boolean;
   nextLatestStatus: TaskStatusKey | null;
 } {
-  const key = findTaskRunLedgerKey(ledger, projectId, lineId);
+  const key = findTaskRunLedgerKey(ledger, projectId, lineId,projects);
   if (!key) return { nextLedger: ledger, changed: false, isLatest: false, nextLatestStatus: null };
   const rec = ledger.byLine[key];
   const idx = rec.attempts.findIndex((a) => a.attemptId === attemptId);
@@ -851,7 +849,7 @@ export function deleteTaskRunAttemptFromLedger(
   ledger: TaskRunLedger,
   projectId: string,
   lineId: string,
-  attemptId: string
+  attemptId: string, projects?:LiveOutlines
 ): {
   nextLedger: TaskRunLedger;
   changed: boolean;
@@ -859,7 +857,7 @@ export function deleteTaskRunAttemptFromLedger(
   nextLatestStatus: TaskStatusKey;
   remainingCount: number;
 } {
-  const key = findTaskRunLedgerKey(ledger, projectId, lineId);
+  const key = findTaskRunLedgerKey(ledger, projectId, lineId,projects);
   if (!key) {
     return {
       nextLedger: ledger,
