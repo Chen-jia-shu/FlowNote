@@ -10,6 +10,7 @@ export interface RadialStatusAnchor {
   width: number;
   currentStatus: TaskStatusKey;
   keyboard?: boolean;
+  daily?: boolean;
 }
 
 interface RadialStatusPickerProps {
@@ -189,6 +190,13 @@ function PetalMicroIcon({
  *   automatically flips right when close to the left window boundary.
  * - Gently pivots around the same center when near the top/bottom viewport edges.
  */
+export function dailyWheelArc(x:number,y:number,w:number,h:number,r:number) {
+  const vert=y<r ? 1 : h-y<r ? -1 : 0;
+  if(!vert) return null;
+  const horiz=x<r ? 1 : w-x<r ? -1 : 0;
+  if(!horiz) return {axis:vert>0?90:270,span:168};
+  return {axis:vert>0?(horiz>0?45:135):(horiz>0?315:225),span:83};
+}
 export const RadialStatusPicker: React.FC<RadialStatusPickerProps> = ({
   anchor,
   closing,
@@ -261,9 +269,12 @@ export const RadialStatusPicker: React.FC<RadialStatusPickerProps> = ({
     tiltDeg = openRight ? -needed : needed;
   }
 
-  const totalSpan = 176;
-  const baseCenterAngle = openRight ? 0 : 180;
-  const totalStart = baseCenterAngle - totalSpan / 2 + tiltDeg;
+  // Daily checkboxes can occur at the very last visible pixel of the scrollpane.
+  // Keep the centre clickable and pivot the petals *into* the visible rectangle.
+  const inward = anchor.daily ? dailyWheelArc(anchor.cx,anchor.cy,window.innerWidth,window.innerHeight,rOut+14) : null;
+  const totalSpan = inward?.span ?? 176;
+  const baseCenterAngle = inward?.axis ?? (openRight ? 0 : 180);
+  const totalStart = baseCenterAngle - totalSpan / 2 + (inward ? 0 : tiltDeg);
   const gapDeg = 2.4;
   const segSpan = (totalSpan - gapDeg * (TASK_STATUS_ORDER.length - 1)) / TASK_STATUS_ORDER.length;
   const ordered = openRight ? TASK_STATUS_ORDER : [...TASK_STATUS_ORDER].reverse();
@@ -292,7 +303,7 @@ export const RadialStatusPicker: React.FC<RadialStatusPickerProps> = ({
     2
   );
   // Inner hover bridges from checkbox -> inner arc, leaving the 152°..208° left chevron zone 100% clickable
-  const innerBridgePaths: string[] = openRight
+  const innerBridgePaths: string[] = openRight || inward
     ? [
         buildRoundedWedgePath(
           cx,

@@ -13,7 +13,7 @@ export function useDayStatusWheel(page: string) {
     clear();
     if (!el.isConnected || line.type !== "todo") return;
     const r=el.getBoundingClientRect();
-    setAnchor({ymd,lineId:line.id,cx:r.left+r.width/2,cy:r.top+r.height/2,width:r.width,currentStatus:resolveLineTaskStatus(line),keyboard});
+    setAnchor({ymd,lineId:line.id,cx:r.left+r.width/2,cy:r.top+r.height/2,width:r.width,currentStatus:resolveLineTaskStatus(line),daily:true,keyboard});
   };
   return {anchor, open, close, keepOpen:clear,
     scheduleOpen:(ymd:string,line:NoteLine,el:HTMLElement)=>{clear(); timer.current=window.setTimeout(()=>open(ymd,line,el),220);},
