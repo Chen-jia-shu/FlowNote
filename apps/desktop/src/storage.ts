@@ -1,3 +1,4 @@
+import { guardBoardGeometryMerge } from "./boardInteraction";
 import { attachRef, baseOf, BaseRef, clean, equals, merge3, mergeDerivedFootprints, MergeConflict, currentRoot } from "./concurrentMerge";
 import {
   baseline,
@@ -58,7 +59,9 @@ function mergeProject(id:string,base:string|null,local:string,remote:string|null
     // Logs' ids are generated on reading old Markdown; compare the actual persisted fields.
     return {...p,board:p.board||{},logs:p.logs.map(l=>({ts:l.ts,text:l.text}))};
   };
-  const merged=merge3(parse(base),parse(local),parse(remote));
+  const b=parse(base),l=parse(local),r=parse(remote);
+  guardBoardGeometryMerge(b,l,r);
+  const merged=merge3(b,l,r);
   return projectToMarkdown(merged);
 }
 /** Retry the original failed document with its original base, never a current preview. */

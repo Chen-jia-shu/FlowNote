@@ -4176,3 +4176,22 @@ test("v2.11.5: dated migrations, returning and forwarding, archived owner, and d
   assert.equal(s.getProjectTaskRuns(imp).lines[0].attempts.length,1);assert.equal(s.getProjectTaskRuns(c).summary.jobSummary.verified,1);
  }finally{fs.rmSync(dir,{force:true,recursive:true});}
 });
+
+test("v2.12.0: bulk carry history references do not turn same-text distinct tasks into completions",()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"fn-bulk-carry-"));
+ try{
+  const now=new Date(2025,1,4,12),s=new FlowNoteStore(dir,{now:()=>now}),source="2025-02-02",target="2025-02-04";
+  const src=path.join(s.dailyDir,source+".md"),dst=path.join(s.dailyDir,target+".md");
+  fs.writeFileSync(src,"↗ 已迁移至 2025-02-04 · 同文事项 <!-- id:carryref_a -->\n↗ 已迁移至 2025-02-04 · 同文事项 <!-- id:carryref_b -->\n");
+  fs.writeFileSync(dst,"- [ ] 同文事项 <!-- id:daily_existing -->\n- [ ] 同文事项 <!-- id:old_a --> <!-- from:daily:2025-02-02 -->\n- [ ] 同文事项 <!-- id:old_b --> <!-- from:daily:2025-02-02 -->\n");
+  s.recordMigration({ts:now.toISOString(),epochMs:+now,action:"carry_over",sourceKind:"daily",sourceId:source,targetKind:"daily",targetId:target,
+    items:["old_a","old_b"].map(id=>({id,text:"同文事项",type:"todo",indent:0,done:false}))});
+  const old=s.getDayFull(source),today=s.getDayFull(target);
+  assert.ok(old.lines.every(l=>!l.startsWith("- [x]")));assert.equal(old.lines.length,2);
+  assert.equal(today.lines.length,3);assert.ok(today.lines.every(l=>l.startsWith("- [ ]")));
+  assert.deepEqual(old.migratedOut?.[0].items.map(i=>i.id),["old_a","old_b"]);assert.ok(old.migratedOut?.[0].items.every(i=>!i.done));
+  const delta=s.getChangesReportSince("2025-02-04T00:00:00");
+  assert.equal(delta.migrations.filter(m=>m.action==="carry_over").length,1);
+  const next=s.getChangesReportSince("",{cursor:delta.nextCursor});assert.equal(next.migrations.filter(m=>m.action==="carry_over").length,0);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

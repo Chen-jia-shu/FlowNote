@@ -1,4 +1,5 @@
 import type { ProjectTask } from "./types";
+import { equals, MergeConflict } from "./concurrentMerge";
 import { cards, editCard, reparentCard, validateBoard, type Point } from "./noteBoard";
 export type BoardPatch=Point & {id:string;parent?:string};
 const same=(a:BoardPatch,b:BoardPatch)=>a.x===b.x&&a.y===b.y&&a.parent===b.parent;
@@ -25,3 +26,16 @@ export function loadBoardView(root:string,id:string):BoardView{
  return {axis:v.axis==="horizontal"?"horizontal":"vertical",fold:Array.isArray(v.fold)?v.fold.filter((f:unknown)=>typeof f==="string").slice(0,10000):[],cam:ok?v.cam:null,width:Number.isFinite(v.width)?v.width:0,height:Number.isFinite(v.height)?v.height:0};}catch{return defaults();}
 }
 export function saveBoardView(root:string,id:string,v:BoardView){try{localStorage.setItem(viewKey(root,id),JSON.stringify(v));}catch{/* UI preference only */}}
+
+/** Three-way persistence must treat a card's geometry and parent as one intention.
+ * Two different moves of the same card must not create a mixed x/y location or
+ * an implicitly reparented position, while text edits and other cards still merge.
+ */
+export function guardBoardGeometryMerge(base:Pick<ProjectTask,"board">,local:Pick<ProjectTask,"board">,remote:Pick<ProjectTask,"board">){
+ const b=base.board||{},l=local.board||{},r=remote.board||{};
+ const tuple=(n:typeof b[string])=>({x:n.x,y:n.y,parent:n.parent,archived:Boolean(n.archived)});
+ for(const id of Object.keys(b)){
+   if(!l[id]||!r[id])continue;const x=tuple(b[id]),y=tuple(l[id]),z=tuple(r[id]);
+   if(!equals(x,y)&&!equals(x,z)&&!equals(y,z))throw new MergeConflict("board.geometry["+id+"]");
+ }
+}

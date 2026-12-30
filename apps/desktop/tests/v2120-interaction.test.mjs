@@ -4,7 +4,7 @@ import {fileURLToPath} from "node:url";
 import {createServer} from "vite";
 const server=await createServer({root:fileURLToPath(new URL("../",import.meta.url)),configFile:false,logLevel:"error",server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true}});
 after(()=>server.close());
-const {boardPatches}=await server.ssrLoadModule("/src/boardInteraction.ts");
+const {boardPatches,guardBoardGeometryMerge}=await server.ssrLoadModule("/src/boardInteraction.ts");
 const {pickRelation}=await server.ssrLoadModule("/src/boardRelationHit.ts");
 const {planCarryOver}=await server.ssrLoadModule("/src/bulkCarry.ts");
 const {parseDayFile,serializeDayFile}=await server.ssrLoadModule("/src/utils.ts");
@@ -63,4 +63,15 @@ test("target persistence failure never reaches source, and partial source failur
  assert.equal(bad.stage,"target");assert.deepEqual(calls,["target"]);
  const more=[];const result=await executeCrossDateMove({saveTarget:async()=>more.push("target"),sourceSteps:[{sourceYmd:"d1",saveSource:async()=>more.push("s1"),onAudit:()=>more.push("audit1")},{sourceYmd:"d2",saveSource:async()=>{more.push("s2");throw Error("blocked");},onAudit:()=>more.push("audit2")}]});
  assert.deepEqual(more,["target","s1","audit1","s2"]);assert.equal(result.stage,"source");assert.deepEqual(result.failedSources,["d2"]);
+});
+
+test("same card concurrent different geometric intentions conflict, body edits and independent cards still merge",()=>{
+ const a=pick(p.board.nA),b=pick(p.board.nB);
+ const l=boardPatches(p,p.id,[a],[{...a,x:333}]),r=boardPatches(p,p.id,[a],[{...a,y:99}]);
+ assert.throws(()=>guardBoardGeometryMerge(p,l,r),/board.geometry/);
+ const other=boardPatches(p,p.id,[b],[{...b,y:88}]);
+ assert.doesNotThrow(()=>guardBoardGeometryMerge(p,l,other));
+ const body={...p,board:{...p.board,nA:{...p.board.nA,body:"Edited text"}}};
+ assert.doesNotThrow(()=>guardBoardGeometryMerge(p,l,body));
+ assert.doesNotThrow(()=>guardBoardGeometryMerge(p,l,l));
 });
