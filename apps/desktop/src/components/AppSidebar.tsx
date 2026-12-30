@@ -16,6 +16,8 @@ interface AppSidebarProps {
   navSize?: ProjectBarSize;
   sidebarWidth?: SidebarWidthMode;
   sidebarWidthPx?: number;
+  hierarchyMode?: "tree"|"split";
+  onHierarchyMode?: (mode:"tree"|"split")=>void;
   statusText?: string;
   availableUpdateVersion?: string | null;
   onOpenUpdateModal?: () => void;
@@ -64,6 +66,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   navSize = "sm",
   sidebarWidth = "normal",
   sidebarWidthPx,
+  hierarchyMode="tree",
+  onHierarchyMode,
   statusText = "已保存",
   availableUpdateVersion,
   onOpenUpdateModal,
@@ -115,6 +119,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     }
   });
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [foldedLanes,setFoldedLanes]=useState<Record<string,boolean>>(()=>{
+    try {return JSON.parse(localStorage.getItem("flownote:sidebar-folded-lanes")||"{}")||{};}catch{return {};}
+  });
+  const toggleLane=(key:string)=>setFoldedLanes(prev=>{const next={...prev,[key]:!prev[key]};try{localStorage.setItem("flownote:sidebar-folded-lanes",JSON.stringify(next));}catch{}return next;});
+  const [splitTopic,setSplitTopic]=useState<string|null>(null);
 
   useEffect(() => {
     if (!pointerDrag) return;
@@ -259,6 +268,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
   const activeProjects = sortedProjects.filter((p) => !p.archived);
   const archivedProjects = sortedProjects.filter((p) => p.archived);
+  const activeEntry=activeProjects.find(p=>p.id===activePageTab);
+  const selectedTopicId=activeEntry?(isTopicProject(activeEntry)?activeEntry.id:activeEntry.topicId):splitTopic;
+  const splitProject=activeProjects.find(p=>p.id===selectedTopicId&&isTopicProject(p))||activeProjects.find(p=>isTopicProject(p));
   const activeTopicIds = new Set(activeProjects.filter((p) => isTopicProject(p)).map((p) => p.id));
 
   const topLevelItems = activeProjects.filter(
@@ -294,6 +306,18 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     onCloseDrawer?.();
   };
 
+  useEffect(()=>{
+    // Navigating from search or the Time Flow reveals the correct hierarchy without reordering.
+    if(!activeEntry||isTopicProject(activeEntry)||!activeEntry.topicId)return;
+    const topic=activeProjects.find(p=>p.id===activeEntry.topicId);
+    if(!topic)return;
+    setCollapsedTopics(prev=>prev[topic.id]?{...prev,[topic.id]:false}:prev);
+    const children=activeProjects.filter(p=>!isTopicProject(p)&&p.topicId===topic.id);
+    const lanes=resolveEffectiveTopicQueues(children,topicQueueLayouts?.[topic.id],topic.color||tokens.accent,categoryActivity);
+    const lane=lanes.find(l=>l.tasks.some(t=>t.id===activeEntry.id));
+    if(lane)setFoldedLanes(prev=>prev[topic.id+":"+lane.id]?{...prev,[topic.id+":"+lane.id]:false}:prev);
+    setSplitTopic(topic.id);
+  },[activePageTab]);
   const navItemStyle = (active: boolean): React.CSSProperties => ({
     backgroundColor: active ? tokens.accentSoft : "transparent",
     color: active ? tokens.accent : tokens.text,
@@ -308,13 +332,129 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const topicTextClass =
     navSize === "lg" ? "text-[0.84375rem]" : navSize === "md" ? "text-[0.78125rem]" : "text-[0.75rem]";
 
+  const renderChildren=(proj:ProjectTask,children:ProjectTask[],stripeColor:string)=>{
+                    const layout = topicQueueLayouts?.[proj.id];
+                    const lanes = resolveEffectiveTopicQueues(children, layout, stripeColor, categoryActivity);
+                    const multi = lanes.length > 1;
+                    const cardColors = layout?.cardColors || {};
+                    return (
+                      <div className="fn-sidebar-branches" style={{borderColor:tokens.border}}>
+                        {lanes.map((lane) => {
+                          if (multi && lane.tasks.length === 0) return null;
+                          const laneKey=proj.id+":"+lane.id;
+                          const laneCollapsed=Boolean(foldedLanes[laneKey]);
+                          const isLaneHover =
+                            pointerDrag?.active &&
+                            dropTarget?.kind === "lane" &&
+                            dropTarget.targetId === lane.id;
+                          return (
+                            <div key={lane.id} className="space-y-0.5">
+                              {multi && (
+                                <button type="button"
+                                  aria-expanded={!laneCollapsed}
+                                  aria-label={(laneCollapsed?"展开":"折叠")+getQueueDisplayName(lane).name}
+                                  onClick={()=>toggleLane(laneKey)}
+                                  data-sb-lane-id={lane.id}
+                                  data-sb-lane-topic={proj.id}
+                                  className="fn-sidebar-lane"
+                                  style={{
+                                    color: tokens.muted,
+                                    ...(isLaneHover ? { backgroundColor: tokens.accentSoft, color: tokens.accent } : {})
+                                  }}
+                                >
+                                  <span aria-hidden="true">{laneCollapsed?"▸":"▾"}</span><span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: lane.color }} />
+                                  <span className="min-w-0 flex-1 text-left">{getQueueDisplayName(lane).name}</span><span className="fn-nav-count">{lane.tasks.length}</span>
+                                </button>
+                              )}
+                              {(!multi||!laneCollapsed) && (() => {
+                                const displayTasks =
+                                  sidebarTaskSortMode === "recent" && recentTaskUsedAt
+                                    ? [...lane.tasks].sort(
+                                        (a, b) => (recentTaskUsedAt[b.id] || 0) - (recentTaskUsedAt[a.id] || 0)
+                                      )
+                                    : lane.tasks;
+                                return displayTasks.map((child) => {
+                                  const cStats = computeProjectStats(child.lines);
+                                  const cActive = activePageTab === child.id;
+                                  const dot = cardColors[child.id] || (multi ? lane.color : null);
+                                  const isDraggingChild =
+                                    pointerDrag?.active &&
+                                    pointerDrag.kind === "child" &&
+                                    pointerDrag.taskId === child.id;
+                                  const childDropPos =
+                                    pointerDrag?.active &&
+                                    dropTarget?.kind === "child" &&
+                                    dropTarget.targetId === child.id
+                                      ? dropTarget.position
+                                      : null;
+                                  return (
+                                    <div
+                                      key={child.id}
+                                      data-sb-child-id={child.id}
+                                      data-sb-child-topic={proj.id}
+                                      data-sb-child-lane={lane.id}
+                                      onPointerDown={(e) => {
+                                        if (e.button !== 0 || !onReorderTopicTask) return;
+                                        e.stopPropagation();
+                                        setPointerDrag({
+                                          kind: "child",
+                                          topicId: proj.id,
+                                          taskId: child.id,
+                                          title: child.title || "未命名",
+                                          color: dot || stripeColor,
+                                          startX: e.clientX,
+                                          startY: e.clientY,
+                                          x: e.clientX,
+                                          y: e.clientY,
+                                          active: false
+                                        });
+                                      }}
+                                      onContextMenu={(e) => onContextMenuProject(e, child)}
+                                      onClick={() => selectAndClose(child.id)}
+                                      title={child.title||"未命名"}
+                                      role="button" tabIndex={0} aria-current={cActive?"page":undefined}
+                                      onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();selectAndClose(child.id);}}}
+                                      className={`fn-sidebar-child flex items-start justify-between gap-1.5 rounded-md cursor-pointer transition-colors hover:bg-current/5 ${
+                                        isDraggingChild ? "opacity-40" : ""
+                                      }`}
+                                      style={{
+                                        ...(cActive ? navItemStyle(true) : { color: tokens.muted }),
+                                        ...(childDropPos === "before"
+                                          ? { boxShadow: `inset 0 2px 0 0 ${tokens.accent}` }
+                                          : childDropPos === "after"
+                                            ? { boxShadow: `inset 0 -2px 0 0 ${tokens.accent}` }
+                                            : {})
+                                      }}
+                                    >
+                                      <span className="flex items-center gap-1.5 min-w-0">
+                                        {dot && (
+                                          <span className="w-[3px] h-3 rounded-full shrink-0" style={{ backgroundColor: dot, opacity: 0.85 }} />
+                                        )}
+                                        <span className={"fn-nav-reading-text fn-sidebar-task-title "+(cActive?"fn-sidebar-title-active":"")}>{child.title || "未命名"}</span>
+                                      </span>
+                                      {cStats.totalTodos > 0 && (
+                                        <span className="text-[0.625rem] tabular-nums opacity-70 shrink-0">
+                                          {cStats.percent}%
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                });
+                              })()}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  };
   return (
     <aside
-      data-fn-sidebar="true" data-reading-region="nav"
+      data-fn-sidebar="true" data-hierarchy-mode={hierarchyMode} data-reading-region="nav"
       className="fn-sidebar-pane shrink-0 flex flex-col justify-between px-2 py-2 select-none font-ui h-full overflow-hidden"
-      style={{ color: tokens.text, width: `var(--fn-sidebar-w, ${resolvedWidthPx}px)` }}
+      style={{ color: tokens.text, width: hierarchyMode==="split"?`calc(var(--fn-sidebar-w, ${resolvedWidthPx}px) + 9rem)`:`var(--fn-sidebar-w, ${resolvedWidthPx}px)` }}
     >
-      <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-y-auto fine-scroll pr-0.5">
+      <div className={hierarchyMode==="split"?"fn-sidebar-split flex-1 min-h-0":"flex-1 min-h-0 flex flex-col"}>
+      <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto fine-scroll pr-0.5">
         {/* Core Views */}
         <div className={`space-y-0.5 ${coreTextClass}`}>
           <button
@@ -382,7 +522,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               课题
             </span>
             <div className="flex items-center gap-0.5 shrink-0">
-              {collapsibleTopicIds.length > 0 && (
+              {onHierarchyMode&&<button type="button" onClick={()=>onHierarchyMode(hierarchyMode==="split"?"tree":"split")} title={hierarchyMode==="split"?"一体树":"双层导航"} aria-label={hierarchyMode==="split"?"切换一体树":"切换双层导航"} className="px-1 text-[0.66rem] rounded hover:bg-current/10">{hierarchyMode==="split"?"▥":"▤"}</button>}
+              {hierarchyMode!=="split"&&collapsibleTopicIds.length > 0 && (
                 <button
                   type="button"
                   onClick={toggleAllTopics}
@@ -494,23 +635,27 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                       });
                     }}
                     onContextMenu={(e) => onContextMenuProject(e, proj)}
-                    className={`group flex items-center gap-1 px-2 py-1.5 rounded-lg cursor-pointer transition-colors hover:bg-current/5 ${
+                    role="button" tabIndex={0} aria-current={active?"page":undefined}
+                    onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==="Enter"||e.key===" ")){e.preventDefault();setSplitTopic(proj.id);selectAndClose(proj.id);}}}
+                    className={`fn-sidebar-topic group flex items-center gap-1 px-2 py-2 rounded-lg cursor-pointer transition-colors hover:bg-current/5 ${
                       isTopDragging ? "opacity-40" : ""
                     }`}
                     style={{
-                      ...navItemStyle(active),
+                      ...navItemStyle(active||(hierarchyMode==="split"&&splitProject?.id===proj.id)),
                       ...(topDropPos === "before"
                         ? { boxShadow: `inset 0 2px 0 0 ${tokens.accent}` }
                         : topDropPos === "after"
                           ? { boxShadow: `inset 0 -2px 0 0 ${tokens.accent}` }
                           : {})
                     }}
-                    onClick={() => selectAndClose(proj.id)}
-                    title={onReorderTopProject ? "点击打开 · 按住拖动可调整顺序" : undefined}
+                    onClick={() => {setSplitTopic(proj.id);selectAndClose(proj.id);}}
+                    title={proj.title||"未命名"}
                   >
-                    {isTopic && children.length > 0 ? (
+                    {hierarchyMode!=="split"&&isTopic && children.length > 0 ? (
                       <button
                         type="button"
+                        aria-expanded={!isCollapsed}
+                        aria-label={(isCollapsed?"展开":"折叠")+proj.title}
                         onClick={(e) => {
                           e.stopPropagation();
                           updateCollapsedTopics((prev) => ({ ...prev, [proj.id]: !prev[proj.id] }));
@@ -531,7 +676,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         style={{ backgroundColor: stripeColor }}
                       />
                     )}
-                    <span className="fn-nav-reading-text truncate min-w-0 flex-1">{proj.title || "未命名"}</span>
+                    <span className="fn-nav-reading-text fn-sidebar-topic-title min-w-0 flex-1">{proj.title || "未命名"}</span>
                     {stats.totalTodos > 0 && (
                       <span className="text-[0.625rem] tabular-nums opacity-65 shrink-0">
                         {stats.doneCount}/{stats.totalTodos}
@@ -539,114 +684,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     )}
                   </div>
 
-                  {isTopic && !isCollapsed && children.length > 0 && (() => {
-                    const layout = topicQueueLayouts?.[proj.id];
-                    const lanes = resolveEffectiveTopicQueues(children, layout, stripeColor, categoryActivity);
-                    const multi = lanes.length > 1;
-                    const cardColors = layout?.cardColors || {};
-                    return (
-                      <div className="pl-4 space-y-0.5">
-                        {lanes.map((lane) => {
-                          if (multi && lane.tasks.length === 0) return null;
-                          const isLaneHover =
-                            pointerDrag?.active &&
-                            dropTarget?.kind === "lane" &&
-                            dropTarget.targetId === lane.id;
-                          return (
-                            <div key={lane.id} className="space-y-0.5">
-                              {multi && (
-                                <div
-                                  data-sb-lane-id={lane.id}
-                                  data-sb-lane-topic={proj.id}
-                                  className="flex items-center gap-1 px-2 pt-1 pb-0.5 rounded text-[0.59375rem] font-semibold tracking-wide opacity-75 transition-colors"
-                                  style={{
-                                    color: tokens.muted,
-                                    ...(isLaneHover ? { backgroundColor: tokens.accentSoft, color: tokens.accent } : {})
-                                  }}
-                                >
-                                  <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: lane.color }} />
-                                  <span className="truncate">{getQueueDisplayName(lane).name}</span>
-                                </div>
-                              )}
-                              {(() => {
-                                const displayTasks =
-                                  sidebarTaskSortMode === "recent" && recentTaskUsedAt
-                                    ? [...lane.tasks].sort(
-                                        (a, b) => (recentTaskUsedAt[b.id] || 0) - (recentTaskUsedAt[a.id] || 0)
-                                      )
-                                    : lane.tasks;
-                                return displayTasks.map((child) => {
-                                  const cStats = computeProjectStats(child.lines);
-                                  const cActive = activePageTab === child.id;
-                                  const dot = cardColors[child.id] || (multi ? lane.color : null);
-                                  const isDraggingChild =
-                                    pointerDrag?.active &&
-                                    pointerDrag.kind === "child" &&
-                                    pointerDrag.taskId === child.id;
-                                  const childDropPos =
-                                    pointerDrag?.active &&
-                                    dropTarget?.kind === "child" &&
-                                    dropTarget.targetId === child.id
-                                      ? dropTarget.position
-                                      : null;
-                                  return (
-                                    <div
-                                      key={child.id}
-                                      data-sb-child-id={child.id}
-                                      data-sb-child-topic={proj.id}
-                                      data-sb-child-lane={lane.id}
-                                      onPointerDown={(e) => {
-                                        if (e.button !== 0 || !onReorderTopicTask) return;
-                                        e.stopPropagation();
-                                        setPointerDrag({
-                                          kind: "child",
-                                          topicId: proj.id,
-                                          taskId: child.id,
-                                          title: child.title || "未命名",
-                                          color: dot || stripeColor,
-                                          startX: e.clientX,
-                                          startY: e.clientY,
-                                          x: e.clientX,
-                                          y: e.clientY,
-                                          active: false
-                                        });
-                                      }}
-                                      onContextMenu={(e) => onContextMenuProject(e, child)}
-                                      onClick={() => selectAndClose(child.id)}
-                                      title={onReorderTopicTask ? "点击打开 · 按住拖动可调整排序或跨分类移动" : undefined}
-                                      className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-md cursor-pointer text-[0.71875rem] transition-colors hover:bg-current/5 ${
-                                        isDraggingChild ? "opacity-40" : ""
-                                      }`}
-                                      style={{
-                                        ...(cActive ? navItemStyle(true) : { color: tokens.muted }),
-                                        ...(childDropPos === "before"
-                                          ? { boxShadow: `inset 0 2px 0 0 ${tokens.accent}` }
-                                          : childDropPos === "after"
-                                            ? { boxShadow: `inset 0 -2px 0 0 ${tokens.accent}` }
-                                            : {})
-                                      }}
-                                    >
-                                      <span className="flex items-center gap-1.5 min-w-0">
-                                        {dot && (
-                                          <span className="w-[3px] h-3 rounded-full shrink-0" style={{ backgroundColor: dot, opacity: 0.85 }} />
-                                        )}
-                                        <span className="fn-nav-reading-text truncate min-w-0">{child.title || "未命名"}</span>
-                                      </span>
-                                      {cStats.totalTodos > 0 && (
-                                        <span className="text-[0.625rem] tabular-nums opacity-70 shrink-0">
-                                          {cStats.percent}%
-                                        </span>
-                                      )}
-                                    </div>
-                                  );
-                                });
-                              })()}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
+                  {hierarchyMode!=="split"&&isTopic&&!isCollapsed&&children.length>0&&renderChildren(proj,children,stripeColor)}
                 </div>
               );
             })}
@@ -681,6 +719,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             )}
           </div>
         </div>
+      </div>
+
+      {hierarchyMode==="split"&&splitProject&&<div className="fn-sidebar-detail fine-scroll" style={{borderColor:tokens.border}}>
+        <div className="fn-sidebar-detail-title"><b>{splitProject.title}</b><span style={{color:tokens.muted}}>长任务</span></div>
+        {renderChildren(splitProject,activeProjects.filter(c=>!isTopicProject(c)&&c.topicId===splitProject.id),splitProject.color||tokens.accent)}
+      </div>}
       </div>
 
       {/* Footer: MCP Status + Appearance */}

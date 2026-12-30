@@ -1,3 +1,5 @@
+import {clampSidebarWidthPx} from "./sidebarWidthUtils";
+import {resolveWorkspacePresentation} from "./layoutHarmonyUtils";
 import {usePageScene} from "./useReadingScene";
 import { planCarryOver } from "./bulkCarry";
 import { readCommittedProject, adoptCommittedProject, adoptDayBaseline, captureDayBaseline, type PersistenceConflictDetail } from "./storage";
@@ -1211,16 +1213,11 @@ export default function App() {
   }, []);
 
   const headerTier: "wide" | "standard" | "narrow" =
-    windowWidth / Math.max(1, effectiveUiScale) >= 720 ? "wide" : windowWidth / Math.max(1, effectiveUiScale) >= 440 ? "standard" : "narrow";
+    windowWidth / Math.max(1, effectiveUiScale) >= 1040 ? "wide" : windowWidth / Math.max(1, effectiveUiScale) >= 440 ? "standard" : "narrow";
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [floatDrawerOpen, setFloatDrawerOpen] = useState(false);
 
-  // Close the `⋯` overflow popover automatically when expanding back to wide mode
-  useEffect(() => {
-    if (headerTier === "wide" && popover === "more") {
-      setPopover(null);
-    }
-  }, [headerTier, popover]);
+  // The same overflow menu is available in all window sizes.
 
   useEffect(()=>{if(projectJumpSignal && projectJumpSignal.projectId!==activePageTab)setProjectJumpSignal(null);},[activePageTab,projectJumpSignal]);
   // Weekly owns its date navigation. Other pages restore only ordinary reading scroll.
@@ -4805,6 +4802,13 @@ export default function App() {
     effectiveUiScale
   });
   const showSidebar = canDockSidebar && sidebarOpen;
+  const scaledWorkspaceWidth=windowWidth/Math.max(1,effectiveUiScale);
+  useEffect(()=>{
+    if(!floatDrawerOpen)return;
+    const escape=(e:KeyboardEvent)=>{if(e.key==="Escape"){setFloatDrawerOpen(false);document.querySelector<HTMLButtonElement>('[data-workspace-nav-toggle]')?.focus({preventScroll:true});}};
+    window.addEventListener("keydown",escape);return ()=>window.removeEventListener("keydown",escape);
+  },[floatDrawerOpen]);
+  useEffect(()=>{if(showSidebar)setFloatDrawerOpen(false);},[showSidebar]);
   const showFormatCapsule = formatBarActive || showQuickColorBar;
   const activeHeaderProject =
     activePageTab !== "weekly" && activePageTab !== "daily-notes" && activePageTab !== "timeline"
@@ -4823,6 +4827,7 @@ export default function App() {
     settings.sidebarWidthPx,
     windowWidth
   );
+  const workspacePresentation=resolveWorkspacePresentation(windowWidth,effectiveUiScale,settings.sidebarHierarchy||"tree",showSidebar,settings.workspaceOverview!==false,effectiveSidebarWidthPx);
   const handleStartSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -5717,6 +5722,7 @@ export default function App() {
               : `0 12px 30px rgba(0,0,0,0.42), 0 2px 6px rgba(0,0,0,0.24), ${tokens.glassRimShadow}`
             : tokens.glassRimShadow,
         ["--tf-canvas" as any]: tokens.canvasBg,
+        ["--fn-main-header-height" as any]: workspacePresentation.chromeHeight+"px",
         ["--tf-card" as any]: tokens.cardBg,
         ["--tf-border" as any]: tokens.border,
         ["--tf-accent" as any]: tokens.accent,
@@ -5759,11 +5765,11 @@ export default function App() {
         <>
           <div
             onMouseDown={() => startNativeResize("West")}
-            className="absolute top-10 bottom-3 left-0 w-1.5 z-40 cursor-ew-resize"
+            className="fn-header-resize-edge absolute bottom-3 left-0 w-1.5 z-40 cursor-ew-resize"
           />
           <div
             onMouseDown={() => startNativeResize("East")}
-            className="absolute top-10 bottom-3 right-0 w-1.5 z-40 cursor-ew-resize"
+            className="fn-header-resize-edge absolute bottom-3 right-0 w-1.5 z-40 cursor-ew-resize"
           />
           <div
             onMouseDown={() => startNativeResize("South")}
@@ -5789,7 +5795,7 @@ export default function App() {
       <header
         data-tauri-drag-region
         onDoubleClick={handleToggleMaximize}
-        className="relative z-20 flex items-center justify-between px-3 h-9 select-none shrink-0 font-ui"
+        className="fn-main-header relative z-20 flex items-center justify-between px-3 select-none shrink-0 font-ui" data-workspace-header="true"
         style={{
           background: "transparent",
           color: tokens.text
@@ -5797,7 +5803,7 @@ export default function App() {
       >
         <div className="flex items-center gap-1 min-w-0">
           <button
-            type="button"
+            type="button" data-workspace-nav-toggle="true" aria-expanded={showSidebar||floatDrawerOpen}
             onClick={() => {
               if (canDockSidebar) {
                 setSidebarOpen((v) => !v);
@@ -5954,14 +5960,6 @@ export default function App() {
             <>
               <button
                 type="button"
-                onClick={() => jumpToLiveToday({ flash: true })}
-                title="回到今天（实时校准系统日期并定位今日）"
-                className="icon-btn px-2 h-7 text-[0.6875rem] font-semibold"
-              >
-                今
-              </button>
-              <button
-                type="button"
                 onClick={() => openSnippets()}
                 title="常用片段与剪贴板 (Alt+Shift+C，独立窗口可跨屏)"
                 className="icon-btn w-7 h-7"
@@ -5996,22 +5994,10 @@ export default function App() {
                   window.setTimeout(() => searchInputRef.current?.focus(), 20);
                 }}
                 title="搜索所有便签、每日笔记与长任务 (Ctrl+F)"
-                className="icon-btn w-7 h-7"
+                aria-label="搜索记录"
+                className={`icon-btn h-7 ${scaledWorkspaceWidth>=1400?"fn-workspace-search px-2 gap-1.5":"w-7"}`}
               >
-                <SearchIcon size={14} />
-              </button>
-              <button
-                type="button"
-                onClick={cycleNavLayoutMode}
-                title={navModeBadgeTitle}
-                className="icon-btn px-1.5 h-7 gap-1 text-[0.6875rem] font-medium"
-                style={{
-                  backgroundColor: navLayoutMode === "auto" ? "transparent" : tokens.accentSoft,
-                  color: navLayoutMode === "auto" ? "inherit" : tokens.accent
-                }}
-              >
-                <span>{navModeBadgeIcon}</span>
-                <span>{navModeBadgeLabel}</span>
+                <SearchIcon size={14} />{scaledWorkspaceWidth>=1400&&<span>搜索记录</span>}
               </button>
               <button
                 type="button"
@@ -6053,20 +6039,11 @@ export default function App() {
                   <DockRightIcon size={13} />
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setPopover(null);
-                  setShowExport(true);
-                }}
-                title="周期周报 / 导出"
-                className="icon-btn w-7 h-7"
-              >
-                <DownloadIcon size={14} />
-              </button>
+              <button type="button" title="更多" aria-label="更多" className="icon-btn w-8 h-7" onClick={e=>{e.stopPropagation();setPopover(p=>p==="more"?null:"more");}}><MoreHorizontalIcon size={15}/></button>
             </>
           ) : (
             <>
+              {scaledWorkspaceWidth>=560&&<button type="button" aria-label="搜索记录" title="搜索记录" className="icon-btn w-7 h-7" onClick={()=>{setShowSearch(v=>!v);window.setTimeout(()=>searchInputRef.current?.focus(),20);}}><SearchIcon size={14}/></button>}
               {headerTier === "standard" && (
                 <button
                   type="button"
@@ -6281,7 +6258,7 @@ export default function App() {
           />
           <div
             onClick={(e) => e.stopPropagation()}
-            className="fixed top-10 right-2.5 z-[100] w-56 max-w-[calc(100vw-16px)] rounded-xl p-1.5 font-ui text-[0.71875rem] select-none backdrop-blur-md space-y-0.5"
+            className="fn-header-popover fixed right-2.5 z-[100] w-56 max-w-[calc(100vw-16px)] rounded-xl p-1.5 font-ui text-[0.71875rem] select-none backdrop-blur-md space-y-0.5"
             style={{
               backgroundColor: bgIsLight ? "rgba(252, 250, 245, 0.98)" : "rgba(28, 31, 37, 0.98)",
               color: bgIsLight ? "#1e2022" : "#eceef0",
@@ -6343,7 +6320,7 @@ export default function App() {
               </>
             )}
 
-            {headerTier === "standard" && (
+            {headerTier !== "narrow" && (
               <button
                 type="button"
                 onClick={() => jumpToLiveToday({ closePopover: true, flash: true })}
@@ -6561,6 +6538,8 @@ export default function App() {
               navSize={settings.projectBarSize}
               sidebarWidth={settings.sidebarWidth}
               sidebarWidthPx={effectiveSidebarWidthPx}
+              hierarchyMode={workspacePresentation.hierarchy}
+              onHierarchyMode={workspacePresentation.offersSplit?mode=>updateSettings({sidebarHierarchy:mode}):undefined}
               statusText={statusText}
               availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
               onOpenUpdateModal={() => setShowUpdateModal(true)}
@@ -6600,7 +6579,8 @@ export default function App() {
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="无级调节侧边栏宽度"
+              aria-label="无级调节侧边栏宽度" tabIndex={0}
+              onKeyDown={e=>{if(e.key==="Home"){e.preventDefault();handleResetSidebarWidth();}else if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();updateSettings({sidebarWidthPx:clampSidebarWidthPx(effectiveSidebarWidthPx+(e.key==="ArrowLeft"?-12:12),windowWidth)});}}}
               title="左右拖动无级调节侧边栏宽度 · 双击恢复默认"
               onPointerDown={handleStartSidebarResize}
               onDoubleClick={handleResetSidebarWidth}
@@ -6637,7 +6617,7 @@ export default function App() {
               className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[2px]"
             />
             <div
-              className="tf-drawer-in fixed top-9 left-1.5 bottom-1.5 z-40 rounded-[14px] overflow-hidden shadow-2xl"
+              className="tf-drawer-in fixed left-1.5 bottom-1.5 z-40 rounded-[14px] overflow-hidden shadow-2xl"
               style={{
                 background: tokens.shellBg,
                 border: `1px solid ${tokens.border}`
@@ -8584,6 +8564,15 @@ export default function App() {
       </footer>
       )}
         </div>
+        {workspacePresentation.overview&&activePageTab==="weekly"&&<aside data-workspace-overview="true" className="fn-workspace-overview font-ui fine-scroll" style={{color:tokens.text,borderColor:tokens.border}}>
+          <div className="flex items-center justify-between gap-2"><b>课题速览</b><button type="button" title="隐藏速览" aria-label="隐藏课题速览" className="icon-btn" onClick={()=>updateSettings({workspaceOverview:false})}>×</button></div>
+          <p className="text-xs opacity-70 pb-2">大纲进度</p>
+          {sortedProjects.filter(p=>!p.archived&&isTopicProject(p)).map(topic=>{
+            const children=sortedProjects.filter(p=>!p.archived&&!isTopicProject(p)&&p.topicId===topic.id);
+            const st=computeTopicAggregateStats(topic,children);
+            return <button type="button" key={topic.id} title={topic.title} className="fn-overview-topic" onClick={()=>setActivePageTab(topic.id)}><span>{topic.title}</span><span className="text-[0.7rem] tabular-nums opacity-75">{st.doneCount}/{st.totalTodos}</span></button>;
+          })}
+        </aside>}
       </div>
 
       {activePageTab === "weekly" && effectiveWeeklySelection.items.length > 0 && (

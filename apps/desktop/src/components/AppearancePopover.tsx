@@ -120,7 +120,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.13.0");
+  const [appVersion, setAppVersion] = useState<string>("2.14.0");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -1061,7 +1061,6 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         className={`${btn(settings.doneTimeLayout === opt.id)} flex flex-col items-start px-2 py-1.5 rounded-lg cursor-pointer`}
                       >
                         <span className="text-[0.65625rem] font-medium leading-tight">{opt.label}</span>
-                        <span className="text-[0.59375rem] ap-muted leading-tight mt-0.5 font-normal">{opt.desc}</span>
                       </button>
                     ))}
                   </div>
@@ -1122,7 +1121,6 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         className={`${btn((settings.memoOpenMode || "inline") === "inline")} py-1.5 px-2 rounded-lg text-left cursor-pointer`}
                       >
                         <div className="font-medium text-[0.6875rem]">行内折叠</div>
-                        <div className="text-[0.59375rem] opacity-65">待办正下方展开</div>
                       </button>
                       <button
                         type="button"
@@ -1130,7 +1128,6 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         className={`${btn((settings.memoOpenMode || "inline") === "popover")} py-1.5 px-2 rounded-lg text-left cursor-pointer`}
                       >
                         <div className="font-medium text-[0.6875rem]">悬浮便签</div>
-                        <div className="text-[0.59375rem] opacity-65">行旁浮卡，零位移</div>
                       </button>
                     </div>
                     <label className="flex items-center gap-1.5 pt-1 cursor-pointer select-none text-[0.65625rem] opacity-85">
@@ -1248,9 +1245,6 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                         时间戳多条随记
                       </button>
                     </div>
-                    <div className="text-[0.59375rem] ap-muted leading-relaxed">
-                      单块自由随记同样会在底层写入隐藏时间戳（created / updated），方便知识库与外部 AI 精准增量归纳。
-                    </div>
                   </div>
 
                   <div className="space-y-1 pt-1 border-t border-current/10">
@@ -1295,9 +1289,18 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               </div>
             </div>
 
+            <div className="ap-row ap-row-border">
+              <span>侧栏层级</span>
+              <div className="grid grid-cols-2 gap-1">
+                <button type="button" data-sidebar-hierarchy="tree" onClick={()=>onUpdate({sidebarHierarchy:"tree"})} className={`${btn((settings.sidebarHierarchy||"tree")==="tree")} py-1 px-2 rounded-md cursor-pointer`}>一体树</button>
+                <button type="button" data-sidebar-hierarchy="split" title="宽屏双层，窄窗自动合并" onClick={()=>onUpdate({sidebarHierarchy:"split"})} className={`${btn(settings.sidebarHierarchy==="split")} py-1 px-2 rounded-md cursor-pointer`}>双层导航</button>
+              </div>
+            </div>
+            <div className="ap-row ap-row-border"><span title="宽屏时间流侧边显示">课题速览</span>{renderSwitch(settings.workspaceOverview!==false,()=>onUpdate({workspaceOverview:settings.workspaceOverview===false}))}</div>
+
             {/* Word-like Smooth Caret Toggle */}
-            <div className="ap-row ap-row-border" title="开启后在大纲与笔记打字/退格时呈现微软 Word 风格的丝滑滑动光标（中文输入法组字期间自动退让）">
-              <span>平滑光标（Word 手感）</span>
+            <div className="ap-row ap-row-border" title="输入法组字时自动退让">
+              <span>平滑光标</span>
               <button
                 type="button"
                 onClick={() => onUpdate({ smoothCaret: settings.smoothCaret === false })}
@@ -1318,16 +1321,9 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
             {/* Inline Row Copy Button Mode (Full line vs After colon) */}
             <div
               className="ap-row ap-row-border"
-              title="控制点击任务行内「复制」按钮时的默认内容：例「02：109838」选择「仅冒号后」将直接复制「109838」（兼容中英文冒号，无冒号自动回退整行）"
+              title="无冒号时复制整行"
             >
-              <div className="min-w-0 pr-2">
-                <div>行内「复制」内容</div>
-                <div className="text-[0.59375rem] ap-muted leading-tight mt-0.5">
-                  {(settings.rowCopyMode || "full") === "after-colon"
-                    ? "仅复制冒号后内容（如 02：109838 → 109838）"
-                    : "复制整行纯文本（如 02：109838）"}
-                </div>
-              </div>
+              <span className="ap-setting-label">行内「复制」内容</span>
               <div className="grid grid-cols-2 gap-1 w-[9.8rem] shrink-0">
                 {(
                   [
@@ -1361,7 +1357,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                     data-notes-ts-toggle="true"
                     onClick={() => toggleFold("notesTimestamp")}
                     className="ap-row ap-row-btn"
-                    title="自定义任务笔记 / 每日笔记 / 随记中「时间」按钮与 /time 插入的时间戳格式（支持公历年月日/月日、农历天干地支纪年、农历月日与十二时辰）"
+                    title="用于时间按钮与 /time"
                   >
                     <span className="shrink-0">笔记时间戳格式</span>
                     <span className="inline-flex items-center gap-1.5 text-[0.65625rem] ap-muted min-w-0 ml-2">
@@ -1443,7 +1439,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       {/* 3. Lunar Month & Day */}
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[0.65625rem] ap-muted shrink-0">
-                          农历月日（如 冬月十六）
+                          农历月日
                         </span>
                         <button
                           type="button"
@@ -1610,7 +1606,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                               }}
                               className="flex-1 h-1.5 cursor-pointer accent-current"
                               style={{ accentColor: tokens.accent }}
-                              title="无级调节侧边栏宽度（也可直接在主界面侧栏右缘拖动调节）"
+                              title="侧栏右缘也可调整"
                             />
                             <span className="text-[0.625rem] tabular-nums ap-muted w-[2.5rem] text-right shrink-0">
                               {currentSidebarPx}px
@@ -1623,7 +1619,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span
                       className="text-[0.65625rem] ap-muted shrink-0"
-                      title="手动固定：保留你在侧栏和课题看板中拖动的顺序；刚用置顶：自动把刚刚打开的长任务浮到同分类最上方"
+                      title="最近打开的任务优先"
                     >
                       侧栏任务排序
                     </span>
@@ -1776,7 +1772,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <div className="grid grid-cols-2 gap-1 w-[11.6rem] shrink-0">
                 <button
                   type="button"
-                  title="点击 FlowNote 主窗空白/内容区或按 Esc 自动收起设置；切去浏览器或弹系统选框不会误关"
+                  title="切到其他软件不会关闭设置"
                   onClick={() => onUpdate({ settingsCloseOnOutsideClick: true })}
                   className={`${btn(settings.settingsCloseOnOutsideClick !== false)} py-1 px-1 rounded-md text-[0.65625rem] cursor-pointer whitespace-nowrap`}
                 >
@@ -1784,7 +1780,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                 </button>
                 <button
                   type="button"
-                  title="设置窗口始终保持浮于 FlowNote 主窗上方，仅手动点击右上角 × 或设置按钮关闭"
+                  title="仅手动关闭"
                   onClick={() => onUpdate({ settingsCloseOnOutsideClick: false })}
                   className={`${btn(settings.settingsCloseOnOutsideClick === false)} py-1 px-1 rounded-md text-[0.65625rem] cursor-pointer whitespace-nowrap`}
                 >
@@ -1871,7 +1867,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={onOpenFolder}
-                title="打开本地数据目录。所有笔记、行级随记、足迹与图片均明文存于此；换机或重装时整文件夹复制过去即可完整恢复。"
+                title="打开本地数据目录"
                 className="ap-btn py-1.5 rounded-lg cursor-pointer text-[0.6875rem]"
               >
                 打开目录
@@ -1879,7 +1875,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={handlePickDir}
-                title="迁移全部数据（含笔记、随记、图片、足迹、备份与回收站）至新目录，或直接挂载已有目录（如 OneDrive / 坚果云同步目录）；便携版升级只需覆盖程序文件，不会影响数据目录。"
+                title="迁移全部数据或挂载已有目录"
                 className="ap-btn py-1.5 rounded-lg cursor-pointer text-[0.6875rem]"
               >
                 更改目录…
@@ -1933,16 +1929,16 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={handleBackupNow}
-                title="立即生成一份完整数据快照到 .flownote/backups/（每日首次启动也会静默自动备份，按内容哈希去重，包含实际附件）。"
+                title="生成含附件的完整快照"
                 className="ap-btn py-1 rounded-lg text-[0.65625rem] cursor-pointer"
               >
                 完整备份
               </button>
-              <button type="button" title="校验最近快照所有文件与附件后恢复到同级独立目录，绝不覆盖当前数据。" className="ap-btn py-1 rounded-lg text-[0.65625rem] cursor-pointer" onClick={async()=>{try{const r=await restoreLatestCompleteBackup();flashDataToast('已核验并恢复 '+r.fileCount+' 项到新目录：'+r.path);window.alert('已核验快照 '+r.name+'，恢复副本已生成，原目录未修改。\n'+r.path+'\n可使用数据目录切换功能挂载核验。');}catch(e){flashDataToast('恢复失败：'+String(e));}}}>核验与恢复副本</button>
+              <button type="button" title="恢复独立副本，不覆盖现有数据" className="ap-btn py-1 rounded-lg text-[0.65625rem] cursor-pointer" onClick={async()=>{try{const r=await restoreLatestCompleteBackup();flashDataToast('已核验并恢复 '+r.fileCount+' 项到新目录：'+r.path);window.alert('已核验快照 '+r.name+'，恢复副本已生成，原目录未修改。\n'+r.path+'\n可使用数据目录切换功能挂载核验。');}catch(e){flashDataToast('恢复失败：'+String(e));}}}>核验与恢复副本</button>
               <button
                 type="button"
                 onClick={() => openBackupsDir()}
-                title="打开自动与手动快照目录，可随时取回历史版本数据。"
+                title="打开备份目录"
                 className="ap-btn py-1 rounded-lg text-[0.65625rem] cursor-pointer"
               >
                 备份目录
@@ -1954,7 +1950,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   setTrashOpen(next);
                   if (next) refreshSafetyCounts();
                 }}
-                title="误删的课题/长任务会保留 30 天并支持一键恢复；软删除同步保存该项的时间流足迹，且原图片附件保持完整不丢失。"
+                title="删除记录保留 30 天"
                 className={`${btn(trashOpen)} py-1 rounded-lg text-[0.65625rem] cursor-pointer tabular-nums`}
               >
                 回收站{trashItems.length > 0 ? ` (${trashItems.length})` : ""}
@@ -2062,7 +2058,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={() => toggleFold("ai")}
-                title="隐私边界：① 本地汇总与本地周报 100% 离线运行；② 点击「AI 梳理 / AI 周报 / AI 总结」时，仅把当前选定内容发往你自配的 API（用本地 Ollama 亦可全程离线）；③ MCP 仅在本机连接 AI 客户端，并支持 FLOWNOTE_READONLY=true 严格只读模式。"
+                title="AI 整理只发送选定内容；本地汇总离线"
                 className="ap-row ap-row-btn"
               >
                 <span>接入 AI 助手</span>
@@ -2079,8 +2075,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                   {/* Part A: AI Weekly Report API (Multi-Provider Memory + Multi-Custom Profiles) */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[0.6875rem]">AI 接口配置（各平台独立记忆）</span>
-                      <span className="text-[0.59375rem] ap-muted">切换不覆盖 · 不串 Key</span>
+                      <span className="font-medium text-[0.6875rem]">AI 接口配置</span>
                     </div>
                     <div className="grid grid-cols-2 gap-1">
                       {AI_PROVIDER_PRESETS.map((pr) => {
@@ -2093,7 +2088,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                               onUpdate(switchAiProvider(settings, pr.id));
                               setAiStatus(null);
                             }}
-                            title={configured ? `${pr.label}：已记住配置，点击直接切换` : pr.hint}
+                            title={configured ? "配置已保存" : undefined}
                             className={`${btn(aiCfg.provider === pr.id)} py-1 px-1.5 rounded text-[0.625rem] cursor-pointer flex items-center justify-between gap-1`}
                           >
                             <span className="inline-flex items-center gap-1 min-w-0">
@@ -2196,7 +2191,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       </div>
                     )}
 
-                    <div className="text-[0.59375rem] ap-muted leading-snug">{activeAiPreset.hint}</div>
+
                     <input
                       type="text"
                       value={aiCfg.baseUrl}
@@ -2328,9 +2323,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
 
                   {/* Part B: Local MCP */}
                   <div className="pt-2 border-t ap-divide space-y-1.5">
-                    <div className="ap-muted leading-snug">
-                      本地 MCP 固定路径配置（已自动同步到数据目录 mcp/，移动便携包不会断连）：
-                    </div>
+                    <div className="font-medium">本地 MCP 配置</div>
                     <div className="grid grid-cols-3 gap-1">
                       <button
                         type="button"
@@ -2364,7 +2357,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
               <button
                 type="button"
                 onClick={() => toggleFold("guide")}
-                title="该记在哪儿？临时琐事记 Time Flow · 跨天项目建课题/长任务 · 过程参数记行级随记（点此展开速览与 30 秒示范工作区）"
+
                 className="ap-row ap-row-btn"
               >
                 <span>新手快速上手</span>

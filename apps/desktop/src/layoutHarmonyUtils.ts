@@ -179,14 +179,14 @@ export function resolveEffectiveNavChrome(input: {
       ? "topbar"
       : input.navLayoutMode === "sidebar"
         ? "sidebar"
-        : input.headerTier === "wide"
+        : scaledWidth >= 960
           ? "sidebar"
           : "topbar";
 
-  const canDockSidebar = effectiveNavLayout === "sidebar" && input.windowWidth >= 560;
+  const canDockSidebar = effectiveNavLayout === "sidebar" && scaledWidth >= (input.navLayoutMode==="sidebar"?720:960);
   const showTopTabBar =
     input.navLayoutMode === "topbar" ||
-    (effectiveNavLayout === "topbar" && !isCompactViewport);
+    (input.navLayoutMode !== "auto" && effectiveNavLayout === "topbar" && !isCompactViewport);
 
   return {
     effectiveNavLayout,
@@ -242,4 +242,12 @@ export function isFormatCapsuleEditableTarget(
   }
 
   return false;
+}
+
+/** Layout preference survives narrower windows; only its effective presentation changes. */
+export function resolveWorkspacePresentation(width:number,scale:number,mode:"tree"|"split",sidebarOpen:boolean,overviewEnabled:boolean,sidebarWidth:number){
+  const scaled=width/Math.max(1,scale),split=sidebarOpen&&mode==="split"&&scaled>=1280;
+  const chromeHeight=scaled>=1400?56:scaled>=960?48:46;
+  const overview=sidebarOpen&&overviewEnabled&&scaled>=1500&&(width-sidebarWidth-(split?144*scale:0)-200*scale)>=800*scale;
+  return {hierarchy:split?"split" as const:"tree" as const,offersSplit:sidebarOpen&&scaled>=1280,chromeHeight,overview};
 }

@@ -1,3 +1,4 @@
+import {LatestProgress} from "./LatestProgress";
 import {FocusControls,FocusResults} from "./OutlineFocus";
 import type {OutlineFilter} from "../outlineFocus";
 import {numberedJobView,isOutlineRollup} from "../../../../packages/mcp-server/src/jobEvidence";
@@ -248,7 +249,23 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const focusFilter=focusView.id===project.id?focusView.f:"all";
   const topicFilter=focusView.id===project.id&&!!project.topicId&&focusView.t;
   const projecting=focusFilter!=="all"||topicFilter;
-  const changeFocus=(f:OutlineFilter,t:boolean)=>{ setFocusView({id:project.id,f,t}); setSelectedIds([]); setRowContextMenu(null); setRadialAnchor(null); };
+  const [latestProject,setLatestProject]=useState<string|null>(null);
+  const latest=latestProject===project.id;
+  const latestScroll=useRef<{id:string;main:HTMLElement;top:number}|null>(null);
+  const exitLatest=(restore=true)=>{
+    setLatestProject(null);
+    const saved=latestScroll.current;latestScroll.current=null;
+    if(restore&&saved?.id===project.id) requestAnimationFrame(()=>requestAnimationFrame(()=>{if(saved.main.isConnected)saved.main.scrollTop=saved.top;document.querySelector<HTMLButtonElement>('[data-latest-progress-toggle]')?.focus({preventScroll:true});}));
+  };
+  const enterLatest=()=>{
+    const main=listRef.current?.closest("main") as HTMLElement|null;
+    if(main)latestScroll.current={id:project.id,main,top:main.scrollTop};
+    setSelectedIds([]);setRowContextMenu(null);setRadialAnchor(null);setLatestProject(project.id);
+    requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('[data-latest-progress-exit]')?.focus({preventScroll:true}));
+  };
+  useEffect(()=>{if(!latest)return;const esc=(e:KeyboardEvent)=>{if(e.key==="Escape"&&!e.defaultPrevented&&!searchDrawerOpen&&!(e.target instanceof HTMLElement&&e.target.closest(".nb-canvas,[data-note-board-editor],textarea,[contenteditable=true]"))){e.preventDefault();exitLatest();}};window.addEventListener("keydown",esc);return ()=>window.removeEventListener("keydown",esc);},[latest,project.id,searchDrawerOpen]);
+  useEffect(()=>{setLatestProject(null);latestScroll.current=null;},[project.id]);
+  const changeFocus=(f:OutlineFilter,t:boolean)=>{ if(latest)exitLatest(false); setFocusView({id:project.id,f,t}); setSelectedIds([]); setRowContextMenu(null); setRadialAnchor(null); };
   useEffect(()=>{setFocusView({id:project.id,f:"all",t:false});},[project.id]);
   const [showMatrix, setShowMatrix] = useState(false);
   const [showTopicColors, setShowTopicColors] = useState(false);
@@ -258,6 +275,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   );
   const [editingBoardCardId, setEditingBoardCardId] = useState<string | null>(null);
   const selectStage = (next: ProjectStage) => {
+    if(latest)exitLatest(false);
     setActiveStage(next);
     writeStoredProjectStage(project.id, next);
   };
@@ -703,6 +721,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   useEffect(() => {if(searchDrawerOpen){setFocusMemoTarget(null);setActivePopoverMemoId(null);}},[searchDrawerOpen]);
   useEffect(() => {
     if (!searchJump) return;
+    setLatestProject(null);latestScroll.current=null;
     setFocusView({id:project.id,f:"all",t:false});
     const h=searchJump.hit;
     setFocusMemoTarget(null);
@@ -867,7 +886,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (projecting || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (projecting || latest || !(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       const isUndo = key === "z" && !e.shiftKey;
       const isRedo = (key === "z" && e.shiftKey) || key === "y";
@@ -892,7 +911,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       window.removeEventListener("input", onInput, true);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [onUpdateProject, outlineScope,projecting]);
+  }, [onUpdateProject, outlineScope,projecting,latest]);
 
   const mutateLines = (
     updater: (prev: NoteLine[]) => NoteLine[],
@@ -2765,7 +2784,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       {/* 2. Form A: 10-Level Tri-State Task Outline (Long-Term Tasks only; golden reading measure) */}
       {!isTopic && (activeStage === "tasks" || activeStage === "split") && (
       <div className="space-y-1 fn-reading-measure">
-        {projecting ? <>
+        {latest ? <>
+          <div className="fn-focus-bar sticky top-0 z-20" style={{backgroundColor:"var(--tf-canvas)"}}><b>大纲</b><FocusControls filter={focusFilter} topic={topicFilter} hasTopic={!!project.topicId} change={changeFocus}/><button type="button" data-latest-progress-exit="true" className="fn-latest-toggle" aria-pressed="true" onClick={()=>exitLatest()}>✓ 最新进度 · 返回原大纲</button></div>
+          <LatestProgress key={project.id} project={project} runs={latestRunByLineId} open={id=>{exitLatest(false);const ids=ancestorIds(projectRef.current.lines,id);setCollapsedParents(prev=>{const next={...prev};ids.forEach(x=>delete next[x]);collapsedRef.current=next;return next;});setFlashedRowId(id);requestAnimationFrame(()=>requestAnimationFrame(()=>document.querySelector<HTMLElement>('[data-outline-row-id="'+CSS.escape(id)+'"]')?.scrollIntoView({block:"center"})));window.setTimeout(()=>setFlashedRowId(cur=>cur===id?null:cur),1700);}}/>
+        </> : projecting ? <>
           <div className="fn-focus-bar"><b>大纲</b><FocusControls filter={focusFilter} topic={topicFilter} hasTopic={!!project.topicId} change={changeFocus}/></div>
           <FocusResults project={project} all={allProjects} byLine={taskRunsByLine} filter={focusFilter} topic={topicFilter} open={(p,l)=>{changeFocus("all",false);onBoardLine?.(p,l);}}/>
         </> : <>
@@ -2833,6 +2855,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   )}
                 </div>
                 <div className="relative flex items-center gap-1.5 shrink-0 flex-wrap">
+                  <button type="button" data-latest-progress-toggle="true" className="fn-latest-toggle" aria-pressed="false" title="原位收拢完成分支" onClick={enterLatest}>最新进度</button>
                   {(() => {
                     const collapsibleIds: string[] = [];
                     for (const l of project.lines) {
@@ -5227,7 +5250,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       })()}
 
       {/* 5. Quiet Project Lifecycle Footer (Archive / Delete) — only on tasks/split stages, never underneath a note editor */}
-      {!notesFocusMode && !editingBoardCardId && (activeStage === "tasks" || activeStage === "split") && (
+      {!latest && !notesFocusMode && !editingBoardCardId && (activeStage === "tasks" || activeStage === "split") && (
       <div className={`${!isTopic ? "fn-reading-measure " : ""}pt-2 border-t border-current/10 flex items-center justify-between text-[0.65625rem] font-ui opacity-65 select-none`}>
         <button
           type="button"

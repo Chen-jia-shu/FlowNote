@@ -8,6 +8,12 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.14.0": {
+    version:"2.14.0",date:"2026-12-30",headline:"工作区层级 · 最新进度 · 清爽设置",
+    major:["默认一体层级树明确课题、分组与长任务；宽屏可选双层导航，窄窗自动回到轻量布局。沿用手动栏宽、字体与主题。","长任务大纲新增最新进度，只收拢实际完成的分支，深处未完和待核验仍可见。退出恢复原折叠与阅读现场。"],
+    improvements:["顶栏分档高度、搜索位置、可关闭宽屏课题速览及键盘栏宽调节。","精简设置说明和长提示，保留必要标签、当前值与存储保护反馈。"],
+    fixes:[]
+  },
   "2.13.0": {
     version:"2.13.0",date:"2026-12-30",headline:"长任务筛选 · 日历足迹 · 阅读现场",
     major:["进入长任务的大纲，用状态筛选当前任务或同一课题的事项。进行中只看正在做的，待推进收集未开始和失败/阻塞；排队独立。"],

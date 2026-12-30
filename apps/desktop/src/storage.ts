@@ -138,6 +138,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   projectBarStyle: "pill",
   navLayoutMode: "auto",
   sidebarWidth: "normal",
+  sidebarHierarchy: "tree",
+  workspaceOverview: true,
   smoothCaret: true,
   notesSplitRatio: 0.5,
   geoRefreshMinutes: 3,
@@ -995,7 +997,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.13.0";
+  return "2.14.0";
 }
 
 function compareSemverStr(a: string, b: string): number {

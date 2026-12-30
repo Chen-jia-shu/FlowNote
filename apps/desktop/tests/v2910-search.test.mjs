@@ -69,7 +69,7 @@ test("compact formatting footer wraps intact controls without clipping upward co
 test("wide/standard/narrow top bar responds to enlarged UI baseline; scoped jumps stop on user navigation",()=>{
  const app=readFileSync(new URL("../src/App.tsx",import.meta.url),"utf8");
  const nav=readFileSync(new URL("../src/searchNavigation.ts",import.meta.url),"utf8");
- assert.match(app,/windowWidth \/ Math.max\(1, effectiveUiScale\) >= 720/);
+ assert.match(app,/windowWidth \/ Math.max\(1, effectiveUiScale\) >= 1040/);
  assert.match(nav,/if\(!visible\(current\)\)scroll\(current\)/);
  assert.match(nav,/addEventListener\("wheel",cancelSettle/);
  assert.match(nav,/addEventListener\("pointerdown",cancelSettle/);
