@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
+import {useBoardMotion,type MotionPoint} from "../boardMotion";
+import {pickRelation,type Rect,type Side,type Action,type RelationTarget} from "../boardRelationHit";
 import {
   archiveCard,
   addCard,
@@ -28,6 +30,9 @@ import {
 import { summaryText } from "../noteSummary";
 import { nowProjectStamp } from "../projectUtils";
 import { exportMarkdownFile } from "../exportNoteUtils";
+import { saveProject, readCommittedProject, isTauriRuntime } from "../storage";
+import { currentRoot, equals } from "../concurrentMerge";
+import { boardPatches, type BoardPatch, loadBoardView, saveBoardView } from "../boardInteraction";
 import { stripHtml, uid } from "../utils";
 import type { ProjectTask } from "../types";
 import type { SearchJump } from "../searchNavigation";
@@ -53,6 +58,7 @@ type Props = {
   focus: boolean;
   exitFocus: () => void;
   stageExpanded?: boolean;
+
   onEditingChange?: (cardId: string | null) => void;
   children: (
     id: string,
@@ -67,13 +73,26 @@ const H = 184;
 const tones = ["#bf6843", "#408778", "#bf8c36", "#6382ad", "#9971a1"];
 
 type Camera = Point & { k: number };
-type Drag = { pointer: number; id: string; start: Point; from: Point; scale: number; pos?: Point };
+type Drag = {pointer:number;id:string;start:Point;from:Point;scale:number;pos?:Point;
+ cameraStart:Camera; cameraNow:Camera; branch:Record<string,Point>|null};
 type MenuState = { cardId: string; x: number; y: number };
 type PendingAction = { mode: "archive" | "delete"; cardId: string };
 type UndoToast = { label: string; snapshot: BoardSnapshot; restoreSelectId?: string };
 
 const origin: Camera = { x: 0, y: 0, k: 1 };
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+function edgePath(a:Point,b:Point){
+ // Continuous anchors blend around card edges as a drag changes direction; avoid side-switch jumps.
+ const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
+ const ux=len>1e-5?dx/len:0,uy=len>1e-5?dy/len:1;
+ const radius=Math.min(W/2/Math.max(Math.abs(ux),1e-6),H/2/Math.max(Math.abs(uy),1e-6));
+ const sx=a.x+W/2+ux*radius,sy=a.y+H/2+uy*radius;
+ const tx=b.x+W/2-ux*radius,ty=b.y+H/2-uy*radius;
+ const gap=Math.max(0,len-2*radius),span=Math.min(105,Math.max(10,gap*.42));
+ // Tangents lean into the relative direction, while retaining an organic curve.
+ const ax=Math.abs(ux)*ux,ay=Math.abs(uy)*uy,an=Math.hypot(ax,ay)||1;
+ return "M"+sx+" "+sy+" C"+(sx+ax/an*span)+" "+(sy+ay/an*span)+" "+(tx-ax/an*span)+" "+(ty-ay/an*span)+" "+tx+" "+ty;
+}
 
 function center(list: Point[], w: number, h: number): Camera {
   if (!list.length) return origin;
@@ -105,26 +124,146 @@ export function NoteBoard({
   focus,
   exitFocus,
   stageExpanded = false,
+
   onEditingChange,
   children
 }: Props) {
+  const saved=useRef(loadBoardView(currentRoot()||"",p.id));
+  const [axis,setAxis]=useState<"vertical"|"horizontal">(saved.current.axis);
+  const [reduced,setReduced]=useState(()=>typeof matchMedia!=="undefined"&&matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const feel="spring" as const;
+  useEffect(()=>{if(typeof matchMedia==="undefined")return;const mq=matchMedia("(prefers-reduced-motion: reduce)");const change=()=>setReduced(mq.matches);mq.addEventListener("change",change);return()=>mq.removeEventListener("change",change);},[]);
+  const latestProject=useRef(p);latestProject.current=p;
+  const openedRef=useRef<string|null>(null);
+  const leaving=useRef(false);
   const map = cards(p);
   const all = Object.values(map);
   const live = all.filter((n) => !n.archived);
   const archived = all.filter((n) => n.archived);
 
   const [id, select] = useState("");
-  const [tree, setTree] = useState(false);
+  const [leaveError,setLeaveError]=useState(false);
+  const noteReturn=useRef<string|null>(null);
+  const focusReturn=useRef<string|null>(null);
+  const composing=useRef(false);
+  type Aim={id:string;side:Side;action:Action;childId:string;intersects:boolean;ready:boolean;anchor:Point;serial:number};
+  const [aim, setAim] = useState<Aim|null>(null);
+  const aimRef = useRef<Aim|null>(null);
+  const dwell = useRef<number|undefined>(undefined);
+  const serial=useRef(0);
+  const [raised,setRaised]=useState<string|null>(null);
+  const [relationResult,setRelationResult]=useState<{action:Action;text:string}|null>(null);
+  const resultTimer=useRef<number|undefined>(undefined);
+  useEffect(()=>()=>clearTimeout(resultTimer.current),[]);
+  function announceRelation(action:Action,text:string){
+    clearTimeout(resultTimer.current);setRelationResult({action,text});
+    resultTimer.current=window.setTimeout(()=>setRelationResult(null),2100);
+  }
+  const bypassRef=useRef(false);
+  const [bypass,setBypass]=useState(false);
+  function clearAim(){clearTimeout(dwell.current);if(aimRef.current){aimRef.current=null;setAim(null);}}
+  function currentReceiver(px:number,py:number,id:string){
+    const el=box.current,canvas=el?.getBoundingClientRect(),d=drag.current;
+    if(!el||!canvas||!d?.pos||d.branch||bypassRef.current||px<canvas.left||px>canvas.right||py<canvas.top||py>canvas.bottom||
+       document.elementFromPoint(px,py)?.closest(".nb-tools"))return;
+    // Use the card's real painted bounds, including grab-scale, not pointer hotspot.
+    const card=Array.from(el.querySelectorAll<HTMLElement>("[data-card]")).find(x=>x.dataset.card===id);
+    if(!card)return;
+    const r=card.getBoundingClientRect(),displayed=pos(map[id]),offsetX=d.cameraNow.x-camera.x,offsetY=d.cameraNow.y-camera.y;
+    const mover:Rect={x:r.left+(d.pos.x-displayed.x)*d.scale+offsetX,y:r.top+(d.pos.y-displayed.y)*d.scale+offsetY,w:r.width,h:r.height};
+    const hasAncestor=(key:string,ancestor:string)=>{
+      const seen=new Set<string>();
+      for(let k=map[key]?.parent;k&&map[k]&&!seen.has(k);k=map[k].parent){
+        if(k===ancestor)return true;seen.add(k);
+      }
+      return false;
+    };
+    const targets:RelationTarget[]=Array.from(el.querySelectorAll<HTMLElement>("[data-card]")).flatMap(node=>{
+      const key=node.dataset.card||"";
+      if(key===id||!map[key]||map[key].archived)return [];
+      const child=map[id]?.parent===key?id:map[key].parent===id?key:"";
+      let action:Action="attach",childId=id;
+      if(child){if(child===PRIMARY)return [];action="detach";childId=child;}
+      else {
+        // No implicit restructuring of indirect ancestry and no dragging the primary note under another.
+        if(id===PRIMARY||hasAncestor(id,key)||hasAncestor(key,id)||!validParent(map,id,key))return [];
+      }
+      const t=node.getBoundingClientRect();
+      return [{id:key,action,childId,rect:{x:t.left+offsetX,y:t.top+offsetY,w:t.width,h:t.height}}];
+    });
+    return pickRelation(mover,targets,aimRef.current||undefined);
+  }
+  function examineAim(px:number,py:number,id:string){
+    const target=currentReceiver(px,py,id);
+    if(!target){clearAim();return;}
+    const old=aimRef.current,stayed=old?.id===target.id&&old.action===target.action&&old.childId===target.childId&&Math.hypot(px-old.anchor.x,py-old.anchor.y)<=9;
+    if(stayed&&old){
+      if(old.side!==target.side||old.intersects!==target.intersects){
+        aimRef.current={...old,side:target.side,intersects:target.intersects};setAim(aimRef.current);
+      }
+      return;
+    }
+    clearTimeout(dwell.current);
+    const next:Aim={id:target.id,side:target.side,action:target.action,childId:target.childId,intersects:target.intersects,ready:false,anchor:{x:px,y:py},serial:++serial.current};
+    aimRef.current=next;setAim(next);
+    dwell.current=window.setTimeout(()=>{
+      if(drag.current?.id===id&&aimRef.current?.serial===next.serial&&!bypassRef.current){
+        aimRef.current={...aimRef.current,ready:true};setAim(aimRef.current);
+      }
+    },200);
+  }
+  useEffect(()=>()=>clearTimeout(dwell.current),[]);
   const [reading, setReading] = useState(false);
   const [bin, setBin] = useState(false);
   const [query, search] = useState("");
   const [picker, setPicker] = useState(false);
   const [filter, setFilter] = useState("");
-  const [fold, setFold] = useState<string[]>([]);
-  const [cam, setCam] = useState<Camera | null>(null);
+  const [fold, setFold] = useState<string[]>(saved.current.fold);
+  const [cam, setCam] = useState<Camera | null>(saved.current.cam);
+  const initialViewport=useRef(false),viewportSize=useRef({width:0,height:0});
+  const manualCamRef=useRef(cam);manualCamRef.current=cam;
   const [auto, setAuto] = useState<Camera>(origin);
-  const [undoMoves, setUndoMoves] = useState<Array<{ id: string; pos: Point }>>([]);
+  type Step={label:string,before:BoardPatch[],after:BoardPatch[],axisBefore?:"vertical"|"horizontal"};
+  const [steps,setSteps]=useState<Step[]>([]);
+  function pick(c:Card):BoardPatch{return {id:c.id,x:c.x,y:c.y,parent:c.parent};}
+  function commit(label:string,before:BoardPatch[],after:BoardPatch[],axisBefore?:"vertical"|"horizontal"){
+    if(p.boardRaw!==undefined)return;
+    const changed=boardPatches(p,p.id,before,after,nowProjectStamp());
+    if(changed===p&&!axisBefore)return;
+    update(prev=>boardPatches(prev,p.id,before,after,nowProjectStamp()));
+    setSteps(old=>[...old.slice(-29),{label,before,after,axisBefore}]);
+  }
+  function undoStep(){
+    const step=steps.at(-1);if(!step)return;
+    const exact=step.after.every(a=>{const c=map[a.id];return c&&!c.archived&&a.x===c.x&&a.y===c.y&&a.parent===c.parent});
+    if(!exact){showNotice("笔记已更改，未覆盖新操作");setSteps([]);return;}
+    update(prev=>boardPatches(prev,p.id,step.after,step.before,nowProjectStamp()));
+    if(step.axisBefore)setAxis(step.axisBefore);
+    setSteps(old=>old.slice(0,-1));setCam(null);
+  }
+  function arrange(dir:"vertical"|"horizontal"){
+    const before=visible.map(pick);
+    // Use idle space in the first column for disconnected single cards in horizontal layout.
+    // Do not attach them to any tree or consume an unnecessary leaf row.
+    const solo=dir==="horizontal"?visible.filter(n=>n.id!==PRIMARY&&!visible.some(c=>c.id===n.parent||c.parent===n.id)):[];
+    const core=visible.filter(n=>!solo.some(c=>c.id===n.id)),pts=layout(core),placed:Record<string,Point>={};
+    for(const n of core){const pt=pts[n.id];placed[n.id]=dir==="vertical"?pt:{x:Math.round(pt.y/240*384),y:Math.round(pt.x/322*224)};}
+    for(const n of solo){let y=0;while(Object.values(placed).some(pt=>Math.abs(pt.x)<W+24&&Math.abs(pt.y-y)<H+22))y+=224;placed[n.id]={x:0,y};}
+    const after=before.map(a=>({...a,...placed[a.id]}));
+    commit("树形整理",before,after,axis===dir?undefined:axis);setAxis(dir);setCam(null);
+  }
   const [moving, move] = useState<(Point & { id: string }) | null>(null);
+  const [held, setHeld]=useState<(Point & {id:string})|null>(null);
+  const [branch,setBranch]=useState<Record<string,Point>|null>(null);
+  const edgeRaf=useRef(0);
+  const [edgePan,setEdgePan]=useState(false);
+  const [wheelActive,setWheelActive]=useState(false);
+  const wheelCam=useRef<Camera|null>(null),wheelTimer=useRef<number|undefined>(undefined);
+  useEffect(()=>()=>{cancelAnimationFrame(edgeRaf.current);clearTimeout(wheelTimer.current);},[]);
+  const origins=useRef<Record<string,string>>({});
+  const [confirmed,setConfirmed]=useState<string|null>(null);
+  const confirmedTimer=useRef<number|undefined>(undefined);
+  useEffect(()=>()=>clearTimeout(confirmedTimer.current),[]);
 
   const [relation,setRelation] = useState<{project:string;id:string;old?:string} | null>(null);
   const [nextParent,setNextParent] = useState("");
@@ -144,6 +283,7 @@ export function NoteBoard({
   const [notice, setNotice] = useState<string | null>(null);
 
   const drag = useRef<Drag | null>(null);
+  const lastPointer=useRef<Point|null>(null);
   const box = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const undoTimerRef = useRef<number | null>(null);
@@ -183,9 +323,40 @@ export function NoteBoard({
     return true;
   });
 
-  const grid = tree || reading ? layout(visible) : {};
-  const pos = (n: Card): Point => (moving?.id === n.id ? moving : grid[n.id] || n);
-  const camera = cam || auto;
+  const grid = reading ? layout(visible) : {};
+  const wantedCam=cam||auto;
+  const targetPos=(n:Card):Point=>grid[n.id]||n;
+  function grabbedPos(n:Card):Point|undefined{
+    if(branch&&held&&branch[n.id]){
+      const base=branch[n.id],q=moving||held;
+      return {x:Math.round(base.x+q.x-held.x),y:Math.round(base.y+q.y-held.y)};
+    }
+    return moving?.id===n.id?moving:held?.id===n.id?held:undefined;
+  }
+  const points:Record<string,MotionPoint>={"@camera":wantedCam};
+  for(const n of visible){const pt=grabbedPos(n)||targetPos(n);points[n.id]={x:pt.x,y:pt.y};}
+  const instant=held?["@camera",...(branch?Object.keys(branch):held.id?[held.id]:[])]:wheelActive?["@camera"]:[];
+  const visual=useBoardMotion(points,instant,feel,reduced);
+  const camera=held||wheelActive?wantedCam:(visual["@camera"] as Camera||wantedCam);
+  const pos=(n:Card):Point=>grabbedPos(n)||visual[n.id]||targetPos(n);
+  // A reference line is purely visual. Coordinates stay at the pointer-derived position.
+  const guide=()=>{
+    if(!moving||aimRef.current||edgePan)return null;
+    const threshold=6/Math.max(.12,camera.k), origin=pos(map[moving.id]);
+    const others=visible.filter(n=>n.id!==moving.id&&!branch?.[n.id]);
+    let gx:{v:number;other:Point;d:number}|undefined,gy:{v:number;other:Point;d:number}|undefined;
+    for(const n of others){const other=pos(n);const dx=Math.abs(other.x-origin.x),dy=Math.abs(other.y-origin.y);
+      if(dx<=threshold&&(!gx||dx<gx.d))gx={v:other.x+W/2,other,d:dx};
+      if(dy<=threshold&&(!gy||dy<gy.d))gy={v:other.y+H/2,other,d:dy};
+    }
+    return {gx,gy,origin};
+  };
+  const guides=guide();
+
+  useLayoutEffect(()=>{
+    // When a previously animating candidate moves away from a stationary pointer, revoke the preview.
+    if(moving&&!branch&&lastPointer.current)examineAim(lastPointer.current.x,lastPointer.current.y,moving.id);
+  });
   const list = [p, ...projects.filter((a) => a.id !== p.id)];
   const label = p.kind === "topic" ? "课题笔记" : "任务笔记";
   const style = {
@@ -200,6 +371,9 @@ export function NoteBoard({
   }
 
   function open(key: string) {
+    if(box.current){setCam(camera);}
+    openedRef.current=key&&map[key]?JSON.stringify([map[key],bodyOf(p,map[key])]):null;
+    noteReturn.current=key;setLeaveError(false);
     select(key);
     setPicker(false);
     setPendingAction(null);
@@ -211,12 +385,69 @@ export function NoteBoard({
 
   function back() {
     exitFocus();
-    select("");
+    focusReturn.current=noteReturn.current;
+    select("");setLeaveError(false);
     setPicker(false);
     setPendingAction(null);
     setMenu(null);
     requestAnimationFrame(() => root.current?.scrollIntoView({ block: "nearest" }));
   }
+
+  async function requestBack(){
+    if(leaving.current)return;
+    const snapshot=latestProject.current,card=cards(snapshot)[id];
+    const changed=card&&JSON.stringify([card,bodyOf(snapshot,card)])!==openedRef.current;
+    if(!changed){back();return;}
+    leaving.current=true;
+    try{
+      // Explicit user exit awaits the same guarded persistence used by normal autosave.
+      // A simultaneous edit must remain open; never discard a draft or falsely confirm it.
+
+      await saveProject(snapshot);
+      if(isTauriRuntime()){
+        const actual=await readCommittedProject(snapshot.id,currentRoot()||"");
+        const actualCard=actual&&cards(actual)[id];
+        if(!actualCard||!card||!equals([actualCard,bodyOf(actual!,actualCard)],[card,bodyOf(snapshot,card)])){setLeaveError(true);return;}
+      }
+      const latest=latestProject.current, latestCard=cards(latest)[id];
+      if(!latestCard||!card||!equals([latestCard,bodyOf(latest,latestCard)],[card,bodyOf(snapshot,card)])){setLeaveError(true);return;}
+      back();
+    }catch{setLeaveError(true);}
+    finally{leaving.current=false;}
+  }
+  // Return focus to the exact card without scrolling or resetting the user's view.
+  useLayoutEffect(()=>{
+    if(editing||reading||!focusReturn.current)return;
+    const key=focusReturn.current;focusReturn.current=null;
+    const raf=requestAnimationFrame(()=>{
+      const card=Array.from(box.current?.querySelectorAll<HTMLElement>("[data-card]")||[]).find(el=>el.dataset.card===key);
+      if(card)card.focus({preventScroll:true});else box.current?.focus({preventScroll:true});
+    });
+    return()=>cancelAnimationFrame(raf);
+  },[editing,reading,id]);
+  useEffect(()=>{
+    const cstart=()=>{composing.current=true;},cend=()=>{composing.current=false;};
+    window.addEventListener("compositionstart",cstart,true);window.addEventListener("compositionend",cend,true);
+    return()=>{window.removeEventListener("compositionstart",cstart,true);window.removeEventListener("compositionend",cend,true);};
+  },[]);
+  useEffect(()=>{
+    function escapeNote(e:KeyboardEvent){
+      if(e.key!=="Escape"||e.defaultPrevented||e.isComposing||e.keyCode===229||composing.current||drag.current)return;
+      const active=document.activeElement;
+      if(active&&active!==document.body&&active!==document.documentElement&&!root.current?.contains(active))return;
+      // Dismiss the most local UI surface first. Never let one Escape close two layers.
+      if(relation){e.preventDefault();setRelation(null);return;}
+      if(menu){e.preventDefault();setMenu(null);return;}
+      if(renamingId){e.preventDefault();setRenamingId(null);return;}
+      if(pendingAction){e.preventDefault();setPendingAction(null);return;}
+      if(picker){e.preventDefault();setPicker(false);search("");return;}
+      if(bin){e.preventDefault();setBin(false);return;}
+      if(editing){e.preventDefault();e.stopPropagation();void requestBack();return;}
+      if(reading){e.preventDefault();setReading(false);focusReturn.current=noteReturn.current;return;}
+    }
+    window.addEventListener("keydown",escapeNote);
+    return()=>window.removeEventListener("keydown",escapeNote);
+  },[editing,reading,id,relation,menu,renamingId,pendingAction,picker,bin,p]);
 
   function performArchive(cardId: string, includeChildren = false) {
     const target = map[cardId];
@@ -351,7 +582,20 @@ export function NoteBoard({
     if (!el) return;
     const fit = () => {
       if (el.clientWidth < 10 || el.clientHeight < 10) return;
-      setAuto(center(visible.map(pos), el.clientWidth, el.clientHeight));
+      const width=el.clientWidth,height=el.clientHeight,prior=viewportSize.current;
+      viewportSize.current={width,height};
+      const restore=(c:Camera,oldW:number,oldH:number)=>{
+        if(oldW<=0||oldH<=0)return;
+        if(Math.abs(width-oldW)<2&&Math.abs(height-oldH)<2)return;
+        const k=clamp(c.k*Math.min(width/oldW,height/oldH),.12,2);
+        setCam({k,x:width/2-(oldW/2-c.x)*k/c.k,y:height/2-(oldH/2-c.y)*k/c.k});
+      };
+      if(!initialViewport.current){initialViewport.current=true;
+        const prev=saved.current;if(prev.cam)restore(prev.cam,prev.width,prev.height);
+      }else if(manualCamRef.current&&!drag.current){
+        restore(manualCamRef.current,prior.width,prior.height);
+      }
+      setAuto(center(visible.map(targetPos),width,height));
     };
     fit();
     const ro = new ResizeObserver(fit);
@@ -360,11 +604,19 @@ export function NoteBoard({
   }, [
     editing,
     reading,
-    tree,
     stageExpanded,
     visible.map((n) => [n.id, n.parent, n.x, n.y].join(",")).join("|")
   ]);
 
+  useEffect(()=>{
+    if(!initialViewport.current||held||editing)return;
+    const tid=window.setTimeout(()=>saveBoardView(currentRoot()||"",p.id,{axis,fold,cam,...viewportSize.current}),260);
+    return()=>window.clearTimeout(tid);
+  },[axis,fold,cam,held,editing,p.id]);
+  useEffect(()=>{
+    const flush=()=>{if(initialViewport.current&&!held&&!editing)saveBoardView(currentRoot()||"",p.id,{axis,fold,cam,...viewportSize.current});};
+    window.addEventListener("pagehide",flush);return()=>{window.removeEventListener("pagehide",flush);flush();};
+  },[axis,fold,cam,held,editing,p.id]);
   const lastSummary = useRef(0);
   useEffect(() => {
     if (showSummary > 0 && lastSummary.current !== showSummary) {
@@ -404,7 +656,6 @@ export function NoteBoard({
       ...(first ? {} : { body: "" })
     };
     update((prev) => (prev.id === p.id ? addCard(prev, n) : prev));
-    setTree(false);
     setReading(false);
     setFold([]);
     setFilter("");
@@ -420,37 +671,160 @@ export function NoteBoard({
     setCam({ x: x - ((x - camera.x) * k) / camera.k, y: y - ((y - camera.y) * k) / camera.k, k });
   }
 
+  function zoomUnderPointer(e:WheelEvent){
+    if(!e.ctrlKey&&!e.metaKey)return;
+    e.preventDefault();e.stopPropagation();if(drag.current||!box.current)return;
+    const r=box.current.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,c=wheelCam.current||camera;
+    const raw=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?80:1),k=clamp(c.k*Math.exp(-raw*.0022),.12,2);
+    wheelCam.current={x:x-(x-c.x)*k/c.k,y:y-(y-c.y)*k/c.k,k};
+    setCam(wheelCam.current);setWheelActive(true);clearTimeout(wheelTimer.current);
+    wheelTimer.current=window.setTimeout(()=>{wheelCam.current=null;setWheelActive(false);},120);
+  }
+  useEffect(()=>{
+    const el=box.current;if(!el)return;el.addEventListener("wheel",zoomUnderPointer,{passive:false});
+    return()=>el.removeEventListener("wheel",zoomUnderPointer);
+  },[camera.x,camera.y,camera.k,editing,reading]);
+  function cancelDrag(){
+    const d=drag.current;if(!d)return;
+    drag.current=null;lastPointer.current=null;clearAim();bypassRef.current=false;setBypass(false);move(null);setHeld(null);setBranch(null);setEdgePan(false);
+    cancelAnimationFrame(edgeRaf.current);edgeRaf.current=0;
+    if(box.current?.hasPointerCapture(d.pointer))box.current.releasePointerCapture(d.pointer);
+  }
+  useEffect(()=>{
+    function cancel(e:KeyboardEvent){
+      if(e.key==="Escape"&&drag.current&&!e.isComposing&&!composing.current){e.preventDefault();cancelDrag();}
+      if(e.key==="Alt"&&drag.current){e.preventDefault();bypassRef.current=true;setBypass(true);clearAim();}
+    }
+    const up=(e:KeyboardEvent)=>{if(e.key==="Alt"&&drag.current){e.preventDefault();bypassRef.current=false;setBypass(false);}};
+    const blur=()=>cancelDrag();
+    window.addEventListener("keydown",cancel);window.addEventListener("keyup",up);window.addEventListener("blur",blur);
+    return()=>{window.removeEventListener("keydown",cancel);window.removeEventListener("keyup",up);window.removeEventListener("blur",blur);};
+  },[]);
+  function pointerPosition(d:Drag,px:number,py:number):Point{
+    return {x:Math.round(d.from.x+(px-d.start.x-(d.cameraNow.x-d.cameraStart.x))/d.scale),
+      y:Math.round(d.from.y+(py-d.start.y-(d.cameraNow.y-d.cameraStart.y))/d.scale)};
+  }
+  function autoPan(){
+    edgeRaf.current=0;
+    const d=drag.current,pt=lastPointer.current,r=box.current?.getBoundingClientRect();
+    if(!d?.id||!d.pos||!pt||!r){setEdgePan(false);return;}
+    // Do not move a valid receiver away from a hovering pointer.
+    const speed=(v:number,min:number,max:number)=>v<min+42?Math.min(12,(min+42-v)*.24):v>max-42?-Math.min(12,(v-(max-42))*.24):0;
+    const vx=aimRef.current?0:speed(pt.x,r.left,r.right),vy=aimRef.current?0:speed(pt.y,r.top,r.bottom);
+    const active=Math.abs(vx)+Math.abs(vy)>.01;
+    setEdgePan(active);
+    if(active){
+      d.cameraNow={...d.cameraNow,x:d.cameraNow.x+vx,y:d.cameraNow.y+vy};setCam(d.cameraNow);
+      d.pos=pointerPosition(d,pt.x,pt.y);move({...d.pos,id:d.id});
+    }
+    edgeRaf.current=requestAnimationFrame(autoPan);
+  }
   function start(e: React.PointerEvent<HTMLDivElement>) {
     if (e.button !== 0 || drag.current || (e.target as Element).closest("button,input,select")) return;
-    setMenu(null);
-    const key = (e.target as Element).closest<HTMLElement>("[data-card]")?.dataset.card || "";
+    setMenu(null);setRelationResult(null);clearTimeout(resultTimer.current);
+    const targetCard=(e.target as Element).closest<HTMLElement>("[data-card]");
+    const key = targetCard?.dataset.card || "";
+    (targetCard||box.current)?.focus({preventScroll:true});
     const { x, y } = key ? pos(map[key]) : camera;
-    drag.current = { id: key, pointer: e.pointerId, from: { x, y }, start: { x: e.clientX, y: e.clientY }, scale: key ? camera.k : 1 };
+    let group:Record<string,Point>|null=null;
+    if(key&&e.shiftKey){
+      const descendants=descendantIds(map,key,false);
+      if(descendants.length)group=Object.fromEntries([key,...descendants].filter(k=>map[k]&&!map[k].archived)
+        .map(k=>[k,visible.some(n=>n.id===k)?pos(map[k]):{x:map[k].x,y:map[k].y}]));
+    }
+    setBranch(group);bypassRef.current=e.altKey;setBypass(e.altKey);
+    const cx={...camera};wheelCam.current=null;setWheelActive(false);clearTimeout(wheelTimer.current);
+    drag.current = {id:key,pointer:e.pointerId,from:{x,y},start:{x:e.clientX,y:e.clientY},scale:key?camera.k:1,cameraStart:cx,cameraNow:cx,branch:group};
+    // Freeze the camera at the actually displayed frame and capture the card's rendered position.
+    // The spring is never in the drag/pan coordinate path.
+    setCam(camera);setHeld({id:key,x,y});
+    if(key && box.current){
+      const r=box.current.getBoundingClientRect();
+      const gx=Math.max(0,Math.min(W,(e.clientX-r.left-camera.x)/camera.k-x));
+      const gy=Math.max(0,Math.min(H,(e.clientY-r.top-camera.y)/camera.k-y));
+      origins.current[key]=gx+"px "+gy+"px";
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
   }
 
   function motion(e: React.PointerEvent) {
     const d = drag.current;
     if (!d || e.pointerId !== d.pointer) return;
+    if(bypassRef.current!==e.altKey){bypassRef.current=e.altKey;setBypass(e.altKey);if(e.altKey)clearAim();}
     const dx = e.clientX - d.start.x;
     const dy = e.clientY - d.start.y;
     if (!d.pos && Math.hypot(dx, dy) < 5) return;
-    d.pos = { x: Math.round(d.from.x + dx / d.scale), y: Math.round(d.from.y + dy / d.scale) };
+    d.pos = d.id?pointerPosition(d,e.clientX,e.clientY):{ x: Math.round(d.from.x + dx), y: Math.round(d.from.y + dy) };
     if (!d.id) setCam({ ...d.pos, k: camera.k });
-    else if (!tree) move({ ...d.pos, id: d.id });
+    else { lastPointer.current={x:e.clientX,y:e.clientY};move({ ...d.pos, id: d.id });
+      if(!d.branch)examineAim(e.clientX,e.clientY,d.id);
+      if(!edgeRaf.current)edgeRaf.current=requestAnimationFrame(autoPan);
+    }
   }
 
   function end(e: React.PointerEvent) {
     const d = drag.current;
     if (!d || e.pointerId !== d.pointer) return;
-    drag.current = null;
-    move(null);
+    if(d.id&&d.pos&&e.type==="pointerup"){
+      d.pos=pointerPosition(d,e.clientX,e.clientY);
+      if(bypassRef.current||e.altKey)clearAim();
+      else if(!d.branch)examineAim(e.clientX,e.clientY,d.id);
+    }
+    const chosen=!d.branch&&!bypassRef.current&&!e.altKey&&aimRef.current?.ready ? aimRef.current : undefined;
+    const dock=chosen?.id;
+    clearAim();bypassRef.current=false;setBypass(false);lastPointer.current=null;drag.current=null; move(null);setHeld(null);setBranch(null);setEdgePan(false);
+    cancelAnimationFrame(edgeRaf.current);edgeRaf.current=0;
     if (!d.id || e.type !== "pointerup") return;
     if (!d.pos) open(d.id);
-    else if (!tree) {
-      setCam(camera);
-      setUndoMoves((old) => [...old.slice(-29), { id: d.id, pos: d.from }]);
-      change(d.id, d.pos);
+    else {
+      setCam(d.cameraNow);
+      if(d.branch){
+        const before=Object.keys(d.branch).map(k=>map[k]).filter(c=>c&&!c.archived).map(pick);
+        if(before.length!==Object.keys(d.branch).length)return;
+        const dx=d.pos.x-d.from.x,dy=d.pos.y-d.from.y;
+        commit("移动整支",before,before.map(c=>({...c,x:Math.round(d.branch![c.id].x+dx),y:Math.round(d.branch![c.id].y+dy)})));
+        return;
+      }
+      const src=map[d.id]; if(!src||src.archived)return;
+      const before=pick(src),after={...before,...d.pos};
+      setRaised(d.id);
+      if(chosen?.action==="detach"&&dock&&map[dock]&&!map[dock].archived){
+        const child=map[chosen.childId];
+        // Revalidate the exact direct pair before changing any relationship.
+        const verified=child&&child.id!==PRIMARY&&!child.archived&&
+           ((child.id===d.id&&child.parent===dock)||(child.id===dock&&child.parent===d.id));
+        if(verified){
+          if(child.id===d.id){
+            after.parent=undefined;
+            commit("解除关联",[before],[after]);
+          }else{
+            const childBefore=pick(child);
+            commit("解除关联",[before,childBefore],[after,{...childBefore,parent:undefined}]);
+          }
+          announceRelation("detach","已解除 · 「"+cardTitle(p,child)+"」成为独立笔记");
+          return;
+        }
+      }
+      if(chosen?.action==="attach"&&dock&&d.id!==PRIMARY&&map[dock]&&!map[dock].archived&&validParent(map,d.id,dock)){
+        after.parent=dock;
+        clearTimeout(confirmedTimer.current);setConfirmed(dock);
+        confirmedTimer.current=window.setTimeout(()=>setConfirmed(null),470);
+        // On an edge-only attach, make modest room for the connector. Actual overlap
+        // is intentional; retain the exact drop position rather than pushing a whole card away.
+        const target=map[dock],side=chosen.side,gap=22;
+        if(!chosen.intersects){
+          if(side==="right")after.x=Math.max(after.x,target.x+W+gap);
+          if(side==="left")after.x=Math.min(after.x,target.x-W-gap);
+          if(side==="bottom")after.y=Math.max(after.y,target.y+H+gap);
+          if(side==="top")after.y=Math.min(after.y,target.y-H-gap);
+        }
+        commit("建立关联",[before],[after]);
+        announceRelation("attach","已关联 · 「"+cardTitle(p,src)+"」成为「"+cardTitle(p,target)+"」的子笔记");
+        if(!chosen.intersects&&box.current){
+          const el=box.current,projected={x:d.cameraNow.x+after.x*d.scale,y:d.cameraNow.y+after.y*d.scale};
+          if(projected.x<4||projected.y<4||projected.x+W*camera.k>el.clientWidth-4||projected.y+H*camera.k>el.clientHeight-52)setCam(null);
+        }
+      }else commit("移动卡片",[before],[after]);
     }
   }
 
@@ -544,7 +918,12 @@ export function NoteBoard({
     const isSummary = card.id === SUMMARY;
 
     const items: ContextMenuItem[] = [
-      { id: "open", label: "打开编辑", onClick: () => open(card.id) }
+      { id: "open", label: "打开编辑", onClick: () => open(card.id) },
+      { id:"focus-branch",label:"聚焦此分支",disabled:!hasChildren,onClick:()=>{
+        const el=box.current;if(!el)return;
+        const ids=new Set([card.id,...descendantIds(map,card.id,false)]);
+        setCam(center(visible.filter(n=>ids.has(n.id)).map(pos),el.clientWidth,el.clientHeight));setMenu(null);
+      }}
     ];
     if (!isSummary) {
       items.push({ id: "rename", label: "重命名", hint: "F2", onClick: () => beginRename(card) });
@@ -644,7 +1023,7 @@ export function NoteBoard({
 
     return (
       <div
-        ref={root}
+        ref={root} data-note-board-editor={p.id}
         style={style}
         className={focus ? "h-full flex flex-col min-h-0" : ""}
         onKeyDown={(e) => {
@@ -661,7 +1040,7 @@ export function NoteBoard({
       >
         <div className="nb nb-edit" key={id}>
           <div className="nb-bar">
-            <button className="nb-action" onClick={back}>
+            <button className="nb-action" onClick={requestBack} title="保存后返回白板（Esc）">
               ← 返回白板
             </button>
             <input
@@ -770,6 +1149,9 @@ export function NoteBoard({
             </div>
           )}
         </div>
+        <div className="note-esc-hint" role={leaveError?"alert":undefined} data-save-blocked={leaveError||undefined}>
+          {leaveError?"保存尚未确认，已保留当前笔记与正文。恢复保存后再按 Esc。":"Esc 返回原白板 · 已编辑内容先保存，再退出"}
+        </div>
         <React.Fragment key={id + "-editor"}>
           {children(id, bodyOf(p, current), (body) => change(id, { body }, true), meta)}
         </React.Fragment>
@@ -806,6 +1188,9 @@ export function NoteBoard({
       ref={root}
       style={style}
       data-note-board={p.id}
+      data-feel={feel}
+      data-axis={axis}
+      data-reduced={reduced}
       data-stage-expanded={stageExpanded ? "true" : undefined}
     >
       <div className="nb-bar">
@@ -829,7 +1214,7 @@ export function NoteBoard({
         <button
           aria-pressed={reading}
           onClick={() => {
-            setReading(true);
+            setCam(camera);setReading(true);
             setFold([]);
           }}
         >
@@ -963,13 +1348,20 @@ export function NoteBoard({
         <div
           className="nb-canvas"
           ref={box}
+          tabIndex={-1}
+          onKeyDown={e=>{
+            if(e.defaultPrevented||e.nativeEvent.isComposing||!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey||
+              (e.target as HTMLElement).closest("input,textarea,[contenteditable=true]"))return;
+            if(e.key.toLowerCase()==="z"){e.preventDefault();e.stopPropagation();if(!drag.current)undoStep();}
+            if(e.key==="0"){e.preventDefault();e.stopPropagation();setCam(null);}
+          }}
           onPointerDown={start}
           onPointerMove={motion}
           onPointerUp={end}
           onPointerCancel={end}
           onLostPointerCapture={end}
           onDoubleClick={(e) => {
-            if (tree || (e.target as Element).closest("button,[data-card],input")) return;
+            if ((e.target as Element).closest("button,[data-card],input")) return;
             const r = e.currentTarget.getBoundingClientRect();
             create(undefined, {
               x: (e.clientX - r.left - camera.x) / camera.k - W / 2,
@@ -979,10 +1371,22 @@ export function NoteBoard({
           style={{ backgroundPosition: camera.x + "px " + camera.y + "px" }}
         >
           <span className="nb-tip">
-            {tree
-              ? "树形预览 · 返回后保留手摆位置"
-              : "拖动卡片摆放 · 双击空白处新建 · 点卡片编辑 · 右键卡片更多操作"}
+            {moving ? branch?"整支移动 · "+Object.keys(branch).length+" 篇笔记"+(edgePan?" · 画布自动延展":" · 只改位置"):
+              bypass?"仅移动位置 · Alt 已禁用挂接":
+              aim&&map[aim.id]?(aim.action==="detach"?(aim.ready?"松开解除":"重合 · 稍停确认解除")+"「"+cardTitle(p,map[aim.childId])+"」的上级":
+                aim.ready?"松开，挂到「"+cardTitle(p,map[aim.id])+"」":"接近「"+cardTitle(p,map[aim.id])+"」· 稍停确认"):
+              edgePan?"向边缘拖动 · 画布自动延展":
+              guides?.gx||guides?.gy?"对齐参考 · 不强制吸附":"触边或重合可关联，重合已有直属关系可解除":
+              "触边／重合关联 · 直属父子重合解除 · Alt仅摆放 · Shift拖整支"}
           </span>
+          {aim&&!branch&&!bypass&&map[aim.id]&&<div className="contact-chip" role="status" data-ready={aim.ready} data-action={aim.action}>
+             <span className="contact-indicator"/>{aim.action==="detach"?
+               (aim.ready?"松开，":"轻停一下，准备") +"将「"+cardTitle(p,map[aim.childId])+"」设为独立笔记":
+               (aim.ready?"松开即成为":"轻停一下，成为")+"「"+cardTitle(p,map[aim.id])+"」的子笔记"}
+          </div>}
+          {!moving&&relationResult&&<div className="contact-chip" role="status" data-ready={true} data-action={relationResult.action}>
+            <span className="contact-indicator"/>{relationResult.text}
+          </div>}
           {!live.length && (
             <button className="nb-blank" onClick={() => create()}>
               ＋　写第一篇笔记
@@ -998,22 +1402,34 @@ export function NoteBoard({
                 if (!parent || parent.archived) return null;
                 const a = pos(parent);
                 const b = pos(n);
-                const x = a.x + W / 2;
-                const y = a.y + H;
-                const z = b.x + W / 2;
-                const m = (y + b.y) / 2;
+                const path=edgePath(a,b);
                 return (
                   <path
                     key={n.id}
-                    d={`M${x},${y} C${x},${m} ${z},${m} ${z},${b.y}`}
+                    d={path}
                     fill="none"
-                    stroke={accent}
+                    stroke={aim?.action==="detach"&&aim.childId===n.id?"#b64b44":accent}
                     strokeWidth={2}
-                    opacity={0.56}
+                    strokeDasharray={aim?.action==="detach"&&aim.childId===n.id?"6 5":undefined}
+                    opacity={aim?.ready&&aim.action==="attach"&&moving?.id===n.id?0.16:0.56}
                   />
                 );
               })}
+              {guides?.gx&&<line className="proto-guide" x1={guides.gx.v} x2={guides.gx.v} y1={Math.min(guides.origin.y,guides.gx.other.y)-20} y2={Math.max(guides.origin.y,guides.gx.other.y)+H+20}/>}
+              {guides?.gy&&<line className="proto-guide" y1={guides.gy.v} y2={guides.gy.v} x1={Math.min(guides.origin.x,guides.gy.other.x)-20} x2={Math.max(guides.origin.x,guides.gy.other.x)+W+20}/>}
+              {aim?.ready && aim.action==="attach" && moving && map[aim.id] && <path className="proto-preview-line"
+                d={edgePath(pos(map[aim.id]),moving)} fill="none" stroke="#327765" strokeWidth={2.6}
+                strokeDasharray="7 5" strokeLinecap="round"/>}
             </svg>
+            {moving&&!branch&&!bypass&&aim&&map[aim.id]&&(()=>{
+              const pt=pos(map[aim.id]),side=aim.side;
+              const style=aim.intersects?{left:pt.x-3,top:pt.y-3,width:W+6,height:H+6}:
+                side==="top"||side==="bottom"?{left:pt.x+W*.14,top:pt.y+(side==="top"?-3:H-2),width:W*.72,height:5}:
+                {left:pt.x+(side==="left"?-3:W-2),top:pt.y+H*.14,width:5,height:H*.72};
+              return <div className={aim.intersects?"proto-contact-area":"proto-contact-edge"} aria-hidden="true"
+                data-contact={aim.id} data-side={side} data-ready={aim.ready} data-action={aim.action} data-child={aim.childId}
+                style={style}/>;
+            })()}
             {visible.map((n) => {
               const a = pos(n);
               const kids = live.filter((t) => t.parent === n.id);
@@ -1022,6 +1438,14 @@ export function NoteBoard({
               const tone = tones[stableCardToneIndex(n.id, tones.length)];
               return (
                 <article
+                  data-moving={(moving?.id===n.id||!!moving&&!!branch?.[n.id]) || undefined}
+                  data-branch={!!branch?.[n.id] || undefined}
+                  data-held={held?.id===n.id || undefined}
+                  data-confirmed={confirmed===n.id || undefined}
+                  data-contact-candidate={aim?.action==="attach"&&aim.id===n.id || undefined}
+                  data-new-parent={aim?.action==="attach"&&aim.ready && aim.id===n.id || undefined}
+                  data-detach={aim?.action==="detach"&&(aim.id===n.id||moving?.id===n.id)?"true":undefined}
+                  data-detach-ready={aim?.action==="detach"&&aim.ready&&(aim.id===n.id||moving?.id===n.id)?"true":undefined}
                   className="nb-card"
                   key={n.id}
                   data-card={n.id}
@@ -1051,7 +1475,8 @@ export function NoteBoard({
                       width: W,
                       height: H,
                       "--tone": tone,
-                      zIndex: moving?.id === n.id ? 2 : 1
+                      transformOrigin:origins.current[n.id]||"center",
+                      zIndex: held?.id === n.id ? 6 : branch?.[n.id] ? 4 : moving?.id === n.id ? 4 : raised===n.id ? 2 : 1
                     } as React.CSSProperties
                   }
                 >
@@ -1134,24 +1559,11 @@ export function NoteBoard({
               <button aria-label="放大" onClick={() => zoom(1.25)}>
                 ＋
               </button>
-              <button
-                onClick={() => {
-                  setCam(null);
-                  setTree(!tree);
-                }}
-              >
-                {tree ? "返回手摆" : "按树查看"}
-              </button>
-              <button
-                disabled={tree || !undoMoves.length}
-                onClick={() => {
-                  const last = undoMoves.at(-1)!;
-                  change(last.id, last.pos);
-                  setUndoMoves(undoMoves.slice(0, -1));
-                  setCam(null);
-                }}
-              >
-                撤销移动
+              <span className="layout-label">布局</span>
+              <button className="axis-btn" onClick={()=>arrange("vertical")} title="自上而下整理，之后可以自由拖动">↓ 纵向</button>
+              <button className="axis-btn" onClick={()=>arrange("horizontal")} title="自左向右整理，之后可以自由拖动">→ 横向</button>
+              <button disabled={!steps.length} onClick={undoStep} title="撤销最后一次位置或层级调整">
+                {steps.length ? "撤销"+steps.at(-1)!.label : "撤销"}
               </button>
             </div>
           )}

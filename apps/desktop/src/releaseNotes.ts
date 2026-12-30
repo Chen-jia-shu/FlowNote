@@ -8,6 +8,14 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.12.0": {
+    version:"2.12.0",date:"2026-12-30",headline:"白板全面升级 · 搜索回返 · 批量搬运",
+    major:["纵向/横向一键整理后仍可自由拖动；默认弹润抓取与落位，Shift 整支移动，Ctrl+滚轮相机缩放，轻对齐与边缘延展。",
+      "触边或实际重合，稳定停留约200毫秒并松开才建立父子关系；直属父子重合时红色提示解除。Alt仅摆放，Esc取消拖动或保存后退回白板。"],
+    improvements:["白板记住相机和折叠位置，右键聚焦分支，撤销位置和关系变化；尊重系统减少动效。",
+      "搜索点开后保留关键词、结果滚动和选中项，支持返回结果及上一条/下一条。"],
+    fixes:["旧周批量搬运按稳定事项ID，保留目标出处及旧日迁移历史，不标为完成；验证目标落盘后处理来源，重试不重复。"]
+  },
   "2.11.5": {
     version:"2.11.5", date:"2026-12-29", headline:"任务勾选与作业结果分开 · 跨项目按发生时归档",
     major:[], improvements:[],

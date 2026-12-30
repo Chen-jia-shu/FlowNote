@@ -12,7 +12,7 @@ export function wheelReadingStep(value:number,delta:number):number {
   return delta===0?clampReadingScale(value):clampReadingScale(value+(delta<0?READING_ZOOM_STEP:-READING_ZOOM_STEP));
 }
 export function readingRegionFrom(target:EventTarget|null):ReadingRegion|null {
-  if(!(target instanceof Element))return null;
+  if(!(target instanceof Element)||target.closest(".nb-canvas"))return null;
   const region=target.closest<HTMLElement>("[data-reading-region]")?.dataset.readingRegion;
   return READING_REGIONS.includes(region as ReadingRegion)?region as ReadingRegion:null;
 }
@@ -60,7 +60,7 @@ export function installReadingZoom(){
   const down=(e:KeyboardEvent)=>{
     if(e.key==="Control")ctrlDown=true;
     if(e.ctrlKey&&(e.key==="0"||e.code==="Numpad0")){
-      e.preventDefault();const r=pointerKnown?pointerRegion:readingRegionFrom(e.target);
+      const r=pointerKnown?pointerRegion:readingRegionFrom(e.target);if(!r)return;e.preventDefault();
       if(r){update(r,100);flush();}
     }
   };

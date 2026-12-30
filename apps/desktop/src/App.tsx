@@ -1,3 +1,4 @@
+import { planCarryOver } from "./bulkCarry";
 import { readCommittedProject, adoptDayBaseline, captureDayBaseline, type PersistenceConflictDetail } from "./storage";
 import { executeCrossDateMove, prepareCrossDateTarget, matchesCrossDateOperation, type CrossDateOperation } from "./crossDateMove";
 import { ancestorIds, buildSearchHits, validateSearchHit, searchLocationParts, previewSearchText, revealSearchElement, type SearchHit, type SearchJump, type NoteSearchJump } from "./searchNavigation";
@@ -7,7 +8,7 @@ import { outlineJobId, TASK_STATUS_SPECS } from "./taskStatusUtils";
 import { useDayStatusWheel } from "./components/useDayStatusWheel";
 import { RadialStatusPicker } from "./components/RadialStatusPicker";
 import { isFormatCapsuleEditableTarget, resolveEffectiveNavChrome } from "./layoutHarmonyUtils";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   MAX_INDENT,
   type AppSettings,
@@ -458,6 +459,12 @@ export default function App() {
   const [geoOpenTick, setGeoOpenTick] = useState(0);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [selectedSearchKey,setSelectedSearchKey]=useState("");
+  const searchResultsRef=useRef<HTMLDivElement>(null);
+  const searchScrollRef=useRef(0);
+  const focusSearchReturn=useRef(false);
+  const carryBusy=useRef(false);
+  const [carryBusyUi,setCarryBusyUi]=useState(false);
   const [searchJump, setSearchJump] = useState<SearchJump | null>(null);
   const searchSeq = useRef(0);
   const [searchNotice, setSearchNotice] = useState<string | null>(null);
@@ -1127,16 +1134,13 @@ export default function App() {
         e.preventDefault();
         handleToggleMaximize();
       }
-      if (e.key === "Escape") {
-        setPopover(null);
-        setShowQuickColorBar(false);
-        setShowSearch(false);
-        setShowExport(false);
+      if (e.key === "Escape"&&!e.defaultPrevented&&!e.isComposing&&(popover||showQuickColorBar||showSearch||showExport)) {
+        e.preventDefault();setPopover(null);setShowQuickColorBar(false);setShowSearch(false);setShowExport(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleToggleMaximize]);
+  }, [handleToggleMaximize,popover,showQuickColorBar,showSearch,showExport]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     if (!settingsReadyRef.current) {
@@ -1546,8 +1550,8 @@ export default function App() {
       pendingProjSavesRef.current.delete(proj.id);
       projSelfSavedAtRef.current[latest.id] = Date.now();
       projLastSelfContentRef.current[latest.id] = projectToMarkdown(latest).trim();
-      await saveProject(latest);
-      setStatusText("已保存");
+      try{await saveProject(latest);setStatusText("已保存");}
+      catch{setStatusText("保存冲突，未覆盖原记录");}
     }, 240);
   }, []);
 
@@ -3223,64 +3227,46 @@ export default function App() {
     handleIndentChange(ymd, target.id, delta);
   };
 
-  const carryOverDaysToToday = (days: string[]) => {
-    const now = new Date();
-    const toMove: NoteLine[] = [];
-    const existingTodayTexts = new Set(
-      (notes[todayYMD] || []).map((l) => stripOriginTag(stripHtml(l.html)))
-    );
-
-    days.forEach((d) => {
-      if (d >= todayYMD) return;
-      const list = notes[d] || [];
-      let changed = false;
-      const dayMoved: NoteLine[] = [];
-      const originVal = formatOriginValue(d, now);
-      const nextDayList = list.map((l) => {
-        if (l.type === "todo" && !l.done && stripHtml(l.html)) {
-          const txt = stripOriginTag(stripHtml(l.html));
-          if (!existingTodayTexts.has(txt)) {
-            const carried: NoteLine = {
-              id: uid(),
-              type: "todo",
-              done: false,
-              html: l.html,
-              indent: 0,
-              migratedFrom: l.migratedFrom || `daily:${d}`,
-              origin: l.origin || originVal,
-              syncVersion: 1
-            };
-            toMove.push(carried);
-            dayMoved.push(carried);
-            existingTodayTexts.add(txt);
-          }
-          changed = true;
-          return { ...l, done: true };
-        }
-        return l;
+  const carryOverDaysToToday = async (days: string[]) => {
+    if(carryBusy.current)return;
+    const plan=planCarryOver(notesRef.current,days,todayYMD);
+    if(!plan){setStatusText("存在不同记录使用相同身份，请核对；未搬运任何原记录");return;}
+    if(!plan.moved.length){setStatusText("没有待搬运事项");return;}
+    carryBusy.current=true;setCarryBusyUi(true);
+    const operation:CrossDateOperation={scope:"cross-date-target",mode:"move",targetDate:todayYMD,sourceDates:plan.sources.map(x=>x.date),itemIds:plan.moved.map(l=>l.id)};
+    const targetBase=cancelPendingDaySave(todayYMD);
+    const targetNote=dailyNotesRef.current[todayYMD];
+    const originals=new Map(plan.sources.map(x=>[x.date,serializeDayForSync(x.before,dailyNotesRef.current[x.date])]));
+    const failed:string[]=[];
+    try{
+      setStatusText("先保存并核验今日目标…");
+      await saveDayNote(todayYMD,plan.nextTarget,targetNote,targetBase,{operation,requiredMoved:plan.moved});
+      // Preserve any distinct current edits made during IO; never replace an entire day with stale UI.
+      setNotes(prev=>{
+        const present=prev[todayYMD]||[];
+        const ids=new Set(present.map(l=>l.id));
+        return {...prev,[todayYMD]:[...present,...plan.moved.filter(l=>!ids.has(l.id))]};
       });
-      if (changed) {
-        mutateDay(d, () => nextDayList);
-        if (dayMoved.length > 0) {
-          emitMigrationAudit({
-            action: "carry_over",
-            sourceKind: "daily",
-            sourceId: d,
-            targetKind: "daily",
-            targetId: todayYMD,
-            lines: dayMoved
-          });
-        }
+      for(const s of plan.sources){
+        try{
+          if(serializeDayForSync(notesRef.current[s.date]||[],dailyNotesRef.current[s.date])!==originals.get(s.date))throw Error("原日期在搬运期间已改变");
+          const sourceBase=cancelPendingDaySave(s.date);
+          const sourceOperation:CrossDateOperation={...operation,scope:"cross-date-source",sourceDates:[s.date],itemIds:s.moved.map(l=>l.id)};
+          await saveDayNote(s.date,s.after,dailyNotesRef.current[s.date],sourceBase,{operation:sourceOperation,requiredMoved:s.refs});
+          const refByOriginal=new Map(s.original.map((l,i)=>[l.id,s.refs[i]]));
+          // Apply the completed source replacement without touching unrelated rows added meanwhile.
+          setNotes(prev=>({...prev,[s.date]:normalizeLineIndents((prev[s.date]||[]).map(l=>refByOriginal.get(l.id)||l))}));
+          emitMigrationAudit({action:"carry_over",sourceKind:"daily",sourceId:s.date,targetKind:"daily",targetId:todayYMD,lines:s.original});
+        }catch{failed.push(s.date);}
       }
-    });
-
-    if (toMove.length > 0) {
-      setCollapsedWeekBlocks((prev) => (prev[0] ? { ...prev, 0: false } : prev));
-      mutateDay(todayYMD, (prev) => [...prev, ...toMove]);
-      setFlashedDay(todayYMD);
-      scrollDayFlushTop(todayYMD, true);
-      window.setTimeout(() => setFlashedDay(null), 1400);
-    }
+      if(failed.length){setStatusText("今日目标已保存，部分旧日迁移登记未确认；排除冲突后再次搬运，不会重复");return;}
+      setPersistenceNotice(n=>n&&matchesCrossDateOperation(n.operation,operation)?null:n);
+      setCollapsedWeekBlocks(prev=>prev[0]?{...prev,0:false}:prev);
+      setFlashedDay(todayYMD);scrollDayFlushTop(todayYMD,true);setStatusText("已迁移 "+plan.moved.length+" 项（不是已完成） ✓");
+      window.setTimeout(()=>setFlashedDay(null),1400);
+    }catch{
+      setStatusText("今日目标保存未确认，旧日原记录保留");
+    }finally{carryBusy.current=false;setCarryBusyUi(false);}
   };
 
   const carryOverArchiveTodos = (archiveKey: string) => {
@@ -3291,10 +3277,9 @@ export default function App() {
 
   const searchHits = useMemo(() => buildSearchHits(projects, notes, dailyNotes, searchQuery), [projects, notes, dailyNotes, searchQuery]);
   const openSearchHit = (hit: SearchHit) => {
-    setShowSearch(false);
-    setSearchQuery("");
-    setSearchNotice(null);
     if (!validateSearchHit(hit, projects, notes, dailyNotes)) { onSearchMiss(); return; }
+    if(searchResultsRef.current)searchScrollRef.current=searchResultsRef.current.scrollTop;
+    setSelectedSearchKey(hit.key);setShowSearch(false);setSearchNotice(null);
     setWeeklyFocusMemo(null);
     setProjectJumpSignal(null);
     const seq = ++searchSeq.current;
@@ -3319,6 +3304,17 @@ export default function App() {
     const parentKeys=ancestorIds(notes[ymd]||[],hit.lineId||"").map(id=>ymd+":"+id);
     setCollapsedParents(prev=>{const next={...prev};parentKeys.forEach(key=>delete next[key]);return next;});
   };
+  const returnSearchResults=()=>{focusSearchReturn.current=true;setShowSearch(true);};
+  useLayoutEffect(()=>{
+    if(!showSearch||!searchResultsRef.current)return;
+    const list=searchResultsRef.current;list.scrollTop=searchScrollRef.current;
+    if(focusSearchReturn.current){
+      focusSearchReturn.current=false;
+      const hit=Array.from(list.querySelectorAll<HTMLButtonElement>("[data-search-key]")).find(el=>el.dataset.searchKey===selectedSearchKey);
+      hit?.focus({preventScroll:true});
+    }
+  },[showSearch,selectedSearchKey]);
+  const selectedSearchIndex=searchHits.findIndex(h=>h.key===selectedSearchKey);
   useEffect(() => {
     const j=searchJump;
     if (!j) return;
@@ -6156,7 +6152,7 @@ export default function App() {
               ref={searchInputRef}
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {setSearchQuery(e.target.value);setSelectedSearchKey("");searchScrollRef.current=0;if(searchResultsRef.current)searchResultsRef.current.scrollTop=0;}}
               placeholder="搜索时间流、每日笔记、长任务与归档内容…"
               className="flex-1 min-w-0 bg-transparent text-xs outline-none fn-search-input"
             />
@@ -6165,7 +6161,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setShowSearch(false);
-                setSearchQuery("");
+                setSearchQuery("");setSelectedSearchKey("");searchScrollRef.current=0;
               }}
               className="icon-btn w-5 h-5 opacity-70"
             >
@@ -6173,7 +6169,7 @@ export default function App() {
             </button>
           </div>
           {searchQuery && (
-            <div className="mt-2 pt-2 border-t border-current/10 max-h-36 overflow-y-auto fine-scroll space-y-1">
+            <div ref={searchResultsRef} data-search-list="true" className="mt-2 pt-2 border-t border-current/10 max-h-36 overflow-y-auto fine-scroll space-y-1">
               {searchHits.length === 0 ? (
                 <div className="text-xs opacity-55 py-1">未找到匹配内容</div>
               ) : (
@@ -6181,6 +6177,8 @@ export default function App() {
                   <button
                     key={h.key}
                     data-search-result={h.kind}
+                    data-search-key={h.key}
+                    aria-current={selectedSearchKey===h.key||undefined}
                     type="button"
                     onClick={() => openSearchHit(h)}
                     className="fn-search-result w-full text-left px-2 py-1 rounded-md icon-btn text-xs min-w-0"
@@ -6203,6 +6201,13 @@ export default function App() {
         </div>
       )}
 
+      {!showSearch&&searchQuery&&selectedSearchKey&&<div className="fn-search-return flex items-center flex-wrap gap-1 px-3 py-1 text-xs" data-search-return="true">
+        <button className="icon-btn px-2 py-1" type="button" onClick={returnSearchResults}>← 返回搜索结果 · {searchHits.length} 条</button>
+        <span className="truncate flex-1 opacity-65">{searchQuery}</span>
+        <button className="icon-btn px-1" type="button" disabled={selectedSearchIndex<=0} onClick={()=>openSearchHit(searchHits[selectedSearchIndex-1])}>‹ 上一条</button>
+        <button className="icon-btn px-1" type="button" disabled={selectedSearchIndex<0||selectedSearchIndex>=searchHits.length-1} onClick={()=>openSearchHit(searchHits[selectedSearchIndex+1])}>下一条 ›</button>
+        <button className="icon-btn px-1" type="button" title="结束本次搜索" onClick={()=>{setSelectedSearchKey("");setSearchQuery("");searchScrollRef.current=0;}}>×</button>
+      </div>}
       {searchNotice && <div role="status" className="relative z-10 shrink-0 px-3 py-1.5 text-xs fn-search-notice" style={{backgroundColor:bgIsLight?"#fff1cf":"#493913"}}>{searchNotice}</div>}
       {/* Floating Popovers */}
       {popover === "calendar" && (
@@ -7252,6 +7257,7 @@ export default function App() {
       {/* 2. Main Editing Stream: Daily Notes | Timeline Overview | Long-Term Task | Weekly Time Flow */}
       <main
         ref={mainScrollRef}
+        inert={carryBusyUi||undefined} aria-busy={carryBusyUi||undefined}
         data-reading-region={activePageTab==="weekly" || projects[activePageTab] ? "outline" : undefined}
         onPointerDown={handleWeeklyMainPointerDown}
         onClick={() => setPopover(null)}

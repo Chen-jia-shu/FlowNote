@@ -302,13 +302,15 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
       pendingProjectsRef.current.delete(next.id);
       selfSavedAtRef.current[latest.id] = Date.now();
       lastSelfContentRef.current[latest.id] = projectToMarkdown(latest).trim();
-      await saveProject(latest);
-      if (footprintsDirtyRef.current) {
-        footprintsDirtyRef.current = false;
-        selfFootprintAtRef.current = Date.now();
-        await saveFootprints(footprintsRef.current);
-      }
-      setStatusText("已同步落盘");
+      try{
+        await saveProject(latest);
+        if (footprintsDirtyRef.current) {
+          footprintsDirtyRef.current = false;
+          selfFootprintAtRef.current = Date.now();
+          await saveFootprints(footprintsRef.current);
+        }
+        setStatusText("已同步落盘");
+      }catch{setStatusText("保存冲突，未覆盖原记录");}
     }, 240);
     saveTimersRef.current.set(next.id, timer);
   }, []);

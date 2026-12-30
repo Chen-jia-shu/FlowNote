@@ -864,6 +864,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       if (!isUndo && !isRedo) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (target?.closest(".nb-canvas,[data-note-board-editor]")) return;
       if (target?.closest(".line-editor") && lastTypingAtRef.current > lastStructuralAtRef.current) {
         return;
       }

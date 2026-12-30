@@ -253,8 +253,8 @@ export async function saveDayNote(
       else delete dMap[date];
       localStorage.setItem(WEB_DAILY_NOTES_KEY, JSON.stringify(dMap));
     }
-  } catch {
-    // ignore
+  } catch (error) {
+    if(transaction)throw error;
   }
 }
 
@@ -682,8 +682,8 @@ export async function saveProject(project: ProjectTask): Promise<void> {
     const map: Record<string, ProjectTask> = raw ? JSON.parse(raw) : {};
     map[project.id] = project;
     localStorage.setItem(WEB_PROJECTS_KEY, JSON.stringify(map));
-  } catch {
-    // ignore
+  } catch (error) {
+    throw error;
   }
 }
 
@@ -989,7 +989,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.11.5";
+  return "2.12.0";
 }
 
 function compareSemverStr(a: string, b: string): number {
