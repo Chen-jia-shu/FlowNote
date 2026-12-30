@@ -8,6 +8,12 @@ export interface StructuredReleaseNotes {
 }
 
 export const RELEASE_NOTES_BY_VERSION: Record<string, StructuredReleaseNotes> = {
+  "2.13.0": {
+    version:"2.13.0",date:"2026-12-30",headline:"长任务筛选 · 日历足迹 · 阅读现场",
+    major:["进入长任务的大纲，用状态筛选当前任务或同一课题的事项。进行中只看正在做的，待推进收集未开始和失败/阻塞；排队独立。"],
+    improvements:["日历保留一颗点，同时涵盖便签、每日笔记与实际课题足迹；悬停可看来源。","普通切换任务、日期、笔记后恢复阅读段落与滚动；搜索定位优先，不转移键盘焦点。"],
+    fixes:[]
+  },
   "2.12.0": {
     version:"2.12.0",date:"2026-12-30",headline:"白板全面升级 · 搜索回返 · 批量搬运",
     major:["纵向/横向一键整理后仍可自由拖动；默认弹润抓取与落位，Shift 整支移动，Ctrl+滚轮相机缩放，轻对齐与边缘延展。",

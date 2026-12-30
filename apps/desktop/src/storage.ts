@@ -995,7 +995,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.12.0";
+  return "2.13.0";
 }
 
 function compareSemverStr(a: string, b: string): number {

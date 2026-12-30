@@ -1,3 +1,4 @@
+import {usePageScene} from "./useReadingScene";
 import { planCarryOver } from "./bulkCarry";
 import { readCommittedProject, adoptCommittedProject, adoptDayBaseline, captureDayBaseline, type PersistenceConflictDetail } from "./storage";
 import { executeCrossDateMove, prepareCrossDateTarget, matchesCrossDateOperation, type CrossDateOperation } from "./crossDateMove";
@@ -1221,12 +1222,16 @@ export default function App() {
     }
   }, [headerTier, popover]);
 
-  // Reset main scroll position and dismiss any active floating format capsule on tab switch
+  useEffect(()=>{if(projectJumpSignal && projectJumpSignal.projectId!==activePageTab)setProjectJumpSignal(null);},[activePageTab,projectJumpSignal]);
+  // Weekly owns its date navigation. Other pages restore only ordinary reading scroll.
+  const pageSceneId=activePageTab==="weekly"?"":"page:"+JSON.stringify([activePageTab,activePageTab==="daily-notes"?selectedDailyNoteYmd:""]);
+  usePageScene(mainScrollRef,flowNoteDir,pageSceneId,Boolean(searchJump || projectJumpSignal?.projectId === activePageTab));
+  // Dismiss any active floating format capsule on tab switch
   useEffect(() => {
     setShowQuickColorBar(false);
     setFormatBarActive(false);
     if (searchJump || projectJumpSignal?.projectId === activePageTab) return;
-    if (mainScrollRef.current) {
+    if (activePageTab==="weekly" && mainScrollRef.current) {
       mainScrollRef.current.scrollTop = 0;
     }
   }, [activePageTab]);
@@ -6212,7 +6217,7 @@ export default function App() {
       {searchNotice && <div role="status" className="relative z-10 shrink-0 px-3 py-1.5 text-xs fn-search-notice" style={{backgroundColor:bgIsLight?"#fff1cf":"#493913"}}>{searchNotice}</div>}
       {/* Floating Popovers */}
       {popover === "calendar" && (
-        <CalendarPopover
+        <CalendarPopover dailyNotes={dailyNotes} projects={sortedProjects} footprints={footprints}
           todayYMD={todayYMD}
           activeDay={activeDay}
           accentColor={settings.headerColor}

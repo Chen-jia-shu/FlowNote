@@ -1,3 +1,4 @@
+import {resolvedProgressLogDays} from "./topicActivity";
 import type {
   FootprintBaselineState,
   FootprintCurrentState,
@@ -680,6 +681,27 @@ export interface DayProjectFootprintGroup {
  * 3) Deduplicated nested `treeRows` in natural outline order so shared parent tasks appear
  *    only ONCE as clean tree branches instead of repeating gray prefixes on every line.
  */
+/** A calendar dot is evidence of an event, not proof that a job completed.
+ * Share the timeline's saved day buckets, timestamp and dated-heading readers.
+ * Avoid rendering full trees / parsing every outline as HTML for every calendar cell.
+ * Unlike the verbose timeline, a bare project updatedAt is not evidence of a note edit.
+ */
+export function hasCalendarProjectEvent(ymd:string, projects:ProjectTask[], bucket?:Record<string,ProjectDayFootprintEntry>):boolean {
+  return projects.some(p=>{
+    const saved=bucket?.[p.id];
+    if(saved?.noteUpdate || Object.values(saved?.items||{}).some(i=>!i.isReentered))return true;
+    if(p.logs?.length && resolvedProgressLogDays(p).has(ymd))return true;
+    if(p.lines.some(l=>{
+      if(l.type==="image"||saved?.items?.[l.id]||saved?.netZeroLineIds?.[l.id])return false;
+      // Do not mistake a moved item's updatedAt for a new completion on its arrival date.
+      const stamp=l.type==="todo"&&l.done?(l.doneAt||(!l.migratedFrom?l.updatedAt:undefined)):
+        l.type==="todo"&&l.doing?(l.doingAt||(!l.migratedFrom?(l.updatedAt||l.createdAt):undefined)):
+        !l.done&&!l.doing&&!matchesDayStamp(p.createdAt,ymd)?l.createdAt:undefined;
+      return matchesDayStamp(stamp,ymd)&&!!cleanLineText(l.html);
+    }))return true;
+    return Boolean(findNoteHeadingForDate(p.notes,ymd));
+  });
+}
 export function buildDayProjectFootprintGroups(
   ymd: string,
   projects: ProjectTask[],

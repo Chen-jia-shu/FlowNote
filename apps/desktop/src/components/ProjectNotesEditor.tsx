@@ -1,8 +1,10 @@
+import {getScene,putScene} from "../readingScene";
+import {useEditorScene} from "../useReadingScene";
 import { MarkdownSource, type SourceHandle } from "./MarkdownSource";
 import { NoteOutline } from "./NoteOutline";
 import { resolveMarkdownAnchor, revealSearchElement, SEARCH_HIGHLIGHT_MS, type NoteSearchJump } from "../searchNavigation";
 import {preferSourceOnOpen} from "../noteOutline";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   importFileAssetFromPath,
   listenNativeFileDrop,
@@ -288,6 +290,15 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   const [collapsed, setCollapsed] = useState(false);
   const [mode, setMode] = useState<NotesViewMode>("edit");
   const [userPickedMode, setUserPickedMode] = useState(false);
+  useLayoutEffect(()=>{
+    const saved=flowNoteDir?getScene(flowNoteDir,"mode:"+projectId)?.mode:undefined;
+    const manual=saved==="edit"||saved==="preview"||saved==="split";
+    setUserPickedMode(manual);setMode(manual?saved:"edit");
+  },[projectId,flowNoteDir]);
+  const pickMode=(next:NotesViewMode)=>{
+    setUserPickedMode(true);setMode(next);
+    if(flowNoteDir)putScene(flowNoteDir,"mode:"+projectId,{top:0,ratio:0,mode:next});
+  };
   const [splitRatio, setSplitRatio] = useState<number>(() => {
     if (typeof splitRatioProp === "number" && splitRatioProp >= 0.22 && splitRatioProp <= 0.78) {
       return splitRatioProp;
@@ -319,6 +330,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   modeRef.current = mode;
 
   const searchToken = searchJump?.seq;
+  useEditorScene(flowNoteDir||"",projectId,mode,collapsed,value,searchToken,textareaRef,previewScrollRef);
   useEffect(() => {
     if (!searchJump) return;
     setCollapsed(false);
@@ -408,7 +420,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [userPickedMode]);
+  }, [userPickedMode,projectId]);
 
   // Reset slash popover when switching projects
   useEffect(() => {
@@ -976,8 +988,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
   const toggleNotesLinePrefix = (kind: "todo" | "bullet") => {
     const ta = textareaRef.current;
     if (!ta && mode === "preview") {
-      setUserPickedMode(true);
-      setMode("split");
+      pickMode("split");
       const trimmedEnd = value.replace(/\s+$/, "");
       const prefix = kind === "todo" ? "- [ ] " : "- ";
       onChange(trimmedEnd ? `${trimmedEnd}\n${prefix}` : prefix);
@@ -1380,8 +1391,7 @@ export const ProjectNotesEditor: React.FC<ProjectNotesEditorProps> = ({
                   key={m.id}
                   type="button"
                   onClick={() => {
-                    setUserPickedMode(true);
-                    setMode(m.id);
+                    pickMode(m.id);
                   }}
                   className={`px-2 py-0.5 rounded cursor-pointer transition-colors ${
                     mode === m.id ? "font-semibold" : "opacity-65 hover:opacity-100"

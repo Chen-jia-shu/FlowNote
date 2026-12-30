@@ -49,16 +49,9 @@ export interface TopicActivity {
 }
 export type TopicActivityMap = ReadonlyMap<string, TopicActivity>;
 
-export function getTopicActivity(tasks: ProjectTask[], footprints?: ProjectFootprintsMap, todayYMD = localToday()): TopicActivityMap {
-  const today = dayNumber(todayYMD) ?? dayNumber(localToday())!;
-  const taskMap = new Map(tasks.map(t => [t.id, t]));
-  const dates = new Map(tasks.map(t => [t.id, new Set<number>()]));
-  const record = (id: string, n: number | null) => {
-    if (n !== null && n <= today) dates.get(id)?.add(n);
-  };
-  for (const task of tasks) {
-    const start = dayNumber(task.createdAt);
-    // Do not credit project.updatedAt: renaming a task or changing its parent sets this field too.
+/** Resolve dated and legacy progress logs once; calendar dots share the timeline chronology. */
+export function resolvedProgressLogDays(task:ProjectTask,todayYMD=localToday()):Set<string>{
+  const today=dayNumber(todayYMD)??dayNumber(localToday())!,start=dayNumber(task.createdAt),result=new Set<string>();
     const logs = task.logs || [];
     const logDates = logs.map(log => dayNumber(log.ts));
     // Native progress log rows are prepended, newest first. Full dates bound surrounding short ones.
@@ -71,9 +64,23 @@ export function getTopicActivity(tasks: ProjectTask[], footprints?: ProjectFootp
     let upper = Math.min(today, dayNumber(task.updatedAt) ?? today);
     for (let i = 0; i < logs.length; i++) {
       const n = logDates[i] ?? legacyLogDay(logs[i].ts || "", lowerBounds[i], upper);
-      if (logs[i].text?.trim() && (n === null || start === null || n >= start)) record(task.id, n);
+      if (logs[i].text?.trim() && (n === null || start === null || n >= start)) { if(n!==null&&n<=today) result.add(new Date(n*DAY).toISOString().slice(0,10)); }
       if (n !== null && n <= today) upper = Math.min(upper, n);
     }
+  return result;
+}
+
+export function getTopicActivity(tasks: ProjectTask[], footprints?: ProjectFootprintsMap, todayYMD = localToday()): TopicActivityMap {
+  const today = dayNumber(todayYMD) ?? dayNumber(localToday())!;
+  const taskMap = new Map(tasks.map(t => [t.id, t]));
+  const dates = new Map(tasks.map(t => [t.id, new Set<number>()]));
+  const record = (id: string, n: number | null) => {
+    if (n !== null && n <= today) dates.get(id)?.add(n);
+  };
+  for (const task of tasks) {
+    const start = dayNumber(task.createdAt);
+    // Do not credit project.updatedAt: renaming a task or changing its parent sets this field too.
+    for(const date of resolvedProgressLogDays(task,todayYMD))record(task.id,dayNumber(date));
     for (const line of task.lines || []) {
       if (!line.html?.replace(/<[^>]*>|&nbsp;/g, "").trim() && line.type !== "image") continue;
       const created = dayNumber(line.createdAt);

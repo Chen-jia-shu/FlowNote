@@ -1,12 +1,16 @@
-import React, { useState } from "react";
-import type { NoteLine } from "../types";
-import { dayHasContent, parseYMD } from "../utils";
+import React, { useMemo, useState } from "react";
+import {calendarSources} from "../calendarSources";
+import type { NoteLine,ProjectFootprintsMap,ProjectTask } from "../types";
+import { parseYMD } from "../utils";
 import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
 
 interface CalendarPopoverProps {
   todayYMD: string;
   activeDay: string;
   accentColor: string;
+  dailyNotes:Record<string,string>;
+  projects: ProjectTask[];
+  footprints:ProjectFootprintsMap;
   notes: Record<string, NoteLine[]>;
   onSelectDate: (ymd: string) => void;
   onJumpToday: () => void;
@@ -16,7 +20,7 @@ export const CalendarPopover: React.FC<CalendarPopoverProps> = ({
   todayYMD,
   activeDay,
   accentColor,
-  notes,
+  notes,dailyNotes,projects,footprints,
   onSelectDate,
   onJumpToday
 }) => {
@@ -40,6 +44,10 @@ export const CalendarPopover: React.FC<CalendarPopoverProps> = ({
 
   const firstDay = new Date(year, month, 1);
   const lastDate = new Date(year, month + 1, 0).getDate();
+  const sourcesByDay=useMemo(()=>Array.from({length:lastDate},(_,i)=>{
+    const ymd=[year,String(month+1).padStart(2,"0"),String(i+1).padStart(2,"0")].join("-");
+    return calendarSources(ymd,notes,dailyNotes,projects,footprints);
+  }),[year,month,lastDate,notes,dailyNotes,projects,footprints]);
   const leadingBlanks = (firstDay.getDay() + 6) % 7;
 
   return (
@@ -72,12 +80,13 @@ export const CalendarPopover: React.FC<CalendarPopoverProps> = ({
         {Array.from({ length: lastDate }, (_, i) => {
           const dayNum = i + 1;
           const ymd = `${year}-${String(month + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
-          const has = dayHasContent(notes[ymd]);
+          const sources=sourcesByDay[i], has=sources.length>0;
+          const dayLabel=ymd+" · "+(sources.join("、")||"暂无记录");
           const isToday = ymd === todayYMD;
           const isActive = ymd === activeDay;
           return (
             <button
-              key={ymd}
+              key={ymd} aria-label={dayLabel} title={dayLabel} data-calendar-date={ymd}
               type="button"
               onClick={() => onSelectDate(ymd)}
               className="h-7 rounded-md text-xs flex flex-col items-center justify-center icon-btn tabular-nums font-ui"
@@ -93,7 +102,7 @@ export const CalendarPopover: React.FC<CalendarPopoverProps> = ({
       <div className="flex items-center justify-between mt-3 pt-2 border-t border-white/10 text-[0.6875rem] text-white/60">
         <span className="flex items-center gap-1.5">
           <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: accentColor }} />
-          有便签记录
+          有记录或课题足迹
         </span>
         <button type="button" onClick={onJumpToday} className="hover:text-white underline cursor-pointer">
           回到今天

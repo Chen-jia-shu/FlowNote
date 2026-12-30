@@ -4,6 +4,8 @@
 
 <h1 align="center">FlowNote</h1>
 
+> 开发分支候选：[v2.13.0 大纲状态筛选、统一足迹日历与阅读现场](docs/CANDIDATE-v2.13.0.md)。不是正式发布。
+
 <p align="center">
   <strong>离线优先的 Windows 桌面时间流与长任务笔记工作台</strong><br />
   贴边悬浮、随手记录、本地标准 Markdown 落盘、自由接入 AI 汇总与 MCP 知识库

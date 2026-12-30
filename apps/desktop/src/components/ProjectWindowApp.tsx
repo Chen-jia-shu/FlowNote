@@ -1,3 +1,4 @@
+import {usePageScene} from "../useReadingScene";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
@@ -714,6 +715,9 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
   const projectList = useMemo(() => Object.values(allProjects), [allProjects]);
   const rootProject = allProjects[projectId] || null;
   const activeProject = allProjects[activeProjectId] || rootProject;
+  const sceneMain=useRef<HTMLElement>(null);
+  usePageScene(sceneMain,flowNoteDir,activeProject?"page:"+activeProject.id:"",boardJump?.projectId===activeProjectId);
+  useEffect(()=>{if(boardJump && boardJump.projectId!==activeProjectId)setBoardJump(null);},[activeProjectId,boardJump]);
   const isTopicWindow = isTopicProject(rootProject);
   const isViewingChildInTopic = Boolean(
     isTopicWindow && rootProject && activeProject && activeProject.id !== rootProject.id
@@ -935,7 +939,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
       </header>
 
       {/* Main Content */}
-      <main
+      <main ref={sceneMain}
         className="relative z-10 flex-1 overflow-y-auto fine-scroll px-3.5 py-3"
         style={{
           fontFamily: effectiveFontFamily,

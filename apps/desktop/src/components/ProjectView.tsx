@@ -1,3 +1,5 @@
+import {FocusControls,FocusResults} from "./OutlineFocus";
+import type {OutlineFilter} from "../outlineFocus";
 import {numberedJobView,isOutlineRollup} from "../../../../packages/mcp-server/src/jobEvidence";
 import { SUMMARY, cards as boardCards, editCard, ensureSummary } from "../noteBoard";
 import { sourceNotes } from "../noteSummary";
@@ -242,6 +244,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onSaveSnippet,
   jumpTargetSignal, searchJump, onSearchMiss, searchDrawerOpen
 }) => {
+  const [focusView,setFocusView]=useState<{id:string;f:OutlineFilter;t:boolean}>({id:"",f:"all",t:false});
+  const focusFilter=focusView.id===project.id?focusView.f:"all";
+  const topicFilter=focusView.id===project.id&&!!project.topicId&&focusView.t;
+  const projecting=focusFilter!=="all"||topicFilter;
+  const changeFocus=(f:OutlineFilter,t:boolean)=>{ setFocusView({id:project.id,f,t}); setSelectedIds([]); setRowContextMenu(null); setRadialAnchor(null); };
+  useEffect(()=>{setFocusView({id:project.id,f:"all",t:false});},[project.id]);
   const [showMatrix, setShowMatrix] = useState(false);
   const [showTopicColors, setShowTopicColors] = useState(false);
   const [siblingSwitcherOpen, setSiblingSwitcherOpen] = useState(false);
@@ -642,6 +650,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
   useEffect(() => {
     if (!jumpTargetSignal) return;
+    setFocusView({id:project.id,f:"all",t:false});
     setNotesFocusMode(false);
     setActiveStage((cur) => resolveStageForJumpSignal(cur, jumpTargetSignal));
     if (jumpTargetSignal.focusNotes) {
@@ -694,6 +703,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   useEffect(() => {if(searchDrawerOpen){setFocusMemoTarget(null);setActivePopoverMemoId(null);}},[searchDrawerOpen]);
   useEffect(() => {
     if (!searchJump) return;
+    setFocusView({id:project.id,f:"all",t:false});
     const h=searchJump.hit;
     setFocusMemoTarget(null);
     setNotesFocusMode(false);
@@ -857,7 +867,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (projecting || !(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       const isUndo = key === "z" && !e.shiftKey;
       const isRedo = (key === "z" && e.shiftKey) || key === "y";
@@ -882,7 +892,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       window.removeEventListener("input", onInput, true);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [onUpdateProject, outlineScope]);
+  }, [onUpdateProject, outlineScope,projecting]);
 
   const mutateLines = (
     updater: (prev: NoteLine[]) => NoteLine[],
@@ -2755,6 +2765,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       {/* 2. Form A: 10-Level Tri-State Task Outline (Long-Term Tasks only; golden reading measure) */}
       {!isTopic && (activeStage === "tasks" || activeStage === "split") && (
       <div className="space-y-1 fn-reading-measure">
+        {projecting ? <>
+          <div className="fn-focus-bar"><b>大纲</b><FocusControls filter={focusFilter} topic={topicFilter} hasTopic={!!project.topicId} change={changeFocus}/></div>
+          <FocusResults project={project} all={allProjects} byLine={taskRunsByLine} filter={focusFilter} topic={topicFilter} open={(p,l)=>{changeFocus("all",false);onBoardLine?.(p,l);}}/>
+        </> : <>
         <div
           className="sticky top-0 z-20 -mx-1 px-2.5 py-1.5 border-b backdrop-blur-md flex flex-wrap items-center justify-between gap-2 font-ui text-[0.6875rem] select-none"
           style={{
@@ -2787,13 +2801,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 : rootNumStyle);
             return (
               <>
-                <div className="flex items-center gap-2 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <span
                     className="opacity-65 font-medium min-w-0 truncate"
                     title="按住 ⋮⋮ 拖动 · Shift 锁层级 · Alt 单行"
                   >
                     {focusedLine ? `大纲 · L${(focusedLine.indent ?? 0) + 1}` : "大纲"}
                   </span>
+                  <FocusControls filter={focusFilter} topic={topicFilter} hasTopic={!!project.topicId} change={changeFocus}/>
                   <UndoRedoToolbar
                     canUndo={outlineUndoMgrRef.current!.canUndo(outlineScope)}
                     canRedo={outlineUndoMgrRef.current!.canRedo(outlineScope)}
@@ -4677,6 +4692,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             })}
           </div>
         )}
+        </>}
       </div>
       )}
 
