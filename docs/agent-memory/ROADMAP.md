@@ -1,8 +1,8 @@
 # 进行中方案与演进路线图（ROADMAP）
 
-> 已同意上述三项进入 [v2.13.0 独立候选](../CANDIDATE-v2.13.0.md)，尚未发布。下文 v2.12.0 的「暂缓」描述仅指上一版。
+> 三项已纳入 [v2.13.0 正式版并完成验收](../RELEASE-v2.13.0.md)；下文 v2.12.0 的「暂缓」仅指上一版。
 
-> **当前正式版本 [v2.12.0](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.12.0)**（2026-12-30，tag 41847e1）：白板全面体验升级、搜索返回、批量搬运。184 JS + 11 Rust；候选、正式 Windows 便携及 MCP 均通过；[验收](../RELEASE-v2.12.0.md)。长任务筛选、日历标记暂缓。
+> **上一正式版本 [v2.12.0](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.12.0)**（2026-12-30，tag 41847e1）：白板全面体验升级、搜索返回、批量搬运。184 JS + 11 Rust；候选、正式 Windows 便携及 MCP 均通过；[验收](../RELEASE-v2.12.0.md)。长任务筛选、日历标记暂缓。
 
 > **v2.11.5 正式验收 [v2.11.5](https://github.com/Chen-jia-shu/FlowNote/releases/tag/v2.11.5)**（2026-12-29，tag 04d209f）：任务状态与作业实据分离、历史迁移归属；176 JS + 11 Rust，候选与正式 Windows 便携及 MCP 实际验收，四资产哈希通过。详见[验收](../RELEASE-v2.11.5.md)。
 
