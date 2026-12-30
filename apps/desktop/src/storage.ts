@@ -655,12 +655,15 @@ export async function listenAppearanceBusy(
   return listen<boolean>("flownote://appearance-busy", (ev) => handler(Boolean(ev.payload)));
 }
 
+export function adoptCommittedProject(id:string,raw:string):ProjectTask {
+  return attachRef(markdownToProject(id,raw),rememberBaseline("project",id,normalizeMarkdownRaw(raw,false)));
+}
 export async function loadAllProjects(): Promise<Record<string, ProjectTask>> {
   if (isTauriRuntime()) {
     const rawMap = await invoke<Record<string, string>>("load_all_projects");
     const parsed: Record<string, ProjectTask> = {};
     for (const [id, md] of Object.entries(rawMap)) {
-      parsed[id] = attachRef(markdownToProject(id, md),rememberBaseline("project",id,normalizeMarkdownRaw(md,false)));
+      parsed[id] = adoptCommittedProject(id,md);
     }
     return parsed;
   }

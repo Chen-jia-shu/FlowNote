@@ -4,7 +4,7 @@ import {fileURLToPath} from "node:url";
 import {createServer} from "vite";
 const server=await createServer({root:fileURLToPath(new URL("../",import.meta.url)),configFile:false,logLevel:"error",server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true}});
 after(()=>server.close());
-const {boardPatches,guardBoardGeometryMerge}=await server.ssrLoadModule("/src/boardInteraction.ts");
+const {boardPatches,guardBoardGeometryMerge,boardSnapshotMatches}=await server.ssrLoadModule("/src/boardInteraction.ts");
 const {pickRelation}=await server.ssrLoadModule("/src/boardRelationHit.ts");
 const {planCarryOver}=await server.ssrLoadModule("/src/bulkCarry.ts");
 const {parseDayFile,serializeDayFile}=await server.ssrLoadModule("/src/utils.ts");
@@ -74,4 +74,16 @@ test("same card concurrent different geometric intentions conflict, body edits a
  const body={...p,board:{...p.board,nA:{...p.board.nA,body:"Edited text"}}};
  assert.doesNotThrow(()=>guardBoardGeometryMerge(p,l,body));
  assert.doesNotThrow(()=>guardBoardGeometryMerge(p,l,l));
+});
+
+test("pointer-down geometry snapshots reject externally updated cards or receive targets even after UI observes the update",()=>{
+ const initial=[pick(p.board.nA),pick(p.board.nB)];
+ const external=boardPatches(p,p.id,[initial[0]],[{...initial[0],x:721}]);
+ assert.equal(boardSnapshotMatches(external,initial),false);
+ assert.equal(boardPatches(external,p.id,initial,[{...initial[0],y:71},initial[1]]),external);
+ const receiver=boardPatches(p,p.id,[initial[1]],[{...initial[1],y:632}]);
+ assert.equal(boardSnapshotMatches(receiver,initial),false);
+ const body={...p,board:{...p.board,nA:{...p.board.nA,body:"concurrent draft"}}};
+ assert.equal(boardSnapshotMatches(body,initial),true);
+ assert.equal(boardPatches(body,p.id,initial,[{...initial[0],x:122},initial[1]]).board.nA.body,"concurrent draft");
 });

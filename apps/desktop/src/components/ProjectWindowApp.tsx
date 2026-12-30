@@ -44,6 +44,7 @@ import {
   openProjectWindow,
   saveFootprints,
   saveProject,
+  adoptCommittedProject,
   saveTaskRuns,
   recordTaskMigration,
   startNativeResize,
@@ -228,7 +229,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
       if (incomingTrimmed === lastSelfContentRef.current[id]) return;
       if (pendingProjectsRef.current.has(id)) return;
       const extVer = Date.now();
-      const parsed = markdownToProject(id, content);
+      const parsed = adoptCommittedProject(id,content);
       parsed.lines = parsed.lines.map((l) => ({ ...l, syncVersion: extVer }));
       lastSelfContentRef.current[id] = incomingTrimmed;
       setAllProjects((prev) => ({ ...prev, [id]: parsed }));
@@ -321,6 +322,7 @@ export const ProjectWindowApp: React.FC<ProjectWindowAppProps> = ({ projectId })
         const prev = prevMap[targetId];
         if (!prev) return prevMap;
         const next = updater(prev);
+        if(next===prev)return prevMap;
         if(!isTauriRuntime()){
         const today = getTodayYMD();
         const nextFp = recordProjectDiffFootprints(

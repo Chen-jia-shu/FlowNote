@@ -32,7 +32,7 @@ import { nowProjectStamp } from "../projectUtils";
 import { exportMarkdownFile } from "../exportNoteUtils";
 import { saveProject, readCommittedProject, isTauriRuntime } from "../storage";
 import { currentRoot, equals } from "../concurrentMerge";
-import { boardPatches, type BoardPatch, loadBoardView, saveBoardView } from "../boardInteraction";
+import { boardPatches, boardSnapshotMatches, type BoardPatch, loadBoardView, saveBoardView } from "../boardInteraction";
 import { stripHtml, uid } from "../utils";
 import type { ProjectTask } from "../types";
 import type { SearchJump } from "../searchNavigation";
@@ -74,7 +74,7 @@ const tones = ["#bf6843", "#408778", "#bf8c36", "#6382ad", "#9971a1"];
 
 type Camera = Point & { k: number };
 type Drag = {pointer:number;id:string;start:Point;from:Point;scale:number;pos?:Point;
- cameraStart:Camera; cameraNow:Camera; branch:Record<string,Point>|null};
+ cameraStart:Camera; cameraNow:Camera; branch:Record<string,Point>|null; original:Record<string,BoardPatch>};
 type MenuState = { cardId: string; x: number; y: number };
 type PendingAction = { mode: "archive" | "delete"; cardId: string };
 type UndoToast = { label: string; snapshot: BoardSnapshot; restoreSelectId?: string };
@@ -734,7 +734,7 @@ export function NoteBoard({
     }
     setBranch(group);bypassRef.current=e.altKey;setBypass(e.altKey);
     const cx={...camera};wheelCam.current=null;setWheelActive(false);clearTimeout(wheelTimer.current);
-    drag.current = {id:key,pointer:e.pointerId,from:{x,y},start:{x:e.clientX,y:e.clientY},scale:key?camera.k:1,cameraStart:cx,cameraNow:cx,branch:group};
+    drag.current = {id:key,pointer:e.pointerId,from:{x,y},start:{x:e.clientX,y:e.clientY},scale:key?camera.k:1,cameraStart:cx,cameraNow:cx,branch:group,original:key?Object.fromEntries(live.map(n=>[n.id,pick(n)])):{} };
     // Freeze the camera at the actually displayed frame and capture the card's rendered position.
     // The spring is never in the drag/pan coordinate path.
     setCam(camera);setHeld({id:key,x,y});
@@ -779,14 +779,20 @@ export function NoteBoard({
     else {
       setCam(d.cameraNow);
       if(d.branch){
-        const before=Object.keys(d.branch).map(k=>map[k]).filter(c=>c&&!c.archived).map(pick);
-        if(before.length!==Object.keys(d.branch).length)return;
+        const before=Object.keys(d.branch).map(k=>d.original[k]).filter(Boolean);
+        if(before.length!==Object.keys(d.branch).length||!boardSnapshotMatches(p,before)){showNotice("笔记已在别处更新，此次拖动已取消");return;}
         const dx=d.pos.x-d.from.x,dy=d.pos.y-d.from.y;
         commit("移动整支",before,before.map(c=>({...c,x:Math.round(d.branch![c.id].x+dx),y:Math.round(d.branch![c.id].y+dy)})));
         return;
       }
       const src=map[d.id]; if(!src||src.archived)return;
-      const before=pick(src),after={...before,...d.pos};
+      const before=d.original[d.id],targetBefore=dock?d.original[dock]:undefined;
+      if(!before||!boardSnapshotMatches(p,[before])||(dock&&(!targetBefore||!boardSnapshotMatches(p,[targetBefore])))){
+        showNotice("笔记已在别处更新，此次拖动已取消");return;
+      }
+      // The original persisted positions/parents were captured at pointer down.
+      // Never silently rebase a stale drag on a newer external card position.
+      const after={...before,...d.pos};
       setRaised(d.id);
       if(chosen?.action==="detach"&&dock&&map[dock]&&!map[dock].archived){
         const child=map[chosen.childId];
@@ -796,9 +802,9 @@ export function NoteBoard({
         if(verified){
           if(child.id===d.id){
             after.parent=undefined;
-            commit("解除关联",[before],[after]);
+            commit("解除关联",[before,targetBefore!],[after,targetBefore!]);
           }else{
-            const childBefore=pick(child);
+            const childBefore=targetBefore!;
             commit("解除关联",[before,childBefore],[after,{...childBefore,parent:undefined}]);
           }
           announceRelation("detach","已解除 · 「"+cardTitle(p,child)+"」成为独立笔记");
@@ -818,7 +824,7 @@ export function NoteBoard({
           if(side==="bottom")after.y=Math.max(after.y,target.y+H+gap);
           if(side==="top")after.y=Math.min(after.y,target.y-H-gap);
         }
-        commit("建立关联",[before],[after]);
+        commit("建立关联",[before,targetBefore!],[after,targetBefore!]);
         announceRelation("attach","已关联 · 「"+cardTitle(p,src)+"」成为「"+cardTitle(p,target)+"」的子笔记");
         if(!chosen.intersects&&box.current){
           const el=box.current,projected={x:d.cameraNow.x+after.x*d.scale,y:d.cameraNow.y+after.y*d.scale};

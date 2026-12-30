@@ -3,12 +3,17 @@ import { equals, MergeConflict } from "./concurrentMerge";
 import { cards, editCard, reparentCard, validateBoard, type Point } from "./noteBoard";
 export type BoardPatch=Point & {id:string;parent?:string};
 const same=(a:BoardPatch,b:BoardPatch)=>a.x===b.x&&a.y===b.y&&a.parent===b.parent;
+export function boardSnapshotMatches(p:ProjectTask,before:BoardPatch[]):boolean {
+ if(p.boardRaw!==undefined)return false;
+ const b=cards(p);
+ return before.every(a=>b[a.id]&&!b[a.id].archived&&same(b[a.id],a));
+}
 // All-or-nothing transaction: stable identity, expected positions AND relation; never
 // touch any body, title, link, attachment or archived card. The inverse is the same function.
 export function boardPatches(p:ProjectTask,projectId:string,before:BoardPatch[],after:BoardPatch[],stamp?:string):ProjectTask{
  if(p.id!==projectId||p.boardRaw!==undefined||before.length!==after.length||new Set(before.map(a=>a.id)).size!==before.length)return p;
  const b=cards(p);
- if(!before.every((a,i)=>a.id===after[i].id&&b[a.id]&&!b[a.id].archived&&same(b[a.id],a)&&Number.isFinite(after[i].x)&&Number.isFinite(after[i].y)))return p;
+ if(!boardSnapshotMatches(p,before)||!before.every((a,i)=>a.id===after[i].id&&Number.isFinite(after[i].x)&&Number.isFinite(after[i].y)))return p;
  if(before.every((a,i)=>same(a,after[i])))return p;
  let next=p;
  for(let i=0;i<after.length;i++){

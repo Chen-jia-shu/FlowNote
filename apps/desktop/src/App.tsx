@@ -1,5 +1,5 @@
 import { planCarryOver } from "./bulkCarry";
-import { readCommittedProject, adoptDayBaseline, captureDayBaseline, type PersistenceConflictDetail } from "./storage";
+import { readCommittedProject, adoptCommittedProject, adoptDayBaseline, captureDayBaseline, type PersistenceConflictDetail } from "./storage";
 import { executeCrossDateMove, prepareCrossDateTarget, matchesCrossDateOperation, type CrossDateOperation } from "./crossDateMove";
 import { ancestorIds, buildSearchHits, validateSearchHit, searchLocationParts, previewSearchText, revealSearchElement, type SearchHit, type SearchJump, type NoteSearchJump } from "./searchNavigation";
 import { serializeDayFile as serializeDayForSync } from "./utils";
@@ -1024,7 +1024,7 @@ export default function App() {
         }).catch(e=>console.warn("Committed footprint refresh failed",e));
         const incomingTrimmed=(content||"").replace(/\r\n/g,"\n").trim();
         if(incomingTrimmed===projLastSelfContentRef.current[id]||pendingProjSavesRef.current.has(id))return;
-        const extVer=Date.now(),parsed=markdownToProject(id,content);
+        const extVer=Date.now(),parsed=adoptCommittedProject(id,content);
         parsed.lines=parsed.lines.map(l=>({...l,syncVersion:extVer}));
         projLastSelfContentRef.current[id]=incomingTrimmed;
         setProjects(prev=>({...prev,[id]:parsed}));
@@ -1736,6 +1736,7 @@ export default function App() {
         const cur = prev[id];
         if (!cur) return prev;
         const next = updater(cur);
+        if(next===cur)return prev;
         scheduleProjectSave(next);
         commitProjectFootprintDiff(cur, next);
         return { ...prev, [id]: next };
