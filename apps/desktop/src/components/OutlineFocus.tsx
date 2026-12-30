@@ -4,12 +4,20 @@ import {getTaskStatusSpec,TASK_STATUS_OPTIONS} from "../taskStatusUtils";
 import type {ProjectTask, TaskLineRunRecord} from "../types";
 
 export function FocusControls({filter,topic,hasTopic,change}:{filter:OutlineFilter;topic:boolean;hasTopic:boolean;change:(f:OutlineFilter,t:boolean)=>void}) {
+  const select=(e:React.ChangeEvent<HTMLSelectElement>,f:OutlineFilter,t:boolean)=>{
+    const el=e.currentTarget, label=el.getAttribute("aria-label")!;
+    change(f,t);
+    // Default/editable and filtered/read-only toolbars are separate trees. Keep keyboard users
+    // at their chosen control unless they moved focus elsewhere while React committed the switch.
+    requestAnimationFrame(()=>{if(!el.isConnected && document.activeElement===document.body)
+      document.querySelector<HTMLSelectElement>('.fn-filter-controls select[aria-label="'+CSS.escape(label)+'"]')?.focus({preventScroll:true});});
+  };
   return <span className="fn-filter-controls" aria-label="大纲状态筛选">
-    <label>状态 <select aria-label="大纲状态" value={filter} onChange={e=>change(e.target.value as OutlineFilter,topic)}>
+    <label>状态 <select aria-label="大纲状态" value={filter} onChange={e=>select(e,e.target.value as OutlineFilter,topic)}>
       <option value="all">全部</option><option value="running">进行中</option><option value="actionable">待推进</option>
       {TASK_STATUS_OPTIONS.filter(s=>s.id!=="running").map(s=><option key={s.id} value={s.id}>{s.label}</option>)}
     </select></label>
-    {hasTopic && <label>范围 <select aria-label="筛选范围" value={topic?"topic":"current"} onChange={e=>change(filter,e.target.value==="topic")}>
+    {hasTopic && <label>范围 <select aria-label="筛选范围" value={topic?"topic":"current"} onChange={e=>select(e,filter,e.target.value==="topic")}>
       <option value="current">当前长任务</option><option value="topic">本课题全部长任务</option>
     </select></label>}
     {(topic||filter!=="all")&&<button type="button" className="underline" onClick={()=>change("all",false)}>清除</button>}
