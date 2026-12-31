@@ -120,7 +120,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   onClose
 }) => {
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [appVersion, setAppVersion] = useState<string>("2.14.0");
+  const [appVersion, setAppVersion] = useState<string>("2.15.0");
   const [pendingDir, setPendingDir] = useState<string | null>(null);
   const [dirBusy, setDirBusy] = useState(false);
   const [dataToast, setDataToast] = useState<string | null>(null);
@@ -1627,7 +1627,7 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       {(
                         [
                           { id: "manual", label: "手动固定" },
-                          { id: "recent", label: "刚用置顶" }
+                          { id: "recent", label: "最近打开" }
                         ] as const
                       ).map((opt) => (
                         <button

@@ -157,7 +157,8 @@ import {
   type TaskRunAttemptEditPatch
 } from "./taskStatusUtils";
 import { getTopicActivity } from "./topicActivity";
-import { pinNewCategoryTask } from "./topicQueueUtils";
+import { pinNewCategoryTask, resolveEffectiveTopicQueues } from "./topicQueueUtils";
+import { changedSidebarPins, orderedSidebarTasks, pinRank, type PinAction } from "./sidebarTaskOrder";
 import { DEMO_PROJECT_IDS, buildDemoWorkspace, hasDemoWorkspace } from "./demoWorkspace";
 import {
   applySameListDrop,
@@ -1163,6 +1164,15 @@ export default function App() {
     if (patch.edgeAutoFold !== undefined) setEdgeAutoFoldEnabled(patch.edgeAutoFold);
   }, []);
 
+  // Only explicit navigation updates recents; not startup restoration, preview, or hover.
+  const openTaskTab = useCallback((id: string) => {
+    setActivePageTab(id);
+    const task=projectsRef.current[id];
+    if (task && !task.archived && !isTopicProject(task)) {
+      updateSettings({recentTaskUsedAt:{...settingsRef.current.recentTaskUsedAt,[id]:Date.now()}});
+    }
+  }, [updateSettings]);
+
   const inspirationDigest = useMemo(
     () => computeInspirationDigest(inspirationItems, projects),
     [inspirationItems, projects]
@@ -1865,7 +1875,7 @@ export default function App() {
 
   const handleJumpToProjectFromDaily = useCallback(
     (projectId: string, lineId?: string, focusNotes?: boolean) => {
-      setActivePageTab(projectId);
+      openTaskTab(projectId);
       setProjectJumpSignal({
         projectId,
         lineId,
@@ -1873,7 +1883,7 @@ export default function App() {
         seq: Date.now()
       });
     },
-    []
+    [openTaskTab]
   );
 
   const toggleParentCollapse = useCallback(
@@ -2149,8 +2159,13 @@ export default function App() {
       setHoveredTopicDrawer((cur) => (cur?.topicId === id ? null : cur));
       setActivePageTab((cur) => (cur === id ? "weekly" : cur));
       await deleteProject(id, deletedTitle, deletedFpSlice);
+      const prefs=settingsRef.current;
+      if (pinRank(prefs.sidebarPinnedTaskRanks,id)) {
+        const pins={...prefs.sidebarPinnedTaskRanks}; delete pins[id];
+        updateSettings({sidebarPinnedTaskRanks:pins});
+      }
     },
-    [scheduleFootprintsSave]
+    [scheduleFootprintsSave,updateSettings]
   );
 
   const handleDetachProjectWindow = useCallback(async (id: string) => {
@@ -3278,6 +3293,22 @@ export default function App() {
     carryOverDaysToToday(g.days);
   };
 
+  const sidebarLaneFor = (id: string) => {
+    const project=projectsRef.current[id], tid=project?.topicId;
+    if(!tid||project.archived||isTopicProject(project))return [];
+    const topic=projectsRef.current[tid], prefs=settingsRef.current;
+    if(!topic||topic.archived||!isTopicProject(topic))return [];
+    const children=sortedProjects.filter(t=>!t.archived&&!isTopicProject(t)&&t.topicId===tid);
+    return resolveEffectiveTopicQueues(children,prefs.topicQueueLayouts?.[tid],topic.color||prefs.headerColor,categoryActivity)
+      .find(l=>l.tasks.some(t=>t.id===id))?.tasks || [];
+  };
+  const changeSidebarPin = (id: string, op: PinAction) => {
+    const next=changedSidebarPins(settingsRef.current.sidebarPinnedTaskRanks,sidebarLaneFor(id),id,op);
+    if(next)updateSettings({sidebarPinnedTaskRanks:next});
+  };
+  const menuLane=projectTabContextMenu?.projectId?sidebarLaneFor(projectTabContextMenu.projectId):[];
+  const menuPinIds=orderedSidebarTasks(menuLane,"manual",undefined,settings.sidebarPinnedTaskRanks)
+    .filter(t=>pinRank(settings.sidebarPinnedTaskRanks,t.id)).map(t=>t.id);
   const searchHits = useMemo(() => buildSearchHits(projects, notes, dailyNotes, searchQuery), [projects, notes, dailyNotes, searchQuery]);
   const openSearchHit = (hit: SearchHit) => {
     if (!validateSearchHit(hit, projects, notes, dailyNotes)) { onSearchMiss(); return; }
@@ -3288,7 +3319,7 @@ export default function App() {
     const seq = ++searchSeq.current;
     setSearchJump({hit, seq});
     if (hit.kind.startsWith("project-")) {
-      setActivePageTab(hit.ownerId);
+      openTaskTab(hit.ownerId);
       return;
     }
     if (hit.kind === "daily-note") {
@@ -6523,9 +6554,12 @@ export default function App() {
               categoryActivity={categoryActivity}
               sidebarTaskSortMode={settings.sidebarTaskSortMode || "manual"}
               recentTaskUsedAt={settings.recentTaskUsedAt}
+              pinnedRanks={settings.sidebarPinnedTaskRanks}
+              onPinChange={changeSidebarPin}
+              onOrderHint={setStatusText}
               onReorderTopicTask={(tid, nextLayout) =>
                 updateSettings({
-                  sidebarTaskSortMode: "manual",
+
                   topicQueueLayouts: {
                     ...(settingsRef.current.topicQueueLayouts || {}),
                     [tid]: nextLayout
@@ -6543,17 +6577,7 @@ export default function App() {
               statusText={statusText}
               availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
               onOpenUpdateModal={() => setShowUpdateModal(true)}
-              onSelectTab={(tab) => {
-                setActivePageTab(tab);
-                if (tab !== "weekly" && tab !== "daily-notes" && tab !== "timeline") {
-                  updateSettings({
-                    recentTaskUsedAt: {
-                      ...(settingsRef.current.recentTaskUsedAt || {}),
-                      [tab]: Date.now()
-                    }
-                  });
-                }
-              }}
+              onSelectTab={openTaskTab}
               onCreateTopic={() => createNewTopic("新建课题")}
               onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
               onOpenImportMd={() => mdImportInputRef.current?.click()}
@@ -6632,9 +6656,12 @@ export default function App() {
                 categoryActivity={categoryActivity}
                 sidebarTaskSortMode={settings.sidebarTaskSortMode || "manual"}
                 recentTaskUsedAt={settings.recentTaskUsedAt}
+                pinnedRanks={settings.sidebarPinnedTaskRanks}
+                onPinChange={changeSidebarPin}
+                onOrderHint={setStatusText}
                 onReorderTopicTask={(tid, nextLayout) =>
                   updateSettings({
-                    sidebarTaskSortMode: "manual",
+
                     topicQueueLayouts: {
                       ...(settingsRef.current.topicQueueLayouts || {}),
                       [tid]: nextLayout
@@ -6649,17 +6676,7 @@ export default function App() {
                 sidebarWidthPx={effectiveSidebarWidthPx}
                 availableUpdateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : null}
                 onOpenUpdateModal={() => setShowUpdateModal(true)}
-                onSelectTab={(tab) => {
-                  setActivePageTab(tab);
-                  if (tab !== "weekly" && tab !== "daily-notes" && tab !== "timeline") {
-                    updateSettings({
-                      recentTaskUsedAt: {
-                        ...(settingsRef.current.recentTaskUsedAt || {}),
-                        [tab]: Date.now()
-                      }
-                    });
-                  }
-                }}
+                onSelectTab={openTaskTab}
                 onCreateTopic={() => createNewTopic("新建课题")}
                 onCreateTask={(tid) => createNewProject("新建长任务", undefined, tid)}
                 onOpenImportMd={() => mdImportInputRef.current?.click()}
@@ -6972,7 +6989,7 @@ export default function App() {
                 onClick={() => {
                   if (suppressNextTabClickRef.current) return;
                   closeTopicDrawerImmediately();
-                  setActivePageTab(proj.id);
+                  openTaskTab(proj.id);
                 }}
               >
                 {dropPos && (
@@ -7151,7 +7168,7 @@ export default function App() {
           }}
           onSelectTask={(taskId, lineId) => {
             closeTopicDrawerImmediately();
-            setActivePageTab(taskId);
+            openTaskTab(taskId);
             if (lineId) {
               setProjectJumpSignal((prev) => ({
                 projectId: taskId,
@@ -7354,9 +7371,9 @@ export default function App() {
             }
             onUpdateProject={(updater) => mutateProject(activePageTab, updater)}
             onDeleteProject={handleDeleteProject}
-            onOpenProject={(pid) => setActivePageTab(pid)}
+            onOpenProject={openTaskTab}
             onBoardLine={(projectId,lineId)=>{
-              setSearchJump(null);setActivePageTab(projectId);
+              setSearchJump(null);openTaskTab(projectId);
               setProjectJumpSignal(prev=>({projectId,lineId,seq:(prev?.seq??0)+1}));
             }}
             onCreateTaskInTopic={(tid, qid) => {
@@ -8772,6 +8789,8 @@ export default function App() {
               : null
           }
           topics={sortedProjects.filter((p) => isTopicProject(p))}
+          pinOrder={menuPinIds}
+          onPinChange={menuLane.length?changeSidebarPin:undefined}
           settings={settings}
           bgIsLight={bgIsLight}
           canDetachWindow={isTauriRuntime()}
@@ -9027,7 +9046,7 @@ ${md}` : md;
         }}
         onJumpToProject={(pid, lineId) => {
           setInspirationOpen(false);
-          setActivePageTab(pid);
+          openTaskTab(pid);
           if (lineId) {
             setProjectJumpSignal((prev) => ({
               projectId: pid,
@@ -9074,7 +9093,7 @@ ${md}` : md;
           );
         }}
         onJumpToProject={(pid, lineId) => {
-          setActivePageTab(pid);
+          openTaskTab(pid);
           if (lineId) {
             setProjectJumpSignal((prev) => ({
               projectId: pid,

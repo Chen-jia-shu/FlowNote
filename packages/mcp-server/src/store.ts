@@ -1,3 +1,4 @@
+import {archiveRows, isTaskSnapshot, type ArchiveRow} from "./outlineArchive.js";
 import { taskRunOwnership } from "./taskRunOwnership.js";
 import { isOutlineRollup, activeStatus, currentEvidence, excludedNumber, hasTerminalReceipt, jobMismatch, findLineRecordKey, hasIndependentRunEvidence } from "./jobEvidence.js";
 import fs from "node:fs";
@@ -124,7 +125,8 @@ export interface DailyEventDelta {
   jobId?: string;
   reviewHint?: string;
   artifactStatus?: TaskArtifactStatus;
-  state?: string;
+  state?: string | null;
+  previousState?: string;
   taskStatus?: TaskRunStatus;
   textEdited?: boolean;
   jobStatus?:TaskRunStatus;
@@ -463,7 +465,7 @@ function stripBoardTokenFromProjectMeta(raw: string): string {
   );
 }
 
-function parseSelfOutlineLines(rawWithoutBoard: string): Map<string, { state: "todo" | "doing" | "done"; text: string; fromProject?:string }> {
+function parseSelfOutlineLines(rawWithoutBoard: string): Map<string, ArchiveRow> {
   const notesAnchorIdx = rawWithoutBoard.indexOf("<!-- flownote:notes-start -->");
   const notesHdrMatch = rawWithoutBoard.match(/\r?\n##\s+任务笔记(?:\r?\n|$)/);
   const notesSplit =
@@ -471,29 +473,8 @@ function parseSelfOutlineLines(rawWithoutBoard: string): Map<string, { state: "t
   const beforeNotes = notesSplit >= 0 ? rawWithoutBoard.slice(0, notesSplit) : rawWithoutBoard;
   const logSplit = beforeNotes.indexOf("\n## 进展手记");
   const outlinePart = logSplit >= 0 ? beforeNotes.slice(0, logSplit) : beforeNotes;
-  const map = new Map<string, { state: "todo" | "doing" | "done"; text: string; fromProject?:string }>();
-  for (const ln of outlinePart.split(/\r?\n/)) {
-    const idM = ln.match(/<!--\s*id:([A-Za-z0-9_-]+)\s*-->/);
-    if (!idM) continue;
-    const trimmed = ln.trimStart();
-    const boxM = trimmed.match(/^-\s*\[([ xX\-~])\]\s*/);
-    const statusM = trimmed.match(/<!--\s*status:([a-z_]+)\s*-->/);
-    const state: "todo" | "doing" | "done" =
-      (boxM && boxM[1].toLowerCase() === "x") || statusM?.[1] === "succeeded"
-        ? "done"
-        : (boxM && (boxM[1] === "-" || boxM[1] === "~")) ||
-            statusM?.[1] === "running" ||
-            statusM?.[1] === "queued"
-          ? "doing"
-          : "todo";
-    const text = trimmed
-      .replace(/^-\s*(\[[ xX\-~]\]\s*)?/, "")
-      .replace(/^\d+\.\s+/, "")
-      .replace(/\s*<!--[^>]*-->/g, "")
-      .replace(/<[^>]+>/g, "")
-      .trim();
-    map.set(idM[1].trim(), { state, text, fromProject:ln.match(/<!--\s*from:project:([\w-]+)\s*-->/)?.[1] });
-  }
+  const map = new Map<string, ArchiveRow>();
+  for (const row of archiveRows(outlinePart)) if(row.lineId) map.set(row.lineId,row);
   return map;
 }
 
@@ -665,7 +646,7 @@ export function presentProject(raw: string, opts?: PresentProjectOptions): strin
   }
   if (!parsed.activeCards.length) return body;
 
-  let selfLines: Map<string, { state: "todo" | "doing" | "done"; text: string; fromProject?:string }> | undefined;
+  let selfLines: Map<string, ArchiveRow> | undefined;
   const resolveLink: BoardLinkResolver =
     opts?.linkResolver ||
     ((lnk: RawBoardCardLink): ResolvedBoardLink => {
@@ -1345,12 +1326,12 @@ export class FlowNoteStore {
 
   public buildOutlineLineLookup(): Map<
     string,
-    Map<string, { state: "todo" | "doing" | "done"; text: string; fromProject?:string }>
+    Map<string, ArchiveRow>
   > {
     this.ensureDirs();
     const byProject = new Map<
       string,
-      Map<string, { state: "todo" | "doing" | "done"; text: string; fromProject?:string }>
+      Map<string, ArchiveRow>
     >();
     for (const f of fs.readdirSync(this.projectsDir).filter((n) => n.endsWith(".md")).sort()) {
       const pid = f.slice(0, -3);
@@ -1366,7 +1347,7 @@ export class FlowNoteStore {
   }
 
   public createBoardLinkResolver(
-    lookup?: Map<string, Map<string, { state: "todo" | "doing" | "done"; text: string; fromProject?:string }>>
+    lookup?: Map<string, Map<string, ArchiveRow>>
   ): BoardLinkResolver {
     const byProject = lookup ?? this.buildOutlineLineLookup();
     return (lnk: RawBoardCardLink): ResolvedBoardLink => {
@@ -1383,7 +1364,7 @@ export class FlowNoteStore {
           label: `${lnk.project}#${lnk.line}`
         };
       }
-      const migratedHits: Array<{ projectId: string; state: "todo" | "doing" | "done" }> = [];
+      const migratedHits: Array<{ projectId: string; state?: "todo" | "doing" | "done" }> = [];
       for (const [pid, lineMap] of byProject.entries()) {
         if (lineMap.has(lnk.line)) {
           migratedHits.push({ projectId: pid, state: lineMap.get(lnk.line)!.state });
@@ -1413,7 +1394,7 @@ export class FlowNoteStore {
   public presentProjectContent(
     projectId: string,
     raw: string,
-    lookup?: Map<string, Map<string, { state: "todo" | "doing" | "done"; text: string; fromProject?:string }>>
+    lookup?: Map<string, Map<string, ArchiveRow>>
   ): string {
     return presentProject(raw, {
       projectId,
@@ -1445,7 +1426,8 @@ export class FlowNoteStore {
             jobId?: string;
             reviewHint?: string;
             artifactStatus?: TaskArtifactStatus;
-            state?: string;
+            state?: string | null;
+            previousState?: string;
             taskStatus?: TaskRunStatus;
             textEdited?: boolean;
             occurredAt: string;
@@ -1974,6 +1956,7 @@ export class FlowNoteStore {
         [params.lineId]: {
           lineId: params.lineId,
           baselineState,
+          taskIdentity:true,
           state: params.state,
           ...(baselineLeaf!==undefined&&baselineLeaf!==params.leafText?{prevLeafText:baselineLeaf}:{}),
           ...(isTextEdited ? { textEdited: true } : {}),
@@ -2061,48 +2044,7 @@ export class FlowNoteStore {
       const logBody = logSplit >= 0 ? beforeNotes.slice(logSplit) : "";
 
       // Parse outline rows for breadcrumbs & fallback timestamp matching
-      const parsedRows: Array<{
-        indent: number;
-        text: string;
-        lineId: string;
-        box?: string;
-        doingStamp?: string;
-        doneStamp?: string;
-        updStamp?: string;
-        creStamp?: string;
-      }> = [];
-
-      for (const rawLn of mainBody.split(/\r?\n/)) {
-        const trimmedStart = rawLn.trimStart();
-        const isDash = trimmedStart.startsWith("- ");
-        const isNumbered = !isDash && /^\d+\.\s+/.test(trimmedStart);
-        if (!isDash && !isNumbered) continue;
-        const indent = this.getLineIndent(rawLn);
-        const boxMatch = isDash ? trimmedStart.match(/^-\s*\[([ xX\-~])\]\s*/) : null;
-        const idMatch = rawLn.match(/<!--\s*id:([a-zA-Z0-9_-]+)\s*-->/);
-        const doingMatch = rawLn.match(/<!--\s*doing:([^>]+?)\s*-->/);
-        const doneMatch = rawLn.match(/<!--\s*done:([^>]+?)\s*-->/);
-        const updMatch = rawLn.match(/<!--\s*updated:([^>]+?)\s*-->/);
-        const creMatch = rawLn.match(/<!--\s*created:([^>]+?)\s*-->/);
-        const cleanTxt = (isNumbered
-          ? trimmedStart.replace(/^\d+\.\s+/, "")
-          : trimmedStart.replace(/^-\s*(\[[ xX\-~]\]\s*)?/, "")
-        )
-          .replace(/\s*<!--[^>]*-->/g, "")
-          .replace(/<[^>]+>/g, "")
-          .trim();
-        if (!cleanTxt) continue;
-        parsedRows.push({
-          indent,
-          text: cleanTxt,
-          lineId: idMatch ? idMatch[1].trim() : "",
-          box: boxMatch ? boxMatch[1].toLowerCase() : undefined,
-          doingStamp: doingMatch?.[1]?.trim(),
-          doneStamp: doneMatch?.[1]?.trim(),
-          updStamp: updMatch?.[1]?.trim(),
-          creStamp: creMatch?.[1]?.trim()
-        });
-      }
+      const parsedRows = archiveRows(mainBody);
 
       const buildAncestorPath = (idx: number): string => {
         const target = parsedRows[idx];
@@ -2172,10 +2114,7 @@ export class FlowNoteStore {
 
       const getLiveRowState = (rowIdx: number): "done" | "doing" | "todo" | undefined => {
         if (rowIdx < 0) return undefined;
-        const b = parsedRows[rowIdx]?.box;
-        if (b === "x") return "done";
-        if (b === "-" || b === "~") return "doing";
-        return "todo";
+        return parsedRows[rowIdx]?.state;
       };
 
       const resolveDayEndCheckState = (
@@ -2227,7 +2166,7 @@ export class FlowNoteStore {
           }
         }
 
-        if (!row) {
+        if (!row?.state) {
           return { checked: undefined, known: false, liveState };
         }
         if (row.box === "x") {
@@ -2340,6 +2279,8 @@ export class FlowNoteStore {
           const lid = String(fp.lineId);
           coveredIds.add(lid);
           const rowIdx = parsedRows.findIndex((r) => r.lineId === lid);
+          if(!isTaskSnapshot(fp,rowIdx<0?undefined:!!parsedRows[rowIdx].state ||
+            !!ownership.record(taskRunsLedger.byLine,id,lid,cutoff)?.[1].attempts.length))continue;
           const liveLabel = rowIdx >= 0 ? buildBreadcrumb(rowIdx) : "";
 
           // Strictly preserve the historical snapshot recorded at event time;
@@ -2477,7 +2418,7 @@ export class FlowNoteStore {
               ...runExtras
             });
           }
-        } else if (matchesStamp(row.creStamp) && !matchesStamp(meta.createdAt)) {
+        } else if (row.state && matchesStamp(row.creStamp) && !matchesStamp(meta.createdAt)) {
           if (row.lineId) coveredIds.add(row.lineId);
           const runExtras = buildItemRunExtras(false, dayRunInfo, historicalLeaf || row.text, {
             historicalCheckKnown: true,
@@ -3014,7 +2955,11 @@ export class FlowNoteStore {
         arr = [];
         projectFootprintEventDeltasByDate.set(date, arr);
       }
-      arr.push(delta);
+      if(delta.changeType==="retracted" && delta.kind==="run"){
+        const {state,previousState,jobStatus,taskStatus,artifactStatus,hasIndependentReceipt,lastExplicitStatusDate,...identity}=delta;
+        const prior=previousState ?? state;
+        arr.push({...identity,state:null,...(prior?{previousState:prior}:{})});
+      } else arr.push(delta);
     };
 
     const extractStampYmdAndHm = (
@@ -3422,56 +3367,13 @@ export class FlowNoteStore {
         if (hit) bucket.stampHit = true;
       };
 
-      const parsedRows: Array<{
-        indent: number;
-        text: string;
-        lineId: string;
-        box?: string;
-        doingStamp?: string;
-        doneStamp?: string;
-        updStamp?: string;
-        creStamp?: string;
-      }> = [];
-
-      for (const rawLn of mainBody.split(/\r?\n/)) {
-        const trimmedStart = rawLn.trimStart();
-        if (!trimmedStart) continue;
-        const idMatch = rawLn.match(/<!--\s*id:([a-zA-Z0-9_-]+)\s*-->/);
-        const creMatch = rawLn.match(/<!--\s*created:([^>]+?)\s*-->/);
-        if (idMatch && creMatch) {
-          const lineKey = `${id}:${idMatch[1].trim()}`;
-          const creVal = creMatch[1].trim();
-          if (creVal && nextDigestIndex.lineCreatedAt[lineKey] !== creVal) {
-            nextDigestIndex.lineCreatedAt[lineKey] = creVal;
-            digestIndexDirty = true;
-          }
+      const parsedRows = archiveRows(mainBody);
+      const rowById = new Map(parsedRows.filter(r=>r.lineId).map(r=>[r.lineId,r]));
+      for (const row of parsedRows) if(row.creStamp && row.lineId) {
+        const key = id+":"+row.lineId;
+        if(nextDigestIndex.lineCreatedAt[key]!==row.creStamp){
+          nextDigestIndex.lineCreatedAt[key]=row.creStamp; digestIndexDirty=true;
         }
-        const isDash = trimmedStart.startsWith("- ");
-        const isNumbered = !isDash && /^\d+\.\s+/.test(trimmedStart);
-        if (!isDash && !isNumbered) continue;
-        const indent = this.getLineIndent(rawLn);
-        const boxMatch = isDash ? trimmedStart.match(/^-\s*\[([ xX\-~])\]\s*/) : null;
-        const doingMatch = rawLn.match(/<!--\s*doing:([^>]+?)\s*-->/);
-        const doneMatch = rawLn.match(/<!--\s*done:([^>]+?)\s*-->/);
-        const updMatch = rawLn.match(/<!--\s*updated:([^>]+?)\s*-->/);
-        const cleanTxt = (isNumbered
-          ? trimmedStart.replace(/^\d+\.\s+/, "")
-          : trimmedStart.replace(/^-\s*(\[[ xX\-~]\]\s*)?/, "")
-        )
-          .replace(/\s*<!--[^>]*-->/g, "")
-          .replace(/<[^>]+>/g, "")
-          .trim();
-        if (!cleanTxt) continue;
-        parsedRows.push({
-          indent,
-          text: cleanTxt,
-          lineId: idMatch ? idMatch[1].trim() : "",
-          box: boxMatch ? boxMatch[1].toLowerCase() : undefined,
-          doingStamp: doingMatch?.[1]?.trim(),
-          doneStamp: doneMatch?.[1]?.trim(),
-          updStamp: updMatch?.[1]?.trim(),
-          creStamp: creMatch?.[1]?.trim()
-        });
       }
 
       // 1. Include persisted event-time snapshots from `footprints.json` first so historical days
@@ -3502,6 +3404,8 @@ export class FlowNoteStore {
             if (!fp || !fp.lineId) continue;
             const lid = String(fp.lineId);
             seenSet.add(lid);
+            const live=rowById.get(lid);
+            if(!isTaskSnapshot(fp,live?!!live.state || !!ownership.record(taskRunsLedger.byLine,id,lid,Date.parse(fpDate+"T23:59:59.999"))?.[1].attempts.length:undefined))continue;
             const state: "todo" | "doing" | "done" =
               fp.state === "done" ? "done" : fp.state === "doing" ? "doing" : "todo";
             const isTextEdited = state === "todo" && Boolean(fp.textEdited);
@@ -3594,7 +3498,7 @@ export class FlowNoteStore {
               factSig: `task|${stableId}|doing|${eff.normalized}|${leafOnDate}`
             });
           }
-        } else if (row.creStamp) {
+        } else if (row.state && row.creStamp) {
           const eff = extractStampYmdAndHm(row.creStamp);
           if (eff && eff.ymd !== projectCreatedYmd && !coveredFpLinesByDate.get(eff.ymd)?.has(stableId)) {
             const leafOnDate =
@@ -3821,7 +3725,8 @@ export class FlowNoteStore {
             const evSeq = allocSeq();
             nextEvents[prevEvId] = {
               ...prevEv,
-              ...(correction?{state:undefined,reviewHint:"仅撤回旧归属或大纲联动的作业解释；非新增作业结果"}:{}),
+              ...(prevEv.kind==="run"?{state:null,previousState:prevEv.previousState || prevEv.state || undefined}:{}),
+              ...(correction?{reviewHint:"仅撤回旧归属或大纲联动的作业解释；非新增作业结果"}:{}),
               version: (Number(prevEv.version) || 1) + 1,
               changeType: "retracted" as const,
               changeReason: "retracted" as const,
@@ -3921,6 +3826,7 @@ export class FlowNoteStore {
               ...(evMeta.reviewHint ? { reviewHint: evMeta.reviewHint } : {}),
               ...(evMeta.artifactStatus ? { artifactStatus: evMeta.artifactStatus } : {}),
               ...(evMeta.state ? { state: evMeta.state } : {}),
+              ...(evMeta.previousState?{previousState:evMeta.previousState}:{}),
               ...(evMeta.taskStatus?{taskStatus:evMeta.taskStatus}:{}),
               ...(evMeta.textEdited ? { textEdited: true } : {}),
               eventDate: d,
@@ -3982,6 +3888,7 @@ export class FlowNoteStore {
               ...(evMeta.reviewHint ? { reviewHint: evMeta.reviewHint } : {}),
               ...(evMeta.artifactStatus ? { artifactStatus: evMeta.artifactStatus } : {}),
                   ...(evMeta.state ? { state: evMeta.state } : {}),
+              ...(evMeta.previousState?{previousState:evMeta.previousState}:{}),
               ...(evMeta.taskStatus?{taskStatus:evMeta.taskStatus}:{}),
                   eventDate: existingDate,
                   occurredDate: existingDate,
@@ -4002,7 +3909,8 @@ export class FlowNoteStore {
               if (evSeq > maxRetSeq) maxRetSeq = evSeq;
               retractedEvents[evId] = {
                 ...evMeta,
-                ...(supersededRun(evMeta,existingDate)?{state:undefined,reviewHint:"仅撤回旧归属或大纲联动的作业解释；非新增作业结果"}:{}),
+                ...(evMeta.kind==="run"?{state:null,previousState:evMeta.previousState || evMeta.state || undefined}:{}),
+                ...(supersededRun(evMeta,existingDate)?{reviewHint:"仅撤回旧归属或大纲联动的作业解释；非新增作业结果"}:{}),
                 version: (Number(evMeta.version) || 1) + 1,
                 changeType: "retracted" as const,
                 changeReason: "retracted" as const,
@@ -4039,7 +3947,8 @@ export class FlowNoteStore {
                   ...(evMeta.jobId ? { jobId: evMeta.jobId } : {}),
               ...(evMeta.reviewHint ? { reviewHint: evMeta.reviewHint } : {}),
               ...(evMeta.artifactStatus ? { artifactStatus: evMeta.artifactStatus } : {}),
-                  ...(supersededRun(evMeta,existingDate)?{reviewHint:"仅撤回旧归属或大纲联动的作业解释；非新增作业结果"}:evMeta.state ? { state: evMeta.state } : {}),
+                  ...(evMeta.state ? { state: evMeta.state } : {}),
+              ...(evMeta.previousState?{previousState:evMeta.previousState}:{}),
               ...(evMeta.taskStatus?{taskStatus:evMeta.taskStatus}:{}),
                   eventDate: existingDate,
                   occurredDate: existingDate,
@@ -4627,6 +4536,7 @@ export class FlowNoteStore {
     this.ensureDirs();
     const files = fs.readdirSync(this.projectsDir).filter((f) => f.endsWith(".md")).sort();
     const out: ProjectSummary[] = [];
+    const summaryLedger=this.loadTaskRunsLedger();
 
     for (const file of files) {
       const id = file.slice(0, -3);
@@ -4668,14 +4578,17 @@ export class FlowNoteStore {
       let totalTodos = 0;
       let doingCount = 0;
       let doneCount = 0;
-      for (const ln of mainBody.split(/\r?\n/)) {
-        const m = ln.trimStart().match(/^-\s*\[([ xX\-~])\]/);
-        if (m) {
-          totalTodos += 1;
-          const ch = m[1].toLowerCase();
-          if (ch === "x") doneCount += 1;
-          else if (ch === "-" || ch === "~") doingCount += 1;
-        }
+      for(const row of archiveRows(mainBody)){
+        // A historic ledger observation can identify a legacy unboxed task; never
+        // promote its siblings/parent by association. Canceled tasks are excluded.
+        const rec=summaryLedger.byLine[id+":"+row.lineId];
+        const last=rec?.attempts.find(a=>a.attemptId===rec.currentAttemptId) || rec?.attempts.at(-1);
+        const historical=last?.taskStatus || last?.status;
+        const stage=row.taskStatus || (!row.state?historical:undefined);
+        if((!row.state&&!historical)||stage==="canceled")continue;
+        totalTodos++;
+        if(stage==="succeeded"||(!stage&&row.state==="done"))doneCount++;
+        else if(stage==="running"||stage==="queued"||stage==="failed"||(!stage&&row.state==="doing"))doingCount++;
       }
       const logCount = logBody
         .split(/\r?\n/)
@@ -5080,13 +4993,8 @@ export class FlowNoteStore {
     const numPrefixMatch = !todoMatch ? trimmed.match(/^(\d+)\.\s+/) : null;
     const bulletMatch = !todoMatch && !numPrefixMatch ? trimmed.match(/^[-*•]\s+/) : null;
 
-    const prevTodoState: "todo" | "doing" | "done" = todoMatch
-      ? todoMatch[1].toLowerCase() === "x"
-        ? "done"
-        : todoMatch[1] === "-" || todoMatch[1] === "~"
-          ? "doing"
-          : "todo"
-      : "todo";
+    const priorTaskState=archiveRows(original)[0]?.state;
+    const prevTodoState = priorTaskState ?? "todo";
 
     const currentBody = trimmed
       .replace(/^-\s*\[[ xX\-~]\]\s*/, "")
@@ -5205,7 +5113,7 @@ export class FlowNoteStore {
     // P1-1: Record a same-day OR cross-day footprint for ANY effective text or status change.
     // Non-active `todo` lines whose text was edited without changing status are tagged `textEdited: true`
     // so they appear in deltas/revisions without polluting active `doing` lists.
-    if (isTodoAfter || textChanged) {
+    if (isTodoAfter || (priorTaskState && textChanged)) {
       const ancestorPath = this.computeOutlineAncestorPath(nextOutline, targetIdx);
       const isTextOnlyOnTodo = !statusChanged && !typeChanged && nextStatus === "todo" && textChanged;
       this.recordProjectLineFootprint(

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ProjectBarSize, ProjectTask, SidebarWidthMode, TopicQueueLayout } from "../types";
 import type { TopicActivityMap } from "../topicActivity";
@@ -8,7 +8,13 @@ import { shortMD } from "../utils";
 import { getQueueDisplayName, moveCategoryTask, resolveEffectiveTopicQueues } from "../topicQueueUtils";
 import { resolveSidebarWidthPx } from "../sidebarWidthUtils";
 
+import { orderedSidebarTasks, pinRank, type PinRanks, type PinAction } from "../sidebarTaskOrder";
+import { PinIcon } from "./Icons";
+
 interface AppSidebarProps {
+  pinnedRanks?: PinRanks;
+  onPinChange?: (id: string, action: PinAction) => void;
+  onOrderHint?: (hint:string)=>void;
   tokens: CuratedThemeTokens;
   activePageTab: string;
   todayYMD: string;
@@ -84,8 +90,39 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   sidebarTaskSortMode = "manual",
   recentTaskUsedAt,
   onReorderTopicTask,
-  onReorderTopProject
+  onReorderTopProject,
+  pinnedRanks, onPinChange, onOrderHint
 }) => {
+  const paneRef=useRef<HTMLElement>(null);
+  const previousPositions=useRef<{id:string; tops:Map<string,number>; focus:"open"|"pin"|null}|null>(null);
+  const rememberOrder=(id:string)=>{
+    if(!paneRef.current)return;
+    const rows=paneRef.current.querySelectorAll<HTMLElement>("[data-sb-child-id]");
+    const active=document.activeElement as HTMLElement|null;
+    const focused=active?.closest<HTMLElement>("[data-sb-child-id]")?.dataset.sbChildId===id;
+    previousPositions.current={id,tops:new Map(Array.from(rows,row=>[row.dataset.sbChildId!,row.getBoundingClientRect().top])),
+      focus:focused?(active?.hasAttribute("data-sb-pin")?"pin":"open"):null};
+  };
+  useLayoutEffect(()=>{
+    const previous=previousPositions.current, pane=paneRef.current;
+    if(!previous||!pane)return;
+    previousPositions.current=null;
+    const rows=pane.querySelectorAll<HTMLElement>("[data-sb-child-id]");
+    const reduce=window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    for(const el of Array.from(rows)){
+      const id=el.dataset.sbChildId!, top=previous.tops.get(id);
+      if(top!==undefined && !reduce && typeof el.animate==="function"){
+        const dy=top-el.getBoundingClientRect().top;
+        if(Math.abs(dy)>1)el.animate([{transform:`translateY(${dy}px)`},{transform:"translateY(0)"}],
+          {duration:180,easing:"cubic-bezier(.2,.8,.2,1)"});
+      }
+      if(id===previous.id && previous.focus){
+        const wanted=el.querySelector<HTMLButtonElement>(previous.focus==="pin"?"[data-sb-pin]":"[data-sb-open]");
+        if(wanted&&wanted!==document.activeElement)wanted.focus({preventScroll:true});
+        el.scrollIntoView?.({block:"nearest",inline:"nearest"});
+      }
+    }
+  },[activePageTab,recentTaskUsedAt,pinnedRanks]);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [pointerDrag, setPointerDrag] = useState<SidebarPointerDrag | null>(null);
   const [dropTarget, setDropTarget] = useState<SidebarDropTarget | null>(null);
@@ -97,6 +134,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     sidebarTaskSortMode,
     recentTaskUsedAt,
     onReorderTopicTask,
+    pinnedRanks, onOrderHint,
     onReorderTopProject,
     accent: tokens.accent
   });
@@ -107,6 +145,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     sidebarTaskSortMode,
     recentTaskUsedAt,
     onReorderTopicTask,
+    pinnedRanks, onOrderHint,
     onReorderTopProject,
     accent: tokens.accent
   };
@@ -129,6 +168,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     if (!pointerDrag) return;
     let currentDrag = pointerDrag;
     let currentDrop: SidebarDropTarget | null = null;
+    let blocked=false;
 
     const hitTest = (cx: number, cy: number): SidebarDropTarget | null => {
       const els = document.elementsFromPoint(cx, cy);
@@ -141,6 +181,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             const cId = childEl.dataset.sbChildId || "";
             const lId = childEl.dataset.sbChildLane || "";
             if (tId === currentDrag.topicId && cId && cId !== currentDrag.taskId) {
+              if(pinRank(latestDataRef.current.pinnedRanks,cId))return null;
               const r = childEl.getBoundingClientRect();
               const pos: "before" | "after" = cy < r.top + r.height / 2 ? "before" : "after";
               return { kind: "child", targetId: cId, laneId: lId, position: pos };
@@ -176,20 +217,27 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     const onMove = (ev: PointerEvent) => {
       const dist = Math.hypot(ev.clientX - currentDrag.startX, ev.clientY - currentDrag.startY);
       if (!currentDrag.active && dist < 5) return;
+      const data=latestDataRef.current;
+      if(currentDrag.kind==="child" && (data.sidebarTaskSortMode==="recent" || pinRank(data.pinnedRanks,currentDrag.taskId))){
+        if(!blocked)data.onOrderHint?.(pinRank(data.pinnedRanks,currentDrag.taskId)?"置顶顺序可在右键菜单调整":"拖动排序请先切换为「手动固定」");
+        blocked=true;
+        return;
+      }
       currentDrag = { ...currentDrag, x: ev.clientX, y: ev.clientY, active: true };
       setPointerDrag(currentDrag);
       currentDrop = hitTest(ev.clientX, ev.clientY);
       setDropTarget(currentDrop);
     };
 
-    const onUp = () => {
+    const onUp = (ev: PointerEvent) => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
-      if (currentDrag.active) {
+      if(blocked)justDraggedAtRef.current=Date.now();
+      if (currentDrag.active && ev.type!=="pointercancel") {
         justDraggedAtRef.current = Date.now();
         const data = latestDataRef.current;
-        if (currentDrag.kind === "child" && currentDrag.topicId && currentDrop && data.onReorderTopicTask) {
+        if (currentDrag.kind === "child" && currentDrag.topicId && currentDrop && data.onReorderTopicTask && data.sidebarTaskSortMode!=="recent" && !pinRank(data.pinnedRanks,currentDrag.taskId)) {
           const activeList = data.sortedProjects.filter((p) => !p.archived);
           const topic = activeList.find((p) => p.id === currentDrag.topicId);
           if (topic) {
@@ -206,13 +254,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             if (targetLane) {
               let beforeId: string | null = null;
               if (currentDrop.kind === "child") {
-                const ordered =
-                  data.sidebarTaskSortMode === "recent" && data.recentTaskUsedAt
-                    ? [...targetLane.tasks].sort(
-                        (a, b) => (data.recentTaskUsedAt?.[b.id] || 0) - (data.recentTaskUsedAt?.[a.id] || 0)
-                      )
-                    : targetLane.tasks;
-                const remaining = ordered.filter((t) => t.id !== currentDrag.taskId);
+                const remaining = targetLane.tasks.filter(t => t.id !== currentDrag.taskId && !pinRank(data.pinnedRanks,t.id));
                 const idx = remaining.findIndex((t) => t.id === currentDrop!.targetId);
                 if (idx >= 0) {
                   beforeId =
@@ -367,13 +409,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                 </button>
                               )}
                               {(!multi||!laneCollapsed) && (() => {
-                                const displayTasks =
-                                  sidebarTaskSortMode === "recent" && recentTaskUsedAt
-                                    ? [...lane.tasks].sort(
-                                        (a, b) => (recentTaskUsedAt[b.id] || 0) - (recentTaskUsedAt[a.id] || 0)
-                                      )
-                                    : lane.tasks;
-                                return displayTasks.map((child) => {
+                                const displayTasks=orderedSidebarTasks(lane.tasks,sidebarTaskSortMode,recentTaskUsedAt,pinnedRanks);
+                                return displayTasks.map((child,index) => {
+                                  const pinned=Boolean(pinRank(pinnedRanks,child.id));
+                                  const divider=!pinned && index>0 && Boolean(pinRank(pinnedRanks,displayTasks[index-1].id));
                                   const cStats = computeProjectStats(child.lines);
                                   const cActive = activePageTab === child.id;
                                   const dot = cardColors[child.id] || (multi ? lane.color : null);
@@ -390,11 +429,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                   return (
                                     <div
                                       key={child.id}
-                                      data-sb-child-id={child.id}
+                                      data-sb-child-id={child.id} data-pinned={pinned} data-pin-divider={divider}
                                       data-sb-child-topic={proj.id}
                                       data-sb-child-lane={lane.id}
                                       onPointerDown={(e) => {
-                                        if (e.button !== 0 || !onReorderTopicTask) return;
+                                        if (e.button !== 0 || !onReorderTopicTask || (e.target as HTMLElement)?.closest("[data-sb-pin]")) return;
                                         e.stopPropagation();
                                         setPointerDrag({
                                           kind: "child",
@@ -410,10 +449,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                         });
                                       }}
                                       onContextMenu={(e) => onContextMenuProject(e, child)}
-                                      onClick={() => selectAndClose(child.id)}
+                                      onClick={()=>{rememberOrder(child.id);selectAndClose(child.id);}}
                                       title={child.title||"未命名"}
-                                      role="button" tabIndex={0} aria-current={cActive?"page":undefined}
-                                      onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();selectAndClose(child.id);}}}
                                       className={`fn-sidebar-child flex items-start justify-between gap-1.5 rounded-md cursor-pointer transition-colors hover:bg-current/5 ${
                                         isDraggingChild ? "opacity-40" : ""
                                       }`}
@@ -426,17 +463,20 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                                             : {})
                                       }}
                                     >
-                                      <span className="flex items-center gap-1.5 min-w-0">
-                                        {dot && (
-                                          <span className="w-[3px] h-3 rounded-full shrink-0" style={{ backgroundColor: dot, opacity: 0.85 }} />
-                                        )}
-                                        <span className={"fn-nav-reading-text fn-sidebar-task-title "+(cActive?"fn-sidebar-title-active":"")}>{child.title || "未命名"}</span>
-                                      </span>
-                                      {cStats.totalTodos > 0 && (
-                                        <span className="text-[0.625rem] tabular-nums opacity-70 shrink-0">
-                                          {cStats.percent}%
+                                      <button type="button" data-sb-open="" aria-current={cActive?"page":undefined}
+                                        className="min-w-0 flex-1 text-left flex items-start justify-between gap-1 cursor-pointer">
+                                        <span className="flex items-center gap-1.5 min-w-0">
+                                          {dot && <span className="w-[3px] h-3 rounded-full shrink-0" style={{backgroundColor:dot,opacity:.85}}/>}
+                                          <span className={"fn-nav-reading-text fn-sidebar-task-title "+(cActive?"fn-sidebar-title-active":"")}>{child.title||"未命名"}</span>
                                         </span>
-                                      )}
+                                        {cStats.totalTodos>0 && <span className="text-[0.625rem] tabular-nums opacity-70 shrink-0">{cStats.percent}%</span>}
+                                      </button>
+                                      {onPinChange && <button type="button" data-sb-pin="" aria-pressed={pinned}
+                                        title={pinned?"取消置顶":"固定在本组顶部"} aria-label={(pinned?"取消置顶：":"固定在本组顶部：")+child.title}
+                                        className="fn-sb-pin" style={{color:pinned?tokens.accent:tokens.muted}}
+                                        onClick={(e)=>{e.stopPropagation();rememberOrder(child.id);onPinChange(child.id,pinned?"unpin":"pin");}}>
+                                        <PinIcon size={12}/>
+                                      </button>}
                                     </div>
                                   );
                                 });
@@ -449,7 +489,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   };
   return (
     <aside
-      data-fn-sidebar="true" data-hierarchy-mode={hierarchyMode} data-reading-region="nav"
+      ref={paneRef} data-fn-sidebar="true" data-hierarchy-mode={hierarchyMode} data-reading-region="nav"
       className="fn-sidebar-pane shrink-0 flex flex-col justify-between px-2 py-2 select-none font-ui h-full overflow-hidden"
       style={{ color: tokens.text, width: hierarchyMode==="split"?`calc(var(--fn-sidebar-w, ${resolvedWidthPx}px) + 9rem)`:`var(--fn-sidebar-w, ${resolvedWidthPx}px)` }}
     >

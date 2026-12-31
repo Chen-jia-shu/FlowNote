@@ -1420,3 +1420,13 @@ svg text { font-family: inherit; }
 .fn-main-canvas .fn-reading-measure:has(.fn-latest-progress){max-width:66rem}
 .fn-main-canvas main[data-reading-region="outline"] > .fn-reading-measure{max-width:66rem}
 }
+
+/* Scope pin controls to the actual task row. Hidden controls remain keyboard accessible. */
+.fn-sidebar-child[data-pin-divider="true"]{border-top:1px solid color-mix(in srgb,currentColor 16%,transparent)}
+.fn-sb-pin{width:1.3rem;min-height:1.3rem;flex:none;display:inline-flex;align-items:center;justify-content:center;
+ border-radius:.25rem;opacity:0;pointer-events:none;cursor:pointer;transition:opacity 140ms}
+.fn-sidebar-child:hover .fn-sb-pin,.fn-sidebar-child:focus-within .fn-sb-pin,.fn-sidebar-child[data-pinned="true"] .fn-sb-pin{opacity:.9;pointer-events:auto}
+.fn-sidebar-child [data-sb-open]:focus-visible,.fn-sb-pin:focus-visible{outline:2px solid currentColor;outline-offset:1px;border-radius:.25rem}
+.fn-sb-pin:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
+@media (hover:none){.fn-sb-pin{opacity:.7;pointer-events:auto}}
+@media (prefers-reduced-motion:reduce){.fn-sb-pin{transition:none}}

@@ -155,7 +155,7 @@ export function linesToMarkdown(
           ? l.taskStatus === "queued" || l.taskStatus === "failed" || l.taskStatus === "canceled"
             ? ` <!-- status:${l.taskStatus} -->`
             : ""
-          : l.taskStatus && l.taskStatus !== "not_started"
+          : l.taskStatus
             ? ` <!-- status:${l.taskStatus} -->`
             : "";
       const numMeta =
@@ -430,7 +430,7 @@ export function markdownToLines(md: string): NoteLine[] {
       continue;
     }
     const nonTodoStatus: TaskStatusKey | undefined =
-      parsedStatus && parsedStatus !== "not_started" ? parsedStatus : undefined;
+      parsedStatus;
     const nonTodoDone = nonTodoStatus === "succeeded";
     const nonTodoDoing =
       nonTodoStatus === "queued" || nonTodoStatus === "running" || nonTodoStatus === "failed";

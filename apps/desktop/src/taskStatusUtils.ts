@@ -181,7 +181,7 @@ export function applyLineTaskStatus(
       ...lifecyclePatch,
       done: false,
       doing: false,
-      taskStatus: undefined,
+      taskStatus: line.type === "todo" ? undefined : "not_started",
       doingAt: undefined,
       doneAt: undefined
     };

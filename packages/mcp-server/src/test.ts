@@ -4195,3 +4195,51 @@ test("v2.12.0: bulk carry history references do not turn same-text distinct task
   const next=s.getChangesReportSince("",{cursor:delta.nextCursor});assert.equal(next.migrations.filter(m=>m.action==="carry_over").length,0);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test("v2.15.0: archive distinguishes a heading/path from a real checkbox or tracked ordered row",()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"fn-valid-outline-"));
+ try {
+   const s=new FlowNoteStore(dir,{now:()=>new Date(2025,0,1,9)});
+   const id=s.createProject({title:"Synthetic outline"}).id, filename=path.join(s.projectsDir,id+".md");
+   const rows=[
+     "1. Results <!-- id:group -->",
+     "  - /scratch/work <!-- id:plainpath -->",
+     "  - [ ] /scratch/work <!-- id:todo -->",
+     "2. Ordinary title <!-- id:ordinary -->",
+     "3. Explicit task <!-- id:legacy --> <!-- status:running --> <!-- doing:2025-01-02 12:00 -->",
+   ].map(r=>r+" <!-- created:2025-01-02 09:00 -->").join("\n");
+   fs.writeFileSync(filename,fs.readFileSync(filename,"utf8").replace("## 任务大纲","## 任务大纲\n"+rows));
+   const noteBytes=fs.readFileSync(filename);
+   const sum=s.listProjects().find(p=>p.id===id)!;
+   assert.equal(sum.totalTodos,2);assert.equal(sum.doingCount,1);
+   const live=s.getDayFull("2025-01-02").projectFootprints?.find(p=>p.projectId===id)?.items||[];
+   assert.deepEqual(live.map(i=>i.lineId).sort(),["legacy","todo"]);
+   const r=s.getChangesReportSince("2025-01-01T00:00:00");
+   assert.deepEqual(r.items.flatMap(g=>g.events||[]).filter(e=>e.kind==="task"&&e.projectId===id).map(e=>[e.lineId,e.state]).sort(),[["legacy","doing"],["todo","todo"]]);
+   assert.deepEqual(s.getChangesReportSince("",{cursor:r.nextCursor}).items.flatMap(g=>g.events||[]),[]);
+   assert.deepEqual(fs.readFileSync(filename),noteBytes);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test("v2.15.0: legacy withdrawn runs serialize null current state, retain prior state and stable identity, independent of a valid new run",()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"fn-archive-retracted-"));
+ try{
+   const s=new FlowNoteStore(dir,{now:()=>new Date(2025,0,3,12)});
+   const id=s.createProject({title:"Synthetic receipts"}).id;
+   const lineId=s.addProjectItem(id,{content:"new run",status:"doing"}).lineId;
+   s.recordTaskRun(id,{lineId,jobId:"823456",status:"running",source:"mcp_receipt",receipt:"Synthetic receipt"});
+   s.getChangesReportSince("2024-12-01T00:00:00");
+   const idx=JSON.parse(fs.readFileSync(s.footprintDigestIndexPath,"utf8")),day="2025-01-02",ms=+new Date(2025,0,3,11);
+   const events=Object.fromEntries(["queued","running","succeeded",undefined].map((state,k)=>["r_"+k,{kind:"run",lineId,attemptId:"old_"+k,state,changeType:"retracted",changeReason:"retracted",version:2,recordedAtMs:ms,detectedAtMs:ms,occurredAt:day,seq:++idx.lastSeq}]));
+   idx.byProjectDate[id+":"+day]={cleared:true,changedAtMs:ms,maxStampMs:0,sha256:"empty",seq:idx.lastSeq,events};
+   fs.writeFileSync(s.footprintDigestIndexPath,JSON.stringify(idx));
+   const r=s.getChangesReportSince("2024-12-01T00:00:00"),out=JSON.parse(JSON.stringify(r.items.flatMap(i=>i.events||[])));
+   for(const [k,state] of ["queued","running","succeeded",undefined].entries()){
+     const e=out.find((e:any)=>e.attemptId==="old_"+k);
+     assert.ok(e);assert.equal(e.eventInstanceId,"r_"+k+"@"+day);assert.equal(e.version,2);
+     assert.equal(e.state,null);assert.equal(e.previousState,state);assert.equal(e.jobStatus,undefined);
+   }
+   assert.ok(out.some((e:any)=>e.kind==="run" && e.jobId==="823456" && e.state==="running" && e.changeType!=="retracted"));
+   assert.equal(s.getChangesReportSince("",{cursor:r.nextCursor}).items.flatMap(i=>i.events||[]).length,0);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

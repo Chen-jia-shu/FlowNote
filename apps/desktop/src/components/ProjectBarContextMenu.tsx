@@ -11,7 +11,11 @@ import { isTopicProject, resolveTopicColor } from "../projectUtils";
 import { TopicColorChoices } from "./TopicColorPicker";
 import { hexToRgba } from "../utils";
 
+import type { PinAction } from "../sidebarTaskOrder";
+
 interface ProjectBarContextMenuProps {
+  pinOrder?: string[];
+  onPinChange?: (id: string, op: PinAction) => void;
   x: number;
   y: number;
   project: ProjectTask | null;
@@ -59,6 +63,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
   y,
   project,
   topics,
+  pinOrder=[], onPinChange,
   settings,
   bgIsLight,
   canDetachWindow,
@@ -123,6 +128,7 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
   const isTopic = isTopicProject(project);
   const shortTitle = (project?.title || (isTopic ? "未命名课题" : "未命名长任务")).slice(0, 14);
   const activeTopicColor = isTopic ? resolveTopicColor(project, settings.headerColor) : null;
+  const pinIndex=project ? pinOrder.indexOf(project.id) : -1;
   const activeTopics = topics.filter((t) => !t.archived);
 
   return (
@@ -199,6 +205,18 @@ export const ProjectBarContextMenu: React.FC<ProjectBarContextMenuProps> = ({
             </>
           ) : (
             <>
+              {onPinChange && !project.archived && project.topicId && (
+                <div className="mb-1 pb-1 border-b border-current/10">
+                  {([
+                    [pinIndex<0?"pin":"unpin",pinIndex<0?"固定在本组顶部":"取消置顶",true],
+                    ["up","置顶上移",pinIndex>0], ["down","置顶下移",pinIndex>=0 && pinIndex<pinOrder.length-1]
+                  ] as const).map(([op,label,show])=>show&&(
+                    <button key={op} type="button" data-sb-pin-action={op}
+                      className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
+                      onClick={()=>{onPinChange(project.id,op);onClose();}}>{label}</button>
+                  ))}
+                </div>
+              )}
               {onAssignToTopic && (
                 <div>
                   <button

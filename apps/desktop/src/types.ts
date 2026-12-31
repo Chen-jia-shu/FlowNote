@@ -317,6 +317,8 @@ export interface AppSettings {
   sidebarTaskSortMode?: "manual" | "recent";
   /** Epoch ms timestamps when each project/task was last opened or edited (used when sidebarTaskSortMode === "recent") */
   recentTaskUsedAt?: Record<string, number>;
+  /** Per-stable-ID navigation preference; higher ranks first within each lane. */
+  sidebarPinnedTaskRanks?: Record<string, number>;
   /** Persisted collapsed parent outline nodes per Long-Term Task (`projectId -> key -> true`) */
   collapsedProjectParents?: Record<string, Record<string, boolean>>;
   /** What the inline row「复制」button copies: "full" (entire row) or "after-colon" (text after `:`/`：`, fallback to full) */
@@ -485,6 +487,8 @@ export type FootprintCurrentState = "todo" | "doing" | "done";
 
 export interface ProjectLineFootprint {
   lineId: string;
+  /** True only for explicitly tracked rows at capture time; absent in older snapshots. */
+  taskIdentity?: boolean;
   baselineState: FootprintBaselineState;
   state: FootprintCurrentState;
   /** Preserve a real queued/running/failed transition within the doing display state. */

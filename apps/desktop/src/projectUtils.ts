@@ -241,18 +241,6 @@ export function computeProjectStats(
   let failedCount = 0;
   let canceledCount = 0;
 
-  let hasAnyTodo = false;
-  let hasTrackedNumbered = false;
-  for (const l of lines) {
-    if (l.type === "image" || stripHtml(l.html) === "") continue;
-    if (l.type === "todo") {
-      hasAnyTodo = true;
-    } else if (l.type === "numbered") {
-      const st = resolveLineTaskStatus(l, latestRunByLineId?.get(l.id));
-      if (st !== "not_started") hasTrackedNumbered = true;
-    }
-  }
-
   for (const l of lines) {
     if (l.type === "image" || stripHtml(l.html) === "") continue;
     const latestRun = latestRunByLineId?.get(l.id);
@@ -260,7 +248,7 @@ export function computeProjectStats(
 
     const shouldCount =
       l.type === "todo" ||
-      (l.type === "numbered" && (status !== "not_started" || (!hasAnyTodo && hasTrackedNumbered)));
+      !!l.taskStatus || !!latestRun || l.done || l.doing;
     if (!shouldCount) continue;
 
     if (status === "canceled") {

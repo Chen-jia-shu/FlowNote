@@ -1,3 +1,4 @@
+import {isTaskSnapshot} from "../../../packages/mcp-server/src/outlineArchive";
 import {resolvedProgressLogDays} from "./topicActivity";
 import type {
   FootprintBaselineState,
@@ -69,7 +70,7 @@ function getEffectiveLineState(line?: NoteLine): FootprintBaselineState {
     if (line.doing) return "doing";
     return "todo";
   }
-  if (line.taskStatus === "succeeded") return "done";
+  if (line.taskStatus === "succeeded" || line.done) return "done";
   if (
     line.taskStatus === "queued" ||
     line.taskStatus === "running" ||
@@ -77,7 +78,8 @@ function getEffectiveLineState(line?: NoteLine): FootprintBaselineState {
   ) {
     return "doing";
   }
-  return "todo";
+  if(line.doing)return "doing";
+  return line.taskStatus==="not_started" ? "todo" : "absent";
 }
 
 function stageStatus(line?:NoteLine):TaskStatusKey|undefined{
@@ -281,6 +283,7 @@ export function recordProjectDiffFootprints(
         clearNetZero(line.id);
         nextItems[line.id] = {
           lineId: line.id,
+          taskIdentity:true,
           baselineState: baseline,
           state: nextState as FootprintCurrentState,
           ...(baselineTaskStatus?{baselineTaskStatus}:{}),
@@ -352,6 +355,7 @@ export function recordProjectDiffFootprints(
         clearNetZero(line.id);
         nextItems[line.id] = {
           lineId: line.id,
+          taskIdentity:true,
           baselineState: nextState,
           state: nextState as FootprintCurrentState,
           ...(prevStage?{baselineTaskStatus:prevStage}:{}),
@@ -689,13 +693,16 @@ export interface DayProjectFootprintGroup {
 export function hasCalendarProjectEvent(ymd:string, projects:ProjectTask[], bucket?:Record<string,ProjectDayFootprintEntry>):boolean {
   return projects.some(p=>{
     const saved=bucket?.[p.id];
-    if(saved?.noteUpdate || Object.values(saved?.items||{}).some(i=>!i.isReentered))return true;
+    if(saved?.noteUpdate || Object.values(saved?.items||{}).some(i=>{
+      const live=p.lines.find(l=>l.id===i.lineId);
+      return !i.isReentered && isTaskSnapshot(i,live?getEffectiveLineState(live)!=="absent":undefined);
+    }))return true;
     if(p.logs?.length && resolvedProgressLogDays(p).has(ymd))return true;
     if(p.lines.some(l=>{
-      if(l.type==="image"||saved?.items?.[l.id]||saved?.netZeroLineIds?.[l.id])return false;
+      if(getEffectiveLineState(l)==="absent"||saved?.items?.[l.id]||saved?.netZeroLineIds?.[l.id])return false;
       // Do not mistake a moved item's updatedAt for a new completion on its arrival date.
-      const stamp=l.type==="todo"&&l.done?(l.doneAt||(!l.migratedFrom?l.updatedAt:undefined)):
-        l.type==="todo"&&l.doing?(l.doingAt||(!l.migratedFrom?(l.updatedAt||l.createdAt):undefined)):
+      const stamp=l.done?(l.doneAt||(!l.migratedFrom?l.updatedAt:undefined)):
+        l.doing?(l.doingAt||(!l.migratedFrom?(l.updatedAt||l.createdAt):undefined)):
         !l.done&&!l.doing&&!matchesDayStamp(p.createdAt,ymd)?l.createdAt:undefined;
       return matchesDayStamp(stamp,ymd)&&!!cleanLineText(l.html);
     }))return true;
@@ -725,6 +732,7 @@ export function buildDayProjectFootprintGroups(
         coveredLineIds.add(fp.lineId);
         const liveIdx = lineIndexById.get(fp.lineId);
         const liveLine = liveIdx !== undefined ? proj.lines[liveIdx] : undefined;
+        if(!isTaskSnapshot(fp,liveLine?getEffectiveLineState(liveLine)!=="absent":undefined))continue;
         const freshCrumb =
           liveIdx !== undefined ? splitLineBreadcrumb(proj.lines, liveIdx) : null;
 
@@ -790,7 +798,7 @@ export function buildDayProjectFootprintGroups(
     // 2. Fallback scan of `proj.lines` timestamps for pre-v2.1.8 history or external file edits
     proj.lines.forEach((ln, idx) => {
       if (coveredLineIds.has(ln.id)||persisted?.netZeroLineIds?.[ln.id]) return;
-      if (ln.type === "image") return;
+      if (getEffectiveLineState(ln)==="absent" || ln.type === "image") return;
       const txt = cleanLineText(ln.html);
       if (!txt) return;
 
@@ -798,7 +806,6 @@ export function buildDayProjectFootprintGroups(
       const doneStamp = ln.doneAt || ln.updatedAt;
       const doingStamp = ln.doingAt || ln.updatedAt || ln.createdAt;
       if (
-        ln.type === "todo" &&
         ln.done &&
         (ln.doneAt ? matchesDayStamp(ln.doneAt, ymd) : matchesDayStamp(ln.updatedAt, ymd))
       ) {
@@ -818,7 +825,6 @@ export function buildDayProjectFootprintGroups(
           liveLine: ln
         });
       } else if (
-        ln.type === "todo" &&
         ln.doing &&
         !ln.done &&
         (ln.doingAt ? matchesDayStamp(ln.doingAt, ymd) : matchesDayStamp(doingStamp, ymd))

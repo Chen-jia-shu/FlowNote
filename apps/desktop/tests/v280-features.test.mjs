@@ -501,17 +501,17 @@ test("v2.8.7: computeProjectStats excludes canceled from denominator and tracks 
   assert.equal(st.canceledCount, 1);
   assert.equal(st.percent, 25);
 
-  // Pure-ordered project (zero todo lines): 3 numbered items (1 done, 1 not_started, 1 canceled) -> denom=2, 50%
+  // A plain numbered heading is context, not an implicit pending task; canceled stays outside denominator.
   const pureOrdered = [
     taskStatusUtils.applyLineTaskStatus({ id: "o1", type: "numbered", done: false, html: "一、完成", indent: 0 }, "succeeded", stamp),
     { id: "o2", type: "numbered", done: false, html: "二、待启动", indent: 0 },
     taskStatusUtils.applyLineTaskStatus({ id: "o3", type: "numbered", done: false, html: "三、取消", indent: 0 }, "canceled", stamp)
   ];
   const po = projectUtils.computeProjectStats(pureOrdered);
-  assert.equal(po.totalTodos, 2);
+  assert.equal(po.totalTodos, 1);
   assert.equal(po.doneCount, 1);
   assert.equal(po.canceledCount, 1);
-  assert.equal(po.percent, 50);
+  assert.equal(po.percent, 100);
 });
 
 test("v2.8.8: editing & deleting task status history records updates ledger and resolves latest sync status", () => {

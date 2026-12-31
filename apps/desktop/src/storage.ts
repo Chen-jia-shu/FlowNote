@@ -321,6 +321,11 @@ export function mergeSettingsRaw(base: string | null, local: string, remote: str
     l.recentTaskUsedAt = lm;
     r.recentTaskUsedAt = rm;
   }
+  // Older files omit the map. Give concurrent first pins a common empty base;
+  // merge disjoint IDs, preserve real divergent edits on one ID as conflicts.
+  if (b.sidebarPinnedTaskRanks || l.sidebarPinnedTaskRanks || r.sidebarPinnedTaskRanks) {
+    b.sidebarPinnedTaskRanks ??= {}; l.sidebarPinnedTaskRanks ??= {}; r.sidebarPinnedTaskRanks ??= {};
+  }
   return JSON.stringify(merge3(b, l, r), null, 2);
 }
 
@@ -997,7 +1002,7 @@ export async function getAppVersion(): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("get_app_version");
   }
-  return "2.14.0";
+  return "2.15.0";
 }
 
 function compareSemverStr(a: string, b: string): number {
